@@ -199,6 +199,89 @@ def test_finalize_band_calibration_can_be_skipped_per_source(monkeypatch):
 
 
 # ----------------------------------------------------------------------
+# 2026-10-29 调优开关（D1 收盘口径 / D2 振幅地板 / D4 分档宽度）
+# ----------------------------------------------------------------------
+
+
+def test_finalize_close_mode_anchor_and_blend(monkeypatch):
+    """D1：收盘可切 anchor（直接取昨收）/ blend（模型与昨收各半），默认 model 不变。"""
+    args = ("000001", 10.0, 10.6, 9.6, 10.4)
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "anchor")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_K", "1")
+    _o, _h, _l, close_anchor = _finalize_display_prices(*args, prev_close=10.0)
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "blend")
+    _o2, _h2, _l2, close_blend = _finalize_display_prices(*args, prev_close=10.0)
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "model")
+    _o3, _h3, _l3, close_model = _finalize_display_prices(*args, prev_close=10.0)
+
+    assert close_anchor == pytest.approx(10.00, abs=1e-9)
+    assert close_blend == pytest.approx(10.20, abs=1e-9)   # 10 + 0.5×(10.4−10)
+    assert close_model == pytest.approx(10.40, abs=1e-9)
+    # 非法值回退 model，不会把收盘打回昨收
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "whatever")
+    assert _finalize_display_prices(*args, prev_close=10.0)[3] == pytest.approx(10.40, abs=1e-9)
+
+
+def test_finalize_high_low_floors_are_switchable(monkeypatch):
+    """D2：高低振幅地板只撑开、不压缩；默认 0 = 关闭。"""
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_K", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_SHRINK", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "1")
+
+    _o, high_off, low_off, _c = _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.98, 10.0, prev_close=10.0)
+    assert high_off == pytest.approx(10.05, abs=1e-9)
+    assert low_off == pytest.approx(9.98, abs=1e-9)
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_FLOOR_PCT", "2.0")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_FLOOR_PCT", "1.5")
+    _o2, high_on, low_on, _c2 = _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.98, 10.0, prev_close=10.0)
+    assert high_on == pytest.approx(10.20, abs=1e-9)   # 地板 10×(1+2%)
+    assert low_on == pytest.approx(9.85, abs=1e-9)     # 地板 10×(1−1.5%)
+    assert high_on > high_off and low_on < low_off
+
+
+def test_finalize_floor_keeps_off_tick_and_limit_ordering(monkeypatch):
+    """地板向上/向下取整后仍落在报价网格外沿，且不越过涨跌停。"""
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_K", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_SHRINK", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_FLOOR_PCT", "2.0")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_FLOOR_PCT", "1.5")
+
+    _o, high, low, _c = _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.98, 10.0, prev_close=10.0)
+    assert _snap_to_tick(high, 0.01) == pytest.approx(high, abs=1e-9)
+    assert _snap_to_tick(low, 0.01) == pytest.approx(low, abs=1e-9)
+    assert high >= 10.20 - 1e-9 and low <= 9.85 + 1e-9
+
+    # ST 5% 带：地板 2% / 1.5% 仍在上限 10.50 / 下限 9.50 之内
+    _o2, high_st, low_st, _c2 = _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.98, 10.0, prev_close=10.0, name="ST某某")
+    assert high_st <= 10.50 + 1e-9 and low_st >= 9.50 - 1e-9
+
+
+def test_band_mode_v2_bucket_table(monkeypatch):
+    """D4：v2 分档表按预测带宽给倍数；legacy 保持线上现状。"""
+    from src.services.quant.jiayi_composite_score import _amplitude_bucket_k
+
+    assert _amplitude_bucket_k(2.5, "legacy") == pytest.approx(2.0)
+    assert _amplitude_bucket_k(2.5, "v2") == pytest.approx(1.20)
+    assert _amplitude_bucket_k(4.0, "v2") == pytest.approx(1.15)
+    assert _amplitude_bucket_k(6.0, "v2") == pytest.approx(1.10)
+    assert _amplitude_bucket_k(8.0, "v2") == pytest.approx(1.0)
+    # 环境变量切口径；非法值回退 legacy
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "v2")
+    assert _amplitude_bucket_k(2.5) == pytest.approx(1.20)
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "unknown")
+    assert _amplitude_bucket_k(2.5) == pytest.approx(2.0)
+
+
+# ----------------------------------------------------------------------
 # 展示口径：优先校准四价（可交易），原始值仍保留
 # ----------------------------------------------------------------------
 

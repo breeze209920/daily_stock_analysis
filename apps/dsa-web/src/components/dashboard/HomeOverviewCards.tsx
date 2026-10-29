@@ -2,6 +2,7 @@ import type React from 'react';
 import { ArrowRight } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { Tooltip } from '../common';
+import { uiText } from '../../i18n/translate';
 
 export interface HomeOverviewMarket {
   /** 大盘天气分（0-100）；缺失时不显示主指标，展示占位 */
@@ -126,7 +127,7 @@ const OverviewCard: React.FC<OverviewCardProps> = ({
       <button
         type="button"
         data-testid={`home-overview-card-${moduleId}`}
-        aria-label={onAction ? `${title}，${actionLabel ?? hint ?? '点击执行'}` : `${title}，点击查看对应模块`}
+        aria-label={onAction ? `${title}，${actionLabel ?? hint ?? uiText('auto.components.2514')}` : `${title}，点击查看对应模块`}
         disabled={busy}
         onClick={handleClick}
         className={cn(
@@ -142,7 +143,7 @@ const OverviewCard: React.FC<OverviewCardProps> = ({
           <ArrowRight className="h-3 w-3 shrink-0 text-muted-text transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
           {actionLabel && onAction ? (
             <span className="ml-auto shrink-0 rounded border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-semibold leading-none text-primary">
-              {busy ? '取数中…' : actionLabel}
+              {busy ? uiText('auto.components.776') : actionLabel}
             </span>
           ) : null}
         </span>
@@ -194,7 +195,7 @@ export const HomeOverviewCards: React.FC<HomeOverviewCardsProps> = ({
     >
       <OverviewCard
         moduleId="review"
-        title="指数速览"
+        title={uiText('auto.components.777')}
         primary={score === null ? '—' : score.toFixed(1)}
         secondary={market.trend ? `大盘天气 · ${market.trend}` : '大盘天气'}
         extra={
@@ -207,7 +208,7 @@ export const HomeOverviewCards: React.FC<HomeOverviewCardsProps> = ({
 
       <OverviewCard
         moduleId="t0"
-        title="自选持仓"
+        title={uiText('auto.components.778')}
         primary={`${watchlist.total} 只`}
         secondary={`今日已分析 ${watchlist.analyzedToday} 只`}
         onOpen={onOpenModule}
@@ -215,7 +216,7 @@ export const HomeOverviewCards: React.FC<HomeOverviewCardsProps> = ({
 
       <OverviewCard
         moduleId="pre-market"
-        title="今日信号"
+        title={uiText('auto.components.779')}
         primary={signalsMissing ? '—' : `${signals.total} 条`}
         secondary={
           signalsMissing
@@ -231,7 +232,7 @@ export const HomeOverviewCards: React.FC<HomeOverviewCardsProps> = ({
         busy={signalsLoading}
         hint={
           signalsMissing && onLoadSignals
-            ? '将触发全市场扫描取当日精选，首次可能需要几分钟；扫描在后台进行，可继续其它操作'
+            ? uiText('auto.components.2515')
             : openTopPick
               ? `打开 ${topPick?.name ? `${topPick.name} ` : ''}${topPick?.code} 的分析与控制台`
               : undefined
@@ -240,7 +241,7 @@ export const HomeOverviewCards: React.FC<HomeOverviewCardsProps> = ({
 
       <OverviewCard
         moduleId="tasks"
-        title="任务预警"
+        title={uiText('auto.components.780')}
         primary={`${tasks.running} 运行中`}
         secondary={
           tasks.failed > 0 ? (

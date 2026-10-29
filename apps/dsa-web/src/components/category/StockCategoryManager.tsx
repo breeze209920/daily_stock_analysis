@@ -35,6 +35,7 @@ import type {
 } from '../../types/stockCategory';
 import { stockCategoryApi } from '../../api/stockCategory';
 import { StockCategoryTag, StockCategoryTagGroup } from './StockCategoryTag';
+import { uiText } from '../../i18n/translate';
 
 // 常用推荐预设颜色
 const PRESET_COLORS = [
@@ -413,7 +414,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
       title={
         <div className="flex items-center gap-2 text-base font-semibold">
           <FolderTree className="w-5 h-5 text-primary" />
-          <span>股票分类体系与标签管理中心</span>
+          <span>{uiText('auto.components.2473')}</span>
         </div>
       }
       open={open}
@@ -1045,7 +1046,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
 
       {/* 创建 / 编辑分类 Modal */}
       <Modal
-        title={editingCategory ? `编辑分类：${editingCategory.name}` : '新建自定义分类'}
+        title={editingCategory ? `编辑分类：${editingCategory.name}` : uiText('auto.components.2474')}
         open={isCategoryModalOpen}
         onOk={handleSaveCategory}
         onCancel={() => setIsCategoryModalOpen(false)}
@@ -1056,10 +1057,10 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
         <div className="space-y-3.5 py-2 text-xs">
           <div>
             <label className="block text-secondary-text font-medium mb-1">
-              分类代码 (英文标识，不可重复) *
+              {uiText('auto.components.84')}
             </label>
             <AntInput
-              placeholder="如 semicon, new_energy, cloud"
+              placeholder={uiText('auto.components.85')}
               value={categoryForm.code}
               disabled={!!editingCategory}
               onChange={(e) => setCategoryForm({ ...categoryForm, code: e.target.value })}
@@ -1068,17 +1069,17 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
 
           <div>
             <label className="block text-secondary-text font-medium mb-1">
-              分类名称 (中文) *
+              {uiText('auto.components.86')}
             </label>
             <AntInput
-              placeholder="如 智能机器人、储能设备"
+              placeholder={uiText('auto.components.87')}
               value={categoryForm.name}
               onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value })}
             />
           </div>
 
           <div>
-            <label className="block text-secondary-text font-medium mb-1">专属色彩</label>
+            <label className="block text-secondary-text font-medium mb-1">{uiText('auto.components.88')}</label>
             <div className="flex items-center gap-2">
               <input
                 type="color"
@@ -1107,21 +1108,21 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
 
           <div>
             <label className="block text-secondary-text font-medium mb-1">
-              判定匹配关键词（以逗号或换行分隔）
+              {uiText('auto.components.89')}
             </label>
             <textarea
               rows={3}
               className="input-surface input-focus-glow w-full rounded-xl border bg-transparent px-4 py-2.5 text-sm transition-all focus:outline-none"
-              placeholder="例如：机器人，减速器，伺服电机，自动化，工业视觉"
+              placeholder={uiText('auto.components.90')}
               value={categoryForm.keywordsText}
               onChange={(e) => setCategoryForm({ ...categoryForm, keywordsText: e.target.value })}
             />
           </div>
 
           <div>
-            <label className="block text-secondary-text font-medium mb-1">分类描述</label>
+            <label className="block text-secondary-text font-medium mb-1">{uiText('auto.components.91')}</label>
             <AntInput
-              placeholder="简要说明该类别的涵盖范围与行业特征"
+              placeholder={uiText('auto.components.92')}
               value={categoryForm.description}
               onChange={(e) => setCategoryForm({ ...categoryForm, description: e.target.value })}
             />

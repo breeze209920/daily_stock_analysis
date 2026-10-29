@@ -10,6 +10,7 @@ import { useCrawlerStore } from '../../stores/crawlerStore';
 import { useRobotStore } from '../../stores/robotStore';
 import { wsClient } from '../../utils/wsClient';
 import './SpiderQuickWidget.css';
+import { uiText } from '../../i18n/translate';
 
 export const SpiderQuickWidget: React.FC = () => {
   const enabled = useCrawlerStore((state) => state.enabled);
@@ -59,10 +60,10 @@ export const SpiderQuickWidget: React.FC = () => {
           robotExpanded && 'is-shifted',
         )}
       >
-        <Tooltip content="全页自动采集" side="top">
+        <Tooltip content={uiText('auto.components.189')} side="top">
           <button
             type="button"
-            aria-label="打开蜘蛛全页自动采集"
+            aria-label={uiText('auto.components.2002')}
             aria-expanded={fullscreen}
             onClick={handleOpen}
             className={clsx('spider-quick-button', running && 'is-running')}

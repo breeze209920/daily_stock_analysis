@@ -46,6 +46,7 @@ import {
   type SimSegmentItem,
 } from './shared';
 import { SymbolLink } from './SymbolLink';
+import { uiText } from '../../i18n/translate';
 
 interface SimPerformancePanelProps {
   accountId: number | null;
@@ -439,76 +440,76 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
       />
 
       <SimSection
-        title="策略体检"
-        subtitle="把收益、回撤、人机执行差异转成可参考的下一步动作"
+        title={uiText('auto.components.2375')}
+        subtitle={uiText('auto.components.2376')}
         icon={ShieldCheck}
       >
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-lg border border-border/55 bg-background/28 p-3">
-            <div className="text-labelToken text-muted-text">收益 / 回撤效率</div>
+            <div className="text-labelToken text-muted-text">{uiText('auto.components.2377')}</div>
             <div className={`mt-1 font-mono text-lg font-semibold ${pnlClass(health.efficiency)}`}>
               {formatNumber(health.efficiency, 2)}
             </div>
             <div className="mt-1 text-caption text-secondary-text">
-              大于 1 表示累计收益覆盖最大回撤
+              {uiText('auto.components.2378')}
             </div>
           </div>
           <div className="rounded-lg border border-border/55 bg-background/28 p-3">
-            <div className="text-labelToken text-muted-text">自动 / 人工已实现</div>
+            <div className="text-labelToken text-muted-text">{uiText('auto.components.2379')}</div>
             <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold">
               <span className={pnlClass(health.autoPnl)}>{formatNumber(health.autoPnl)}</span>
               <span className="text-sm text-muted-text">/</span>
               <span className={pnlClass(health.manualPnl)}>{formatNumber(health.manualPnl)}</span>
             </div>
             <div className="mt-1 text-caption text-secondary-text">
-              自动较人工 {health.autoLead >= 0 ? '领先' : '落后'} {formatNumber(Math.abs(health.autoLead))}
+              {uiText('auto.components.2380')} {health.autoLead >= 0 ? uiText('auto.components.2381') : uiText('auto.components.2382')} {formatNumber(Math.abs(health.autoLead))}
             </div>
           </div>
           <div className="rounded-lg border border-border/55 bg-background/28 p-3">
-            <div className="text-labelToken text-muted-text">交易质量</div>
+            <div className="text-labelToken text-muted-text">{uiText('auto.components.2383')}</div>
             <div className="mt-1 font-mono text-lg font-semibold text-foreground">
               {(stats?.winRatePct ?? 0).toFixed(1)}% · {stats?.profitFactor ?? '-'}
             </div>
             <div className="mt-1 text-caption text-secondary-text">
-              胜率 · 盈亏比，平仓 {stats?.closedCount ?? 0} 次
+              {uiText('auto.components.2384')} {stats?.closedCount ?? 0} {uiText('auto.components.444')}
             </div>
           </div>
           <div className="rounded-lg border border-cyan/20 bg-cyan/5 p-3">
-            <div className="text-labelToken text-muted-text">下一步建议</div>
+            <div className="text-labelToken text-muted-text">{uiText('auto.components.2385')}</div>
             <div className="mt-1 text-sm font-medium leading-5 text-foreground">{health.advice}</div>
           </div>
         </div>
 
         {executionSummary && executionSummary.totalOrders > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-border/55 bg-background/28 px-3 py-2 text-caption">
-            <span className="text-labelToken text-muted-text">人机执行对比（近 30 天）</span>
+            <span className="text-labelToken text-muted-text">{uiText('auto.components.2386')}</span>
             <span className="text-secondary-text">
-              中位滑点{' '}
+              {uiText('auto.components.2387')}{' '}
               <span className="font-mono text-foreground">
-                人工 {fmtBp(executionSummary.sources.manual.slippage.medianAbsBp)} / 自动{' '}
+                {uiText('auto.components.2388')} {fmtBp(executionSummary.sources.manual.slippage.medianAbsBp)} {uiText('auto.components.2389')}{' '}
                 {fmtBp(executionSummary.sources.auto.slippage.medianAbsBp)}
               </span>{' '}
               bp
             </span>
             <span className="text-secondary-text">
-              中位效率{' '}
+              {uiText('auto.components.2390')}{' '}
               <span className="font-mono text-foreground">
-                人工 {fmtSeconds(executionSummary.sources.manual.latency.medianSeconds)} / 自动{' '}
+                {uiText('auto.components.2388')} {fmtSeconds(executionSummary.sources.manual.latency.medianSeconds)} {uiText('auto.components.2389')}{' '}
                 {fmtSeconds(executionSummary.sources.auto.latency.medianSeconds)}
               </span>{' '}
-              秒
+              {uiText('auto.components.2391')}
             </span>
             <span className="text-secondary-text">
-              成功率{' '}
+              {uiText('auto.components.2392')}{' '}
               <span className="font-mono text-foreground">
-                人工 {fmtRate(executionSummary.sources.manual.status.fillRate)} / 自动{' '}
+                {uiText('auto.components.2388')} {fmtRate(executionSummary.sources.manual.status.fillRate)} {uiText('auto.components.2389')}{' '}
                 {fmtRate(executionSummary.sources.auto.status.fillRate)}
               </span>
             </span>
             <span className="text-cyan">{executionSummary.verdict.overallLabel}</span>
             {onOpenExecution && (
               <Button size="sm" variant="ghost" className="ml-auto" onClick={onOpenExecution}>
-                <Activity className="h-3.5 w-3.5" /> 查看明细
+                <Activity className="h-3.5 w-3.5" /> {uiText('auto.components.2393')}
               </Button>
             )}
           </div>
@@ -516,8 +517,8 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
       </SimSection>
 
       <SimSection
-        title="净值趋势与日盈亏"
-        subtitle="权益线叠加 MA5 / MA20 与 20 点波动带；下方按北京时间汇总每日盈亏"
+        title={uiText('auto.components.2394')}
+        subtitle={uiText('auto.components.2395')}
         icon={Activity}
         tone="primary"
         actions={
@@ -529,19 +530,19 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2 text-xs text-secondary-text">
             <span className="rounded-full border border-danger/25 bg-danger/10 px-2 py-1 text-danger">
-              盈利日 {profitableDays}
+              {uiText('auto.components.2396')} {profitableDays}
             </span>
             <span className="rounded-full border border-success/25 bg-success/10 px-2 py-1 text-success">
-              亏损日 {lossDays}
+              {uiText('auto.components.2397')} {lossDays}
             </span>
             {bestDay ? (
-              <span>最佳 {bestDay.fullDate} · {formatNumber(bestDay.pnl)}</span>
+              <span>{uiText('auto.components.2398')} {bestDay.fullDate} · {formatNumber(bestDay.pnl)}</span>
             ) : null}
             {worstDay ? (
-              <span>最差 {worstDay.fullDate} · {formatNumber(worstDay.pnl)}</span>
+              <span>{uiText('auto.components.2399')} {worstDay.fullDate} · {formatNumber(worstDay.pnl)}</span>
             ) : null}
           </div>
-          <span className="text-xs text-muted-text">最近 {trendData.length} 个净值点</span>
+          <span className="text-xs text-muted-text">{uiText('auto.components.2400')} {trendData.length} {uiText('auto.components.2401')}</span>
         </div>
         {trendData.length ? (
           <div className="h-72 w-full">
@@ -577,20 +578,20 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
             </ResponsiveContainer>
           </div>
         ) : (
-          <EmptyState title="暂无净值数据" description="下单成交或运行一次自动操盘后即可生成净值快照。" />
+          <EmptyState title={uiText('auto.components.2402')} description={uiText('auto.components.2403')} />
         )}
 
         {dailyPnlData.length ? (
           <div className="mt-5 border-t border-border/50 pt-4">
             <div className="mb-2 flex items-center justify-between gap-3">
               <div>
-                <h4 className="text-sm font-semibold text-foreground">日盈亏</h4>
+                <h4 className="text-sm font-semibold text-foreground">{uiText('auto.components.2404')}</h4>
                 <p className="mt-0.5 text-xs text-secondary-text">
-                  每日最后净值对比前一日，红涨绿跌；首日以初始资金计算。
+                  {uiText('auto.components.2405')}
                 </p>
               </div>
               <span className="font-mono text-xs text-secondary-text">
-                {dailyPnlData.length} 个交易日
+                {dailyPnlData.length} {uiText('auto.components.1588')}
               </span>
             </div>
             <div className="h-56 w-full">
@@ -627,8 +628,8 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
       </SimSection>
 
       <SimSection
-        title="运营明细"
-        subtitle="持仓、做T、人工干预和系统执行共用同一账户口径，可切换核对"
+        title={uiText('auto.components.2406')}
+        subtitle={uiText('auto.components.2407')}
         icon={detailTab === 'intervention' ? ShieldCheck : WalletCards}
         actions={
           detailTab === 'positions' ? (
@@ -645,16 +646,16 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
         {focusSymbol && (
           <div className="mb-3 flex flex-wrap items-center gap-2 text-caption">
             <span className="rounded-md border border-cyan/30 bg-cyan/10 px-2 py-1 font-mono text-cyan">
-              已按 {focusSymbol} 过滤
+              {uiText('auto.components.2408')} {focusSymbol} {uiText('auto.components.2409')}
             </span>
-            <span className="text-secondary-text">下方持仓 / 做T / 人工记录只显示该标的</span>
+            <span className="text-secondary-text">{uiText('auto.components.2410')}</span>
             {onClearFocusSymbol && (
               <button
                 type="button"
                 onClick={onClearFocusSymbol}
                 className="text-secondary-text underline-offset-2 transition-colors hover:text-foreground hover:underline"
               >
-                清除筛选
+                {uiText('auto.components.2411')}
               </button>
             )}
           </div>
@@ -662,7 +663,7 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
 
         <div className="mb-3">
           <SimSegmentedControl<PerformanceDetailTab>
-            label="运营明细分类"
+            label={uiText('auto.components.2412')}
             value={detailTab}
             onChange={setDetailTab}
             items={[
@@ -728,28 +729,28 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
             />
             <div className="mb-3 flex flex-wrap items-end gap-2">
               <Select
-                label="状态"
+                label={uiText('auto.components.15')}
                 value={t0Status}
                 onChange={setT0Status}
                 options={STATUS_OPTIONS}
               />
               <Input
-                label="标的代码"
+                label={uiText('auto.components.2119')}
                 value={t0Symbol}
                 onChange={(event) => setT0Symbol(event.target.value)}
-                placeholder="如 600519"
+                placeholder={uiText('auto.components.1846')}
               />
               <Input
-                label="交易日"
+                label={uiText('auto.components.303')}
                 type="date"
                 value={t0Date}
                 onChange={(event) => setT0Date(event.target.value)}
               />
               <Button size="sm" variant="secondary" onClick={() => void filterT0()} isLoading={busy}>
-                筛选
+                {uiText('auto.components.2413')}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => void runT0()} isLoading={busy}>
-                立即做T一次
+                {uiText('auto.components.2414')}
               </Button>
             </div>
             <DataTable
@@ -767,14 +768,14 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
                     <Cell className="text-secondary-text">{item.name || '-'}</Cell>
                     <Cell className="text-secondary-text">{DIRECTION_LABEL[item.direction] ?? item.direction}</Cell>
                     <Cell className="text-secondary-text">
-                      {item.openSide === 'sell' ? '卖' : '买'} {formatNumber(item.openPrice)} × {item.openQuantity}
-                      <span className="ml-1 text-xs">({(item.openPercentile * 100).toFixed(0)}%位)</span>
+                      {item.openSide === 'sell' ? uiText('auto.components.1525') : uiText('auto.components.1524')} {formatNumber(item.openPrice)} × {item.openQuantity}
+                      <span className="ml-1 text-xs">({(item.openPercentile * 100).toFixed(0)}{uiText('auto.components.2415')}</span>
                     </Cell>
                     <Cell className="text-secondary-text">
                       {item.closeSide ? (
                         <>
-                          {item.closeSide === 'sell' ? '卖' : '买'} {formatNumber(item.closePrice)} × {item.closeQuantity}
-                          <span className="ml-1 text-xs">({(item.closePercentile * 100).toFixed(0)}%位)</span>
+                          {item.closeSide === 'sell' ? uiText('auto.components.1525') : uiText('auto.components.1524')} {formatNumber(item.closePrice)} × {item.closeQuantity}
+                          <span className="ml-1 text-xs">({(item.closePercentile * 100).toFixed(0)}{uiText('auto.components.2415')}</span>
                         </>
                       ) : '-'}
                     </Cell>
@@ -798,7 +799,7 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
             >
               {[report.auto, report.manual].map((summary) => (
                 <Row key={summary.source}>
-                  <Cell className="font-medium">{summary.source === 'auto' ? '系统自动' : '人工干预'}</Cell>
+                  <Cell className="font-medium">{summary.source === 'auto' ? uiText('auto.components.2416') : uiText('auto.components.2417')}</Cell>
                   <Cell>{summary.orderCount}</Cell>
                   <Cell>{summary.filledCount}</Cell>
                   <Cell>{summary.filledQuantity}</Cell>
@@ -810,7 +811,7 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
             </DataTable>
           ) : (
             <div className="rounded-lg border border-dashed border-border/60 px-4 py-10 text-center text-xs text-secondary-text">
-              暂无协同对比数据
+              {uiText('auto.components.2418')}
             </div>
           )
         ) : null}

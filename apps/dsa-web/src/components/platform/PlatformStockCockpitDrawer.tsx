@@ -23,6 +23,7 @@ import {
   deriveTrendSwingSummary,
   PlatformTrendSwingChart,
 } from './PlatformTrendSwingChart';
+import { uiText } from '../../i18n/translate';
 
 export interface PlatformStockTarget {
   market: PlatformMarket | string;
@@ -178,7 +179,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
     <Drawer
       isOpen={isOpen}
       onClose={onClose}
-      title={target ? `${titleName} (${target.symbol}) 个股中控台` : '个股中控台'}
+      title={target ? `${titleName} (${target.symbol}) 个股中控台` : uiText('auto.components.2573')}
       width="max-w-5xl"
     >
       {!target ? null : (
@@ -191,7 +192,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
                   <span className="font-mono text-xs text-secondary-text">{target.symbol}</span>
                   {bars.length > 0 ? (
                     <span className="text-xs text-muted-text">
-                      数据截至 {bars[bars.length - 1]?.trade_date}
+                      {uiText('auto.components.245')} {bars[bars.length - 1]?.trade_date}
                     </span>
                   ) : null}
                 </div>
@@ -214,19 +215,19 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
               </div>
               <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-4">
                 <div>
-                  <div className="text-muted-text">今开</div>
+                  <div className="text-muted-text">{uiText('auto.components.1730')}</div>
                   <div className="mt-1 font-mono text-foreground">{numberText(quote?.open, 4)}</div>
                 </div>
                 <div>
-                  <div className="text-muted-text">最高</div>
+                  <div className="text-muted-text">{uiText('auto.components.268')}</div>
                   <div className="mt-1 font-mono text-foreground">{numberText(quote?.high, 4)}</div>
                 </div>
                 <div>
-                  <div className="text-muted-text">最低</div>
+                  <div className="text-muted-text">{uiText('auto.components.269')}</div>
                   <div className="mt-1 font-mono text-foreground">{numberText(quote?.low, 4)}</div>
                 </div>
                 <div>
-                  <div className="text-muted-text">昨收</div>
+                  <div className="text-muted-text">{uiText('auto.components.590')}</div>
                   <div className="mt-1 font-mono text-foreground">{numberText(quote?.previous_close, 4)}</div>
                 </div>
               </div>
@@ -234,7 +235,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 bg-background/25 px-5 py-3">
               <div className="flex items-center gap-2 text-xs text-muted-text">
                 <Activity className="h-3.5 w-3.5" />
-                行情源 {quote?.source || '--'}
+                {uiText('auto.components.1731')} {quote?.source || '--'}
                 {quote?.currency ? ` · ${quote.currency}` : ''}
               </div>
               <Button
@@ -244,19 +245,19 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
                 onClick={() => setRefreshToken((value) => value + 1)}
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                刷新行情
+                {uiText('auto.components.1732')}
               </Button>
             </div>
           </section>
 
-          {error ? <InlineAlert variant="danger" title="行情加载失败" message={error} /> : null}
+          {error ? <InlineAlert variant="danger" title={uiText('auto.components.1733')} message={error} /> : null}
 
           <section className="rounded-2xl border border-border/60 bg-card/75 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <BarChart3 className="h-4 w-4 text-cyan" />
-                  <h3 className="text-base font-semibold text-foreground">走势与波段图</h3>
+                  <h3 className="text-base font-semibold text-foreground">{uiText('auto.components.1734')}</h3>
                   {summary ? (
                     <Badge
                       variant={
@@ -272,7 +273,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
                   ) : null}
                 </div>
                 <p className="mt-1 text-xs text-secondary-text">
-                  日 K · MA5 / MA20 · 20 日波动通道 · 成交量
+                  {uiText('auto.components.1735')}
                 </p>
               </div>
               <div className="flex flex-wrap rounded-lg border border-border/60 bg-background/45 p-1">
@@ -308,8 +309,8 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
                 />
               ) : (
                 <EmptyState
-                  title="暂无走势数据"
-                  description="当前市场或代码暂未返回可用日线，请刷新或切换交易标的后重试。"
+                  title={uiText('auto.components.1736')}
+                  description={uiText('auto.components.1737')}
                 />
               )}
             </div>
@@ -320,7 +321,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
               <div className="rounded-xl border border-border/60 bg-card/70 p-4">
                 <div className="flex items-center gap-2 text-xs text-muted-text">
                   <TrendingUp className="h-3.5 w-3.5" />
-                  趋势结构
+                  {uiText('auto.components.1738')}
                 </div>
                 <div className="mt-2 text-base font-semibold text-foreground">{summary.trendLabel}</div>
                 <p className="mt-1 text-xs leading-relaxed text-secondary-text">
@@ -330,7 +331,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
               <div className="rounded-xl border border-border/60 bg-card/70 p-4">
                 <div className="flex items-center gap-2 text-xs text-muted-text">
                   <Gauge className="h-3.5 w-3.5" />
-                  波段位置
+                  {uiText('auto.components.1739')}
                 </div>
                 <div className="mt-2 font-mono text-base font-semibold text-foreground">
                   {summary.swingPositionPct == null
@@ -348,7 +349,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
               <div className="rounded-xl border border-border/60 bg-card/70 p-4">
                 <div className="flex items-center gap-2 text-xs text-muted-text">
                   <ShieldAlert className="h-3.5 w-3.5" />
-                  支撑 / 压力
+                  {uiText('auto.components.1740')}
                 </div>
                 <div className="mt-2 flex items-baseline gap-2 font-mono text-base font-semibold">
                   <span className="text-success">{numberText(summary.support, 4)}</span>
@@ -356,7 +357,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
                   <span className="text-danger">{numberText(summary.resistance, 4)}</span>
                 </div>
                 <p className="mt-2 text-xs leading-relaxed text-secondary-text">
-                  近 20 日低点与高点，用于波段防守和目标区判断。
+                  {uiText('auto.components.1741')}
                 </p>
               </div>
               <div className="rounded-xl border border-border/60 bg-card/70 p-4">
@@ -364,7 +365,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
                   {summary.trendTone === 'down'
                     ? <TrendingDown className="h-3.5 w-3.5" />
                     : <Crosshair className="h-3.5 w-3.5" />}
-                  风险收益比
+                  {uiText('auto.components.1386')}
                 </div>
                 <div className="mt-2 font-mono text-base font-semibold text-foreground">
                   {summary.riskReward == null ? '--' : `${numberText(summary.riskReward, 2)} : 1`}

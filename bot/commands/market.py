@@ -13,6 +13,7 @@ from typing import Any, List, Optional
 
 from bot.commands.base import BotCommand
 from bot.models import BotMessage, BotResponse
+from src.services.backend_copy import backend_copy
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ class MarketCommand(BotCommand):
         config = self._get_config()
         lock_token = self._try_acquire_market_review_lock(config)
         if lock_token is None:
-            return BotResponse.markdown_response("⚠️ 大盘复盘正在执行中，请稍后再试。")
+            return BotResponse.markdown_response(backend_copy("backend.bot.market.running"))
 
         thread = threading.Thread(
             target=self._run_market_review,
@@ -67,19 +68,9 @@ class MarketCommand(BotCommand):
                 exc,
             )
             self._release_market_review_lock(lock_token)
-            return BotResponse.error_response(
-                "大盘复盘启动失败，已释放运行锁；请稍后重试"
-            )
+            return BotResponse.error_response(backend_copy("backend.bot.market.startFailed"))
 
-        return BotResponse.markdown_response(
-            "✅ **大盘复盘任务已启动**\n\n"
-            "正在分析：\n"
-            "• 主要指数表现\n"
-            "• 板块热点分析\n"
-            "• 市场情绪判断\n"
-            "• 后市展望\n\n"
-            "分析完成后将自动推送结果。"
-        )
+        return BotResponse.markdown_response(backend_copy("backend.bot.market.started"))
 
     def _get_config(self):
         from src.config import get_config
@@ -127,7 +118,7 @@ class MarketCommand(BotCommand):
                 logger.info("[MarketCommand] 今日相关市场休市，跳过大盘复盘")
                 if notifier.is_available():
                     notifier.send(
-                        "🎯 大盘复盘\n\n今日相关市场休市，已跳过大盘复盘。",
+                        backend_copy("backend.notify.marketClosed"),
                         email_send_to_all=True,
                         route_type="report",
                     )

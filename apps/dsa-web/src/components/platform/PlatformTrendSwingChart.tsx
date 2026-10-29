@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlatformKLineBar } from '../../api/platform';
 import { formatNumberGrouped } from '../../utils/format';
+import { uiText } from '../../i18n/translate';
 
 export type TrendTone = 'up' | 'down' | 'flat';
 
@@ -234,7 +235,7 @@ export const PlatformTrendSwingChart: React.FC<PlatformTrendSwingChartProps> = (
         className="flex items-center justify-center rounded-lg border border-dashed border-border/60 bg-background/25 text-sm text-muted-text"
         style={{ height }}
       >
-        暂无可绘制的行情数据
+        {uiText('auto.components.1742')}
       </div>
     );
   }
@@ -453,10 +454,10 @@ export const PlatformTrendSwingChart: React.FC<PlatformTrendSwingChartProps> = (
         >
           <div className="font-medium text-foreground">{hovered.trade_date}</div>
           <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-muted-text">
-            <span>开盘 <b className="font-mono font-medium text-foreground">{priceText(hovered.open, decimals)}</b></span>
-            <span>最高 <b className="font-mono font-medium text-foreground">{priceText(hovered.high, decimals)}</b></span>
-            <span>最低 <b className="font-mono font-medium text-foreground">{priceText(hovered.low, decimals)}</b></span>
-            <span>收盘 <b className="font-mono font-medium text-foreground">{priceText(hovered.close, decimals)}</b></span>
+            <span>{uiText('auto.components.1459')} <b className="font-mono font-medium text-foreground">{priceText(hovered.open, decimals)}</b></span>
+            <span>{uiText('auto.components.268')} <b className="font-mono font-medium text-foreground">{priceText(hovered.high, decimals)}</b></span>
+            <span>{uiText('auto.components.269')} <b className="font-mono font-medium text-foreground">{priceText(hovered.low, decimals)}</b></span>
+            <span>{uiText('auto.components.284')} <b className="font-mono font-medium text-foreground">{priceText(hovered.close, decimals)}</b></span>
           </div>
           <div className="mt-1 border-t border-border/50 pt-1 text-muted-text">
             MA5 <span className="font-mono text-amber-500">{priceText(hovered.ma5, decimals)}</span>
@@ -474,7 +475,7 @@ export const PlatformTrendSwingChart: React.FC<PlatformTrendSwingChartProps> = (
           <i className="h-0.5 w-3 bg-violet-500" /> MA20
         </span>
         <span className="flex items-center gap-1">
-          <i className="h-0.5 w-3 border-t border-dashed border-sky-400" /> 波段通道
+          <i className="h-0.5 w-3 border-t border-dashed border-sky-400" /> {uiText('auto.components.1743')}
         </span>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import React from 'react';
 import useSWR from 'swr';
 import { klineApi } from '../../api/kline';
+import { uiText } from '../../i18n/translate';
 
 interface TrendSparklineProps {
   stockCode: string;
@@ -64,7 +65,7 @@ export const TrendSparkline: React.FC<TrendSparklineProps> = ({ stockCode }) => 
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label="近 30 日走势"
+        aria-label={uiText('auto.components.1383')}
       >
         <polyline
           points={points}

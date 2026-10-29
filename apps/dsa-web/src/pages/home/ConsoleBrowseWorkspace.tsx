@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { MarketForceContextHeader } from '../../components/dashboard/MarketForceContextHeader';
 import { HomePanelSkeleton } from './lazyHomePanels';
+import { uiText } from '../../i18n/translate';
 
 const PredictionPanel = lazy(() =>
   import('../../components/common/PredictionPanel').then((module) => ({
@@ -47,7 +48,7 @@ export const ConsoleBrowseWorkspace: React.FC<ConsoleBrowseWorkspaceProps> = ({
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 items-baseline gap-1.5">
-          <span className="shrink-0 text-[10px] font-medium text-muted-text">正在浏览</span>
+          <span className="shrink-0 text-[10px] font-medium text-muted-text">{uiText('auto.pages.661')}</span>
           <span
             data-testid="console-browse-stock-name"
             className="truncate text-lg font-bold text-foreground"
@@ -64,7 +65,7 @@ export const ConsoleBrowseWorkspace: React.FC<ConsoleBrowseWorkspaceProps> = ({
           ) : null}
         </div>
         <span className="rounded-md bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary ring-1 ring-primary/30">
-          {analyzing ? '正在分析' : '尚未分析'}
+          {analyzing ? uiText('auto.pages.222') : uiText('auto.pages.662')}
         </span>
         {analyzing && message ? (
           <span className="min-w-0 truncate text-xs text-secondary-text">{message}</span>
@@ -82,9 +83,9 @@ export const ConsoleBrowseWorkspace: React.FC<ConsoleBrowseWorkspaceProps> = ({
             />
           </div>
           <p className="mt-1.5 text-xs text-secondary-text">
-            进度 {progress > 0 ? `${progress}%` : '启动中'}
+            {uiText('auto.pages.224')} {progress > 0 ? `${progress}%` : uiText('auto.pages.225')}
             <span className="mx-1.5 text-muted-text">·</span>
-            报告完成后会自动换到下方这份标的上；期间可以先用下面这些面板看行情与凯利 / 引擎信号。
+            {uiText('auto.pages.663')}
           </p>
         </>
       ) : null}

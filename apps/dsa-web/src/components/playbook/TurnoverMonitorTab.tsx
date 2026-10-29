@@ -3,6 +3,7 @@ import { Activity, TrendingUp, AlertTriangle, RefreshCw } from 'lucide-react';
 import type { RealtimeQuote } from '../../api/kline';
 import { useRealtimeQuotesBatch } from '../../hooks/useRealtimeQuote';
 import { useT0Store } from '../../stores/t0Store';
+import { uiText } from '../../i18n/translate';
 
 // 换手率区间定义（与盯盘卡片口径一致）
 const TURNOVER_CATEGORIES = [
@@ -66,19 +67,19 @@ export const TurnoverMonitorTab: React.FC = () => {
           <div className="p-1.5 rounded-lg bg-[hsl(var(--primary))]/10">
             <TrendingUp className="h-5 w-5 text-[hsl(var(--primary))]" />
           </div>
-          换手率监控（盯盘池）
+          {uiText('auto.components.1799')}
         </div>
         <span className="text-xs text-[hsl(var(--muted-foreground))]">
-          监控 {total} 只 · 已覆盖 {covered} 只 · 超高风险 {ultraHigh} 只
+          {uiText('auto.components.320')} {total} {uiText('auto.components.1800')} {covered} {uiText('auto.components.1801')} {ultraHigh} {uiText('auto.components.292')}
         </span>
         {ultraHigh > 0 && (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-500/15 text-red-500">
-            <AlertTriangle className="h-3.5 w-3.5" /> {ultraHigh} 只换手异常
+            <AlertTriangle className="h-3.5 w-3.5" /> {ultraHigh} {uiText('auto.components.1802')}
           </span>
         )}
         {quotesError && (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-400">
-            <AlertTriangle className="h-3.5 w-3.5" /> 行情中断，正在重试
+            <AlertTriangle className="h-3.5 w-3.5" /> {uiText('auto.components.1803')}
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -87,21 +88,21 @@ export const TurnoverMonitorTab: React.FC = () => {
             onClick={() => setMuteAlerts(!muteAlerts)}
             className="px-2 py-1 rounded-md text-[11px] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border border-[hsl(var(--border))]"
           >
-            预警声音：{muteAlerts ? '关' : '开'}
+            {uiText('auto.components.1804')}{muteAlerts ? uiText('auto.components.1805') : uiText('auto.components.111')}
           </button>
           <button
             type="button"
             onClick={() => refresh()}
             className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[hsl(var(--border))] hover:border-[hsl(var(--primary))]/50 transition-colors"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} /> 刷新
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} /> {uiText('auto.components.547')}
           </button>
         </div>
       </div>
 
       {total === 0 && (
         <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/40 p-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
-          盯盘池为空：请先在首页「T+0 实时监控矩阵」添加盯盘股票，此处将按换手率区间统一展示。
+          {uiText('auto.components.1806')}
         </div>
       )}
 
@@ -117,7 +118,7 @@ export const TurnoverMonitorTab: React.FC = () => {
               </div>
               <div className="flex-1 bg-[hsl(var(--card))]/30 p-2 min-h-[240px] space-y-1.5">
                 {list.length === 0 ? (
-                  <div className="text-center text-[11px] text-[hsl(var(--muted-foreground))] mt-6">暂无</div>
+                  <div className="text-center text-[11px] text-[hsl(var(--muted-foreground))] mt-6">{uiText('auto.components.668')}</div>
                 ) : (
                   list.map((q) => (
                     <div
@@ -140,8 +141,8 @@ export const TurnoverMonitorTab: React.FC = () => {
                         </span>
                       </div>
                       <div className="mt-1 flex items-center gap-2 text-[10px] text-[hsl(var(--muted-foreground))]">
-                        <span>量比 {fmt(q.volumeRatio, 1)}</span>
-                        <span>振幅 {fmt(q.high && q.low && q.prevClose ? ((q.high - q.low) / q.prevClose) * 100 : null, 2)}%</span>
+                        <span>{uiText('auto.components.136')} {fmt(q.volumeRatio, 1)}</span>
+                        <span>{uiText('auto.components.591')} {fmt(q.high && q.low && q.prevClose ? ((q.high - q.low) / q.prevClose) * 100 : null, 2)}%</span>
                       </div>
                     </div>
                   ))
@@ -156,8 +157,7 @@ export const TurnoverMonitorTab: React.FC = () => {
       <div className="p-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/40 text-xs text-[hsl(var(--muted-foreground))] leading-relaxed flex items-start gap-2">
         <Activity className="h-4 w-4 shrink-0 mt-0.5 text-[hsl(var(--primary))]" />
         <span>
-          与「T+0 实时监控矩阵」同源同口径（实时行情批量接口 + 相同换手率区间），盯盘卡片可直接查看每只股票的换手率实时值、
-          盘中趋势与异常波动预警；在矩阵卡片右上角「换手预警」可设置阈值，超过即闪烁提示。
+          {uiText('auto.components.1807')}
         </span>
       </div>
     </div>

@@ -11,6 +11,7 @@ from typing import List
 
 from bot.commands.base import BotCommand
 from bot.models import BotMessage, BotResponse
+from src.services.backend_copy import backend_copy
 
 
 class HelpCommand(BotCommand):
@@ -54,7 +55,9 @@ class HelpCommand(BotCommand):
             command = dispatcher.get_command(cmd_name)
 
             if command is None:
-                return BotResponse.error_response(f"未知命令: {cmd_name}")
+                return BotResponse.error_response(
+                    backend_copy("backend.bot.help.unknownCommand", cmd_name=cmd_name)
+                )
 
             # 构建详细帮助
             help_text = self._format_command_help(command, dispatcher.command_prefix)
@@ -70,9 +73,9 @@ class HelpCommand(BotCommand):
     def _format_help_list(self, commands: List[BotCommand], prefix: str) -> str:
         """格式化命令列表"""
         lines = [
-            "📚 **股票分析助手 - 命令帮助**",
+            backend_copy("backend.bot.help.title"),
             "",
-            "可用命令：",
+            backend_copy("backend.bot.help.availableCommands"),
             "",
         ]
 
@@ -91,9 +94,9 @@ class HelpCommand(BotCommand):
         lines.extend([
             "",
             "---",
-            f"💡 输入 {prefix}help <命令名> 查看详细用法",
+            backend_copy("backend.bot.help.hint", prefix=prefix),
             "",
-            "**示例：**",
+            backend_copy("backend.bot.help.examples"),
             "",
             f"• {prefix}analyze 301023 - 奕帆传动",
             "",
@@ -107,21 +110,25 @@ class HelpCommand(BotCommand):
     def _format_command_help(self, command: BotCommand, prefix: str) -> str:
         """格式化单个命令的详细帮助"""
         lines = [
-            f"📖 **{prefix}{command.name}** - {command.description}",
+            backend_copy(
+                "backend.bot.help.commandTitle",
+                command=f"{prefix}{command.name}",
+                description=command.description,
+            ),
             "",
-            f"**用法：** `{command.usage}`",
+            backend_copy("backend.bot.help.usage", usage=command.usage),
             "",
         ]
 
         # 别名
         if command.aliases:
             aliases = [f"`{prefix}{a}`" if a.isascii() else f"`{a}`" for a in command.aliases]
-            lines.append(f"**别名：** {', '.join(aliases)}")
+            lines.append(backend_copy("backend.bot.help.aliases", aliases=", ".join(aliases)))
             lines.append("")
 
         # 权限
         if command.admin_only:
-            lines.append("⚠️ **需要管理员权限**")
+            lines.append(backend_copy("backend.bot.help.adminOnly"))
             lines.append("")
 
         return "\n".join(lines)

@@ -19,6 +19,7 @@ import {
   type YouziOverviewItem,
 } from '../../api/youzi';
 import type { DragonCatchCandidate } from '../../types/dragonCatch';
+import { uiText } from '../../i18n/translate';
 
 type CategoryKey = YouziCategoryKey;
 
@@ -389,19 +390,19 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-foreground">全善庄名单</span>
+              <span className="text-xs font-bold text-foreground">{uiText('auto.components.540')}</span>
               <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-500">
-                共 {totalCount} 只
+                {uiText('auto.components.541')} {totalCount} {uiText('auto.components.292')}
               </span>
               {overview?.activeYouziCount ? (
                 <span className="text-[9px] text-muted-text">
-                  活跃席位 {overview.activeYouziCount} · 龙虎榜 {overview.totalLhbStocks}
+                  {uiText('auto.components.542')} {overview.activeYouziCount} {uiText('auto.components.543')} {overview.totalLhbStocks}
                 </span>
               ) : null}
-              {usingFallback ? <span className="text-[9px] text-warning">系统降级数据</span> : null}
+              {usingFallback ? <span className="text-[9px] text-warning">{uiText('auto.components.544')}</span> : null}
             </div>
             <p className="text-[10px] text-muted-text">
-              游资 · 市场势力 · 牛散 · 私募共同持有与系统方向研判
+              {uiText('auto.components.545')}
               {overview?.updateDate ? ` · 数据 ${overview.updateDate}` : ''}
             </p>
           </div>
@@ -414,7 +415,7 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
             className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-[10px] text-muted-text transition-colors hover:border-amber-500/40 hover:text-amber-500"
           >
             <ExternalLink className="h-3 w-3" />
-            原始数据
+            {uiText('auto.components.546')}
           </a>
           <button
             type="button"
@@ -423,7 +424,7 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
             className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-[10px] text-muted-text transition-colors hover:border-amber-500/40 hover:text-amber-500 disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-            刷新
+            {uiText('auto.components.547')}
           </button>
         </div>
       </div>
@@ -456,27 +457,27 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
               setQuery(event.target.value);
               setExpanded(false);
             }}
-            placeholder="搜索股票、游资、牛散、私募"
+            placeholder={uiText('auto.components.548')}
             className="min-w-0 flex-1 bg-transparent text-[10px] text-foreground outline-none placeholder:text-muted-text/70"
           />
         </label>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/20 bg-surface/20 px-3 py-1.5 text-[9px] text-muted-text">
-        <span>系统共识 <b className="font-mono text-emerald-500">{counts.consensus}</b></span>
-        <span>风险分歧 <b className="font-mono text-red-500">{counts.divergence}</b></span>
-        <span>复盘共振 <b className="font-mono text-red-400">{reviewAlignedCount}</b></span>
-        <span>复盘背离 <b className="font-mono text-emerald-400">{reviewDivergedCount}</b></span>
-        <span className="ml-auto">共识分优先，分歧项降权</span>
+        <span>{uiText('auto.components.549')} <b className="font-mono text-emerald-500">{counts.consensus}</b></span>
+        <span>{uiText('auto.components.550')} <b className="font-mono text-red-500">{counts.divergence}</b></span>
+        <span>{uiText('auto.components.551')} <b className="font-mono text-red-400">{reviewAlignedCount}</b></span>
+        <span>{uiText('auto.components.552')} <b className="font-mono text-emerald-400">{reviewDivergedCount}</b></span>
+        <span className="ml-auto">{uiText('auto.components.553')}</span>
       </div>
 
       {loading && totalCount === 0 ? (
         <div className="px-3 py-5 text-center text-xs text-muted-text animate-pulse">
-          正在加载全量游资、牛散与私募持仓...
+          {uiText('auto.components.554')}
         </div>
       ) : activeItems.length === 0 ? (
         <div className="px-3 py-5 text-center text-xs text-muted-text/70">
-          {query ? '没有匹配的股票或资金线索' : `当前暂无${activeMeta.shortLabel}参与个股`}
+          {query ? uiText('auto.components.555') : `当前暂无${activeMeta.shortLabel}参与个股`}
         </div>
       ) : (
         <div className={`divide-y divide-border/20 ${expanded ? 'max-h-[32rem] overflow-y-auto' : ''}`}>
@@ -518,8 +519,8 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
                   <span className="truncate min-w-0">{item.reason}</span>
                   {item.system.available ? (
                     <>
-                      <span className="shrink-0 font-mono">概率 {item.system.probability?.toFixed(1) ?? '--'}%</span>
-                      <span className="shrink-0 font-mono">价值 {item.system.valueScore?.toFixed(1) ?? '--'}</span>
+                      <span className="shrink-0 font-mono">{uiText('auto.components.556')} {item.system.probability?.toFixed(1) ?? '--'}%</span>
+                      <span className="shrink-0 font-mono">{uiText('auto.components.557')} {item.system.valueScore?.toFixed(1) ?? '--'}</span>
                     </>
                   ) : null}
                 </span>
@@ -542,7 +543,7 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
             onClick={() => setExpanded((value) => !value)}
             className="text-[10px] font-medium text-muted-text transition-colors hover:text-amber-500"
           >
-            {expanded ? '收起' : `展开全部 ${activeItems.length} 条`}
+            {expanded ? uiText('auto.components.102') : `展开全部 ${activeItems.length} 条`}
           </button>
         </div>
       ) : null}

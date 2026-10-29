@@ -14,6 +14,7 @@ import {
   type IndustryFlowData,
   type IndustryFlowPeriod,
 } from '../../api/industryFlow';
+import { uiText } from '../../i18n/translate';
 
 /** 成分股下限口径：默认 ≥3 只，避免 1~2 只票的行业制造噪声；「全部」= 1 只。 */
 const MEMBER_FILTERS: Array<{ value: number; label: string }> = [
@@ -92,7 +93,7 @@ const IndustryTile: React.FC<{
             {item.changePct.toFixed(2)}%
           </span>
           <span className="mt-0.5 truncate text-[9px] leading-none text-white/85 drop-shadow-md">
-            {item.memberCount} 只 · {formatAmountYi(item.amountYi)}
+            {item.memberCount} {uiText('auto.components.809')} {formatAmountYi(item.amountYi)}
           </span>
         </button>
       </Tooltip>
@@ -237,13 +238,13 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-foreground">
-                {view === 'force' ? '行业势力图' : '全行业分类热力图'}
+                {view === 'force' ? uiText('auto.components.798') : uiText('auto.components.810')}
               </span>
               <span className="rounded-full border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-sky-500">
                 {badgeText}
               </span>
               {activeTradeDate ? (
-                <span className="text-[9px] text-muted-text">数据 {activeTradeDate}</span>
+                <span className="text-[9px] text-muted-text">{uiText('auto.components.811')} {activeTradeDate}</span>
               ) : null}
             </div>
             <p className="text-[10px] text-muted-text">
@@ -297,7 +298,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
             className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-[10px] text-muted-text transition-colors hover:border-sky-500/40 hover:text-sky-500 disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-            刷新
+            {uiText('auto.components.547')}
           </button>
         </div>
       </div>
@@ -306,19 +307,19 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border/25 px-3 py-2 text-[10px]">
           {/* 语义色与个股栏分类 chip 对齐：danger=涨（红）、success=跌（绿），两处读同一种红绿 */}
           <span className="rounded-full border border-danger/30 bg-danger/10 px-2 py-0.5 font-semibold text-danger">
-            上涨行业 {activeStats.upIndustries}
+            {uiText('auto.components.812')} {activeStats.upIndustries}
           </span>
           <span className="rounded-full border border-success/30 bg-success/10 px-2 py-0.5 font-semibold text-success">
-            下跌行业 {activeStats.downIndustries}
+            {uiText('auto.components.813')} {activeStats.downIndustries}
           </span>
           <span className="rounded-full border border-border/45 bg-surface/40 px-2 py-0.5 text-muted-text">
-            平均 <span className="font-mono">{formatPct(activeStats.avgChangePct)}</span>
+            {uiText('auto.components.814')} <span className="font-mono">{formatPct(activeStats.avgChangePct)}</span>
           </span>
           <span className="rounded-full border border-border/45 bg-surface/40 px-2 py-0.5 text-muted-text">
-            中位 <span className="font-mono">{formatPct(activeStats.medianChangePct)}</span>
+            {uiText('auto.components.815')} <span className="font-mono">{formatPct(activeStats.medianChangePct)}</span>
           </span>
           <span className="rounded-full border border-border/45 bg-surface/40 px-2 py-0.5 text-muted-text">
-            总成交 <span className="font-mono">{formatAmountYi((view === 'force' ? forceData : data)?.totalAmountYi)}</span>
+            {uiText('auto.components.816')} <span className="font-mono">{formatAmountYi((view === 'force' ? forceData : data)?.totalAmountYi)}</span>
           </span>
           {(view === 'force' ? forceData?.unmatchedCount : data?.unmatchedCount) ? (
             <span className="text-[9px] text-muted-text/80">
@@ -344,10 +345,10 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
       <div className="p-3">
         {view === 'force' ? (
           forceLoading && forceIndustries.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted-text">行业资金流加载中…</p>
+            <p className="py-6 text-center text-xs text-muted-text">{uiText('auto.components.817')}</p>
           ) : forceIndustries.length === 0 || !forceData ? (
             <p className="py-6 text-center text-xs text-muted-text">
-              {forceMessage || '暂无行业资金流数据'}
+              {forceMessage || uiText('auto.components.818')}
             </p>
           ) : (
             <IndustryCapitalFlowGraph
@@ -358,10 +359,10 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
             />
           )
         ) : loading && industries.length === 0 ? (
-          <p className="py-6 text-center text-xs text-muted-text">行业热力图加载中…</p>
+          <p className="py-6 text-center text-xs text-muted-text">{uiText('auto.components.819')}</p>
         ) : industries.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted-text">
-            {message || '暂无行业热力图数据，请确认仓库日线与 stock_basic 行业字段已同步。'}
+            {message || uiText('auto.components.820')}
           </p>
         ) : (
           <>
@@ -385,19 +386,19 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
                 className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border/40 bg-elevated/60 px-3 py-2 text-[10px] text-muted-text"
               >
                 <span className="font-semibold text-foreground">{selectedIndustry.name}</span>
-                <span>等权 {formatPct(selectedIndustry.changePct)}</span>
-                <span>涨 {selectedIndustry.upCount} / 跌 {selectedIndustry.downCount} / 平 {selectedIndustry.flatCount}</span>
-                <span>成交 {formatAmountYi(selectedIndustry.amountYi)}</span>
+                <span>{uiText('auto.components.821')} {formatPct(selectedIndustry.changePct)}</span>
+                <span>{uiText('auto.components.806')} {selectedIndustry.upCount} {uiText('auto.components.822')} {selectedIndustry.downCount} {uiText('auto.components.823')} {selectedIndustry.flatCount}</span>
+                <span>{uiText('auto.components.695')} {formatAmountYi(selectedIndustry.amountYi)}</span>
                 {selectedIndustry.leader ? (
-                  <span>领涨 {selectedIndustry.leader.name} {formatPct(selectedIndustry.leader.changePct)}</span>
+                  <span>{uiText('auto.components.791')} {selectedIndustry.leader.name} {formatPct(selectedIndustry.leader.changePct)}</span>
                 ) : null}
                 {selectedIndustry.laggard ? (
-                  <span>领跌 {selectedIndustry.laggard.name} {formatPct(selectedIndustry.laggard.changePct)}</span>
+                  <span>{uiText('auto.components.824')} {selectedIndustry.laggard.name} {formatPct(selectedIndustry.laggard.changePct)}</span>
                 ) : null}
                 <button
                   type="button"
                   onClick={() => setSelectedIndustryName(null)}
-                  aria-label="关闭行业明细"
+                  aria-label={uiText('auto.components.825')}
                   className="ml-auto rounded p-0.5 text-muted-text transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
                 >
                   <X className="h-3 w-3" aria-hidden="true" />
@@ -405,13 +406,13 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
               </div>
             ) : null}
             <div className="mt-2.5 flex items-center gap-2 text-[9px] text-muted-text">
-              <span>跌幅</span>
+              <span>{uiText('auto.components.826')}</span>
               <span
                 className="h-1.5 w-28 rounded-full"
                 style={{ background: 'linear-gradient(90deg, rgba(0,137,123,0.94), rgba(0,137,123,0.34), rgba(128,128,128,0.28), rgba(229,57,53,0.34), rgba(229,57,53,0.94))' }}
               />
-              <span>涨幅</span>
-              <span className="ml-1">面积越大 = 成交额越高（悬浮方块看成分股、领涨/领跌股）</span>
+              <span>{uiText('auto.components.827')}</span>
+              <span className="ml-1">{uiText('auto.components.828')}</span>
             </div>
           </>
         )}

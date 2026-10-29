@@ -9,6 +9,7 @@ from typing import List, Optional
 from bot.commands.base import BotCommand
 from bot.models import BotMessage, BotResponse, ChatType
 from src.config import get_config
+from src.services.backend_copy import backend_copy
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,7 @@ class ChatCommand(BotCommand):
     def validate_args(self, args: List[str]) -> Optional[str]:
         """Require at least one argument (the question)."""
         if not args:
-            return "请提供要询问的问题。"
+            return backend_copy("backend.bot.chat.missingQuestion")
         return None
 
     def execute(self, message: BotMessage, args: list[str]) -> BotResponse:
@@ -80,12 +81,12 @@ class ChatCommand(BotCommand):
 
         if not config.agent_mode:
             return BotResponse.text_response(
-                "⚠️ Agent 模式未开启，无法使用对话功能。\n请在配置中设置 `AGENT_MODE=true`。"
+                backend_copy("backend.bot.chat.agentModeDisabled")
             )
 
         if not args:
             return BotResponse.text_response(
-                "⚠️ 请提供要询问的问题。\n用法: `/chat <问题>`\n示例: `/chat 帮我分析一下茅台最近的走势`"
+                backend_copy("backend.bot.chat.missingQuestionUsage")
             )
 
         user_message = " ".join(args)
@@ -99,7 +100,9 @@ class ChatCommand(BotCommand):
             if result.success:
                 return BotResponse.text_response(result.content)
             else:
-                return BotResponse.text_response(f"⚠️ 对话失败: {result.error}")
+                return BotResponse.text_response(
+                    backend_copy("backend.bot.chat.failed", error=result.error)
+                )
 
         except Exception as e:
             logger.error(f"Chat command failed: {e}")

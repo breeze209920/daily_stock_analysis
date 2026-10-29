@@ -6,6 +6,7 @@ import { Tooltip } from '../components/common/Tooltip';
 import { cn } from '../utils/cn';
 import { ALL_TOOLS, TOOL_GROUPS } from './tools/toolRegistry';
 import { prefetchRoute } from '../app/pageLoaders';
+import { uiText } from '../i18n/translate';
 
 export const ToolsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -27,10 +28,10 @@ export const ToolsPage: React.FC = () => {
     <AppPage className="space-y-3">
       <PageHeader
         eyebrow="工具"
-        title="工具台"
-        description="研究、盘中与系统能力按职责分组；常用入口保留在主导航，低频工具在此按需加载。"
+        title={uiText('auto.pages.457')}
+        description={uiText('auto.pages.458')}
       />
-      <nav className="space-y-2" aria-label="工具分组">
+      <nav className="space-y-2" aria-label={uiText('auto.pages.459')}>
           {TOOL_GROUPS.map((group) => (
             <div key={group.group} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
               <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-secondary-text sm:w-16">

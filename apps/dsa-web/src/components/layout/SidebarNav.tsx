@@ -12,6 +12,7 @@ import { clearSystemCache } from '../../utils/systemCache';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { StatusDot } from '../common/StatusDot';
 import { Tooltip } from '../common/Tooltip';
+import { uiText } from '../../i18n/translate';
 
 type SidebarNavProps = {
   collapsed?: boolean;
@@ -98,7 +99,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
         isClearingCache ? 'opacity-80 cursor-wait' : 'cursor-pointer'
       )}
       data-tooltip="点击一键清系统缓存"
-      aria-label="一键清系统缓存"
+      aria-label={uiText('auto.components.1632')}
     >
       <div
         className={cn(
@@ -120,7 +121,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
             JiaYi Daily Stock
           </span>
           <span className="block text-[10px] font-semibold text-primary hover:underline mt-0.5 tracking-tight truncate">
-            {isClearingCache ? '清理中...' : cacheStatus === 'success' ? '缓存已清除' : '一键清系统缓存'}
+            {isClearingCache ? uiText('auto.components.1633') : cacheStatus === 'success' ? uiText('auto.components.1634') : uiText('auto.components.1632')}
           </span>
         </div>
       ) : null}
@@ -253,9 +254,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
 
       <ConfirmDialog
         isOpen={showCacheConfirm}
-        title="清空系统缓存"
+        title={uiText('auto.components.1635')}
         message="将清空本地缓存与登录态并重新加载页面，确定继续吗？"
-        confirmText="清空并重载"
+        confirmText={uiText('auto.components.1636')}
         cancelText={t('common.cancel')}
         isDanger
         onConfirm={() => {

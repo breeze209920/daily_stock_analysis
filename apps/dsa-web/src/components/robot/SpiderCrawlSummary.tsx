@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, BrainCircuit, RefreshCw, ShieldCheck, Target, X } from 'lucide-react';
 import './SpiderCrawlSummary.css';
+import { uiText } from '../../i18n/translate';
 
 interface OrbitAnalysis {
   stock: {
@@ -172,14 +173,14 @@ export const SpiderCrawlSummary: React.FC<SpiderCrawlSummaryProps> = ({
       <header className="spider-summary-head">
         <div>
           <span>FULL-PAGE RESULT</span>
-          <h3>全页爬取总结</h3>
+          <h3>{uiText('auto.components.1994')}</h3>
         </div>
         <div className="spider-summary-actions">
-          <button type="button" onClick={() => void load()} disabled={loading} aria-label="刷新全页总结">
+          <button type="button" onClick={() => void load()} disabled={loading} aria-label={uiText('auto.components.1995')}>
             <RefreshCw className={loading ? 'animate-spin' : ''} />
           </button>
           {onClose ? (
-            <button type="button" onClick={onClose} aria-label="关闭全页总结">
+            <button type="button" onClick={onClose} aria-label={uiText('auto.components.1996')}>
               <X />
             </button>
           ) : null}
@@ -187,7 +188,7 @@ export const SpiderCrawlSummary: React.FC<SpiderCrawlSummaryProps> = ({
       </header>
 
       {loading && !data ? (
-        <div className="spider-summary-state"><Activity className="animate-pulse" /> 正在汇总全页数据…</div>
+        <div className="spider-summary-state"><Activity className="animate-pulse" /> {uiText('auto.components.1997')}</div>
       ) : error && !data ? (
         <div className="spider-summary-state is-error">{error}</div>
       ) : data ? (
@@ -202,8 +203,8 @@ export const SpiderCrawlSummary: React.FC<SpiderCrawlSummaryProps> = ({
           </div>
 
           <div className="spider-summary-title">
-            <span><Target /> 动态四阶四价</span>
-            <small>质量 {Math.round(data.quality.score)}%</small>
+            <span><Target /> {uiText('auto.components.1998')}</span>
+            <small>{uiText('auto.components.1946')} {Math.round(data.quality.score)}%</small>
           </div>
           <div className="spider-stage-grid">
             {stages.map((stage) => (
@@ -223,17 +224,17 @@ export const SpiderCrawlSummary: React.FC<SpiderCrawlSummaryProps> = ({
           </div>
 
           <div className="spider-summary-title">
-            <span><ShieldCheck /> 聚焦采集方案</span>
+            <span><ShieldCheck /> {uiText('auto.components.1999')}</span>
           </div>
           <ol className="spider-plan-list">
             {plan.map((item) => <li key={item}>{item}</li>)}
           </ol>
           <p className="spider-summary-caveat">
-            四阶四价为基于全页数据、跨周期指标和支撑压力的区间推演，不构成确定性收益承诺。
+            {uiText('auto.components.2000')}
           </p>
         </>
       ) : (
-        <div className="spider-summary-state">等待个股全页数据…</div>
+        <div className="spider-summary-state">{uiText('auto.components.2001')}</div>
       )}
     </section>
   );

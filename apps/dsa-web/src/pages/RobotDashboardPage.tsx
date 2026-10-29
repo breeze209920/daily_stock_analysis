@@ -8,6 +8,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { RobotKLineChart } from '../components/robot/RobotKLineChart';
 import apiClient from '../api';
+import { uiText } from '../i18n/translate';
 
 const THOUGHT_STREAM = [
   "正在初始化甲乙机器人核心引擎...",
@@ -146,15 +147,15 @@ export const RobotDashboardPage: React.FC = () => {
       
       <div className="flex items-center gap-6">
         <div className="text-center">
-          <div className="text-[11px] text-slate-500 mb-0.5">3天胜率</div>
+          <div className="text-[11px] text-slate-500 mb-0.5">{uiText('auto.pages.307')}</div>
           <div className="font-bold text-red-500">{stock.p3}%</div>
         </div>
         <div className="text-center">
-          <div className="text-[11px] text-slate-500 mb-0.5">5天胜率</div>
+          <div className="text-[11px] text-slate-500 mb-0.5">{uiText('auto.pages.308')}</div>
           <div className="font-bold text-red-500">{stock.p5}%</div>
         </div>
         <div className="text-center px-3 py-1.5 bg-gradient-to-br from-green-50 to-emerald-100 dark:from-green-900/30 dark:to-emerald-900/20 rounded-lg border border-green-200/50 dark:border-green-800/30">
-          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 mb-0.5 flex items-center gap-1 justify-center"><ShieldCheck className="w-3 h-3"/> 回测准确率</div>
+          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 mb-0.5 flex items-center gap-1 justify-center"><ShieldCheck className="w-3 h-3"/> {uiText('auto.pages.309')}</div>
           <div className="font-black text-emerald-700 dark:text-emerald-400">{stock.acc}%</div>
         </div>
         <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-blue-500 transition-colors" />
@@ -200,8 +201,8 @@ export const RobotDashboardPage: React.FC = () => {
               <Bot className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h1 className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-r from-slate-900 to-slate-600 dark:from-white dark:to-slate-400 tracking-tight">甲乙智能决策台</h1>
-              <p className="text-xs text-slate-500 font-medium">Alpha Engine v3.0 - 终极推演</p>
+              <h1 className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-r from-slate-900 to-slate-600 dark:from-white dark:to-slate-400 tracking-tight">{uiText('auto.pages.310')}</h1>
+              <p className="text-xs text-slate-500 font-medium">{uiText('auto.pages.311')}</p>
             </div>
           </div>
           
@@ -211,13 +212,13 @@ export const RobotDashboardPage: React.FC = () => {
                 onClick={() => handleToggleMode(false)}
                 className={clsx("px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-300", !isRealtimeMode ? "bg-white dark:bg-slate-700 shadow-sm text-slate-900 dark:text-white" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300")}
               >
-                <Clock className="w-3.5 h-3.5 inline mr-1.5 mb-0.5" /> 缓存模式
+                <Clock className="w-3.5 h-3.5 inline mr-1.5 mb-0.5" /> {uiText('auto.pages.312')}
               </button>
               <button 
                 onClick={() => handleToggleMode(true)}
                 className={clsx("px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-300", isRealtimeMode ? "bg-gradient-to-r from-blue-500 to-indigo-500 text-white shadow-md shadow-blue-500/20" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300")}
               >
-                <Zap className="w-3.5 h-3.5 inline mr-1.5 mb-0.5" /> 深度算力
+                <Zap className="w-3.5 h-3.5 inline mr-1.5 mb-0.5" /> {uiText('auto.pages.313')}
               </button>
             </div>
             
@@ -227,25 +228,25 @@ export const RobotDashboardPage: React.FC = () => {
               className="flex items-center gap-2 px-5 py-2 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-sm font-bold shadow-lg hover:shadow-xl hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:hover:translate-y-0"
             >
               <RefreshCw className={clsx("w-4 h-4", robotStatus === 'scanning' && 'animate-spin')} />
-              {robotStatus === 'scanning' ? '推演中' : '重新推演'}
+              {robotStatus === 'scanning' ? uiText('auto.pages.314') : uiText('auto.pages.315')}
             </button>
           </div>
         </div>
 
         <div className="flex-1 overflow-auto p-6 space-y-8">
           {!recommendations?.breakout && robotStatus !== 'scanning' ? (
-            <div className="text-center py-20 text-slate-500 font-medium">请点击重新推演获取今日策略</div>
+            <div className="text-center py-20 text-slate-500 font-medium">{uiText('auto.pages.316')}</div>
           ) : (
             <>
               {/* 分类1: 强势突破 */}
               <section>
                 <div className="flex items-center gap-2 mb-4 text-red-500">
                   <TrendingUp className="w-5 h-5" />
-                  <h2 className="text-lg font-bold">强势突破阵列 (Breakout)</h2>
+                  <h2 className="text-lg font-bold">{uiText('auto.pages.317')}</h2>
                 </div>
                 <div className="flex flex-col gap-3">
                   {recommendations?.breakout?.map((s:any) => renderStockCard(s, 'breakout'))}
-                  {recommendations?.breakout?.length === 0 && <div className="text-sm text-slate-400 italic">暂无符合条件的标的</div>}
+                  {recommendations?.breakout?.length === 0 && <div className="text-sm text-slate-400 italic">{uiText('auto.pages.318')}</div>}
                 </div>
               </section>
 
@@ -253,11 +254,11 @@ export const RobotDashboardPage: React.FC = () => {
               <section>
                 <div className="flex items-center gap-2 mb-4 text-amber-500">
                   <TrendingDown className="w-5 h-5" />
-                  <h2 className="text-lg font-bold">超跌反弹阵列 (Oversold)</h2>
+                  <h2 className="text-lg font-bold">{uiText('auto.pages.319')}</h2>
                 </div>
                 <div className="flex flex-col gap-3">
                   {recommendations?.oversold?.map((s:any) => renderStockCard(s, 'oversold'))}
-                  {recommendations?.oversold?.length === 0 && <div className="text-sm text-slate-400 italic">暂无符合条件的标的</div>}
+                  {recommendations?.oversold?.length === 0 && <div className="text-sm text-slate-400 italic">{uiText('auto.pages.318')}</div>}
                 </div>
               </section>
 
@@ -265,11 +266,11 @@ export const RobotDashboardPage: React.FC = () => {
               <section>
                 <div className="flex items-center gap-2 mb-4 text-blue-500">
                   <Shield className="w-5 h-5" />
-                  <h2 className="text-lg font-bold">高息防守阵列 (Defensive)</h2>
+                  <h2 className="text-lg font-bold">{uiText('auto.pages.320')}</h2>
                 </div>
                 <div className="flex flex-col gap-3">
                   {recommendations?.defensive?.map((s:any) => renderStockCard(s, 'defensive'))}
-                  {recommendations?.defensive?.length === 0 && <div className="text-sm text-slate-400 italic">暂无符合条件的标的</div>}
+                  {recommendations?.defensive?.length === 0 && <div className="text-sm text-slate-400 italic">{uiText('auto.pages.318')}</div>}
                 </div>
               </section>
             </>
@@ -292,7 +293,7 @@ export const RobotDashboardPage: React.FC = () => {
                   {selectedStock.name} 
                   <span className="text-sm font-mono px-2 py-1 bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-lg">{selectedStock.code}</span>
                 </h2>
-                <div className="text-sm text-slate-500 mt-1 font-medium">{selectedStock.category_name}核心标的 - 终极推演视图</div>
+                <div className="text-sm text-slate-500 mt-1 font-medium">{selectedStock.category_name}{uiText('auto.pages.321')}</div>
               </div>
               
               <div className="flex items-center gap-3">
@@ -305,14 +306,14 @@ export const RobotDashboardPage: React.FC = () => {
                   }}
                   className="flex items-center gap-1.5 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 dark:text-rose-400 rounded-lg font-bold transition-all border border-rose-200 dark:border-rose-800/50 shadow-sm"
                 >
-                  <Crosshair className="w-4 h-4" /> 加入毫秒级盯盘
+                  <Crosshair className="w-4 h-4" /> {uiText('auto.pages.322')}
                 </button>
                 <button
                   type="button"
                   disabled
                   className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white rounded-lg font-bold transition-all shadow-md shadow-indigo-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <PlaySquare className="w-4 h-4" /> 模拟建仓 · 未接入
+                  <PlaySquare className="w-4 h-4" /> {uiText('auto.pages.323')}
                 </button>
                 <button 
                   onClick={() => setSelectedStock(null)}
@@ -329,7 +330,7 @@ export const RobotDashboardPage: React.FC = () => {
                 
                 {/* 动态 K 线信号图 */}
                 <div className="p-4 border-b border-slate-100 dark:border-slate-800/50">
-                  <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-2 flex items-center gap-2"><Activity className="w-4 h-4 text-blue-500"/> AI 信号剥离全景图</h3>
+                  <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-2 flex items-center gap-2"><Activity className="w-4 h-4 text-blue-500"/> {uiText('auto.pages.324')}</h3>
                   <div className="bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
                     {/* 这个图表会根据不同的分类产生不同的形态，并在最后打上信号点 */}
                     <RobotKLineChart category={selectedCategory} />
@@ -338,7 +339,7 @@ export const RobotDashboardPage: React.FC = () => {
 
                 {/* 多维评分条 (模拟雷达) */}
                 <div className="p-4 pb-0">
-                  <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-500"/> 决策因子</h3>
+                  <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-500"/> {uiText('auto.pages.325')}</h3>
                   <div className="grid grid-cols-3 gap-4">
                     {[
                       { label: '资金流动', score: selectedStock.scores?.money_flow || 85, color: 'bg-blue-500' },
@@ -365,10 +366,10 @@ export const RobotDashboardPage: React.FC = () => {
 
                 {/* 思维链解析 Markdown */}
                 <div className="p-4">
-                  <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2"><Bot className="w-4 h-4 text-blue-500"/> 思维链深度解析 (CoT)</h3>
+                  <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2"><Bot className="w-4 h-4 text-blue-500"/> {uiText('auto.pages.326')}</h3>
                   <div className="prose prose-sm prose-slate dark:prose-invert max-w-none prose-headings:font-bold prose-h3:text-sm prose-a:text-blue-500 bg-slate-50 dark:bg-slate-900/30 p-5 rounded-xl border border-slate-100 dark:border-slate-800 text-sm leading-relaxed">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {selectedStock.cot_markdown || "暂无思维链分析..."}
+                      {selectedStock.cot_markdown || uiText('auto.pages.327')}
                     </ReactMarkdown>
                   </div>
                 </div>
@@ -377,7 +378,7 @@ export const RobotDashboardPage: React.FC = () => {
               {/* 右半部分：个股交互拷问区 */}
               <div className="w-full lg:w-[40%] flex flex-col bg-slate-50 dark:bg-[#0a0e17]">
                 <div className="p-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex justify-between items-center">
-                  <h3 className="font-bold text-sm text-slate-800 dark:text-slate-200 flex items-center gap-2"><Terminal className="w-4 h-4 text-indigo-500"/> 个股语境拷问 (Grill-Me)</h3>
+                  <h3 className="font-bold text-sm text-slate-800 dark:text-slate-200 flex items-center gap-2"><Terminal className="w-4 h-4 text-indigo-500"/> {uiText('auto.pages.328')}</h3>
                 </div>
                 
                 <div className="flex-1 overflow-auto p-4 space-y-4">
@@ -391,7 +392,7 @@ export const RobotDashboardPage: React.FC = () => {
                         msg.role === 'user' ? "ml-auto items-end" : "items-start"
                       )}
                     >
-                      <span className="text-[10px] text-slate-400 mb-1 ml-1">{msg.role === 'user' ? '您' : '甲乙机器人'}</span>
+                      <span className="text-[10px] text-slate-400 mb-1 ml-1">{msg.role === 'user' ? uiText('auto.pages.329') : uiText('auto.pages.330')}</span>
                       <div className={clsx(
                         "p-3 rounded-2xl text-sm shadow-sm",
                         msg.role === 'user' 

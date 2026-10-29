@@ -1,6 +1,7 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { NewsLinkStock, NewsLinkMeta } from '../../api/newsLink';
+import { uiText } from '../../i18n/translate';
 
 interface NewsSignalListProps {
   stocks: NewsLinkStock[];
@@ -61,7 +62,7 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
       <div className="rounded-lg border border-border/40 bg-surface/30 p-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] font-bold text-secondary-text uppercase tracking-wider select-none">
-            📰 全球资讯 → 个股影响信号
+            {uiText('auto.components.1420')}
           </span>
           <button
             type="button"
@@ -70,27 +71,27 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
             className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-muted-text transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`} />
-            刷新
+            {uiText('auto.components.547')}
           </button>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-text">
           <span className="rounded bg-primary/10 px-1.5 py-0.5 text-primary">{postureLabel}</span>
           {meta?.global_score != null && (
             <span className="rounded bg-surface/60 px-1.5 py-0.5">
-              全球评分 {meta.global_score > 0 ? '+' : ''}{meta.global_score.toFixed(2)}
+              {uiText('auto.components.1421')} {meta.global_score > 0 ? '+' : ''}{meta.global_score.toFixed(2)}
             </span>
           )}
-          <span className="rounded bg-surface/60 px-1.5 py-0.5">回看 {meta?.lookback_hours ?? 24}h · {meta?.event_count ?? 0} 条资讯</span>
+          <span className="rounded bg-surface/60 px-1.5 py-0.5">{uiText('auto.components.1422')} {meta?.lookback_hours ?? 24}h · {meta?.event_count ?? 0} {uiText('auto.components.1423')}</span>
         </div>
       </div>
 
       {isLoading && stocks.length === 0 ? (
         <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-3 text-center text-[10px] text-muted-text">
-          正在分析全球资讯与个股关联…
+          {uiText('auto.components.1424')}
         </div>
       ) : stocks.length === 0 ? (
         <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-3 text-center text-[10px] text-muted-text">
-          近 24 小时暂无高影响关联资讯，将随采集持续更新。
+          {uiText('auto.components.1425')}
         </div>
       ) : (
         stocks.map((stock) => {
@@ -111,7 +112,7 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11px] font-bold text-foreground">
                   <span className={`h-1.5 w-1.5 rounded-full ${stance.dot}`} />
-                  {stock.name || '未命名'}
+                  {stock.name || uiText('auto.components.1426')}
                   <span className="font-mono text-[10px] font-normal text-muted-text">{stock.code}</span>
                 </span>
                 <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${stance.className}`}>
@@ -123,14 +124,14 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
                 <span className={`font-mono font-bold ${stance.scoreClass}`}>
                   {formatScore(stock.fused_score ?? stock.impact)}
                 </span>
-                <span className="text-muted-text">资讯影响 {formatScore(stock.impact)}</span>
-                <span className="text-muted-text">· {stock.news_count} 条</span>
+                <span className="text-muted-text">{uiText('auto.components.1427')} {formatScore(stock.impact)}</span>
+                <span className="text-muted-text">· {stock.news_count} {uiText('auto.components.566')}</span>
               </div>
 
               {topNews && (
                 <div className="mt-1 flex items-start gap-1.5">
                   <span className={`mt-px shrink-0 rounded px-1 py-px text-[9px] ${SENTIMENT_TAG[topNews.sentiment]?.className ?? SENTIMENT_TAG.neutral.className}`}>
-                    {SENTIMENT_TAG[topNews.sentiment]?.label ?? '中性'}
+                    {SENTIMENT_TAG[topNews.sentiment]?.label ?? uiText('auto.components.636')}
                   </span>
                   <span className="line-clamp-2 text-[10px] leading-snug text-secondary-text">
                     {topNews.title}

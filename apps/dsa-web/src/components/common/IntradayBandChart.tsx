@@ -9,6 +9,7 @@
  *     不依赖图表库、在任意宽度下几何稳定，也便于测试断言。
  */
 import React from 'react';
+import { uiText } from '../../i18n/translate';
 
 export interface IntradayPoint {
   /** 分时时间标签（'YYYY-MM-DD HH:MM' 或 'HH:MM'） */
@@ -50,7 +51,7 @@ export const IntradayBandChart: React.FC<IntradayBandChartProps> = ({
         data-testid="intraday-band-chart-empty"
         className={`flex h-[52px] items-center justify-center rounded-md border border-dashed border-border/50 text-[10px] text-muted-text ${className}`}
       >
-        暂无分时数据（开盘后自动出现走势）
+        {uiText('auto.components.213')}
       </div>
     );
   }

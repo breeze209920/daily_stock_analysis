@@ -21,6 +21,7 @@ import { stocksApi, type EngineSignalItem } from '../../api/stocks';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { Tooltip } from '../common';
 import { normalizeStockCode } from '../../utils/stockCode';
+import { uiText } from '../../i18n/translate';
 
 interface LatestScreeningPanelProps {
   /** 点击某只股票：已在个股栏则打开报告，否则触发分析 */
@@ -199,7 +200,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
           <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-500/15 text-sm ring-1 ring-amber-500/30">
             🎯
           </span>
-          <h2 className="text-sm font-bold tracking-wider text-primary">最新选股成果</h2>
+          <h2 className="text-sm font-bold tracking-wider text-primary">{uiText('auto.components.855')}</h2>
           <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-400 ring-1 ring-amber-500/30">
             {statusLabel}
           </span>
@@ -212,11 +213,11 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
             onClick={() => navigate('/screening')}
             className="flex items-center gap-1.5 rounded-lg bg-primary/12 px-2.5 py-1.5 text-xs font-medium text-primary ring-1 ring-primary/30 transition-colors hover:bg-primary/20"
           >
-            进入选股页
+            {uiText('auto.components.856')}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
           {task?._id ? (
-            <span className="font-mono text-[10px] text-muted-text/70">任务 {task._id.slice(0, 24)}</span>
+            <span className="font-mono text-[10px] text-muted-text/70">{uiText('auto.components.857')} {task._id.slice(0, 24)}</span>
           ) : null}
         </div>
       </div>
@@ -304,9 +305,9 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
           <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-500/15 text-sm ring-1 ring-amber-500/30">
             🎯
           </span>
-          <h2 className="text-sm font-bold tracking-wider text-primary">最新选股成果</h2>
+          <h2 className="text-sm font-bold tracking-wider text-primary">{uiText('auto.components.855')}</h2>
           <span className="rounded-md bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary ring-1 ring-primary/30">
-            {finalStocks.length} 只
+            {finalStocks.length} {uiText('auto.components.292')}
           </span>
           {actionMessage ? (
             <span className="text-[11px] text-emerald-400">{actionMessage}</span>
@@ -318,7 +319,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
               type="button"
               onClick={() => setSortByEngine((v) => !v)}
               aria-pressed={sortByEngine}
-              title={sortByEngine ? '按引擎评分降序排列（当前开启）' : '按选股引擎原始顺序排列（点击切换为引擎评分优先）'}
+              title={sortByEngine ? uiText('auto.components.2516') : uiText('auto.components.2517')}
               className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-medium transition-all ${
                 sortByEngine
                   ? 'bg-violet-500/15 text-violet-400 ring-1 ring-violet-500/25'
@@ -326,7 +327,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">引擎优先</span>
+              <span className="hidden sm:inline">{uiText('auto.components.858')}</span>
             </button>
           )}
           {onToggleVisibility ? (
@@ -335,10 +336,10 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
               onClick={onToggleVisibility}
               aria-label={
                 visibilityMode === 'auto'
-                  ? '随页面滚动浏览（点击改为收起并固定）'
+                  ? uiText('auto.components.2518')
                   : visibilityMode === 'pinned-closed'
-                    ? '已收起：滚动到页面顶部自动展开（点击改为固定显示）'
-                    : '已固定显示（点击恢复智能跟随）'
+                    ? uiText('auto.components.2519')
+                    : uiText('auto.components.2520')
               }
               className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-medium transition-all ${
                 visibilityMode === 'auto'
@@ -357,10 +358,10 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
               )}
               <span className="hidden sm:inline">
                 {visibilityMode === 'auto'
-                  ? '智能'
+                  ? uiText('auto.components.859')
                   : visibilityMode === 'pinned-open'
-                    ? '固定显示'
-                    : '固定隐藏'}
+                    ? uiText('auto.components.860')
+                    : uiText('auto.components.861')}
               </span>
             </button>
           ) : null}
@@ -372,7 +373,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
           ) : null}
           {weatherEmoji ? (
             <span className="flex items-center gap-1 rounded-md bg-sky-500/10 px-1.5 py-0.5 ring-1 ring-sky-500/20">
-              {weatherEmoji} {weatherText || '天气条件'}
+              {weatherEmoji} {weatherText || uiText('auto.components.862')}
             </span>
           ) : null}
           {priceRangeText ? (
@@ -425,12 +426,12 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
                   ) : null}
                   {tracked ? (
                     <span className="flex items-center gap-0.5 rounded bg-emerald-500/10 px-1 py-0.5 text-[9px] text-emerald-400 ring-1 ring-emerald-500/20">
-                      <Check className="h-2.5 w-2.5" /> 已留存
+                      <Check className="h-2.5 w-2.5" /> {uiText('auto.components.863')}
                     </span>
                   ) : null}
                 </span>
                 <span className="truncate text-[11px] text-muted-text">
-                  {stock.reason || stock.advice || '点击查看详情'}
+                  {stock.reason || stock.advice || uiText('auto.components.135')}
                 </span>
               </span>
               <span className="shrink-0 text-right font-mono text-xs">
@@ -447,7 +448,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
                 </span>
               </span>
               {engineScore != null ? (
-                <Tooltip content="K线引擎评分（日线多周期，本系统量化引擎）">
+                <Tooltip content={uiText('auto.components.864')}>
                   <span className={`flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 ring-1 ${engineClass}`}>
                     <span className="font-mono text-xs font-bold">{engineScore.toFixed(0)}</span>
                     <span className="text-[9px] font-medium leading-none">⚙</span>
@@ -465,7 +466,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
             className="mx-auto flex items-center gap-1 px-2 py-1 text-[11px] text-muted-text transition-colors hover:text-primary"
           >
             {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-            {expanded ? '收起' : `展开其余 ${finalStocks.length - 5} 只`}
+            {expanded ? uiText('auto.components.102') : `展开其余 ${finalStocks.length - 5} 只`}
           </button>
         ) : null}
       </div>
@@ -480,10 +481,10 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
         >
           <BookmarkPlus className="h-3.5 w-3.5" />
           {isTrackingAll
-            ? '留存中…'
+            ? uiText('auto.components.209')
             : untrackedCount > 0
               ? `一键留存 ${untrackedCount} 只`
-              : '已全部留存'}
+              : uiText('auto.components.865')}
         </button>
         <button
           type="button"
@@ -492,14 +493,14 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
           className="flex items-center gap-1.5 rounded-lg bg-sky-500/10 px-2.5 py-1.5 text-xs font-medium text-sky-400 ring-1 ring-sky-500/25 transition-colors hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <BarChart3 className="h-3.5 w-3.5" />
-          {isBatchAnalyzing ? '提交中…' : '批量深度分析'}
+          {isBatchAnalyzing ? uiText('auto.components.758') : uiText('auto.components.866')}
         </button>
         <button
           type="button"
           onClick={() => navigate('/screening')}
           className="ml-auto flex items-center gap-1 rounded-lg bg-surface/80 px-2.5 py-1.5 text-xs font-medium text-muted-text ring-1 ring-border/50 transition-colors hover:border-primary/40 hover:text-primary"
         >
-          进入选股页
+          {uiText('auto.components.856')}
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>

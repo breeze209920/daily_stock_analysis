@@ -3,6 +3,7 @@ import { Component, Suspense } from 'react';
 import type { ErrorInfo } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { uiText } from '../../i18n/translate';
 
 type PageLoadingFallbackProps = {
   fullPage?: boolean;
@@ -11,7 +12,7 @@ type PageLoadingFallbackProps = {
 export const PageLoadingFallback: React.FC<PageLoadingFallbackProps> = ({ fullPage = true }) => (
   <div
     role="status"
-    aria-label="正在加载中控台"
+    aria-label={uiText('auto.components.1629')}
     className={
       fullPage
         ? 'min-h-screen bg-base px-4 py-6'
@@ -45,7 +46,7 @@ export const PageLoadingFallback: React.FC<PageLoadingFallbackProps> = ({ fullPa
         </div>
         <div className="flex items-center justify-center gap-2 text-xs text-muted-text">
           <span className="h-4 w-4 animate-spin rounded-full border-2 border-cyan/20 border-t-cyan" />
-          正在连接数据服务
+          {uiText('auto.components.1630')}
         </div>
       </div>
     ) : (

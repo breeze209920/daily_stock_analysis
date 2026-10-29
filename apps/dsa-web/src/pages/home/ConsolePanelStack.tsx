@@ -25,6 +25,7 @@ import {
 } from './lazyHomePanels';
 import { prefetchT0Console } from './prefetchT0Console';
 import { ModuleCollapse } from './homeConsoleUi';
+import { uiText } from '../../i18n/translate';
 
 /**
  * 「多股盯盘」页签的账号绑定：面板的持仓列需要模拟账户 id。
@@ -120,7 +121,7 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
               <SectorHeatmap sectors={marketSectors} />
             ) : (
               <p className="rounded-xl border border-border/60 bg-card p-4 text-center text-xs text-muted-text">
-                暂无板块数据，完成一次大盘复盘后查看。
+                {uiText('auto.pages.664')}
               </p>
             )}
           </ErrorBoundary>
@@ -273,7 +274,7 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
               />
             ) : (
               <p className="rounded-xl border border-border/60 bg-card p-4 text-center text-xs text-muted-text">
-                暂无大盘复盘结果，点击「大盘复盘」发起一次复盘后查看。
+                {uiText('auto.pages.665')}
               </p>
             )}
           </ErrorBoundary>

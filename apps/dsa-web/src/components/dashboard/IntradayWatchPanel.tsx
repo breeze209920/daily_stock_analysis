@@ -25,6 +25,7 @@ import {
 import { intradayApi, type IntradaySignalRow, type IntradayStockRow } from '../../api/intraday';
 import { DashboardPanelHeader, DashboardStateBlock } from '../dashboard';
 import { Tooltip } from '../common';
+import { uiText } from '../../i18n/translate';
 
 interface IntradayWatchPanelProps {
   onSelectStock?: (code: string, name?: string) => void;
@@ -221,11 +222,11 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
         <td className="py-1.5 pr-3">
           {entry.eligible ? (
             <span className="rounded border border-danger/35 bg-danger/10 px-1.5 py-px font-mono text-[11px] font-bold text-danger">
-              可入场 · {num(entry.positionPct, 0)}%
+              {uiText('auto.components.829')} {num(entry.positionPct, 0)}%
             </span>
           ) : (
             <span className="text-[11px] text-muted-text">
-              {row.holding ? '持仓监控' : '未达门槛'}
+              {row.holding ? uiText('auto.components.830') : uiText('auto.components.831')}
               {entry.envFloor != null ? ` · 门槛 ${num(entry.envFloor, 0)}` : ''}
             </span>
           )}
@@ -256,16 +257,16 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
       <span className={`rounded border px-1 py-px text-[10px] font-bold ${SIGNAL_TONE[sig.signalType] ?? 'border-border/50 text-muted-text'}`}>
         {SIGNAL_LABEL[sig.signalType] ?? sig.signalType}
       </span>
-      <span className="font-mono text-[10px] tabular-nums text-muted-text">现价 {price(sig.currentPrice)}</span>
+      <span className="font-mono text-[10px] tabular-nums text-muted-text">{uiText('auto.components.25')} {price(sig.currentPrice)}</span>
       {sig.entryLow != null && sig.entryHigh != null ? (
         <span className="font-mono text-[10px] tabular-nums text-muted-text">
-          区间 {price(sig.entryLow)}~{price(sig.entryHigh)}
+          {uiText('auto.components.452')} {price(sig.entryLow)}~{price(sig.entryHigh)}
         </span>
       ) : null}
       <span className="font-mono text-[10px] tabular-nums text-muted-text">
-        止损 <span className="text-success">{price(sig.stopLoss)}</span>
+        {uiText('auto.components.832')} <span className="text-success">{price(sig.stopLoss)}</span>
         {' / '}
-        目标 <span className="text-danger">{price(sig.targetPrice)}</span>
+        {uiText('auto.components.17')} <span className="text-danger">{price(sig.targetPrice)}</span>
       </span>
       <span className="min-w-0 flex-1 truncate text-[10px] text-muted-text" data-tooltip={sig.reason ?? undefined}>
         {sig.reason || ''}
@@ -280,7 +281,7 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
     >
       <DashboardPanelHeader
         eyebrow="分钟级"
-        title="动态预测与执行纪律"
+        title={uiText('auto.components.833')}
         leading={<Activity className="h-4 w-4 text-primary" />}
         actions={(
           <>
@@ -314,8 +315,7 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
           data-testid="intraday-disabled"
           className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-500"
         >
-          盘中盯盘未启用：后台不会产生执行信号（面板仍可手动查看预测）。
-          启用需在服务端设置 <span className="font-mono">INTRADAY_EXECUTION_ENABLED=true</span> 并配置盯盘池。
+          {uiText('auto.components.834')} <span className="font-mono">INTRADAY_EXECUTION_ENABLED=true</span> {uiText('auto.components.835')}
         </div>
       ) : null}
 
@@ -323,8 +323,8 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
         <DashboardStateBlock
           compact
           icon={<ShieldAlert className="h-5 w-5 text-amber-500" />}
-          title="分钟级预测获取失败"
-          description="稍后自动重试；这不影响个股次日预测与做T面板。"
+          title={uiText('auto.components.836')}
+          description={uiText('auto.components.837')}
           action={(
             <button
               type="button"
@@ -336,13 +336,13 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
           )}
         />
       ) : !snapshot && isLoading ? (
-        <DashboardStateBlock compact loading title="正在获取分钟级预测…" />
+        <DashboardStateBlock compact loading title={uiText('auto.components.838')} />
       ) : stocks.length === 0 ? (
         <DashboardStateBlock
           compact
           icon={<Timer className="h-5 w-5" />}
-          title="盯盘池为空"
-          description="盯盘池 = 锁仓（active）+ INTRADAY_WATCH_CODES。添加锁仓或配置代码后即可看到分钟级预测。"
+          title={uiText('auto.components.839')}
+          description={uiText('auto.components.840')}
         />
       ) : (
         <>
@@ -360,13 +360,13 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
                   content={`最近一轮 ${timeOf(status.lastRunAt)}（用时 ${status.lastDurationMs ?? '--'}ms，覆盖 ${status.lastWatched ?? '--'} 只，信号 ${status.lastSignals ?? '--'} 条）；累计 ${status.cycles} 轮。`}
                 >
                   <span className="cursor-help rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-text">
-                    引擎 已完成 {status.cycles} 轮
+                    {uiText('auto.components.841')} {status.cycles} {uiText('auto.components.842')}
                   </span>
                 </Tooltip>
               ) : null}
               {snapshot?.cache?.hit ? (
                 <span className="text-[10px] text-muted-text">
-                  缓存 {snapshot.cache.ageSeconds.toFixed(0)}s/{snapshot.cache.ttlSeconds}s
+                  {uiText('auto.components.565')} {snapshot.cache.ageSeconds.toFixed(0)}s/{snapshot.cache.ttlSeconds}s
                 </span>
               ) : null}
             </div>
@@ -376,15 +376,15 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
             <table className="w-full min-w-[46rem] border-collapse text-left">
               <thead>
                 <tr className="border-b border-border/50 text-[10px] uppercase tracking-wide text-muted-text">
-                  <th className="py-1 pr-3 font-medium">标的</th>
-                  <th className="py-1 pr-3 font-medium">现价</th>
-                  <th className="py-1 pr-3 font-medium">评分/动作</th>
-                  <th className="py-1 pr-3 font-medium">量比</th>
-                  <th className="py-1 pr-3 font-medium">概率↑</th>
-                  <th className="py-1 pr-3 font-medium">止损</th>
-                  <th className="py-1 pr-3 font-medium">目标</th>
-                  <th className="py-1 pr-3 font-medium">入场</th>
-                  <th className="py-1 pr-2 font-medium">口径/说明</th>
+                  <th className="py-1 pr-3 font-medium">{uiText('auto.components.336')}</th>
+                  <th className="py-1 pr-3 font-medium">{uiText('auto.components.25')}</th>
+                  <th className="py-1 pr-3 font-medium">{uiText('auto.components.843')}</th>
+                  <th className="py-1 pr-3 font-medium">{uiText('auto.components.136')}</th>
+                  <th className="py-1 pr-3 font-medium">{uiText('auto.components.844')}</th>
+                  <th className="py-1 pr-3 font-medium">{uiText('auto.components.832')}</th>
+                  <th className="py-1 pr-3 font-medium">{uiText('auto.components.17')}</th>
+                  <th className="py-1 pr-3 font-medium">{uiText('auto.components.845')}</th>
+                  <th className="py-1 pr-2 font-medium">{uiText('auto.components.846')}</th>
                 </tr>
               </thead>
               <tbody>{stocks.map(renderRow)}</tbody>
@@ -393,12 +393,12 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
 
           <div className="mt-3">
             <div className="mb-1 flex items-center gap-2">
-              <span className="text-[10px] font-bold tracking-wide text-muted-text">今日执行信号</span>
+              <span className="text-[10px] font-bold tracking-wide text-muted-text">{uiText('auto.components.847')}</span>
               <span className="font-mono text-[10px] text-muted-text">{signals.length}</span>
             </div>
             {signals.length === 0 ? (
               <div className="text-[11px] text-muted-text">
-                今日尚未触发信号（入场需同时满足：引擎强买/买入、分数与量比过门槛、盈亏比达标且未过 14:50）。
+                {uiText('auto.components.848')}
               </div>
             ) : (
               <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
@@ -414,16 +414,16 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
                 : toneOfAction(stocks[0]?.action) === 'up'
                   ? <ArrowUpRight className="h-3 w-3 text-danger" />
                   : <Minus className="h-3 w-3" />}
-              预测未来数根K线方向（默认 1m × 5 根 ≈ 5 分钟）
+              {uiText('auto.components.849')}
             </span>
-            <Tooltip content="本面板为分钟级动态预测与执行纪律，随行情刷新；与「次日固定预测」（收盘后生成、当天不变）口径不同，两者不可互推。">
-              <span className="cursor-help underline decoration-dotted underline-offset-2">口径</span>
+            <Tooltip content={uiText('auto.components.850')}>
+              <span className="cursor-help underline decoration-dotted underline-offset-2">{uiText('auto.components.220')}</span>
             </Tooltip>
             <span>
-              数据来自引擎圈{stocks.some((row) => row.source === 'engine_cycle') ? '（复用刚算过的一份）' : '（实时计算）'}
+              {uiText('auto.components.851')}{stocks.some((row) => row.source === 'engine_cycle') ? uiText('auto.components.852') : uiText('auto.components.853')}
             </span>
             {status?.lastError ? (
-              <span className="text-amber-500">上一轮异常：{status.lastError.slice(0, 60)}</span>
+              <span className="text-amber-500">{uiText('auto.components.854')}{status.lastError.slice(0, 60)}</span>
             ) : null}
           </div>
         </>

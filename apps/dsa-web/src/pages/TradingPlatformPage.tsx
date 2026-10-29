@@ -72,6 +72,7 @@ import {
 } from '../components/common';
 import { cn } from '../utils/cn';
 import { formatLocalDateTime, formatNumberGrouped } from '../utils/format';
+import { uiText } from '../i18n/translate';
 
 type PlatformTab = 'overview' | 'strategies' | 'orders' | 'brokers' | 'settings' | 'users';
 
@@ -141,7 +142,7 @@ const EquitySparkline: React.FC<{ values: number[] }> = ({ values }) => {
   if (values.length < 2) {
     return (
       <p className="mt-3 text-xs text-muted-text">
-        净值快照不足两个点，策略运行一个交易日后即可看到曲线。
+        {uiText('auto.pages.460')}
       </p>
     );
   }
@@ -162,7 +163,7 @@ const EquitySparkline: React.FC<{ values: number[] }> = ({ values }) => {
       viewBox={`0 0 ${width} ${height}`}
       className="mt-3 h-20 w-full text-cyan"
       role="img"
-      aria-label="策略净值曲线"
+      aria-label={uiText('auto.pages.461')}
     >
       <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />
     </svg>
@@ -212,17 +213,17 @@ const StrategyTrendPanel: React.FC<{
         <div>
           <div className="flex items-center gap-2">
             <BarChart3 className="h-4 w-4 text-cyan" />
-            <h2 className="text-lg font-semibold text-foreground">标的走势与波段</h2>
+            <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.462')}</h2>
           </div>
           <p className="mt-1 text-xs text-secondary-text">
-            日 K、均线、20 日波动通道与量能，点击代码可展开完整中控台。
+            {uiText('auto.pages.463')}
           </p>
         </div>
         <PlatformSymbolButton
           target={{ market: toPlatformMarket(market), symbol, name }}
           onOpen={onOpenCockpit}
           className="bg-background/50"
-          label="打开完整个股中控台"
+          label={uiText('auto.pages.464')}
         />
       </div>
       <div className="mt-4">
@@ -231,7 +232,7 @@ const StrategyTrendPanel: React.FC<{
             <Loading />
           </div>
         ) : error ? (
-          <InlineAlert variant="danger" title="走势加载失败" message={error} />
+          <InlineAlert variant="danger" title={uiText('auto.pages.465')} message={error} />
         ) : bars.length > 0 ? (
           <PlatformTrendSwingChart
             bars={bars}
@@ -241,8 +242,8 @@ const StrategyTrendPanel: React.FC<{
           />
         ) : (
           <EmptyState
-            title="暂无走势数据"
-            description="当前代码暂未返回可用日线，可打开中控台刷新或切换时段。"
+            title={uiText('auto.components.1736')}
+            description={uiText('auto.pages.466')}
           />
         )}
       </div>
@@ -268,21 +269,21 @@ const BacktestEquityPanel: React.FC<{ detail: PlatformBacktestDetail }> = ({ det
         <div>
           <div className="flex items-center gap-2">
             <TrendingUp className="h-4 w-4 text-cyan" />
-            <h3 className="text-sm font-semibold text-foreground">回测绩效与资金曲线</h3>
+            <h3 className="text-sm font-semibold text-foreground">{uiText('auto.pages.467')}</h3>
           </div>
           <p className="mt-1 text-xs text-muted-text">
-            {detail.equity.length} 个权益点 · {Number(metrics.closed_trade_count ?? metrics.trade_count ?? 0)} 笔完成交易
+            {detail.equity.length} {uiText('auto.pages.468')} {Number(metrics.closed_trade_count ?? metrics.trade_count ?? 0)} {uiText('auto.pages.469')}
           </p>
         </div>
         <div className="flex flex-wrap gap-3 text-right">
           <div>
-            <div className="text-[10px] text-muted-text">总收益</div>
+            <div className="text-[10px] text-muted-text">{uiText('auto.pages.470')}</div>
             <div className={cn('font-mono text-sm font-semibold', positive ? 'text-danger' : 'text-success')}>
               {formatNumber(Number(metrics.total_return ?? 0) * 100)}%
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-text">最大回撤</div>
+            <div className="text-[10px] text-muted-text">{uiText('auto.components.67')}</div>
             <div className="font-mono text-sm font-semibold text-warning">
               {formatNumber(Number(metrics.max_drawdown ?? 0) * 100)}%
             </div>
@@ -294,7 +295,7 @@ const BacktestEquityPanel: React.FC<{ detail: PlatformBacktestDetail }> = ({ det
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-text">胜率</div>
+            <div className="text-[10px] text-muted-text">{uiText('auto.components.514')}</div>
             <div className="font-mono text-sm font-semibold text-foreground">
               {metrics.win_rate == null ? '--' : `${formatNumber(Number(metrics.win_rate) * 100)}%`}
             </div>
@@ -348,7 +349,7 @@ const BacktestEquityPanel: React.FC<{ detail: PlatformBacktestDetail }> = ({ det
           </ResponsiveContainer>
         </div>
       ) : (
-        <p className="mt-4 text-xs text-muted-text">该回测暂未生成足够的权益点。</p>
+        <p className="mt-4 text-xs text-muted-text">{uiText('auto.pages.471')}</p>
       )}
     </section>
   );
@@ -386,13 +387,13 @@ const PlatformAuthPanel: React.FC<{
     <AppPage className="max-w-2xl">
       <PageHeader
         eyebrow="Trading Platform"
-        title={status.bootstrap_required ? '初始化交易平台管理员' : '交易平台登录'}
-        description="交易平台使用独立的多用户身份、角色和会话，不会复用分析系统的管理员密码。"
+        title={status.bootstrap_required ? uiText('auto.pages.692') : uiText('auto.pages.693')}
+        description={uiText('auto.pages.472')}
       />
       <Card className="mt-5">
         <form className="space-y-4" onSubmit={submit}>
           <Input
-            label="用户名"
+            label={uiText('auto.pages.473')}
             value={username}
             onChange={(event) => setUsername(event.target.value)}
             autoComplete="username"
@@ -400,14 +401,14 @@ const PlatformAuthPanel: React.FC<{
           />
           {status.bootstrap_required ? (
             <Input
-              label="显示名称"
+              label={uiText('auto.pages.474')}
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
               disabled={busy}
             />
           ) : null}
           <Input
-            label="密码"
+            label={uiText('auto.pages.475')}
             type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
@@ -417,7 +418,7 @@ const PlatformAuthPanel: React.FC<{
           {error ? <InlineAlert variant="danger" message={error} /> : null}
           <Button type="submit" isLoading={busy} disabled={!username || !password}>
             <ShieldCheck className="h-4 w-4" />
-            {status.bootstrap_required ? '初始化并登录' : '登录交易平台'}
+            {status.bootstrap_required ? uiText('auto.pages.476') : uiText('auto.pages.477')}
           </Button>
         </form>
       </Card>
@@ -468,12 +469,12 @@ const OverviewTab: React.FC<{
       <section className="rounded-2xl border border-cyan/20 bg-cyan/5 p-4 md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-foreground">策略执行台负责什么</h2>
+            <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.478')}</h2>
             <p className="mt-1 max-w-3xl text-sm text-secondary-text">
-              它不替代“资产与战术中控台”的资产总览和盯盘台账，而是负责把策略安全地送到订单和券商账户。
+              {uiText('auto.pages.479')}
             </p>
           </div>
-          <Badge variant="info">独立交易域</Badge>
+          <Badge variant="info">{uiText('auto.pages.480')}</Badge>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
@@ -513,12 +514,12 @@ const OverviewTab: React.FC<{
         <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-foreground">运行时状态</h2>
-              <p className="mt-1 text-sm text-secondary-text">交易 worker、数据库和进程角色。</p>
+              <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.481')}</h2>
+              <p className="mt-1 text-sm text-secondary-text">{uiText('auto.pages.482')}</p>
             </div>
             <Button variant="ghost" size="sm" onClick={() => void loadHealth()}>
               <RefreshCw className="h-4 w-4" />
-              刷新
+              {uiText('auto.components.547')}
             </Button>
           </div>
           {healthError ? <InlineAlert className="mt-4" variant="danger" message={healthError} /> : null}
@@ -526,17 +527,17 @@ const OverviewTab: React.FC<{
             <>
               <div className="mt-5 grid grid-cols-3 gap-3">
                 <div>
-                  <span className="label-uppercase">状态</span>
+                  <span className="label-uppercase">{uiText('auto.components.15')}</span>
                   <div className="mt-2">
                     <Badge variant={statusVariant(health.status)}>{health.status}</Badge>
                   </div>
                 </div>
                 <div>
-                  <span className="label-uppercase">进程角色</span>
+                  <span className="label-uppercase">{uiText('auto.pages.483')}</span>
                   <p className="mt-2 text-sm font-semibold text-foreground">{health.process_role}</p>
                 </div>
                 <div>
-                  <span className="label-uppercase">数据库</span>
+                  <span className="label-uppercase">{uiText('auto.pages.484')}</span>
                   <p className="mt-2 text-sm font-semibold text-foreground">{health.database_backend}</p>
                 </div>
               </div>
@@ -545,9 +546,9 @@ const OverviewTab: React.FC<{
                   <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
                     <tr>
                       <th className="px-2 py-2">Worker</th>
-                      <th className="px-2 py-2">角色</th>
-                      <th className="px-2 py-2">状态</th>
-                      <th className="px-2 py-2">心跳</th>
+                      <th className="px-2 py-2">{uiText('auto.pages.485')}</th>
+                      <th className="px-2 py-2">{uiText('auto.components.15')}</th>
+                      <th className="px-2 py-2">{uiText('auto.components.1986')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/40">
@@ -565,8 +566,8 @@ const OverviewTab: React.FC<{
                 </table>
                 {health.workers.length === 0 ? (
                   <EmptyState
-                    title="暂无交易 worker"
-                    description="启动独立 trading worker 后，这里会显示心跳和运行状态。"
+                    title={uiText('auto.pages.486')}
+                    description={uiText('auto.pages.487')}
                   />
                 ) : null}
               </div>
@@ -577,7 +578,7 @@ const OverviewTab: React.FC<{
         </section>
 
         <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
-          <h2 className="text-lg font-semibold text-foreground">行情快速查询</h2>
+          <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.488')}</h2>
           <div className="mt-4 grid grid-cols-[110px_1fr] gap-3">
             <Select
               value={market}
@@ -592,29 +593,29 @@ const OverviewTab: React.FC<{
           </div>
           <Button className="mt-3" onClick={() => void loadQuote()} isLoading={quoteBusy} disabled={!symbol}>
             <ArrowDownToLine className="h-4 w-4" />
-            获取报价
+            {uiText('auto.pages.489')}
           </Button>
           {quoteError ? <InlineAlert className="mt-4" variant="danger" message={quoteError} /> : null}
           {quote ? (
             <div className="mt-5 grid grid-cols-2 gap-4">
               <div>
-                <span className="label-uppercase">最新价</span>
+                <span className="label-uppercase">{uiText('auto.components.884')}</span>
                 <p className="mt-1 text-2xl font-semibold text-foreground">{formatNumber(quote.price, 4)}</p>
               </div>
               <div>
-                <span className="label-uppercase">涨跌幅</span>
+                <span className="label-uppercase">{uiText('auto.components.704')}</span>
                 <p className={cn('mt-1 text-xl font-semibold', (quote.change_percent ?? 0) >= 0 ? 'text-success' : 'text-danger')}>
                   {quote.change_percent == null ? '--' : `${formatNumber(quote.change_percent, 2)}%`}
                 </p>
               </div>
               <div>
-                <span className="label-uppercase">开盘 / 最高</span>
+                <span className="label-uppercase">{uiText('auto.pages.490')}</span>
                 <p className="mt-1 text-sm text-foreground">
                   {formatNumber(quote.open)} / {formatNumber(quote.high)}
                 </p>
               </div>
               <div>
-                <span className="label-uppercase">最低 / 昨收</span>
+                <span className="label-uppercase">{uiText('auto.pages.491')}</span>
                 <p className="mt-1 text-sm text-foreground">
                   {formatNumber(quote.low)} / {formatNumber(quote.previous_close)}
                 </p>
@@ -624,9 +625,9 @@ const OverviewTab: React.FC<{
                   <PlatformSymbolButton
                     target={{ market, symbol: quote.symbol, name: quote.symbol }}
                     onOpen={onOpenCockpit}
-                    label="打开行情中控台"
+                    label={uiText('auto.pages.492')}
                   />
-                  <span>来源：{quote.source}</span>
+                  <span>{uiText('auto.pages.493')}{quote.source}</span>
                 </div>
                 <Badge variant="info">{quote.currency || market.toUpperCase()}</Badge>
               </div>
@@ -799,10 +800,10 @@ const StrategiesTab: React.FC<{
     <div className="grid min-w-0 gap-5 xl:grid-cols-[0.8fr_1.2fr]">
       <section className="min-w-0 space-y-4">
         <div className="rounded-2xl border border-border/60 bg-card/60 p-5">
-          <h2 className="text-lg font-semibold text-foreground">新建策略</h2>
+          <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.494')}</h2>
           <div className="mt-4 space-y-3">
             <Input
-              label="策略名称"
+              label={uiText('auto.pages.107')}
               value={createForm.name}
               onChange={(event) => setCreateForm((current) => ({ ...current, name: event.target.value }))}
             />
@@ -823,7 +824,7 @@ const StrategiesTab: React.FC<{
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Select
-                label="模拟券商"
+                label={uiText('auto.pages.495')}
                 value={createForm.broker_id}
                 onChange={(value) => setCreateForm((current) => ({
                   ...current,
@@ -836,7 +837,7 @@ const StrategiesTab: React.FC<{
                 ]}
               />
               <Input
-                label="初始模拟资金（元）"
+                label={uiText('auto.pages.496')}
                 type="number"
                 min={1000}
                 step={1000}
@@ -853,13 +854,13 @@ const StrategiesTab: React.FC<{
               onClick={() => setConfirmCreate(true)}
             >
               <Play className="h-4 w-4" />
-              创建策略
+              {uiText('auto.pages.497')}
             </Button>
           </div>
         </div>
 
         <Modal
-          title="确认初始模拟资金"
+          title={uiText('auto.pages.498')}
           open={confirmCreate}
           confirmLoading={busy === 'create'}
           onCancel={() => setConfirmCreate(false)}
@@ -876,32 +877,32 @@ const StrategiesTab: React.FC<{
         >
           <div className="space-y-3 text-sm">
             <p className="text-secondary-text">
-              系统将按以下设定创建模拟策略，并把初始模拟资金一次性入账到该策略的资金账户。
+              {uiText('auto.pages.499')}
             </p>
             <dl className="grid grid-cols-[96px_1fr] gap-y-2 rounded-xl border border-border/50 bg-background/30 p-3">
-              <dt className="text-secondary-text">策略名称</dt>
+              <dt className="text-secondary-text">{uiText('auto.pages.107')}</dt>
               <dd className="font-medium text-foreground">{createForm.name || '--'}</dd>
-              <dt className="text-secondary-text">交易标的</dt>
+              <dt className="text-secondary-text">{uiText('auto.pages.500')}</dt>
               <dd className="font-medium text-foreground">
                 {createForm.market.toUpperCase()} · {createForm.symbol}
               </dd>
-              <dt className="text-secondary-text">模拟券商</dt>
+              <dt className="text-secondary-text">{uiText('auto.pages.495')}</dt>
               <dd className="font-medium text-foreground">{createForm.broker_id}</dd>
-              <dt className="text-secondary-text">初始资金</dt>
+              <dt className="text-secondary-text">{uiText('auto.components.2233')}</dt>
               <dd className="text-base font-semibold text-cyan">
                 {formatNumber(createForm.initial_capital)}
               </dd>
             </dl>
             <p className="text-xs text-muted-text">
-              确认后立即入账并开始记录资金流水；买入下单会按可用资金校验，资金不足将被拒绝。
+              {uiText('auto.pages.501')}
             </p>
           </div>
         </Modal>
 
         <div className="rounded-2xl border border-border/60 bg-card/60 p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-foreground">策略列表</h2>
-            <Button variant="ghost" size="sm" aria-label="刷新策略" onClick={() => void load()}>
+            <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.502')}</h2>
+            <Button variant="ghost" size="sm" aria-label={uiText('auto.pages.503')} onClick={() => void load()}>
               <RefreshCw className="h-4 w-4" />
             </Button>
           </div>
@@ -934,7 +935,7 @@ const StrategiesTab: React.FC<{
                       name: strategy.name,
                     }}
                     onOpen={onOpenCockpit}
-                    label="打开策略标的走势"
+                    label={uiText('auto.pages.504')}
                   />
                   <span>{strategy.broker_id}</span>
                 </div>
@@ -942,7 +943,7 @@ const StrategiesTab: React.FC<{
             ))}
           </div>
           {!loading && strategies.length === 0 ? (
-            <EmptyState title="暂无策略" description="创建策略后可以添加 Strategy V2 源码并运行回测。" />
+            <EmptyState title={uiText('auto.pages.505')} description={uiText('auto.pages.506')} />
           ) : null}
         </div>
       </section>
@@ -964,7 +965,7 @@ const StrategiesTab: React.FC<{
                         name: selected.name,
                       }}
                       onOpen={onOpenCockpit}
-                      label="打开策略标的中控台"
+                      label={uiText('auto.pages.507')}
                     />
                     <span>{selected.broker_id}</span>
                   </div>
@@ -977,7 +978,7 @@ const StrategiesTab: React.FC<{
                     onClick={() => void runAction('start', () => platformApi.strategyCommand(selected.id, 'start'))}
                   >
                     <Play className="h-4 w-4" />
-                    启动
+                    {uiText('auto.components.158')}
                   </Button>
                   <Button
                     size="sm"
@@ -986,7 +987,7 @@ const StrategiesTab: React.FC<{
                     onClick={() => void runAction('stop', () => platformApi.strategyCommand(selected.id, 'stop'))}
                   >
                     <Square className="h-4 w-4" />
-                    停止
+                    {uiText('auto.pages.13')}
                   </Button>
                   <Button
                     size="sm"
@@ -995,12 +996,12 @@ const StrategiesTab: React.FC<{
                     onClick={() => void runAction('reconcile', () => platformApi.strategyCommand(selected.id, 'reconcile'))}
                   >
                     <RefreshCw className="h-4 w-4" />
-                    对账
+                    {uiText('auto.pages.508')}
                   </Button>
                 </div>
               </div>
               <label className="mt-5 block text-sm font-medium text-foreground" htmlFor="platform-strategy-code">
-                策略源码
+                {uiText('auto.pages.509')}
               </label>
               <textarea
                 id="platform-strategy-code"
@@ -1018,7 +1019,7 @@ const StrategiesTab: React.FC<{
                   )}
                 >
                   <Save className="h-4 w-4" />
-                  保存版本
+                  {uiText('auto.pages.510')}
                 </Button>
                 <Button
                   variant="gradient"
@@ -1029,7 +1030,7 @@ const StrategiesTab: React.FC<{
                   )}
                 >
                   <BarChart3 className="h-4 w-4" />
-                  运行回测
+                  {uiText('auto.components.2234')}
                 </Button>
               </div>
             </div>
@@ -1043,23 +1044,23 @@ const StrategiesTab: React.FC<{
 
             {interventions ? (
               <div className="rounded-2xl border border-border/60 bg-card/60 p-5">
-                <h2 className="text-lg font-semibold text-foreground">自动决策 vs 人工干预</h2>
+                <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.511')}</h2>
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full min-w-[520px] text-left text-xs">
                     <thead className="border-b border-border/60 text-muted-text">
                       <tr>
-                        <th className="px-2 py-2">来源</th>
-                        <th className="px-2 py-2">下单</th>
-                        <th className="px-2 py-2">成交</th>
-                        <th className="px-2 py-2">成交额</th>
-                        <th className="px-2 py-2">已实现盈亏</th>
-                        <th className="px-2 py-2">手续费</th>
+                        <th className="px-2 py-2">{uiText('auto.components.703')}</th>
+                        <th className="px-2 py-2">{uiText('auto.pages.512')}</th>
+                        <th className="px-2 py-2">{uiText('auto.components.695')}</th>
+                        <th className="px-2 py-2">{uiText('auto.components.696')}</th>
+                        <th className="px-2 py-2">{uiText('auto.components.697')}</th>
+                        <th className="px-2 py-2">{uiText('auto.components.1698')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/40">
                       <tr>
                         <td className="px-2 py-2">
-                          <Badge variant="info">策略自动</Badge>
+                          <Badge variant="info">{uiText('auto.pages.513')}</Badge>
                         </td>
                         <td className="px-2 py-2">{formatNumber(interventions.auto.order_count, 0)}</td>
                         <td className="px-2 py-2">{formatNumber(interventions.auto.filled_count, 0)}</td>
@@ -1076,7 +1077,7 @@ const StrategiesTab: React.FC<{
                       </tr>
                       <tr>
                         <td className="px-2 py-2">
-                          <Badge variant="warning">人工干预</Badge>
+                          <Badge variant="warning">{uiText('auto.components.2417')}</Badge>
                         </td>
                         <td className="px-2 py-2">{formatNumber(interventions.manual.order_count, 0)}</td>
                         <td className="px-2 py-2">{formatNumber(interventions.manual.filled_count, 0)}</td>
@@ -1096,7 +1097,7 @@ const StrategiesTab: React.FC<{
                 </div>
                 {interventions.items.length === 0 ? (
                   <p className="mt-3 text-xs text-muted-text">
-                    暂无人工干预记录：该策略的订单全部由程序自动下达。
+                    {uiText('auto.pages.514')}
                   </p>
                 ) : (
                   <ul className="mt-3 divide-y divide-border/40">
@@ -1107,7 +1108,7 @@ const StrategiesTab: React.FC<{
                       >
                         <span className="text-secondary-text">
                           <Badge variant={item.side === 'buy' ? 'success' : 'warning'}>
-                            {item.side === 'buy' ? '买入' : '卖出'}
+                            {item.side === 'buy' ? uiText('auto.components.721') : uiText('auto.components.722')}
                           </Badge>
                           <PlatformSymbolButton
                             target={{
@@ -1117,7 +1118,7 @@ const StrategiesTab: React.FC<{
                             }}
                             onOpen={onOpenCockpit}
                             className="ml-1"
-                            label="打开干预标的中控台"
+                            label={uiText('auto.pages.515')}
                           />
                           <span className="ml-2">
                             {formatNumber(item.quantity, 4)} @{' '}
@@ -1135,11 +1136,11 @@ const StrategiesTab: React.FC<{
 
             <div className="rounded-2xl border border-border/60 bg-card/60 p-5">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-foreground">持仓与净值</h2>
+                <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.516')}</h2>
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-label="刷新持仓与净值"
+                  aria-label={uiText('auto.pages.517')}
                   onClick={() => void loadPerformance(selected.id)}
                 >
                   <RefreshCw className="h-4 w-4" />
@@ -1149,13 +1150,13 @@ const StrategiesTab: React.FC<{
                 <>
                   <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div className="rounded-xl border border-border/50 bg-background/30 p-3">
-                      <p className="text-xs text-secondary-text">当前净值</p>
+                      <p className="text-xs text-secondary-text">{uiText('auto.pages.518')}</p>
                       <p className="mt-1 text-base font-semibold text-foreground">
                         {formatNumber(equity.metrics.current_equity)}
                       </p>
                     </div>
                     <div className="rounded-xl border border-border/50 bg-background/30 p-3">
-                      <p className="text-xs text-secondary-text">总收益</p>
+                      <p className="text-xs text-secondary-text">{uiText('auto.pages.470')}</p>
                       <p
                         className={cn(
                           'mt-1 text-base font-semibold',
@@ -1166,13 +1167,13 @@ const StrategiesTab: React.FC<{
                       </p>
                     </div>
                     <div className="rounded-xl border border-border/50 bg-background/30 p-3">
-                      <p className="text-xs text-secondary-text">最大回撤</p>
+                      <p className="text-xs text-secondary-text">{uiText('auto.components.67')}</p>
                       <p className="mt-1 text-base font-semibold text-warning">
                         {formatNumber(equity.metrics.max_drawdown * 100)}%
                       </p>
                     </div>
                     <div className="rounded-xl border border-border/50 bg-background/30 p-3">
-                      <p className="text-xs text-secondary-text">累计盈亏</p>
+                      <p className="text-xs text-secondary-text">{uiText('auto.pages.519')}</p>
                       <p
                         className={cn(
                           'mt-1 text-base font-semibold',
@@ -1185,29 +1186,29 @@ const StrategiesTab: React.FC<{
                   </div>
                   <EquitySparkline values={equity.items.map((point) => point.equity)} />
                   <p className="mt-1 text-xs text-muted-text">
-                    共 {formatNumber(equity.metrics.point_count, 0)} 个净值点，最近更新{' '}
+                    {uiText('auto.components.541')} {formatNumber(equity.metrics.point_count, 0)} {uiText('auto.pages.520')}{' '}
                     {formatDateTime(equity.metrics.updated_at)}
                   </p>
                 </>
               ) : (
-                <p className="mt-3 text-xs text-muted-text">暂无净值数据。</p>
+                <p className="mt-3 text-xs text-muted-text">{uiText('auto.pages.521')}</p>
               )}
 
               <div className="mt-4">
-                <h3 className="text-sm font-medium text-foreground">当前持仓</h3>
+                <h3 className="text-sm font-medium text-foreground">{uiText('auto.components.2419')}</h3>
                 {positions.length === 0 ? (
-                  <p className="mt-2 text-xs text-muted-text">当前无持仓。</p>
+                  <p className="mt-2 text-xs text-muted-text">{uiText('auto.pages.522')}</p>
                 ) : (
                   <div className="mt-2 overflow-x-auto">
                     <table className="w-full min-w-[520px] text-left text-xs">
                       <thead className="border-b border-border/60 text-muted-text">
                         <tr>
-                          <th className="px-2 py-2">标的</th>
-                          <th className="px-2 py-2">数量</th>
-                          <th className="px-2 py-2">成本</th>
-                          <th className="px-2 py-2">现价</th>
-                          <th className="px-2 py-2">市值</th>
-                          <th className="px-2 py-2">浮动盈亏</th>
+                          <th className="px-2 py-2">{uiText('auto.components.336')}</th>
+                          <th className="px-2 py-2">{uiText('auto.components.756')}</th>
+                          <th className="px-2 py-2">{uiText('auto.components.706')}</th>
+                          <th className="px-2 py-2">{uiText('auto.components.25')}</th>
+                          <th className="px-2 py-2">{uiText('auto.components.707')}</th>
+                          <th className="px-2 py-2">{uiText('auto.components.682')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/40">
@@ -1221,7 +1222,7 @@ const StrategiesTab: React.FC<{
                                   name: position.name,
                                 }}
                                 onOpen={onOpenCockpit}
-                                label="打开持仓标的中控台"
+                                label={uiText('auto.pages.523')}
                               />
                               <span className="ml-1 text-muted-text">{position.market.toUpperCase()}</span>
                             </td>
@@ -1246,16 +1247,16 @@ const StrategiesTab: React.FC<{
               </div>
 
               <div className="mt-4">
-                <h3 className="text-sm font-medium text-foreground">最近成交</h3>
+                <h3 className="text-sm font-medium text-foreground">{uiText('auto.pages.524')}</h3>
                 {trades.length === 0 ? (
-                  <p className="mt-2 text-xs text-muted-text">暂无成交记录。</p>
+                  <p className="mt-2 text-xs text-muted-text">{uiText('auto.pages.525')}</p>
                 ) : (
                   <ul className="mt-2 divide-y divide-border/40">
                     {trades.map((trade) => (
                       <li key={trade.id} className="flex items-center justify-between gap-3 py-2 text-xs">
                         <span className="text-secondary-text">
                           <Badge variant={trade.side === 'buy' ? 'success' : 'warning'}>
-                            {trade.side === 'buy' ? '买入' : '卖出'}
+                            {trade.side === 'buy' ? uiText('auto.components.721') : uiText('auto.components.722')}
                           </Badge>
                           <PlatformSymbolButton
                             target={{
@@ -1265,7 +1266,7 @@ const StrategiesTab: React.FC<{
                             }}
                             onOpen={onOpenCockpit}
                             className="ml-1"
-                            label="打开成交标的中控台"
+                            label={uiText('auto.pages.526')}
                           />
                           <span className="ml-2">
                             {formatNumber(trade.quantity, 4)} @ {formatNumber(trade.price)}
@@ -1275,7 +1276,7 @@ const StrategiesTab: React.FC<{
                           </span>
                         </span>
                         <span className="text-secondary-text">
-                          手续费 {formatNumber(trade.fee)}
+                          {uiText('auto.components.1698')} {formatNumber(trade.fee)}
                           {trade.side === 'sell' ? (
                             <span
                               className={cn(
@@ -1296,11 +1297,11 @@ const StrategiesTab: React.FC<{
 
             <div className="rounded-2xl border border-border/60 bg-card/60 p-5">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-foreground">资金账户</h2>
+                <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.527')}</h2>
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-label="刷新资金"
+                  aria-label={uiText('auto.pages.528')}
                   onClick={() => void loadCash(selected.id)}
                 >
                   <RefreshCw className="h-4 w-4" />
@@ -1310,28 +1311,28 @@ const StrategiesTab: React.FC<{
                 <>
                   <div className="mt-3 grid grid-cols-3 gap-3">
                     <div className="rounded-xl border border-border/50 bg-background/30 p-3">
-                      <p className="text-xs text-secondary-text">初始模拟资金</p>
+                      <p className="text-xs text-secondary-text">{uiText('auto.pages.529')}</p>
                       <p className="mt-1 text-base font-semibold text-foreground">
                         {formatNumber(account.initial_capital)}
                       </p>
                     </div>
                     <div className="rounded-xl border border-border/50 bg-background/30 p-3">
-                      <p className="text-xs text-secondary-text">可用资金</p>
+                      <p className="text-xs text-secondary-text">{uiText('auto.components.680')}</p>
                       <p className="mt-1 text-base font-semibold text-cyan">
                         {formatNumber(account.cash_available)}
                       </p>
                     </div>
                     <div className="rounded-xl border border-border/50 bg-background/30 p-3">
-                      <p className="text-xs text-secondary-text">冻结资金</p>
+                      <p className="text-xs text-secondary-text">{uiText('auto.components.2243')}</p>
                       <p className="mt-1 text-base font-semibold text-warning">
                         {formatNumber(account.cash_frozen)}
                       </p>
                     </div>
                   </div>
                   <div className="mt-4">
-                    <h3 className="text-sm font-medium text-foreground">最近资金流水</h3>
+                    <h3 className="text-sm font-medium text-foreground">{uiText('auto.pages.530')}</h3>
                     {ledger.length === 0 ? (
-                      <p className="mt-2 text-xs text-muted-text">暂无资金流水。</p>
+                      <p className="mt-2 text-xs text-muted-text">{uiText('auto.pages.531')}</p>
                     ) : (
                       <ul className="mt-2 divide-y divide-border/40">
                         {ledger.map((entry) => (
@@ -1358,22 +1359,22 @@ const StrategiesTab: React.FC<{
                   </div>
                 </>
               ) : (
-                <p className="mt-3 text-xs text-muted-text">暂无资金账户数据。</p>
+                <p className="mt-3 text-xs text-muted-text">{uiText('auto.pages.532')}</p>
               )}
             </div>
 
             <div className="rounded-2xl border border-border/60 bg-card/60 p-5">
-              <h2 className="text-lg font-semibold text-foreground">最近回测</h2>
+              <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.533')}</h2>
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full min-w-[620px] text-left text-sm">
                   <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
                     <tr>
-                      <th className="px-2 py-2">状态</th>
-                      <th className="px-2 py-2">收益</th>
-                      <th className="px-2 py-2">回撤</th>
+                      <th className="px-2 py-2">{uiText('auto.components.15')}</th>
+                      <th className="px-2 py-2">{uiText('auto.pages.534')}</th>
+                      <th className="px-2 py-2">{uiText('auto.pages.535')}</th>
                       <th className="px-2 py-2">Sharpe</th>
-                      <th className="px-2 py-2">成交</th>
-                      <th className="px-2 py-2">完成时间</th>
+                      <th className="px-2 py-2">{uiText('auto.components.695')}</th>
+                      <th className="px-2 py-2">{uiText('auto.pages.536')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/40">
@@ -1392,14 +1393,14 @@ const StrategiesTab: React.FC<{
                   </tbody>
                 </table>
                 {backtests.length === 0 ? (
-                  <EmptyState title="暂无回测" description="保存策略版本后运行回测。" />
+                  <EmptyState title={uiText('auto.pages.537')} description={uiText('auto.pages.538')} />
                 ) : null}
               </div>
               {backtestDetail ? <BacktestEquityPanel detail={backtestDetail} /> : null}
             </div>
           </>
         ) : (
-          <EmptyState title="选择策略" description="从左侧列表选择策略后编辑源码和运行回测。" />
+          <EmptyState title={uiText('auto.pages.410')} description={uiText('auto.pages.539')} />
         )}
       </section>
     </div>
@@ -1468,10 +1469,10 @@ const OrdersTab: React.FC<{
   return (
     <div className="grid gap-5 xl:grid-cols-[0.72fr_1.28fr]">
       <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
-        <h2 className="text-lg font-semibold text-foreground">新建订单</h2>
+        <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.540')}</h2>
         <div className="mt-4 space-y-3">
           <Select
-            label="归属策略"
+            label={uiText('auto.pages.541')}
             value={form.strategy_id}
             onChange={(value) => {
               const strategy = strategies.find((item) => String(item.id) === value);
@@ -1529,7 +1530,7 @@ const OrdersTab: React.FC<{
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Input
-              label="数量"
+              label={uiText('auto.components.756')}
               type="number"
               min="0"
               step="0.01"
@@ -1537,7 +1538,7 @@ const OrdersTab: React.FC<{
               onChange={(event) => setForm((current) => ({ ...current, quantity: Number(event.target.value) }))}
             />
             <Input
-              label="参考价"
+              label={uiText('auto.components.2363')}
               type="number"
               min="0"
               value={form.reference_price}
@@ -1546,7 +1547,7 @@ const OrdersTab: React.FC<{
           </div>
           {form.order_type === 'limit' ? (
             <Input
-              label="限价"
+              label={uiText('auto.components.2341')}
               type="number"
               min="0"
               value={form.limit_price}
@@ -1560,7 +1561,7 @@ const OrdersTab: React.FC<{
             onClick={() => void createOrder()}
           >
             <ArrowDownToLine className="h-4 w-4" />
-            提交订单
+            {uiText('auto.pages.542')}
           </Button>
         </div>
       </section>
@@ -1568,10 +1569,10 @@ const OrdersTab: React.FC<{
       <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-foreground">订单台账</h2>
-            <p className="mt-1 text-sm text-secondary-text">提交、部分成交、成交和失败状态。</p>
+            <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.543')}</h2>
+            <p className="mt-1 text-sm text-secondary-text">{uiText('auto.pages.544')}</p>
           </div>
-          <Button variant="ghost" size="sm" aria-label="刷新订单" onClick={() => void load()}>
+          <Button variant="ghost" size="sm" aria-label={uiText('auto.pages.545')} onClick={() => void load()}>
             <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
@@ -1581,13 +1582,13 @@ const OrdersTab: React.FC<{
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
               <tr>
-                <th className="px-2 py-2">标的</th>
-                <th className="px-2 py-2">方向</th>
-                <th className="px-2 py-2">数量</th>
-                <th className="px-2 py-2">成交</th>
-                <th className="px-2 py-2">均价</th>
-                <th className="px-2 py-2">状态</th>
-                <th className="px-2 py-2">券商</th>
+                <th className="px-2 py-2">{uiText('auto.components.336')}</th>
+                <th className="px-2 py-2">{uiText('auto.components.764')}</th>
+                <th className="px-2 py-2">{uiText('auto.components.756')}</th>
+                <th className="px-2 py-2">{uiText('auto.components.695')}</th>
+                <th className="px-2 py-2">{uiText('auto.components.125')}</th>
+                <th className="px-2 py-2">{uiText('auto.components.15')}</th>
+                <th className="px-2 py-2">{uiText('auto.pages.546')}</th>
                 <th className="px-2 py-2" />
               </tr>
             </thead>
@@ -1604,14 +1605,14 @@ const OrdersTab: React.FC<{
                         }}
                         onOpen={onOpenCockpit}
                         showName
-                        label="打开订单标的中控台"
+                        label={uiText('auto.pages.547')}
                       />
                     ) : (
                       <span className="font-mono text-xs text-muted-text">#{order.instrument_id}</span>
                     )}
                     <div className="mt-1">
                       <Badge variant={order.source === 'strategy' ? 'info' : 'warning'}>
-                        {order.source === 'strategy' ? '自动' : '人工'}
+                        {order.source === 'strategy' ? uiText('auto.components.511') : uiText('auto.components.2388')}
                       </Badge>
                     </div>
                   </td>
@@ -1639,7 +1640,7 @@ const OrdersTab: React.FC<{
                           }
                         })()}
                       >
-                        取消
+                        {uiText('auto.components.295')}
                       </Button>
                     ) : null}
                   </td>
@@ -1648,7 +1649,7 @@ const OrdersTab: React.FC<{
             </tbody>
           </table>
           {!loading && orders.length === 0 ? (
-            <EmptyState title="暂无订单" description="提交 paper 或券商订单后会显示在这里。" />
+            <EmptyState title={uiText('auto.pages.548')} description={uiText('auto.pages.549')} />
           ) : null}
         </div>
       </section>
@@ -1739,10 +1740,10 @@ const BrokersTab: React.FC = () => {
     <div className="space-y-5">
       <div className="grid gap-5 xl:grid-cols-[0.8fr_1.2fr]">
         <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
-          <h2 className="text-lg font-semibold text-foreground">添加券商凭证</h2>
+          <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.550')}</h2>
           <div className="mt-4 space-y-3">
             <Input
-              label="凭证名称"
+              label={uiText('auto.pages.551')}
               value={form.name}
               onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
             />
@@ -1817,15 +1818,15 @@ const BrokersTab: React.FC = () => {
               onClick={() => void createCredential()}
             >
               <KeyRound className="h-4 w-4" />
-              加密保存
+              {uiText('auto.pages.552')}
             </Button>
           </div>
         </section>
 
         <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-foreground">券商账户</h2>
-            <Button variant="ghost" size="sm" aria-label="刷新券商账户" onClick={() => void load()}>
+            <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.553')}</h2>
+            <Button variant="ghost" size="sm" aria-label={uiText('auto.pages.554')} onClick={() => void load()}>
               <RefreshCw className="h-4 w-4" />
             </Button>
           </div>
@@ -1873,7 +1874,7 @@ const BrokersTab: React.FC = () => {
               </div>
             ))}
             {credentials.length === 0 ? (
-              <EmptyState title="暂无券商凭证" description="添加 Alpaca 或 IBKR 后才可同步账户。" />
+              <EmptyState title={uiText('auto.pages.555')} description={uiText('auto.pages.556')} />
             ) : null}
           </div>
           <Button
@@ -1884,26 +1885,26 @@ const BrokersTab: React.FC = () => {
             onClick={() => void sync()}
           >
             <RefreshCw className="h-4 w-4" />
-            同步账户与持仓
+            {uiText('auto.pages.557')}
           </Button>
         </section>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
         <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
-          <h3 className="font-semibold text-foreground">账户快照</h3>
+          <h3 className="font-semibold text-foreground">{uiText('auto.pages.558')}</h3>
           {snapshot ? (
             <div className="mt-4 space-y-3 text-sm">
-              <div className="flex justify-between"><span className="text-secondary-text">账户</span><span>{snapshot.account_id}</span></div>
-              <div className="flex justify-between"><span className="text-secondary-text">现金</span><span>{formatNumber(snapshot.cash)}</span></div>
-              <div className="flex justify-between"><span className="text-secondary-text">权益</span><span>{formatNumber(snapshot.equity)}</span></div>
-              <div className="flex justify-between"><span className="text-secondary-text">购买力</span><span>{formatNumber(snapshot.buying_power)}</span></div>
+              <div className="flex justify-between"><span className="text-secondary-text">{uiText('auto.pages.559')}</span><span>{snapshot.account_id}</span></div>
+              <div className="flex justify-between"><span className="text-secondary-text">{uiText('auto.pages.560')}</span><span>{formatNumber(snapshot.cash)}</span></div>
+              <div className="flex justify-between"><span className="text-secondary-text">{uiText('auto.pages.561')}</span><span>{formatNumber(snapshot.equity)}</span></div>
+              <div className="flex justify-between"><span className="text-secondary-text">{uiText('auto.pages.562')}</span><span>{formatNumber(snapshot.buying_power)}</span></div>
             </div>
-          ) : <p className="mt-4 text-sm text-secondary-text">尚未同步。</p>}
+          ) : <p className="mt-4 text-sm text-secondary-text">{uiText('auto.pages.563')}</p>}
         </section>
         <section className="rounded-2xl border border-border/60 bg-card/60 p-5 lg:col-span-2">
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-foreground">券商持仓与对账</h3>
+            <h3 className="font-semibold text-foreground">{uiText('auto.pages.564')}</h3>
             {reconciliation ? (
               <Badge variant={statusVariant(reconciliation.status)}>{reconciliation.status}</Badge>
             ) : null}
@@ -1912,11 +1913,11 @@ const BrokersTab: React.FC = () => {
             <table className="w-full min-w-[620px] text-left text-sm">
               <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
                 <tr>
-                  <th className="px-2 py-2">标的 ID</th>
-                  <th className="px-2 py-2">方向</th>
-                  <th className="px-2 py-2">券商数量</th>
-                  <th className="px-2 py-2">策略数量</th>
-                  <th className="px-2 py-2">漂移</th>
+                  <th className="px-2 py-2">{uiText('auto.pages.565')}</th>
+                  <th className="px-2 py-2">{uiText('auto.components.764')}</th>
+                  <th className="px-2 py-2">{uiText('auto.pages.566')}</th>
+                  <th className="px-2 py-2">{uiText('auto.pages.567')}</th>
+                  <th className="px-2 py-2">{uiText('auto.pages.568')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/40">
@@ -1940,7 +1941,7 @@ const BrokersTab: React.FC = () => {
               </tbody>
             </table>
             {(reconciliation?.items.length ?? positions.length) === 0 ? (
-              <EmptyState title="暂无持仓数据" description="同步券商账户后显示持仓和漂移。" />
+              <EmptyState title={uiText('auto.pages.569')} description={uiText('auto.pages.570')} />
             ) : null}
           </div>
         </section>
@@ -2007,27 +2008,27 @@ const UsersTab: React.FC = () => {
   return (
     <div className="grid gap-5 xl:grid-cols-[0.72fr_1.28fr]">
       <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
-        <h2 className="text-lg font-semibold text-foreground">创建用户</h2>
+        <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.571')}</h2>
         <div className="mt-4 space-y-3">
           <Input
-            label="用户名"
+            label={uiText('auto.pages.473')}
             value={form.username}
             onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))}
           />
           <Input
-            label="初始密码"
+            label={uiText('auto.pages.572')}
             type="password"
             value={form.password}
             onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))}
           />
           <div className="grid grid-cols-2 gap-3">
             <Input
-              label="显示名称"
+              label={uiText('auto.pages.474')}
               value={form.display_name}
               onChange={(event) => setForm((current) => ({ ...current, display_name: event.target.value }))}
             />
             <Select
-              label="角色"
+              label={uiText('auto.pages.485')}
               value={form.role}
               onChange={(value) => setForm((current) => ({ ...current, role: value as PlatformRole }))}
               options={[
@@ -2039,7 +2040,7 @@ const UsersTab: React.FC = () => {
             />
           </div>
           <Input
-            label="邮箱"
+            label={uiText('auto.pages.573')}
             value={form.email}
             onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))}
           />
@@ -2050,15 +2051,15 @@ const UsersTab: React.FC = () => {
             onClick={() => void createUser()}
           >
             <Users className="h-4 w-4" />
-            创建用户
+            {uiText('auto.pages.571')}
           </Button>
         </div>
       </section>
 
       <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-foreground">平台用户</h2>
-          <Button variant="ghost" size="sm" aria-label="刷新用户" onClick={() => void load()}>
+          <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.574')}</h2>
+          <Button variant="ghost" size="sm" aria-label={uiText('auto.pages.575')} onClick={() => void load()}>
             <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
@@ -2067,10 +2068,10 @@ const UsersTab: React.FC = () => {
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
               <tr>
-                <th className="px-2 py-2">用户</th>
-                <th className="px-2 py-2">角色</th>
-                <th className="px-2 py-2">状态</th>
-                <th className="px-2 py-2">最近登录</th>
+                <th className="px-2 py-2">{uiText('auto.pages.576')}</th>
+                <th className="px-2 py-2">{uiText('auto.pages.485')}</th>
+                <th className="px-2 py-2">{uiText('auto.components.15')}</th>
+                <th className="px-2 py-2">{uiText('auto.pages.577')}</th>
                 <th className="px-2 py-2" />
               </tr>
             </thead>
@@ -2107,7 +2108,7 @@ const UsersTab: React.FC = () => {
                         status: user.status === 'active' ? 'disabled' : 'active',
                       })}
                     >
-                      {user.status === 'active' ? '停用' : '启用'}
+                      {user.status === 'active' ? uiText('auto.components.1579') : uiText('auto.components.1580')}
                     </Button>
                   </td>
                 </tr>
@@ -2191,10 +2192,10 @@ const SettingsTab: React.FC = () => {
       <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-foreground">个人 AI 配置</h2>
-            <p className="mt-1 text-sm text-secondary-text">仅当前登录用户可见和使用。</p>
+            <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.578')}</h2>
+            <p className="mt-1 text-sm text-secondary-text">{uiText('auto.pages.579')}</p>
           </div>
-          <Button variant="ghost" size="sm" aria-label="刷新个人设置" onClick={() => void load()}>
+          <Button variant="ghost" size="sm" aria-label={uiText('auto.pages.580')} onClick={() => void load()}>
             <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
@@ -2221,27 +2222,27 @@ const SettingsTab: React.FC = () => {
         </div>
         <Button className="mt-5 w-full" isLoading={saving} onClick={() => void save()}>
           <Save className="h-4 w-4" />
-          保存个人配置
+          {uiText('auto.pages.581')}
         </Button>
       </section>
 
       <section className="rounded-2xl border border-border/60 bg-card/60 p-5">
-        <h2 className="text-lg font-semibold text-foreground">当前配置</h2>
+        <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.582')}</h2>
         <div className="mt-4 space-y-3 text-sm">
           <div className="flex justify-between gap-4">
-            <span className="text-secondary-text">主模型</span>
+            <span className="text-secondary-text">{uiText('auto.components.2046')}</span>
             <span className="text-right text-foreground">{values.LITELLM_MODEL || '--'}</span>
           </div>
           <div className="flex justify-between gap-4">
-            <span className="text-secondary-text">兼容地址</span>
+            <span className="text-secondary-text">{uiText('auto.pages.583')}</span>
             <span className="truncate text-right text-foreground">{values.OPENAI_BASE_URL || '--'}</span>
           </div>
           <div className="flex justify-between gap-4">
-            <span className="text-secondary-text">渠道</span>
+            <span className="text-secondary-text">{uiText('auto.pages.130')}</span>
             <span className="text-right text-foreground">{values.LLM_CHANNELS || '--'}</span>
           </div>
           <div className="flex justify-between gap-4">
-            <span className="text-secondary-text">已配置密钥</span>
+            <span className="text-secondary-text">{uiText('auto.pages.584')}</span>
             <span className="text-right text-foreground">
               {['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY']
                 .filter((key) => Boolean(values[key]))
@@ -2276,8 +2277,8 @@ const PlatformDashboard: React.FC<{
     <AppPage>
       <PageHeader
         eyebrow="Multi-user Trading"
-        title="多用户交易平台"
-        description="用于多账号权限、策略运行、模拟或实盘券商订单、成交资金台账与执行回测；资产总览和盯盘请进入“资产与战术中控台”。"
+        title={uiText('auto.pages.585')}
+        description={uiText('auto.pages.586')}
         actions={(
           <>
             <Badge variant="success">{user.role}</Badge>
@@ -2290,7 +2291,7 @@ const PlatformDashboard: React.FC<{
         )}
       />
 
-      <nav className="mt-5 flex flex-wrap gap-2 rounded-2xl border border-border/60 bg-card/60 p-2" aria-label="策略执行台页签">
+      <nav className="mt-5 flex flex-wrap gap-2 rounded-2xl border border-border/60 bg-card/60 p-2" aria-label={uiText('auto.pages.587')}>
         {tabs.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
@@ -2360,7 +2361,7 @@ const TradingPlatformPage: React.FC<{ embedded?: boolean }> = ({ embedded = fals
       <AppPage className="max-w-2xl">
         <InlineAlert
           variant="danger"
-          title="交易平台不可用"
+          title={uiText('auto.pages.588')}
           message={error}
           action={<Button onClick={() => void loadStatus()}>重试</Button>}
         />

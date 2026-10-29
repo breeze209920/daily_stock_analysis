@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, WifiOff, X, CreditCard, ServerCrash } from 'lucide-react';
 import { useGlobalAlertStore } from '../../stores/globalAlertStore';
+import { uiText } from '../../i18n/translate';
 
 /** 网络异常弹窗自动重试：展示后延迟自动重连，最多尝试 2 次，避免用户反复手动点击 */
 const AUTO_RETRY_DELAY_MS = 4000;
@@ -114,7 +115,7 @@ export const GlobalAlertModal: React.FC = () => {
       <button
         onClick={hideAlert}
         className="absolute right-4 top-4 rounded-md p-1 text-secondary-text hover:bg-hover hover:text-foreground transition-colors"
-        aria-label="关闭"
+        aria-label={uiText('auto.components.207')}
       >
         <X className="h-4 w-4" />
       </button>
@@ -147,7 +148,7 @@ export const GlobalAlertModal: React.FC = () => {
             onClick={hideAlert}
             className="mt-2 w-full rounded-lg px-4 py-2 text-xs text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
           >
-            稍后再说
+            {uiText('auto.components.208')}
           </button>
         )}
       </div>

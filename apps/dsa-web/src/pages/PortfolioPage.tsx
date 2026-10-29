@@ -51,6 +51,7 @@ import type {
 } from '../types/portfolio';
 import { areStockCodesEquivalent, normalizeStockCode } from '../utils/stockCode';
 import { parseDecisionSignalDate } from '../utils/decisionSignalTime';
+import { uiText } from '../i18n/translate';
 
 
 const PIE_COLORS = ['#00d4ff', '#00ff88', '#ffaa00', '#ff7a45', '#7f8cff', '#ff4466'];
@@ -1063,15 +1064,15 @@ const PortfolioPage: React.FC<{
       <section className="overflow-hidden rounded-xl border border-border/70 bg-card/40">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70 px-3 py-3 md:px-4">
           <div className="min-w-0">
-            <h1 className="text-base font-semibold text-foreground md:text-lg">资产与战术中控台</h1>
+            <h1 className="text-base font-semibold text-foreground md:text-lg">{uiText('auto.pages.242')}</h1>
             <p className="mt-1 text-xs text-secondary-text md:text-sm">
-              先盯持仓执行，再核对资产结构、风险敞口与收益归因。
+              {uiText('auto.pages.243')}
             </p>
           </div>
           <div
             className="flex rounded-lg border border-border/60 bg-background/45 p-1"
             role="tablist"
-            aria-label="资产与战术视图"
+            aria-label={uiText('auto.pages.244')}
           >
             <button
               type="button"
@@ -1080,7 +1081,7 @@ const PortfolioPage: React.FC<{
               className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${activeMainTab === 'tactical' ? 'bg-blue-500/15 text-blue-400' : 'text-secondary-text hover:bg-hover hover:text-foreground'}`}
               onClick={() => setActiveMainTab('tactical')}
             >
-              战术盯盘
+              {uiText('auto.pages.245')}
             </button>
             <button
               type="button"
@@ -1089,7 +1090,7 @@ const PortfolioPage: React.FC<{
               className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${activeMainTab === 'macro' ? 'bg-blue-500/15 text-blue-400' : 'text-secondary-text hover:bg-hover hover:text-foreground'}`}
               onClick={() => setActiveMainTab('macro')}
             >
-              资产大盘
+              {uiText('auto.pages.246')}
             </button>
           </div>
         </div>
@@ -1117,7 +1118,7 @@ const PortfolioPage: React.FC<{
                   <option value="all">{text.allAccounts}</option>
                   {accounts.map((account) => (
                     <option key={account.id} value={account.id}>
-                      {account.isVirtual ? '⭐ 关注/自选 (时时动态)' : `${account.name} (#${account.id})`}
+                      {account.isVirtual ? uiText('auto.pages.247') : `${account.name} (#${account.id})`}
                     </option>
                   ))}
                 </select>
@@ -1199,7 +1200,7 @@ const PortfolioPage: React.FC<{
       {(showCreateAccount || !hasAccounts) ? (
         <Card padding="md">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-foreground">新建账户</h2>
+            <h2 className="text-sm font-semibold text-foreground">{uiText('auto.pages.248')}</h2>
             {hasAccounts ? (
               <button
                 type="button"
@@ -1210,17 +1211,17 @@ const PortfolioPage: React.FC<{
                   setAccountCreateSuccess(null);
                 }}
               >
-                收起
+                {uiText('auto.components.102')}
               </button>
             ) : (
-              <span className="text-xs text-secondary-text">创建后自动切换到该账户</span>
+              <span className="text-xs text-secondary-text">{uiText('auto.pages.249')}</span>
             )}
           </div>
           {accountCreateError ? (
             <InlineAlert
               variant="danger"
               className="mt-2 rounded-lg px-2 py-1 text-xs shadow-none"
-              title="创建账户失败"
+              title={uiText('auto.pages.250')}
               message={accountCreateError}
             />
           ) : null}
@@ -1228,26 +1229,26 @@ const PortfolioPage: React.FC<{
             <InlineAlert
               variant="success"
               className="mt-2 rounded-lg px-2 py-1 text-xs shadow-none"
-              title="创建账户成功"
+              title={uiText('auto.pages.251')}
               message={accountCreateSuccess}
             />
           ) : null}
           <form className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2" onSubmit={handleCreateAccount}>
             <input
               className={`${PORTFOLIO_INPUT_CLASS} md:col-span-2`}
-              placeholder="账户名称（必填）"
+              placeholder={uiText('auto.pages.252')}
               value={accountForm.name}
               onChange={(e) => setAccountForm((prev) => ({ ...prev, name: e.target.value }))}
             />
             <input
               className={PORTFOLIO_INPUT_CLASS}
-              placeholder="券商（可选，如 Demo/华泰）"
+              placeholder={uiText('auto.pages.253')}
               value={accountForm.broker}
               onChange={(e) => setAccountForm((prev) => ({ ...prev, broker: e.target.value }))}
             />
             <input
               className={PORTFOLIO_INPUT_CLASS}
-              placeholder="基准币（如 CNY/USD/HKD）"
+              placeholder={uiText('auto.pages.254')}
               value={accountForm.baseCurrency}
               onChange={(e) => setAccountForm((prev) => ({ ...prev, baseCurrency: e.target.value.toUpperCase() }))}
             />
@@ -1256,15 +1257,15 @@ const PortfolioPage: React.FC<{
               value={accountForm.market}
               onChange={(e) => setAccountForm((prev) => ({ ...prev, market: e.target.value as PortfolioAccountMarket }))}
             >
-              <option value="cn">市场：A 股（cn）</option>
-              <option value="hk">市场：港股（hk）</option>
-              <option value="us">市场：美股（us）</option>
-              <option value="jp">市场：日股（jp）</option>
-              <option value="kr">市场：韩股（kr）</option>
-              <option value="tw">市场：台股（tw）</option>
+              <option value="cn">{uiText('auto.pages.255')}</option>
+              <option value="hk">{uiText('auto.pages.256')}</option>
+              <option value="us">{uiText('auto.pages.257')}</option>
+              <option value="jp">{uiText('auto.pages.258')}</option>
+              <option value="kr">{uiText('auto.pages.259')}</option>
+              <option value="tw">{uiText('auto.pages.260')}</option>
             </select>
             <button type="submit" className="btn-secondary text-sm" disabled={accountCreating}>
-              {accountCreating ? '创建中...' : '创建账户'}
+              {accountCreating ? uiText('auto.pages.261') : uiText('auto.pages.262')}
             </button>
           </form>
         </Card>
@@ -1323,27 +1324,27 @@ const PortfolioPage: React.FC<{
             <div className="flex gap-4 text-xs">
               {activeQuoteStock && activeQuoteStatus === 'waiting' && (
                 <div className="animate-pulse flex items-center gap-1 text-secondary-text">
-                  <span>准备获取数据 ({activeQuoteStock})...</span>
+                  <span>{uiText('auto.pages.263')}{activeQuoteStock})...</span>
                 </div>
               )}
               {activeQuoteStock && activeQuoteStatus === 'acquiring' && (
                 <div className="animate-pulse flex items-center gap-1 text-primary">
-                  <span>采集数据中 ({activeQuoteStock})...</span>
+                  <span>{uiText('auto.pages.264')}{activeQuoteStock})...</span>
                 </div>
               )}
               {activeQuoteStock && activeQuoteStatus === 'analyzing' && activeQuoteData && (
                 <div className="animate-pulse flex items-center gap-1 text-warning">
-                  <span>已获取 {activeQuoteData.current_price}，全盘分析中...</span>
+                  <span>{uiText('auto.pages.265')} {activeQuoteData.current_price}{uiText('auto.pages.266')}</span>
                 </div>
               )}
               {activeQuoteStock && activeQuoteStatus === 'done' && activeQuoteData && (
                 <div className="text-success flex items-center gap-1">
-                  <span>{activeQuoteData.stock_name || activeQuoteData.stock_code}: {activeQuoteData.current_price} 分析已触发</span>
+                  <span>{activeQuoteData.stock_name || activeQuoteData.stock_code}: {activeQuoteData.current_price} {uiText('auto.pages.267')}</span>
                 </div>
               )}
               {activeQuoteStatus === 'error' && activeQuoteError && (
                 <div className="text-danger flex items-center gap-1">
-                  <span>操作失败: {activeQuoteError}</span>
+                  <span>{uiText('auto.pages.268')} {activeQuoteError}</span>
                 </div>
               )}
               <span className="text-secondary-text">{formatUiText(text.countItems, { count: positionRows.length })}</span>
@@ -1352,7 +1353,7 @@ const PortfolioPage: React.FC<{
           {portfolioSignalsWarning ? (
             <InlineAlert
               variant="warning"
-              title={'AI 建议降级'}
+              title={uiText('auto.pages.686')}
               message={portfolioSignalsWarning}
               className="mb-3 rounded-xl px-3 py-2 text-xs shadow-none"
             />
@@ -1444,80 +1445,80 @@ const PortfolioPage: React.FC<{
       />
       <section className="grid grid-cols-1 xl:grid-cols-3 gap-3">
         <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-3">手工录入：交易</h3>
+          <h3 className="text-sm font-semibold text-foreground mb-3">{uiText('auto.pages.269')}</h3>
           <form className="space-y-2" onSubmit={handleTradeSubmit}>
-            <input className={PORTFOLIO_INPUT_CLASS} placeholder="股票代码（例如 600519）" value={tradeForm.symbol}
+            <input className={PORTFOLIO_INPUT_CLASS} placeholder={uiText('auto.pages.270')} value={tradeForm.symbol}
               onChange={(e) => setTradeForm((prev) => ({ ...prev, symbol: e.target.value }))} required />
             <div className="grid grid-cols-2 gap-2">
               <input className={PORTFOLIO_INPUT_CLASS} type="date" value={tradeForm.tradeDate}
                 onChange={(e) => setTradeForm((prev) => ({ ...prev, tradeDate: e.target.value }))} required />
               <select className={PORTFOLIO_SELECT_CLASS} value={tradeForm.side}
                 onChange={(e) => setTradeForm((prev) => ({ ...prev, side: e.target.value as PortfolioSide }))}>
-                <option value="buy">买入</option>
-                <option value="sell">卖出</option>
+                <option value="buy">{uiText('auto.components.721')}</option>
+                <option value="sell">{uiText('auto.components.722')}</option>
               </select>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="数量（必填）" value={tradeForm.quantity}
+              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder={uiText('auto.pages.271')} value={tradeForm.quantity}
                 onChange={(e) => setTradeForm((prev) => ({ ...prev, quantity: e.target.value }))} required />
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="成交价（必填）" value={tradeForm.price}
+              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder={uiText('auto.pages.272')} value={tradeForm.price}
                 onChange={(e) => setTradeForm((prev) => ({ ...prev, price: e.target.value }))} required />
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="手续费（可选）" value={tradeForm.fee}
+              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder={uiText('auto.pages.273')} value={tradeForm.fee}
                 onChange={(e) => setTradeForm((prev) => ({ ...prev, fee: e.target.value }))} />
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="税费（可选）" value={tradeForm.tax}
+              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder={uiText('auto.pages.274')} value={tradeForm.tax}
                 onChange={(e) => setTradeForm((prev) => ({ ...prev, tax: e.target.value }))} />
             </div>
-            <p className="text-xs text-secondary-text">手续费和税费可留空，系统将按 0 处理。</p>
-            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>提交交易</button>
+            <p className="text-xs text-secondary-text">{uiText('auto.pages.275')}</p>
+            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>{uiText('auto.pages.276')}</button>
           </form>
         </Card>
 
         <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-3">手工录入：资金流水</h3>
+          <h3 className="text-sm font-semibold text-foreground mb-3">{uiText('auto.pages.277')}</h3>
           <form className="space-y-2" onSubmit={handleCashSubmit}>
             <div className="grid grid-cols-2 gap-2">
               <input className={PORTFOLIO_INPUT_CLASS} type="date" value={cashForm.eventDate}
                 onChange={(e) => setCashForm((prev) => ({ ...prev, eventDate: e.target.value }))} required />
               <select className={PORTFOLIO_SELECT_CLASS} value={cashForm.direction}
                 onChange={(e) => setCashForm((prev) => ({ ...prev, direction: e.target.value as PortfolioCashDirection }))}>
-                <option value="in">流入</option>
-                <option value="out">流出</option>
+                <option value="in">{uiText('auto.pages.278')}</option>
+                <option value="out">{uiText('auto.pages.279')}</option>
               </select>
             </div>
-            <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="金额"
+            <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder={uiText('auto.pages.280')}
               value={cashForm.amount} onChange={(e) => setCashForm((prev) => ({ ...prev, amount: e.target.value }))} required />
-            <input className={PORTFOLIO_INPUT_CLASS} placeholder={`币种（可选，默认 ${writableAccount?.baseCurrency || '账户基准币'}）`} value={cashForm.currency}
+            <input className={PORTFOLIO_INPUT_CLASS} placeholder={`币种（可选，默认 ${writableAccount?.baseCurrency || uiText('auto.pages.687')}）`} value={cashForm.currency}
               onChange={(e) => setCashForm((prev) => ({ ...prev, currency: e.target.value }))} />
-            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>提交资金流水</button>
+            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>{uiText('auto.pages.281')}</button>
           </form>
         </Card>
 
         <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-3">手工录入：公司行为</h3>
+          <h3 className="text-sm font-semibold text-foreground mb-3">{uiText('auto.pages.282')}</h3>
           <form className="space-y-2" onSubmit={handleCorporateSubmit}>
-            <input className={PORTFOLIO_INPUT_CLASS} placeholder="股票代码" value={corpForm.symbol}
+            <input className={PORTFOLIO_INPUT_CLASS} placeholder={uiText('auto.components.1225')} value={corpForm.symbol}
               onChange={(e) => setCorpForm((prev) => ({ ...prev, symbol: e.target.value }))} required />
             <div className="grid grid-cols-2 gap-2">
               <input className={PORTFOLIO_INPUT_CLASS} type="date" value={corpForm.effectiveDate}
                 onChange={(e) => setCorpForm((prev) => ({ ...prev, effectiveDate: e.target.value }))} required />
               <select className={PORTFOLIO_SELECT_CLASS} value={corpForm.actionType}
                 onChange={(e) => setCorpForm((prev) => ({ ...prev, actionType: e.target.value as PortfolioCorporateActionType }))}>
-                <option value="cash_dividend">现金分红</option>
-                <option value="split_adjustment">拆并股调整</option>
+                <option value="cash_dividend">{uiText('auto.pages.283')}</option>
+                <option value="split_adjustment">{uiText('auto.pages.284')}</option>
               </select>
             </div>
             {corpForm.actionType === 'cash_dividend' ? (
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.000001" placeholder="每股分红"
+              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.000001" placeholder={uiText('auto.pages.285')}
                 value={corpForm.cashDividendPerShare}
                 onChange={(e) => setCorpForm((prev) => ({ ...prev, cashDividendPerShare: e.target.value, splitRatio: '' }))} required />
             ) : (
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.000001" placeholder="拆并股比例"
+              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.000001" placeholder={uiText('auto.pages.286')}
                 value={corpForm.splitRatio}
                 onChange={(e) => setCorpForm((prev) => ({ ...prev, splitRatio: e.target.value, cashDividendPerShare: '' }))} required />
             )}
-            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>提交企业行为</button>
+            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>{uiText('auto.pages.287')}</button>
           </form>
         </Card>
       </section>
@@ -1530,16 +1531,16 @@ const PortfolioPage: React.FC<{
         />
 
         <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-3">事件记录</h3>
+          <h3 className="text-sm font-semibold text-foreground mb-3">{uiText('auto.pages.288')}</h3>
           <div className="space-y-2">
             <div className="grid grid-cols-2 gap-2">
               <select className={PORTFOLIO_SELECT_CLASS} value={eventType} onChange={(e) => setEventType(e.target.value as EventType)}>
-                <option value="trade">交易流水</option>
-                <option value="cash">资金流水</option>
-                <option value="corporate">公司行为</option>
+                <option value="trade">{uiText('auto.pages.289')}</option>
+                <option value="cash">{uiText('auto.components.2253')}</option>
+                <option value="corporate">{uiText('auto.pages.290')}</option>
               </select>
               <button type="button" className="btn-secondary text-sm" onClick={() => void loadEvents()} disabled={eventLoading}>
-                {eventLoading ? '加载中...' : '刷新流水'}
+                {eventLoading ? uiText('auto.components.174') : uiText('auto.pages.291')}
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -1547,40 +1548,40 @@ const PortfolioPage: React.FC<{
               <input className={PORTFOLIO_INPUT_CLASS} type="date" value={eventDateTo} onChange={(e) => setEventDateTo(e.target.value)} />
             </div>
             {(eventType === 'trade' || eventType === 'corporate') ? (
-              <input className={PORTFOLIO_INPUT_CLASS} placeholder="按股票代码筛选" value={eventSymbol}
+              <input className={PORTFOLIO_INPUT_CLASS} placeholder={uiText('auto.pages.292')} value={eventSymbol}
                 onChange={(e) => setEventSymbol(e.target.value)} />
             ) : null}
             {eventType === 'trade' ? (
               <select className={PORTFOLIO_SELECT_CLASS} value={eventSide} onChange={(e) => setEventSide(e.target.value as '' | PortfolioSide)}>
-                <option value="">全部买卖方向</option>
-                <option value="buy">买入</option>
-                <option value="sell">卖出</option>
+                <option value="">{uiText('auto.pages.293')}</option>
+                <option value="buy">{uiText('auto.components.721')}</option>
+                <option value="sell">{uiText('auto.components.722')}</option>
               </select>
             ) : null}
             {eventType === 'cash' ? (
               <select className={PORTFOLIO_SELECT_CLASS} value={eventDirection}
                 onChange={(e) => setEventDirection(e.target.value as '' | PortfolioCashDirection)}>
-                <option value="">全部资金方向</option>
-                <option value="in">流入</option>
-                <option value="out">流出</option>
+                <option value="">{uiText('auto.pages.294')}</option>
+                <option value="in">{uiText('auto.pages.278')}</option>
+                <option value="out">{uiText('auto.pages.279')}</option>
               </select>
             ) : null}
             {eventType === 'corporate' ? (
               <select className={PORTFOLIO_SELECT_CLASS} value={eventActionType}
                 onChange={(e) => setEventActionType(e.target.value as '' | PortfolioCorporateActionType)}>
-                <option value="">全部公司行为</option>
-                <option value="cash_dividend">现金分红</option>
-                <option value="split_adjustment">拆并股调整</option>
+                <option value="">{uiText('auto.pages.295')}</option>
+                <option value="cash_dividend">{uiText('auto.pages.283')}</option>
+                <option value="split_adjustment">{uiText('auto.pages.284')}</option>
               </select>
             ) : null}
             <div className="text-[11px] text-secondary-text">
-              {writeBlocked ? '删除修正仅在单账户视图可用。请先选择具体账户后再删除错误流水。' : '如有错误流水，可直接删除后重新录入。'}
+              {writeBlocked ? uiText('auto.pages.296') : uiText('auto.pages.297')}
             </div>
             <div className="max-h-64 overflow-auto rounded-lg border border-border/70 p-2">
               {eventType === 'trade' && tradeEvents.map((item) => (
                 <div key={`t-${item.id}`} className="flex items-start justify-between gap-3 border-b border-border/50 py-2 text-xs text-secondary-text">
                   <div className="min-w-0">
-                    {item.tradeDate} {formatSideLabel(item.side)} {item.symbol} 数量={item.quantity} 价格={item.price}
+                    {item.tradeDate} {formatSideLabel(item.side)} {item.symbol} {uiText('auto.pages.298')}{item.quantity} {uiText('auto.pages.299')}{item.price}
                   </div>
                   {!writeBlocked ? (
                     <button
@@ -1592,7 +1593,7 @@ const PortfolioPage: React.FC<{
                         message: `确认删除 ${item.tradeDate} 的${formatSideLabel(item.side)}流水 ${item.symbol}（数量 ${item.quantity}，价格 ${item.price}）吗？`,
                       })}
                     >
-                      删除
+                      {uiText('auto.components.1284')}
                     </button>
                   ) : null}
                 </div>
@@ -1612,7 +1613,7 @@ const PortfolioPage: React.FC<{
                         message: `确认删除 ${item.eventDate} 的资金流水（${formatCashDirectionLabel(item.direction)} ${item.amount} ${item.currency}）吗？`,
                       })}
                     >
-                      删除
+                      {uiText('auto.components.1284')}
                     </button>
                   ) : null}
                 </div>
@@ -1632,7 +1633,7 @@ const PortfolioPage: React.FC<{
                         message: `确认删除 ${item.effectiveDate} 的公司行为 ${formatCorporateActionLabel(item.actionType)}（${item.symbol}）吗？`,
                       })}
                     >
-                      删除
+                      {uiText('auto.components.1284')}
                     </button>
                   ) : null}
                 </div>
@@ -1642,22 +1643,22 @@ const PortfolioPage: React.FC<{
                   || (eventType === 'cash' && cashEvents.length === 0)
                   || (eventType === 'corporate' && corporateEvents.length === 0)) ? (
                     <EmptyState
-                      title="暂无流水"
-                      description="调整筛选条件或先录入一笔交易、资金流水或公司行为。"
+                      title={uiText('auto.pages.300')}
+                      description={uiText('auto.pages.301')}
                       className="border-none bg-transparent px-3 py-6 shadow-none"
                     />
                   ) : null}
             </div>
             <div className="flex items-center justify-between text-xs text-secondary-text">
-              <span>第 {eventPage} / {totalEventPages} 页</span>
+              <span>{uiText('auto.pages.39')} {eventPage} / {totalEventPages} {uiText('auto.pages.302')}</span>
               <div className="flex gap-2">
                 <button type="button" className="btn-secondary text-xs px-3 py-1" disabled={eventPage <= 1}
                   onClick={() => setEventPage((prev) => Math.max(1, prev - 1))}>
-                  上一页
+                  {uiText('auto.pages.303')}
                 </button>
                 <button type="button" className="btn-secondary text-xs px-3 py-1" disabled={eventPage >= totalEventPages}
                   onClick={() => setEventPage((prev) => Math.min(totalEventPages, prev + 1))}>
-                  下一页
+                  {uiText('auto.pages.304')}
                 </button>
               </div>
             </div>
@@ -1666,10 +1667,10 @@ const PortfolioPage: React.FC<{
       </section>
       <ConfirmDialog
         isOpen={Boolean(pendingDelete)}
-        title="删除错误流水"
+        title={uiText('auto.pages.305')}
         message={pendingDelete?.message || '确认删除这条流水吗？'}
-        confirmText={deleteLoading ? '删除中...' : '确认删除'}
-        cancelText="取消"
+        confirmText={deleteLoading ? uiText('auto.pages.688') : uiText('auto.pages.689')}
+        cancelText={uiText('auto.components.295')}
         isDanger
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => {
@@ -1703,7 +1704,7 @@ const PortfolioPage: React.FC<{
 
       {activeMainTab === 'tactical' && (
         <div className="flex-1 space-y-3">
-          <PortfolioExposureWidget priorityFilter="SHADOW" title="暗盘交易风险敞口" />
+          <PortfolioExposureWidget priorityFilter="SHADOW" title={uiText('auto.pages.306')} />
           <LockedStocksPanel />
         </div>
       )}

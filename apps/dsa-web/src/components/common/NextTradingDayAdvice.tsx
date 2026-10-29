@@ -1,6 +1,7 @@
 import React from 'react';
 import { ShieldCheck, ShieldAlert, Ban, Info } from 'lucide-react';
 import { Tooltip } from './Tooltip';
+import { uiText } from '../../i18n/translate';
 
 /** 格式化下一交易日为「M月D日 周X」 */
 const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -81,7 +82,7 @@ export const NextTradingDayAdvice: React.FC<NextTradingDayAdviceProps> = React.m
       <div className="mx-3 mt-1.5 rounded-lg border border-primary/20 bg-card/60 px-2.5 py-1 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[10px] sm:text-[11px] leading-tight">
         {/* 标题 */}
         <span className="shrink-0 font-semibold tracking-wide text-muted-text">
-          下一交易日{nextTradingDate ? `（${formatNextTradingDay(nextTradingDate)}）` : ''}建议
+          {uiText('auto.components.260')}{nextTradingDate ? `（${formatNextTradingDay(nextTradingDate)}）` : ''}{uiText('auto.components.374')}
         </span>
 
         {/* 主结果：中性「非交易信号」徽标（已下线：收敛至标题栏一处声明，见 SHOW_DECISION_SIGNAL_CHIP） */}
@@ -105,7 +106,7 @@ export const NextTradingDayAdvice: React.FC<NextTradingDayAdviceProps> = React.m
         ) : (
           <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-gray-500/30 bg-gray-500/10 px-1.5 py-px font-bold text-gray-400">
             <Info className="h-3 w-3" />
-            <span>待评估</span>
+            <span>{uiText('auto.components.375')}</span>
           </span>
         )}
 
@@ -113,7 +114,7 @@ export const NextTradingDayAdvice: React.FC<NextTradingDayAdviceProps> = React.m
         <span className="min-w-0 flex-1 truncate text-muted-text">{detailText}</span>
 
         {/* 免责 */}
-        <span className="shrink-0 opacity-60 text-muted-text">AI 仅供参考</span>
+        <span className="shrink-0 opacity-60 text-muted-text">{uiText('auto.components.376')}</span>
       </div>
     );
   },

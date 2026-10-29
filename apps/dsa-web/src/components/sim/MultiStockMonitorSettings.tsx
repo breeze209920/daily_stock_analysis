@@ -15,6 +15,7 @@ import {
 } from '../../stores/multiStockMonitorStore';
 import { validateMonitorAlertConfig } from '../../utils/multiStockMonitorAlerts';
 import { requestNotificationPermission } from '../../utils/notificationUtils';
+import { uiText } from '../../i18n/translate';
 
 interface MultiStockMonitorSettingsProps {
   open: boolean;
@@ -217,7 +218,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
     <Modal
       open={open}
       size="large"
-      title="盯盘设置 · 预警与通知"
+      title={uiText('auto.components.2104')}
       onCancel={onClose}
       footer={
         <>
@@ -232,7 +233,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
     >
       <div className="space-y-4">
         <section className="rounded-lg border border-border/60 bg-background/35 p-3">
-          <div className="mb-2 text-xs font-semibold text-foreground">通知渠道</div>
+          <div className="mb-2 text-xs font-semibold text-foreground">{uiText('auto.components.2105')}</div>
           <div className="grid gap-2 sm:grid-cols-3">
             {notificationOptions.map((option) => {
               const Icon = option.icon;
@@ -266,10 +267,10 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
             })}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-text">
-            <span>桌面权限：{permission === 'granted' ? '已允许' : permission === 'denied' ? '已拒绝' : permission === 'unsupported' ? '当前浏览器不支持' : '未授权'}</span>
+            <span>{uiText('auto.components.2106')}{permission === 'granted' ? uiText('auto.components.2107') : permission === 'denied' ? uiText('auto.components.2108') : permission === 'unsupported' ? uiText('auto.components.2109') : uiText('auto.components.2110')}</span>
             {permission === 'default' || permission === 'denied' ? (
               <Button size="xsm" variant="outline" onClick={() => void requestDesktopPermission()}>
-                申请权限
+                {uiText('auto.components.2111')}
               </Button>
             ) : null}
           </div>
@@ -277,7 +278,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
 
         {items.length === 0 ? (
           <p className="rounded-md border border-border/50 bg-background/35 px-3 py-8 text-center text-xs text-muted-text">
-            先添加盯盘个股，再配置个股预警。
+            {uiText('auto.components.2112')}
           </p>
         ) : (
           <div className="grid min-h-0 gap-3 lg:grid-cols-[190px_minmax(0,1fr)]">
@@ -308,12 +309,12 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
                       <span className="ml-2 font-mono text-xs text-muted-text">{selectedItem.code}</span>
                     </div>
                     <p className="mt-0.5 text-[10px] text-muted-text">
-                      买入价 {selectedItem.buyPrice == null ? '未设置' : selectedItem.buyPrice.toFixed(2)}
-                      {selectedItem.buyPriceSource === 'position' ? ' · 持仓成本同步' : selectedItem.buyPriceSource === 'manual' ? ' · 手动录入' : ''}
+                      {uiText('auto.components.1849')} {selectedItem.buyPrice == null ? uiText('auto.components.2113') : selectedItem.buyPrice.toFixed(2)}
+                      {selectedItem.buyPriceSource === 'position' ? ' ' + uiText('auto.components.2114') : selectedItem.buyPriceSource === 'manual' ? ' ' + uiText('auto.components.2115') : ''}
                     </p>
                   </div>
                   <Button size="xsm" variant="ghost" onClick={applySelectedToAll}>
-                    应用到全部
+                    {uiText('auto.components.2116')}
                   </Button>
                 </div>
 

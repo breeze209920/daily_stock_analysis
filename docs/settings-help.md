@@ -28,6 +28,41 @@
 - 该语言开关不属于 `.env` 配置字段，不在 `system/config` 的可配置字段清单中体现。
 - 界面切换会同步 `document.documentElement.lang`（`zh-CN` 或 `en`）以利于可访问性与无障碍语义。
 
+## 界面文案配置（设置 → 文案配置）
+
+Web 界面所有展示文案都已收口到统一文案表，可在「设置 → 文案配置」页免编译、免重启地在线改写。
+
+- **默认文案**（唯一事实源）：`apps/dsa-web/src/i18n/uiText.ts` 存放语义键（`common.*`、`settings.*`、`dashboard.*` 等，含 `zh` / `en` 两份）；`apps/dsa-web/src/i18n/uiTextAuto.ts` 存放历史硬编码文案按原文去重后的键（`auto.<目录>.<序号>`），由脚本生成，不手工排序。
+- **覆盖值**（后台可改）：只存改写过的那部分，落在 SQLite 的 `ui_text_overrides` 表；`ui_text_versions` 每次写入追加一份全量快照，保留最近 200 条，可在页面上查看历史并一键回滚。
+- **接口**：`GET /api/v1/ui-text/bundle`（免鉴权，返回 `version` / `updated_at` / 按语言分组的覆盖值）、`GET /api/v1/ui-text/versions`、`GET /api/v1/ui-text/versions/{id}`、`POST /api/v1/ui-text/entries`、`POST /api/v1/ui-text/reset`、`POST /api/v1/ui-text/versions/{id}/restore`；写接口与系统配置一致，需要管理员权限。
+- **fallback 链**：当前语言覆盖值 → 当前语言默认文案 → 中文覆盖值 → 中文默认文案 → 键名，任何一层丢失都不会渲染空白。
+- **热生效**：页面启动拉取一次 `bundle`，之后每分钟与页面重新可见时按 `version` 对齐；保存成功后立即刷新，`UiLanguageProvider` 上下文更新驱动路由子树重渲染（保留页面内部状态），无需刷新或重启。
+- **重新生成 auto 文案**：改动前端源码里的硬编码文案后，在 `apps/dsa-web` 下执行 `node scripts/extract-ui-text.mjs --apply`。脚本只处理 JSX 文本、展示型属性（`aria-label` / `placeholder` / `label` / `content` 等）与展示位置的字符串字面量，跳过 `src/i18n`、测试文件、比较/分支等逻辑位置，并按原文去重复用已有键。
+- **桌面端壳层文案**（Electron 原生部分）：对话框、托盘菜单、系统通知和启动加载页由 `apps/dsa-desktop/copy.js` 的 `desktop.*` 默认文案表提供，覆盖值放在 `<userData>/desktop-copy.json`（可用环境变量 `DSA_DESKTOP_COPY_FILE` 指向其他路径），按文件 mtime 每次调用重新读取，改完文件下一次弹窗即生效；读不到或 JSON 非法时回退默认文案。这部分不经过 Web「文案配置」页，也不写 `ui_text_overrides`。
+- **不纳入文案表**：`.env` 配置项、报告正文与通知长正文（后端模板渲染出的结果，不是模板本身）、日志与异常堆栈（随 `REPORT_LANGUAGE` 或原样输出）；通知与机器人回复里的固定短文案改由下节的「后端通知 / 机器人文案」机制维护，LLM prompt 与报告模板改由「Prompt 与报告模板」页维护（见 `docs/prompt-and-report-templates.md`）。
+
+### 后端通知 / 机器人文案
+
+后端通知渠道展示名、大盘休市提示和机器人命令回复使用同一套覆盖表，键名、默认值与解析器都在后端代码里。
+
+- **键命名**：`backend.notify.<名字>` 用于通知相关文案（如 `backend.notify.channel.wechat`、`backend.notify.marketClosed`）；`backend.bot.<命令>.<名字>` 用于机器人回复（如 `backend.bot.help.title`、`backend.bot.ask.analysisFailed`）。
+- **默认文案**：`src/services/backend_copy.py` 的 `BACKEND_COPY_DEFAULTS`，值与迁移前代码里的中文原文逐字一致；设置页「默认」列展示的就是这里的内容。
+- **解析优先级**：当前 `REPORT_LANGUAGE` 语言的覆盖值 → 中文覆盖值 → 默认文案 → 键名；缺参数时保留 `{name}` 占位符，不抛异常。
+- **生效时间**：进程内按 `UITextStore.get_bundle()` 的 `version` 缓存，最多每 5 秒探测一次；在「设置 → 文案配置」保存后最迟 5 秒内对通知发送与机器人回复生效，无需重启。
+- **目录接口**：`GET /api/v1/ui-text/catalog`（免鉴权）返回 `{items: [{key, group, default_text, override: {zh, en}}]}`，`group` 由键前缀推导（`backend.notify.*` → `notify`，`backend.bot.*` → `bot`），按 `key` 排序；设置页据此把后端键并入文案列表，本地没有该键时用 `default_text` 作为默认值与 placeholder。
+- **异常回退**：数据库不可用、覆盖值读取失败或语言识别异常都会被吞掉并退回默认文案 / 键名，文案层故障不影响通知发送与机器人回复；解析器 import 期不读数据库。
+- **不进文案表的部分**：报告正文与通知长正文（渲染结果）、日志、异常堆栈、docstring / 注释；LLM prompt 与报告模板不在此表，已在下节「LLM Prompt / 报告模板配置」中提供独立的覆盖与版本机制。
+
+### LLM Prompt / 报告模板配置
+
+LLM 系统提示词与报告模板属于功能契约，不进入界面文案表，使用独立的 `prompt_overrides` / `prompt_versions` 表与管理员专属接口维护。
+
+- 默认真源仍是代码常量与 `templates/*.j2`，注册表只保存元数据，不复制文本。
+- 覆盖值保存后最多 5 秒内生效；读库或渲染异常一律回退默认内容。
+- 接口 `/api/v1/prompts/*` 全部需要管理员权限，提供目录、单条读取、保存、重置、预渲染、版本列表与回滚。
+- 修改提示词会使 provider prompt cache 失效，建议低峰期调整。
+- 完整说明见 [`docs/prompt-and-report-templates.md`](prompt-and-report-templates.md)。
+
 ## 覆盖范围
 
 PR1 覆盖基础设施与首批代表性配置项：

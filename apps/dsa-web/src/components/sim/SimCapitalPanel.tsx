@@ -25,6 +25,7 @@ import { formatDateTime, formatNumber, formatPercent } from '../../utils/format'
 import type { SimAccount, SimLedgerEntry } from '../../types/sim';
 import { Cell, cashEventLabel, DataTable, pnlClass, Row, SimSection } from './shared';
 import { SymbolLink } from './SymbolLink';
+import { uiText } from '../../i18n/translate';
 
 interface SimCapitalPanelProps {
   account: SimAccount;
@@ -377,7 +378,7 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
       {notice ? <InlineAlert variant="success" message={notice} /> : null}
 
       <SimSection
-        title="资金账户与出入金"
+        title={uiText('auto.components.2241')}
         subtitle={`${account.name} · 随登录账号自动开通，模拟资金不涉及真实入账`}
         icon={WalletCards}
         tone="primary"
@@ -394,21 +395,21 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
       >
         {/* 概览：可用 / 冻结 / 总资产 / 持仓市值 / 净入金 / 累计收益（原先埋在流水区的数字提到首屏） */}
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border/55 bg-border/40 sm:grid-cols-3 xl:grid-cols-6">
-          <MetricTile label="总资产" value={equity ? formatNumber(equity.equity) : '-'} />
-          <MetricTile label="可用资金" value={formatNumber(cashAvailable)} />
-          <MetricTile label="冻结资金" value={formatNumber(cashFrozen)} />
+          <MetricTile label={uiText('auto.components.2242')} value={equity ? formatNumber(equity.equity) : '-'} />
+          <MetricTile label={uiText('auto.components.680')} value={formatNumber(cashAvailable)} />
+          <MetricTile label={uiText('auto.components.2243')} value={formatNumber(cashFrozen)} />
           <MetricTile
-            label="持仓市值"
+            label={uiText('auto.components.681')}
             value={equity ? formatNumber(equity.marketValue) : '-'}
             hint={equity ? `成本 ${formatNumber(equity.costValue)}` : undefined}
           />
           <MetricTile
-            label="净入金"
+            label={uiText('auto.components.2244')}
             value={formatNumber(equity?.netDeposit ?? account.initialCapital)}
             hint={`初始 ${formatNumber(account.initialCapital)}`}
           />
           <MetricTile
-            label="累计收益"
+            label={uiText('auto.components.2245')}
             value={equity ? formatPercent(equity.totalReturnPct) : '-'}
             hint={equity ? `盈亏 ${formatNumber(equity.totalPnl)}` : undefined}
             tone={equity ? pnlClass(equity.totalPnl) : 'text-foreground'}
@@ -417,7 +418,7 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
 
         <div className="mt-3 rounded-lg border border-border/55 bg-background/25 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-border/60 bg-background/40 p-0.5" role="group" aria-label="资金操作">
+            <div className="inline-flex rounded-lg border border-border/60 bg-background/40 p-0.5" role="group" aria-label={uiText('auto.components.2246')}>
               {(['deposit', 'withdraw'] as const).map((direction) => {
                 const active = cashDirection === direction;
                 return (
@@ -438,12 +439,12 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
                         : 'text-secondary-text hover:text-foreground',
                     )}
                   >
-                    {direction === 'deposit' ? '入金' : '出金'}
+                    {direction === 'deposit' ? uiText('auto.components.2247') : uiText('auto.components.2248')}
                   </button>
                 );
               })}
             </div>
-            <span className="text-caption text-muted-text">常用</span>
+            <span className="text-caption text-muted-text">{uiText('auto.components.2249')}</span>
             {CASH_AMOUNT_PRESETS.map((amount) => (
               <Button
                 key={amount}
@@ -466,14 +467,14 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
                   setCashError(null);
                 }}
               >
-                全部可用
+                {uiText('auto.components.2250')}
               </Button>
             ) : null}
           </div>
 
           <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
             <Input
-              label={`${isDeposit ? '入金' : '出金'}金额（元）`}
+              label={`${isDeposit ? uiText('auto.components.2247') : uiText('auto.components.2248')}金额（元）`}
               type="number"
               min="0"
               step="1000"
@@ -495,19 +496,19 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
               onClick={submitCash}
             >
               {isDeposit ? <ArrowDownToLine className="h-4 w-4" /> : <ArrowUpFromLine className="h-4 w-4" />}
-              确认{isDeposit ? '入金' : '出金'}
+              {uiText('auto.components.2251')}{isDeposit ? uiText('auto.components.2247') : uiText('auto.components.2248')}
             </Button>
           </div>
 
           <p className="mt-2 text-caption leading-5 text-muted-text">
-            出入金只改变模拟账户可用资金，提交后立即写入下方流水；买入、费用、冻结与释放按订单归并留痕，可用余额与流水合计始终一致。
+            {uiText('auto.components.2252')}
           </p>
         </div>
       </SimSection>
 
       <SimSection
-        title="资金流水"
-        subtitle="按订单归并冻结、成交与释放分支，可用余额和流水合计保持一致"
+        title={uiText('auto.components.2253')}
+        subtitle={uiText('auto.components.2254')}
         icon={ScrollText}
         actions={
           <Button size="sm" variant="ghost" onClick={() => void loadLedger(account.id)} isLoading={ledgerBusy}>
@@ -516,11 +517,11 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
         }
       >
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-caption text-secondary-text">
-          <span>共 {ledgerGroups.length} 组资金变动</span>
+          <span>{uiText('auto.components.541')} {ledgerGroups.length} {uiText('auto.components.2255')}</span>
           <span className="font-mono tabular-nums text-muted-text">
-            可用 {formatNumber(cashAvailable)}
-            {' · '}净入金 {formatNumber(equity?.netDeposit ?? account.initialCapital)}
-            {' · '}累计收益 {equity ? formatPercent(equity.totalReturnPct) : '-'}
+            {uiText('auto.components.2256')} {formatNumber(cashAvailable)}
+            {' · '}{uiText('auto.components.2244')} {formatNumber(equity?.netDeposit ?? account.initialCapital)}
+            {' · '}{uiText('auto.components.2245')} {equity ? formatPercent(equity.totalReturnPct) : '-'}
           </span>
         </div>
         <DataTable
@@ -569,7 +570,7 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
                       className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-xs text-secondary-text hover:text-foreground"
                       aria-expanded={expanded}
                     >
-                      {expanded ? '收起' : '查看分支'}
+                      {expanded ? uiText('auto.components.102') : uiText('auto.components.2257')}
                       {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                     </button>
                   </Cell>
@@ -595,11 +596,11 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
                               {entry.amount > 0 ? '+' : ''}{formatNumber(entry.amount)}
                             </span>
                             <span className="font-mono text-muted-text">
-                              余 {formatNumber(entry.cashAfter)} / 冻 {formatNumber(entry.frozenAfter)}
+                              {uiText('auto.components.2258')} {formatNumber(entry.cashAfter)} {uiText('auto.components.2259')} {formatNumber(entry.frozenAfter)}
                             </span>
                             {index === group.entries.length - 1 ? (
                               <span className="sm:col-span-5 text-caption text-muted-text">
-                                分支完成后的账户余额已回写到上方订单汇总
+                                {uiText('auto.components.2260')}
                               </span>
                             ) : null}
                           </div>
@@ -615,8 +616,8 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
       </SimSection>
 
       <SimSection
-        title="账户维护与全局操作"
-        subtitle="初始化会清空账户交易数据（不可逆）；带「全部」的操作对所有账户生效，请谨慎使用"
+        title={uiText('auto.components.2261')}
+        subtitle={uiText('auto.components.2262')}
         icon={Wrench}
         tone="warning"
         actions={
@@ -637,33 +638,33 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
 
           <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[220px_auto_1fr] lg:items-end">
             <Input
-              label="初始资金（元）"
+              label={uiText('auto.components.2263')}
               type="number"
               min="0"
               step="1000"
               value={capitalDraft}
               onChange={(event) => setCapitalDraft(event.target.value)}
-              hint="仅修改初始资金口径，不改变可用资金"
+              hint={uiText('auto.components.2264')}
             />
             <Button
               variant="secondary"
               onClick={() => void saveInitialCapital()}
               isLoading={maintainBusy}
             >
-              保存初始资金
+              {uiText('auto.components.2265')}
             </Button>
             <div className="text-caption leading-5 text-muted-text lg:pb-2">
-              当前初始资金 {formatNumber(account.initialCapital)} · 可用资金 {formatNumber(cashAvailable)}
+              {uiText('auto.components.2266')} {formatNumber(account.initialCapital)} {uiText('auto.components.2267')} {formatNumber(cashAvailable)}
             </div>
           </div>
 
           <div className={`mt-4 grid grid-cols-1 gap-3 ${isAdmin ? 'md:grid-cols-3' : 'md:grid-cols-1'}`}>
             <div className="rounded-lg border border-danger/40 bg-danger/5 p-3">
               <div className="flex items-center gap-2 text-sm font-semibold text-danger">
-                <RotateCcw className="h-4 w-4" /> 初始化本账户
+                <RotateCcw className="h-4 w-4" /> {uiText('auto.components.2268')}
               </div>
               <p className="mt-1 text-caption leading-4 text-secondary-text">
-                资金恢复初始资金，清空持仓 / 委托 / 成交 / 做T / 流水 / 日志 / 净值 / 信号 / 干预；保留策略与自动操盘配置，并自动停止自动操盘。
+                {uiText('auto.components.2269')}
               </p>
               <Button
                 size="sm"
@@ -672,7 +673,7 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
                 onClick={() => setConfirmInitAccount(true)}
                 disabled={maintainBusy}
               >
-                初始化账户
+                {uiText('auto.components.2270')}
               </Button>
             </div>
 
@@ -680,10 +681,10 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
               <>
                 <div className="rounded-lg border border-border/55 bg-background/25 p-3">
                   <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                    <Power className="h-4 w-4" /> 全局自动交易
+                    <Power className="h-4 w-4" /> {uiText('auto.components.2271')}
                   </div>
                   <p className="mt-1 text-caption leading-4 text-secondary-text">
-                    统一启停所有账户的自动操盘，不清理任何数据（管理员操作）。
+                    {uiText('auto.components.2272')}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     <Button
@@ -692,7 +693,7 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
                       onClick={() => void toggleAllAuto(true)}
                       disabled={maintainBusy}
                     >
-                      <Power className="h-3.5 w-3.5" /> 全部启动
+                      <Power className="h-3.5 w-3.5" /> {uiText('auto.components.2273')}
                     </Button>
                     <Button
                       size="sm"
@@ -700,17 +701,17 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
                       onClick={() => void toggleAllAuto(false)}
                       disabled={maintainBusy}
                     >
-                      <PowerOff className="h-3.5 w-3.5" /> 全部暂停
+                      <PowerOff className="h-3.5 w-3.5" /> {uiText('auto.components.2274')}
                     </Button>
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-danger/40 bg-danger/5 p-3">
                   <div className="flex items-center gap-2 text-sm font-semibold text-danger">
-                    <RotateCcw className="h-4 w-4" /> 全部账户初始化
+                    <RotateCcw className="h-4 w-4" /> {uiText('auto.components.2275')}
                   </div>
                   <p className="mt-1 text-caption leading-4 text-secondary-text">
-                    跨用户初始化全部账户（管理员操作，不可逆），影响所有账户的交易数据。
+                    {uiText('auto.components.2276')}
                   </p>
                   <Button
                     size="sm"
@@ -719,7 +720,7 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
                     onClick={() => setConfirmInitAll(true)}
                     disabled={maintainBusy}
                   >
-                    全部账户初始化
+                    {uiText('auto.components.2275')}
                   </Button>
                 </div>
               </>
@@ -730,10 +731,10 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
 
       <ConfirmDialog
         isOpen={pendingCash !== null}
-        title={`确认${isDeposit ? '入金' : '出金'}金额`}
+        title={`确认${isDeposit ? uiText('auto.components.2247') : uiText('auto.components.2248')}金额`}
         message={`请确认对账户「${account.name}」${isDeposit ? '入金' : '出金'} ${formatNumber(pendingCash ?? 0)} 元。`}
-        confirmText={cashBusy ? '处理中...' : '确认'}
-        cancelText="取消"
+        confirmText={cashBusy ? uiText('auto.components.296') : uiText('auto.components.2251')}
+        cancelText={uiText('auto.components.295')}
         isDanger={!isDeposit}
         onCancel={() => setPendingCash(null)}
         onConfirm={() => void confirmCash()}
@@ -741,12 +742,12 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
 
       <ConfirmDialog
         isOpen={confirmInitAccount}
-        title="初始化本账户（不可逆）"
+        title={uiText('auto.components.2277')}
         message={`将把账户「${account.name}」的资金恢复到初始资金 ${formatNumber(
           account.initialCapital,
         )} 元，并清空全部交易数据：持仓、委托、成交、做T记录、资金流水、自动操盘日志、净值快照、信号与干预记录。策略与自动操盘配置会保留，但自动操盘将被关闭。此操作不可逆，确认继续？`}
-        confirmText={maintainBusy ? '处理中...' : '确认初始化'}
-        cancelText="取消"
+        confirmText={maintainBusy ? uiText('auto.components.296') : uiText('auto.components.2602')}
+        cancelText={uiText('auto.components.295')}
         isDanger
         onCancel={() => setConfirmInitAccount(false)}
         onConfirm={() => void resetAccount()}
@@ -755,10 +756,10 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
       {isAdmin ? (
         <ConfirmDialog
           isOpen={confirmInitAll}
-          title="全部账户初始化（不可逆）"
+          title={uiText('auto.components.2278')}
           message="将初始化系统中全部账户（跨用户）：资金恢复到各自初始资金，并清空所有账户的交易数据（持仓、委托、成交、做T、流水、日志、净值、信号、干预）。策略与自动操盘配置保留，自动操盘将被关闭。此操作影响所有账户且不可逆，确认继续？"
-          confirmText={maintainBusy ? '处理中...' : '确认全部初始化'}
-          cancelText="取消"
+          confirmText={maintainBusy ? uiText('auto.components.296') : uiText('auto.components.2603')}
+          cancelText={uiText('auto.components.295')}
           isDanger
           onCancel={() => setConfirmInitAll(false)}
           onConfirm={() => void resetAllAccounts()}

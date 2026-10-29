@@ -56,6 +56,7 @@ import {
 } from '../../utils/t0WatchlistSignal';
 import { useAlertLogStore } from '../../stores/alertLogStore';
 import { getTradeBridge, TRADE_CHANNEL_TONGHUASHUN } from '../../utils/brokerBridge';
+import { uiText } from '../../i18n/translate';
 
 interface FundManagementPanelProps {
   onSelectStock?: (code: string) => void;
@@ -659,12 +660,12 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         <div className="flex items-center gap-2">
           <Briefcase className="h-4 w-4 text-primary" />
           <h3 className="text-sm font-bold text-foreground md:text-base">
-            💰 资金管理（模拟盘）
+            {uiText('auto.components.670')}
           </h3>
           <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400">
-            实时盯盘
+            {uiText('auto.components.671')}
           </span>
-          <Tooltip content={`量化自动操盘：${autoRunning ? '运行中' : '已停止'}｜策略 ${autoStrategyLabel}`}>
+          <Tooltip content={`量化自动操盘：${autoRunning ? uiText('auto.components.673') : uiText('auto.components.674')}｜策略 ${autoStrategyLabel}`}>
             <span
               className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
                 autoRunning
@@ -673,10 +674,10 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
               }`}
             >
               <Bot className="mr-0.5 inline h-3 w-3 align-[-2px]" />
-              自动操盘 {autoRunning ? '运行中' : '已停止'}
+              {uiText('auto.components.672')} {autoRunning ? uiText('auto.components.673') : uiText('auto.components.674')}
             </span>
           </Tooltip>
-          <Tooltip content="同花顺交易通道为预留能力，尚未接入；当前仅模拟盘可下单">
+          <Tooltip content={uiText('auto.components.675')}>
             <span className="rounded border border-border/60 bg-card/60 px-1.5 py-0.5 text-[10px] text-muted-text">
               <PlugZap className="mr-0.5 inline h-3 w-3 align-[-2px]" />
               {thsBridge.capabilities.label}
@@ -686,7 +687,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         <div className="flex items-center gap-2 text-[10px] text-muted-text">
           <span className="inline-flex items-center gap-1">
             <Radio className={`h-3 w-3 ${accountValidating ? 'animate-pulse text-primary' : 'text-success'}`} />
-            行情 {accountValidating ? '刷新中' : '实时'}
+            {uiText('auto.components.676')} {accountValidating ? uiText('auto.components.677') : uiText('auto.components.407')}
           </span>
           {visibilityMode === 'pinned' && onToggleVisibility ? (
             <button
@@ -694,7 +695,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
               onClick={onToggleVisibility}
               className="rounded border border-border/60 px-1.5 py-0.5 hover:text-foreground"
             >
-              已固定
+              {uiText('auto.components.678')}
             </button>
           ) : null}
           <button
@@ -702,7 +703,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
             onClick={handleRefresh}
             className="inline-flex items-center gap-1 rounded border border-border/60 px-1.5 py-0.5 hover:text-foreground"
           >
-            <RefreshCw className="h-3 w-3" /> 刷新
+            <RefreshCw className="h-3 w-3" /> {uiText('auto.components.547')}
           </button>
         </div>
       </div>
@@ -710,28 +711,28 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       {/* 资金概览 */}
       <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-5">
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">总权益</div>
+          <div className="text-[10px] text-muted-text">{uiText('auto.components.679')}</div>
           <div className="text-sm font-bold text-foreground">{fmt2(totalEquity)}</div>
         </div>
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">可用资金</div>
+          <div className="text-[10px] text-muted-text">{uiText('auto.components.680')}</div>
           <div className="text-sm font-bold text-foreground">{fmt2(cashAvailable)}</div>
         </div>
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">持仓市值</div>
+          <div className="text-[10px] text-muted-text">{uiText('auto.components.681')}</div>
           <div className="text-sm font-bold text-foreground">{fmt2(totalMarketValue)}</div>
         </div>
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">浮动盈亏</div>
+          <div className="text-[10px] text-muted-text">{uiText('auto.components.682')}</div>
           <div className={`text-sm font-bold ${changeClass(totalUnrealized)}`}>
             {totalUnrealized > 0 ? '+' : ''}
             {fmt2(totalUnrealized)}
           </div>
         </div>
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">今日成交</div>
+          <div className="text-[10px] text-muted-text">{uiText('auto.components.683')}</div>
           <div className="text-sm font-bold text-foreground">
-            {todayFilled} 笔
+            {todayFilled} {uiText('auto.components.684')}
             {todayRealizedPnl !== 0 && (
               <span className={`ml-1 text-[10px] font-semibold ${changeClass(todayRealizedPnl)}`}>
                 ({todayRealizedPnl > 0 ? '+' : ''}
@@ -746,15 +747,14 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       <div className="mb-3">
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-foreground">
           <Bot className="h-3.5 w-3.5 text-violet-400" />
-          自动量化操盘 · 持仓盈亏明细
+          {uiText('auto.components.685')}
           <span className="text-[10px] font-normal text-muted-text">
-            （自动操盘 {autoRunning ? '运行中' : '已停止'}｜{autoStrategyLabel}｜{autoUniverseLabel}{' '}
-            {autoStatus?.universeSize ?? candidateList.length} 只｜快照 {autoSnapshotDate}）
+            {uiText('auto.components.686')} {autoRunning ? uiText('auto.components.673') : uiText('auto.components.674')}｜{autoStrategyLabel}｜{autoUniverseLabel}{' '}
+            {autoStatus?.universeSize ?? candidateList.length} {uiText('auto.components.687')} {autoSnapshotDate}）
           </span>
         </div>
         <div className="mb-2 text-[10px] leading-relaxed text-muted-text">
-          明细 = 模拟盘持仓 ∪ 自动选股候选；成本 / 市值 / 浮动盈亏仅对已买入持仓有效，
-          来源按该股最近一笔成交归因（自动 / 人工）。
+          {uiText('auto.components.688')}
         </div>
 
         {/* 选股基准（2026-10-16）：模拟盘自动选股默认与「四价强弱榜」对齐，
@@ -773,17 +773,17 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
               }`}
             >
               <Target className="h-3 w-3 shrink-0" />
-              选股基准：{basisIsFourPrice ? '四价强弱榜' : '量化精排'}
+              {uiText('auto.components.689')}{basisIsFourPrice ? uiText('auto.components.655') : uiText('auto.components.690')}
             </span>
             {basisIsFourPrice ? (
               <span className="text-muted-text">
-                目标日 {autoStatus.fourPriceRank?.targetDate || '--'}｜台账写入{' '}
-                {formatDateTimeIntl(autoStatus.fourPriceRank?.asOf) || '--'}｜样本{' '}
-                {autoStatus.fourPriceRank?.cohortSize ?? 0} 只
+                {uiText('auto.components.289')} {autoStatus.fourPriceRank?.targetDate || '--'}{uiText('auto.components.691')}{' '}
+                {formatDateTimeIntl(autoStatus.fourPriceRank?.asOf) || '--'}{uiText('auto.components.692')}{' '}
+                {autoStatus.fourPriceRank?.cohortSize ?? 0} {uiText('auto.components.292')}
               </span>
             ) : (
               <span className="text-muted-text">
-                （四价强弱榜不可用或已在策略里关闭：候选改由量化快照精排产生）
+                {uiText('auto.components.693')}
               </span>
             )}
           </div>
@@ -792,17 +792,17 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         <div className="mb-2 grid gap-2 md:grid-cols-2">
           <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-semibold text-violet-400">
-              <Bot className="h-3 w-3" /> 自动操盘（量化策略下单）
+              <Bot className="h-3 w-3" /> {uiText('auto.components.694')}
             </div>
             <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px]">
               <span className="text-secondary-text">
-                成交 <b className="font-mono text-foreground">{sourceStats.auto.count}</b> 笔
+                {uiText('auto.components.695')} <b className="font-mono text-foreground">{sourceStats.auto.count}</b> {uiText('auto.components.684')}
               </span>
               <span className="text-secondary-text">
-                成交额 <b className="font-mono text-foreground">{fmt2(sourceStats.auto.notional)}</b>
+                {uiText('auto.components.696')} <b className="font-mono text-foreground">{fmt2(sourceStats.auto.notional)}</b>
               </span>
               <span className={`text-secondary-text`}>
-                已实现盈亏{' '}
+                {uiText('auto.components.697')}{' '}
                 <b className={`font-mono ${changeClass(sourceStats.auto.pnl)}`}>
                   {sourceStats.auto.pnl > 0 ? '+' : ''}
                   {fmt2(sourceStats.auto.pnl)}
@@ -812,17 +812,17 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           </div>
           <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-400">
-              <UserRound className="h-3 w-3" /> 人工操盘（手动下单）
+              <UserRound className="h-3 w-3" /> {uiText('auto.components.698')}
             </div>
             <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px]">
               <span className="text-secondary-text">
-                成交 <b className="font-mono text-foreground">{sourceStats.manual.count}</b> 笔
+                {uiText('auto.components.695')} <b className="font-mono text-foreground">{sourceStats.manual.count}</b> {uiText('auto.components.684')}
               </span>
               <span className="text-secondary-text">
-                成交额 <b className="font-mono text-foreground">{fmt2(sourceStats.manual.notional)}</b>
+                {uiText('auto.components.696')} <b className="font-mono text-foreground">{fmt2(sourceStats.manual.notional)}</b>
               </span>
               <span className="text-secondary-text">
-                已实现盈亏{' '}
+                {uiText('auto.components.697')}{' '}
                 <b className={`font-mono ${changeClass(sourceStats.manual.pnl)}`}>
                   {sourceStats.manual.pnl > 0 ? '+' : ''}
                   {fmt2(sourceStats.manual.pnl)}
@@ -835,29 +835,29 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         {alignedRows.length === 0 ? (
           <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-[11px] text-muted-text">
             {accountLoading
-              ? '加载模拟盘账户…'
+              ? uiText('auto.components.699')
               : accountError
-                ? '模拟盘账户读取失败'
-                : '暂无持仓或自动选股候选（可能自动操盘未启动、量化快照未就绪，或全部被风控过滤）。'}
+                ? uiText('auto.components.700')
+                : uiText('auto.components.701')}
           </div>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-border/50">
             <table className="w-full min-w-[1180px] border-collapse text-[11px]">
               <thead className="bg-background/50 text-muted-text">
                 <tr>
-                  <th className="px-2 py-1.5 text-left font-medium">个股</th>
-                  <th className="px-2 py-1.5 text-center font-medium">来源</th>
-                  <th className="px-2 py-1.5 text-center font-medium">状态</th>
-                  <th className="px-2 py-1.5 text-right font-medium">现价</th>
-                  <th className="px-2 py-1.5 text-right font-medium">涨跌幅</th>
-                  <th className="px-2 py-1.5 text-right font-medium">成交量</th>
-                  <th className="px-2 py-1.5 text-right font-medium">持仓/可用</th>
-                  <th className="px-2 py-1.5 text-right font-medium">成本</th>
-                  <th className="px-2 py-1.5 text-right font-medium">市值</th>
-                  <th className="px-2 py-1.5 text-right font-medium">浮动盈亏</th>
-                  <th className="px-2 py-1.5 text-right font-medium">盈亏%</th>
-                  <th className="px-2 py-1.5 text-right font-medium">评分/概率</th>
-                  <th className="px-2 py-1.5 text-left font-medium">依据</th>
+                  <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.702')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.703')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.15')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.25')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.704')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.126')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.705')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.706')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.707')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.682')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.708')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.709')}</th>
+                  <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.710')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -884,7 +884,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                               : 'bg-background/60 text-muted-text border border-border/50'
                           }`}
                         >
-                          {held ? '已买入' : '候选'}
+                          {held ? uiText('auto.components.711') : uiText('auto.components.712')}
                         </span>
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono">{fmt2(row.price)}</td>
@@ -924,16 +924,16 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                             className="mb-0.5 flex flex-wrap items-center gap-x-1 text-[9px] font-semibold text-amber-400"
                           >
                             <Target className="h-2.5 w-2.5 shrink-0" />
-                            <span>榜#{row.fourPrice.rank}</span>
+                            <span>{uiText('auto.components.713')}{row.fourPrice.rank}</span>
                             <span>
-                              预期{row.fourPrice.expectedPct > 0 ? '+' : ''}
+                              {uiText('auto.components.714')}{row.fourPrice.expectedPct > 0 ? '+' : ''}
                               {row.fourPrice.expectedPct.toFixed(2)}%
                             </span>
                             {row.fourPrice.probUp != null ? (
-                              <span className="text-muted-text">概率 {row.fourPrice.probUp.toFixed(0)}%</span>
+                              <span className="text-muted-text">{uiText('auto.components.556')} {row.fourPrice.probUp.toFixed(0)}%</span>
                             ) : null}
                             {row.fourPrice.engineTier ? (
-                              <span className="text-muted-text">{row.fourPrice.engineTier}档</span>
+                              <span className="text-muted-text">{row.fourPrice.engineTier}{uiText('auto.components.715')}</span>
                             ) : null}
                           </div>
                         ) : null}
@@ -954,22 +954,22 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       <div className="mb-3">
         <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
           <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
-          买卖信号提醒
+          {uiText('auto.components.716')}
           <span className="text-[10px] font-normal text-muted-text">
-            （数量按资金策略 t0BatchPct={strategy.t0BatchPct}% 估算，仅供模拟盘参考）
+            {uiText('auto.components.717')}{strategy.t0BatchPct}{uiText('auto.components.718')}
           </span>
         </div>
         {actionableRows.length === 0 ? (
           <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-[11px] text-muted-text">
             {positionList.length === 0
-              ? '当前模拟盘无持仓，暂无可提醒的交易信号。可查看上方「持仓盈亏明细」与下方「今日成交明细」。'
-              : '当前持仓暂无达到触发条件的买卖信号（管住双手）。'}
+              ? uiText('auto.components.719')
+              : uiText('auto.components.720')}
           </div>
         ) : (
           <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
             {actionableRows.map((row) => {
               const side = signalSideOf(row.signalAction);
-              const sideText = side === 'buy' ? '买入' : side === 'sell' ? '卖出' : '提示';
+              const sideText = side === 'buy' ? uiText('auto.components.721') : side === 'sell' ? uiText('auto.components.722') : uiText('auto.components.723');
               return (
                 <div
                   key={row.code}
@@ -993,12 +993,12 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                   </div>
                   <div className="mt-1 text-[10px] leading-relaxed">
                     <div>
-                      建议{sideText}：<b>{fmtQty(row.suggestQuantity)}</b> 股 @ <b>{fmt2(row.price)}</b>
+                      {uiText('auto.components.374')}{sideText}：<b>{fmtQty(row.suggestQuantity)}</b> {uiText('auto.components.724')} <b>{fmt2(row.price)}</b>
                       {row.signal?.entryHint ? `｜${row.signal.entryHint}` : ''}
                       {row.signal?.exitHint ? `｜${row.signal.exitHint}` : ''}
                       {row.signal?.stopHint ? `｜${row.signal.stopHint}` : ''}
                     </div>
-                    <div className="text-[10px] opacity-90">触发条件：{row.signal?.reason ?? '-'}</div>
+                    <div className="text-[10px] opacity-90">{uiText('auto.components.725')}{row.signal?.reason ?? '-'}</div>
                   </div>
                 </div>
               );
@@ -1011,9 +1011,9 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       <div className="mb-3">
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-foreground">
           <Flame className="h-3.5 w-3.5 text-red-500" />
-          打板个股（全量涨停梯队）
+          {uiText('auto.components.726')}
           <span className="text-[10px] font-normal text-muted-text">
-            （东财涨停池 · 含首板 / 炸板回封 · 买入价 = 涨停价 · 按甲乙综合评分降序
+            {uiText('auto.components.727')}
             {boardLadder?.compositeMeta?.generatedAt
               ? ` · 评分数据 ${formatDateTimeIntl(boardLadder.compositeMeta.generatedAt, {
                   locale: 'zh-CN',
@@ -1033,28 +1033,28 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           {boardLadder?.boardStats ? (
             <>
               <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400">
-                连板 {boardLadder.boardStats.continuous}
+                {uiText('auto.components.728')} {boardLadder.boardStats.continuous}
               </span>
               <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400">
-                首板 {boardLadder.boardStats.firstBoard}
+                {uiText('auto.components.729')} {boardLadder.boardStats.firstBoard}
               </span>
               <Tooltip
-                content="今日涨停→炸板→重新封板的个股"
+                content={uiText('auto.components.730')}
                 className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary"
               >
-                炸板回封 {boardLadder.boardStats.resealed}
+                {uiText('auto.components.731')} {boardLadder.boardStats.resealed}
               </Tooltip>
             </>
           ) : null}
         </div>
         {boardLadder?.promotionStats?.length ? (
           <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-text">
-            <Tooltip content="昨日 N 板今日晋级为 N+1 板的真实比例，衡量当前打板环境">
-              昨日晋级率
+            <Tooltip content={uiText('auto.components.732')}>
+              {uiText('auto.components.733')}
             </Tooltip>
             {boardLadder.promotionStats.map((item) => (
               <span key={item.fromBoard} className="rounded bg-background/60 px-1.5 py-0.5 ring-1 ring-border/50">
-                {item.fromBoard}→{item.fromBoard + 1}板 {item.ratePct.toFixed(1)}%（{item.promoted}/{item.total}）
+                {item.fromBoard}→{item.fromBoard + 1}{uiText('auto.components.734')} {item.ratePct.toFixed(1)}%（{item.promoted}/{item.total}）
               </span>
             ))}
           </div>
@@ -1074,7 +1074,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
               {item.label}
             </button>
           ))}
-          <span className="ml-1 text-[10px] text-muted-text">共 {filteredBoardStocks.length} 只</span>
+          <span className="ml-1 text-[10px] text-muted-text">{uiText('auto.components.541')} {filteredBoardStocks.length} {uiText('auto.components.292')}</span>
           <button
             type="button"
             onClick={toggleBoardExpanded}
@@ -1083,7 +1083,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
             className="ml-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
           >
             {boardExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-            {boardExpanded ? '收起' : `展开全部 ${filteredBoardStocks.length} 只`}
+            {boardExpanded ? uiText('auto.components.102') : `展开全部 ${filteredBoardStocks.length} 只`}
           </button>
         </div>
         {boardNotice ? (
@@ -1093,7 +1093,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         ) : null}
         {filteredBoardStocks.length === 0 ? (
           <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-[11px] text-muted-text">
-            {boardLadder ? '当前筛选下没有符合条件的打板个股。' : '正在加载打板个股…'}
+            {boardLadder ? uiText('auto.components.735') : uiText('auto.components.736')}
           </div>
         ) : (
           <div
@@ -1105,20 +1105,20 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
             <table className="w-full min-w-[1260px] border-collapse text-[11px]">
               <thead className={`${boardExpanded ? 'bg-background/50' : 'sticky top-0 z-10 bg-card'} text-muted-text`}>
                 <tr>
-                  <th className="px-2 py-1.5 text-left font-medium">类型</th>
-                  <th className="px-2 py-1.5 text-left font-medium">个股</th>
-                  <th className="px-2 py-1.5 text-left font-medium">行业</th>
-                  <th className="px-2 py-1.5 text-right font-medium">潜力</th>
-                  <th className="px-2 py-1.5 text-right font-medium">综合分/评级</th>
+                  <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.737')}</th>
+                  <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.702')}</th>
+                  <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.738')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.739')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.740')}</th>
                   <th className="px-2 py-1.5 text-right font-medium">ROE</th>
-                  <th className="px-2 py-1.5 text-right font-medium">涨停概率</th>
-                  <th className="px-2 py-1.5 text-center font-medium">预测四价</th>
-                  <th className="px-2 py-1.5 text-right font-medium">涨停价</th>
-                  <th className="px-2 py-1.5 text-right font-medium">封板资金</th>
-                  <th className="px-2 py-1.5 text-center font-medium">首封</th>
-                  <th className="px-2 py-1.5 text-center font-medium">炸板</th>
-                  <th className="px-2 py-1.5 text-center font-medium">涨停统计</th>
-                  <th className="px-2 py-1.5 text-center font-medium">操作</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.741')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.742')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.743')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.744')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.745')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.746')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.747')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.748')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1138,12 +1138,12 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                                 : 'bg-sky-500/15 text-sky-400'
                           }`}
                         >
-                          {s.boardCount === 1 ? '首板' : `${s.boardCount} 连板`}
+                          {s.boardCount === 1 ? uiText('auto.components.729') : `${s.boardCount} 连板`}
                         </span>
                         {s.resealed ? (
                           <div className="mt-0.5">
-                            <Tooltip content="涨停炸板后重新封板" className="text-[9px] text-amber-400">
-                              炸板回封
+                            <Tooltip content={uiText('auto.components.749')} className="text-[9px] text-amber-400">
+                              {uiText('auto.components.731')}
                             </Tooltip>
                           </div>
                         ) : null}
@@ -1155,12 +1155,12 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                       <td className="px-2 py-1.5">
                         <div className="max-w-[120px] truncate text-[10px] text-secondary-text">{s.industry || '--'}</div>
                         {s.sectorZtCount >= 2 ? (
-                          <div className="text-[9px] text-muted-text">同板块 {s.sectorZtCount} 只</div>
+                          <div className="text-[9px] text-muted-text">{uiText('auto.components.750')} {s.sectorZtCount} {uiText('auto.components.292')}</div>
                         ) : null}
                       </td>
                       <td className="px-2 py-1.5 text-right">
                         <Tooltip
-                          content={s.promoteReasons?.join('；') || '暂无依据'}
+                          content={s.promoteReasons?.join('；') || uiText('auto.components.239')}
                           className={`font-mono text-[12px] font-bold ${promoteClass(s.promoteLevel)}`}
                         >
                           {s.promoteScore.toFixed(0)}
@@ -1181,13 +1181,13 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                             className="justify-end"
                             content={
                               <div className="space-y-1">
-                                <div className="font-semibold">涨停概率 {s.limitUpProb.toFixed(1)}%</div>
+                                <div className="font-semibold">{uiText('auto.components.741')} {s.limitUpProb.toFixed(1)}%</div>
                                 {s.limitUpProbFactors?.length ? (
                                   <div>
                                     {s.limitUpProbFactors.map((factor) => (
                                       <div key={factor.name}>
                                         · {factor.name} {factor.value} ×{factor.multiplier}
-                                        {factor.source === 'fitted' ? '（实测）' : ''}
+                                        {factor.source === 'fitted' ? uiText('auto.components.2512') : ''}
                                       </div>
                                     ))}
                                   </div>
@@ -1206,7 +1206,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                         {s.fourPriceCheck?.level ? (
                           <Tooltip content={s.fourPriceCheck.note}>
                             <AlertTriangle
-                              aria-label="四价与涨停概率不一致"
+                              aria-label={uiText('auto.components.751')}
                               className={`ml-1 inline-block h-3 w-3 align-[-2px] ${
                                 s.fourPriceCheck.level === 'conflict' ? 'text-danger' : 'text-amber-400'
                               }`}
@@ -1224,7 +1224,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                       <td className="px-2 py-1.5 text-center font-mono text-[10px] text-secondary-text">
                         <div>{s.firstSealTime || '--'}</div>
                         {s.lastSealTime && s.lastSealTime !== s.firstSealTime ? (
-                          <div className="text-[9px] text-amber-400">末 {s.lastSealTime}</div>
+                          <div className="text-[9px] text-amber-400">{uiText('auto.components.752')} {s.lastSealTime}</div>
                         ) : null}
                       </td>
                       <td className="px-2 py-1.5 text-center font-mono text-[10px]">
@@ -1248,7 +1248,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                           }}
                           className="rounded border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold text-red-400 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          打板
+                          {uiText('auto.components.753')}
                         </button>
                       </td>
                     </tr>
@@ -1259,29 +1259,29 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                             <span className="text-secondary-text">
                               {s.price && s.price > 0 ? (
                                 <>
-                                  按涨停价 <b className="font-mono text-danger">{fmt2(s.price)}</b> 买入{' '}
+                                  {uiText('auto.components.754')} <b className="font-mono text-danger">{fmt2(s.price)}</b> {uiText('auto.components.721')}{' '}
                                 </>
                               ) : (
-                                <span className="text-amber-400">涨停价缺失，将按市价买入{' '}</span>
+                                <span className="text-amber-400">{uiText('auto.components.755')}{' '}</span>
                               )}
                               <b className="text-foreground">{s.name}</b>
                             </span>
                             <label className="flex items-center gap-1 text-secondary-text">
-                              数量
+                              {uiText('auto.components.756')}
                               <input
                                 type="number"
                                 min="100"
                                 step="100"
                                 value={boardQty}
                                 onChange={(event) => setBoardQty(event.target.value)}
-                                aria-label="打板数量"
+                                aria-label={uiText('auto.components.757')}
                                 className="h-7 w-20 rounded border border-border/60 bg-background px-1.5 text-center font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
                               />
-                              股
+                              {uiText('auto.components.40')}
                             </label>
                             {s.price && s.price > 0 ? (
                               <span className="text-muted-text">
-                                ≈ {fmt2((Number(boardQty) || 0) * s.price)} 元
+                                ≈ {fmt2((Number(boardQty) || 0) * s.price)} {uiText('auto.components.263')}
                               </span>
                             ) : null}
                             <button
@@ -1290,7 +1290,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                               onClick={() => void submitBoardOrder()}
                               className="rounded-lg border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-red-400 hover:bg-red-500/25 disabled:opacity-50"
                             >
-                              {boardBusy ? '提交中…' : '确认打板'}
+                              {boardBusy ? uiText('auto.components.758') : uiText('auto.components.759')}
                             </button>
                             <button
                               type="button"
@@ -1298,7 +1298,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                               onClick={() => setBoardTarget(null)}
                               className="rounded-lg border border-border/60 px-2.5 py-1 text-[11px] text-secondary-text hover:bg-hover"
                             >
-                              取消
+                              {uiText('auto.components.295')}
                             </button>
                           </div>
                         </td>
@@ -1312,7 +1312,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         )}
         {boardLadder?.limitUpProbNote ? (
           <div className="mt-1.5 text-[10px] leading-relaxed text-muted-text">
-            <span className="font-medium text-secondary-text">涨停概率口径：</span>
+            <span className="font-medium text-secondary-text">{uiText('auto.components.760')}</span>
             {boardLadder.limitUpProbNote}
           </div>
         ) : null}
@@ -1322,29 +1322,29 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       <div className="mb-3">
         <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
           <Receipt className="h-3.5 w-3.5 text-primary" />
-          今日成交明细
+          {uiText('auto.components.761')}
           <span className="text-[10px] font-normal text-muted-text">
-            （来自量化模拟交易 /api/v1/sim，含已平仓个股；来源区分自动 / 人工）
+            {uiText('auto.components.762')}
           </span>
         </div>
         {todayTrades.length === 0 ? (
           <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-[11px] text-muted-text">
-            今日暂无成交记录。
+            {uiText('auto.components.763')}
           </div>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-border/50">
             <table className="w-full min-w-[760px] border-collapse text-[11px]">
               <thead className="bg-background/50 text-muted-text">
                 <tr>
-                  <th className="px-2 py-1.5 text-left font-medium">个股</th>
-                  <th className="px-2 py-1.5 text-center font-medium">来源</th>
-                  <th className="px-2 py-1.5 text-center font-medium">方向</th>
-                  <th className="px-2 py-1.5 text-right font-medium">成交价</th>
-                  <th className="px-2 py-1.5 text-right font-medium">成交量</th>
-                  <th className="px-2 py-1.5 text-right font-medium">成交额</th>
-                  <th className="px-2 py-1.5 text-right font-medium">已实现盈亏</th>
-                  <th className="px-2 py-1.5 text-center font-medium">状态</th>
-                  <th className="px-2 py-1.5 text-center font-medium">时间</th>
+                  <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.702')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.703')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.764')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.765')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.126')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.696')}</th>
+                  <th className="px-2 py-1.5 text-right font-medium">{uiText('auto.components.697')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.15')}</th>
+                  <th className="px-2 py-1.5 text-center font-medium">{uiText('auto.components.766')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1375,7 +1375,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                               : 'bg-emerald-500/15 text-emerald-400'
                           }`}
                         >
-                          {isBuy ? '买入' : '卖出'}
+                          {isBuy ? uiText('auto.components.721') : uiText('auto.components.722')}
                         </span>
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono">{fmt2(price)}</td>
@@ -1385,7 +1385,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                         {pnl !== 0 ? (pnl > 0 ? '+' : '') + fmt2(pnl) : '--'}
                       </td>
                       <td className="px-2 py-1.5 text-center text-[10px] text-muted-text">
-                        {t.status === 'filled' ? '已成交' : '部分成交'}
+                        {t.status === 'filled' ? uiText('auto.components.767') : uiText('auto.components.768')}
                       </td>
                       <td className="px-2 py-1.5 text-center font-mono text-[10px] text-secondary-text">
                         {fmtTime(t.filledAt ?? t.createdAt)}
@@ -1406,17 +1406,14 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       <div className="mt-2 flex items-start gap-1.5 text-[10px] leading-relaxed text-muted-text">
         <Activity className="mt-0.5 h-3 w-3 shrink-0" />
         <span>
-          交易通道：模拟盘已接入（<span className="font-mono">/api/v1/sim</span>，自动 / 人工同源撮合）；
-          同花顺通道为<b>预留能力</b>（自动盯盘 {thsBridge.capabilities.supportsAutoWatch ? '✓' : '✗'}、
-          自动买卖 {thsBridge.capabilities.supportsAutoTrade ? '✓' : '✗'}），接入后即可复用本模块的
-          信号 → 下单链路，无需改动界面。
+          {uiText('auto.components.769')}<span className="font-mono">/api/v1/sim</span>{uiText('auto.components.770')}<b>{uiText('auto.components.771')}</b>{uiText('auto.components.772')} {thsBridge.capabilities.supportsAutoWatch ? '✓' : '✗'}{uiText('auto.components.773')} {thsBridge.capabilities.supportsAutoTrade ? '✓' : '✗'}{uiText('auto.components.774')}
         </span>
       </div>
 
       {/* 需求 7：成交风控弹窗 */}
       <Modal
         open={!!riskAlert}
-        title={riskAlert?.title ?? '交易提醒'}
+        title={riskAlert?.title ?? uiText('auto.components.2513')}
         width={560}
         onCancel={() => setRiskAlert(null)}
         footer={
@@ -1436,7 +1433,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
             </div>
           ))}
           <div className="pt-1 text-[10px] text-muted-text">
-            该提醒已同步写入「今日风控预警日志」。
+            {uiText('auto.components.775')}
           </div>
         </div>
       </Modal>

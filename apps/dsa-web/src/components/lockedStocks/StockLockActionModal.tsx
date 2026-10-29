@@ -4,6 +4,7 @@ import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
 import { watchlistApi } from '../../api/watchlist';
 import { useT0Store } from '../../stores/t0Store';
 import { calcTradeFee, formatMoney } from '../../utils/portfolioFormat';
+import { uiText } from '../../i18n/translate';
 
 const { Text } = Typography;
 
@@ -203,13 +204,13 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
       {phase === 'checking' && (
         <div className="py-8 flex flex-col items-center gap-2">
           <Spin />
-          <Text type="secondary">正在读取锁定数据…</Text>
+          <Text type="secondary">{uiText('auto.components.1637')}</Text>
         </div>
       )}
 
       {phase === 'lock' && (
         <div className="mb-4">
-          <div className="mb-2 text-sm font-semibold">选择分类</div>
+          <div className="mb-2 text-sm font-semibold">{uiText('auto.components.1638')}</div>
           <Radio.Group
             value={category}
             onChange={(e: { target: { value: 'buy' | 'watch' } }) => setCategory(e.target.value)}
@@ -217,28 +218,28 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
             buttonStyle="solid"
             className="flex"
           >
-            <Radio.Button value="buy" className="flex-1 text-center">💼 买入（锁定）</Radio.Button>
-            <Radio.Button value="watch" className="flex-1 text-center">👀 T+0 窗观望</Radio.Button>
+            <Radio.Button value="buy" className="flex-1 text-center">{uiText('auto.components.1639')}</Radio.Button>
+            <Radio.Button value="watch" className="flex-1 text-center">{uiText('auto.components.1640')}</Radio.Button>
           </Radio.Group>
         </div>
       )}
       {phase === 'lock' && category === 'buy' && (
         <Form form={lockForm} layout="vertical" onFinish={handleLockSubmit}>
           <div className="mb-3 text-sm text-muted-text">
-            记录真实买入价格与股数，锁定后自动加入持仓盯盘（做T信号 / 止盈止损风控 / T+0 窗）。
+            {uiText('auto.components.1641')}
           </div>
-          <Form.Item name="buy_price" label="真实买入价格（元）" rules={[{ required: true, message: '请输入买入价格' }]}>
-            <InputNumber min={0.01} precision={2} style={{ width: '100%' }} placeholder="如 12.35" />
+          <Form.Item name="buy_price" label={uiText('auto.components.1642')} rules={[{ required: true, message: '请输入买入价格' }]}>
+            <InputNumber min={0.01} precision={2} style={{ width: '100%' }} placeholder={uiText('auto.components.1643')} />
           </Form.Item>
-          <Form.Item name="volume" label="真实买入股数" rules={[{ required: true, message: '请输入买入股数' }]}>
-            <InputNumber min={1} precision={0} style={{ width: '100%' }} placeholder="如 1000" />
+          <Form.Item name="volume" label={uiText('auto.components.1644')} rules={[{ required: true, message: '请输入买入股数' }]}>
+            <InputNumber min={1} precision={0} style={{ width: '100%' }} placeholder={uiText('auto.components.1645')} />
           </Form.Item>
           {defaultPrice > 0 && (
-            <div className="mb-3 text-xs text-muted-text">当前现价：{formatMoney(defaultPrice)}（已填入默认，可按真实成交价修改）</div>
+            <div className="mb-3 text-xs text-muted-text">{uiText('auto.components.1646')}{formatMoney(defaultPrice)}{uiText('auto.components.1647')}</div>
           )}
           <div className="flex justify-end gap-2">
-            <Button onClick={onClose}>取消</Button>
-            <Button variant="primary" type="submit" isLoading={submitting}>确认锁定买入</Button>
+            <Button onClick={onClose}>{uiText('auto.components.295')}</Button>
+            <Button variant="primary" type="submit" isLoading={submitting}>{uiText('auto.components.1648')}</Button>
           </div>
         </Form>
       )}
@@ -246,13 +247,12 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
       {phase === 'lock' && category === 'watch' && (
         <div className="flex flex-col gap-3">
           <div className="p-3 bg-muted/10 rounded text-sm text-muted-text">
-            T+0 窗观望：仅加入「T+0 实时监控矩阵」时时动态观察涨跌，接收做T信号与实时涨跌提醒；
-            不记录买入、不绑定成本与止盈止损。后续想转为正式买入，可再次点击「记录买入（锁定）」选择「买入（锁定）」。
+            {uiText('auto.components.1649')}
           </div>
           <div className="flex justify-end gap-2">
-            <Button onClick={onClose}>取消</Button>
+            <Button onClick={onClose}>{uiText('auto.components.295')}</Button>
             <Button variant="primary" type="submit" isLoading={submitting} onClick={() => void handleWatchSubmit()}>
-              确认加入 T+0 窗
+              {uiText('auto.components.1650')}
             </Button>
           </div>
         </div>
@@ -262,19 +262,19 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
         <div className="flex flex-col gap-3">
           <div className="p-3 bg-muted/20 rounded flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <div>
-              <Text type="secondary">现价：</Text>
+              <Text type="secondary">{uiText('auto.components.1651')}</Text>
               <Text strong>{defaultPrice > 0 ? formatMoney(defaultPrice) : '--'}</Text>
             </div>
             <div>
-              <Text type="secondary">当前持仓：</Text>
-              <Text strong>{lockedStock.volume} 股</Text>
+              <Text type="secondary">{uiText('auto.components.1652')}</Text>
+              <Text strong>{lockedStock.volume} {uiText('auto.components.40')}</Text>
             </div>
             <div>
-              <Text type="secondary">持仓均价：</Text>
+              <Text type="secondary">{uiText('auto.components.1653')}</Text>
               <Text strong>{formatMoney(lockedStock.buy_price || 0)}</Text>
             </div>
             <div>
-              <Text type="secondary">浮动盈亏：</Text>
+              <Text type="secondary">{uiText('auto.components.1654')}</Text>
               {(() => {
                 const profitPct = defaultPrice > 0 && lockedStock.buy_price > 0
                   ? ((defaultPrice - lockedStock.buy_price) / lockedStock.buy_price) * 100
@@ -286,7 +286,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
                 );
               })()}
             </div>
-            <Tag color="gold">已锁定</Tag>
+            <Tag color="gold">{uiText('auto.components.1655')}</Tag>
           </div>
 
           <div className="flex gap-2">
@@ -295,38 +295,38 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
               className={action === 'add' ? 'bg-amber-500 border-amber-500' : ''}
               onClick={() => setAction(action === 'add' ? null : 'add')}
             >
-              ➕ 补仓
+              {uiText('auto.components.1656')}
             </Button>
             <Button
               danger={action === 'close'}
               variant={action === 'close' ? 'primary' : 'secondary'}
               onClick={() => setAction(action === 'close' ? null : 'close')}
             >
-              🧹 清仓
+              {uiText('auto.components.1657')}
             </Button>
           </div>
 
           {action === 'add' && (
             <Form form={opForm} layout="inline" onFinish={handleAddMore} className="p-3 bg-muted/10 rounded flex flex-wrap gap-2">
-              <Form.Item name="price" label="补仓价格" rules={[{ required: true, message: '请输入补仓价格' }]}>
-                <InputNumber min={0.01} precision={2} placeholder="真实成交价" style={{ width: 130 }} />
+              <Form.Item name="price" label={uiText('auto.components.1658')} rules={[{ required: true, message: '请输入补仓价格' }]}>
+                <InputNumber min={0.01} precision={2} placeholder={uiText('auto.components.1659')} style={{ width: 130 }} />
               </Form.Item>
-              <Form.Item name="volume" label="补仓股数" rules={[{ required: true, message: '请输入补仓股数' }]}>
-                <InputNumber min={1} precision={0} placeholder="真实股数" style={{ width: 110 }} />
+              <Form.Item name="volume" label={uiText('auto.components.1660')} rules={[{ required: true, message: '请输入补仓股数' }]}>
+                <InputNumber min={1} precision={0} placeholder={uiText('auto.components.1661')} style={{ width: 110 }} />
               </Form.Item>
               <Button variant="primary" type="submit" isLoading={submitting} className="bg-amber-500 border-amber-500">
-                确认补仓
+                {uiText('auto.components.1662')}
               </Button>
             </Form>
           )}
 
           {action === 'close' && (
             <Form form={opForm} layout="inline" onFinish={handleCloseAll} className="p-3 bg-muted/10 rounded flex flex-wrap gap-2">
-              <Form.Item name="price" label="清仓价格" rules={[{ required: true, message: '请输入清仓价格' }]}>
-                <InputNumber min={0.01} precision={2} placeholder="真实成交价" style={{ width: 130 }} />
+              <Form.Item name="price" label={uiText('auto.components.1663')} rules={[{ required: true, message: '请输入清仓价格' }]}>
+                <InputNumber min={0.01} precision={2} placeholder={uiText('auto.components.1659')} style={{ width: 130 }} />
               </Form.Item>
               <Button variant="danger" type="submit" isLoading={submitting}>
-                确认清仓
+                {uiText('auto.components.1664')}
               </Button>
             </Form>
           )}

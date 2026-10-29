@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { StockBarItem as StockBarItemType } from '../../types/analysis';
+import { uiText } from '../../i18n/translate';
 
 interface LiveWatchSummary {
   buyWindows: number;
@@ -35,7 +36,7 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
       <div className="flex flex-wrap items-center gap-3 text-[10px] leading-none">
         <span className="flex items-center gap-1 font-bold text-primary/90">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          实时盯盘
+          {uiText('auto.components.671')}
         </span>
         
         <button 
@@ -43,7 +44,7 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
           onClick={() => setActiveSignal(prev => prev === 'buy' ? null : 'buy')}
           className={`flex items-center gap-1 px-2 py-1.5 rounded-md transition-all cursor-pointer ${activeSignal === 'buy' ? 'bg-danger/15 text-danger font-bold ring-1 ring-danger/30 shadow-sm' : 'text-muted-text hover:bg-hover hover:text-foreground'}`}
         >
-          ⚡ 买入时机
+          {uiText('auto.components.1538')}
           <span className={`font-mono font-bold ${liveWatchSummary.buyWindows > 0 ? (activeSignal === 'buy' ? 'text-danger' : 'text-danger') : ''}`}>{liveWatchSummary.buyWindows}</span>
         </button>
 
@@ -52,7 +53,7 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
           onClick={() => setActiveSignal(prev => prev === 't0' ? null : 't0')}
           className={`flex items-center gap-1 px-2 py-1.5 rounded-md transition-all cursor-pointer ${activeSignal === 't0' ? 'bg-amber-400/15 text-amber-500 font-bold ring-1 ring-amber-400/30 shadow-sm' : 'text-muted-text hover:bg-hover hover:text-foreground'}`}
         >
-          🔄 做T机会
+          {uiText('auto.components.1539')}
           <span className={`font-mono font-bold ${liveWatchSummary.t0Signals > 0 ? (activeSignal === 't0' ? 'text-amber-500' : 'text-amber-400') : ''}`}>{liveWatchSummary.t0Signals}</span>
         </button>
 
@@ -61,7 +62,7 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
           onClick={() => setActiveSignal(prev => prev === 'stop' ? null : 'stop')}
           className={`flex items-center gap-1 px-2 py-1.5 rounded-md transition-all cursor-pointer ${activeSignal === 'stop' ? 'bg-success/15 text-success font-bold ring-1 ring-success/30 shadow-sm' : 'text-muted-text hover:bg-hover hover:text-foreground'}`}
         >
-          ⚠ 触及止损
+          {uiText('auto.components.1540')}
           <span className={`font-mono font-bold ${liveWatchSummary.stopWarnings > 0 ? (activeSignal === 'stop' ? 'text-success' : 'text-success') : ''}`}>{liveWatchSummary.stopWarnings}</span>
         </button>
       </div>
@@ -83,7 +84,7 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
               {(activeSignal === 'buy' && liveWatchSummary.buyItems.length === 0) || 
                (activeSignal === 't0' && liveWatchSummary.t0Items.length === 0) || 
                (activeSignal === 'stop' && liveWatchSummary.stopItems.length === 0) ? (
-                <div className="text-center text-[10px] text-muted-text py-2 bg-background/40 rounded-lg">暂无符合当前条件的个股</div>
+                <div className="text-center text-[10px] text-muted-text py-2 bg-background/40 rounded-lg">{uiText('auto.components.1541')}</div>
               ) : null}
             </div>
           </motion.div>

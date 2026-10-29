@@ -1,6 +1,7 @@
 /* eslint-disable react-hooks/rules-of-hooks, @typescript-eslint/no-unused-vars */
 import React from 'react';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 // Space Shim
 export const Space: React.FC<{ children: React.ReactNode; className?: string }> & { Compact: React.FC<{ children: React.ReactNode; className?: string }> } = ({ children, className }) => (
@@ -215,8 +216,8 @@ export const Popconfirm: React.FC<any> = ({ title, onConfirm, children }) => {
         <div className="absolute z-50 bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 p-3 bg-slate-800 border border-slate-700 rounded-lg shadow-xl">
           <div className="text-sm text-slate-200 mb-3">{title}</div>
           <div className="flex justify-end gap-2">
-            <button onClick={() => setOpen(false)} className="px-2 py-1 text-xs border border-slate-600 rounded text-slate-300 hover:bg-slate-700">取消</button>
-            <button onClick={(e) => { setOpen(false); if (onConfirm) onConfirm(e); }} className="px-2 py-1 text-xs bg-indigo-500 rounded text-white hover:bg-indigo-600">确定</button>
+            <button onClick={() => setOpen(false)} className="px-2 py-1 text-xs border border-slate-600 rounded text-slate-300 hover:bg-slate-700">{uiText('auto.components.295')}</button>
+            <button onClick={(e) => { setOpen(false); if (onConfirm) onConfirm(e); }} className="px-2 py-1 text-xs bg-indigo-500 rounded text-white hover:bg-indigo-600">{uiText('auto.components.297')}</button>
           </div>
         </div>
       )}

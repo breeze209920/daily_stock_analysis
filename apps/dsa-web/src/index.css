@@ -3549,3 +3549,52 @@ textarea {
 [data-balance-hidden='true'] {
   display: none;
 }
+
+/* =========================================
+   交易五律滚动字幕（实时推理中枢 · 天气模组）
+   -----------------------------------------------------------------------
+   · 单行横向匀速滚动，整圈 100% 位移 = 内容宽度，副本无缝衔接；
+   · 位移走 translate3d，交给合成层，避免逐帧重排导致卡顿；
+   · 悬停 / 聚焦暂停，便于逐条读全；
+   · 减少动效偏好下停滚并隐藏副本，改成可横向拖动的静态文本。
+   ========================================= */
+@keyframes marketInsightMarquee {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-50%, 0, 0); }
+}
+
+.market-insight-ticker__viewport {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+}
+
+.market-insight-ticker__track {
+  animation: marketInsightMarquee 24s linear infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.market-insight-ticker:hover .market-insight-ticker__track,
+.market-insight-ticker:focus-within .market-insight-ticker__track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .market-insight-ticker__track {
+    animation: none !important;
+    transform: none !important;
+    will-change: auto;
+  }
+  .market-insight-ticker__clone {
+    display: none !important;
+  }
+  .market-insight-ticker__viewport {
+    overflow-x: auto !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+    scrollbar-width: none;
+  }
+  .market-insight-ticker__viewport::-webkit-scrollbar {
+    display: none;
+  }
+}

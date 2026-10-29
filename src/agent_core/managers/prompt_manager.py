@@ -214,6 +214,11 @@ class PromptManager(BaseManager):
         """
         self._ensure_initialized()
 
+        # 若该 name 已绑定到 prompt 注册表（name 本身是注册表 id），优先使用后台覆盖值。
+        overridden = self._resolve_registry_override(name, kwargs)
+        if overridden is not None:
+            return overridden
+
         if name not in self._configs:
             raise KeyError(f"Prompt not found: {name}. Available: {list(self._configs.keys())}")
 
@@ -225,6 +230,32 @@ class PromptManager(BaseManager):
 
         # 否则返回原始字符串
         return self._configs[name].get("system_prompt", "")
+
+    def _resolve_registry_override(self, name: str, kwargs: Dict[str, Any]) -> Optional[str]:
+        """Return the prompt-registry override when ``name`` is a bound prompt id."""
+        try:
+            from src.services.prompt_registry import PROMPT_DEFINITIONS, get_override_content
+        except Exception:  # noqa: BLE001 - 注册表不可用时保持原有行为
+            return None
+
+        definition = PROMPT_DEFINITIONS.get(name)
+        if definition is None or definition.kind != "prompt":
+            return None
+
+        try:
+            content = get_override_content(name)
+        except Exception as exc:  # noqa: BLE001 - 覆盖值读取失败时保持原有行为
+            self.logger.debug(f"Failed to read prompt override {name}: {exc}")
+            return None
+        if not content:
+            return None
+
+        if "{{" in content or "{%" in content:
+            try:
+                return self._env.from_string(content).render(**kwargs)
+            except Exception as exc:  # noqa: BLE001 - 渲染失败时返回原文而非报错
+                self.logger.warning(f"Failed to render prompt override {name}: {exc}")
+        return content
 
     def _render_template(
         self,

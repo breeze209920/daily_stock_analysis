@@ -2,6 +2,7 @@ import type React from 'react';
 import { ArrowDownRight, ArrowUpRight, Info } from 'lucide-react';
 import { formatDateTimeIntl } from '../../utils/format';
 import { formatTradingDateLabel } from '../../utils/nextDayProjection';
+import { uiText } from '../../i18n/translate';
 
 export interface KronosSecondDayProjectionProps {
   open?: number | null;
@@ -95,26 +96,26 @@ export const KronosSecondDayProjection: React.FC<KronosSecondDayProjectionProps>
       className={`rounded-xl border border-indigo-500/30 bg-indigo-500/[0.045] px-3 py-2.5 ${className}`}
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-sm font-extrabold text-foreground">下下交易日预测 OHLC</span>
+        <span className="text-sm font-extrabold text-foreground">{uiText('auto.components.279')}</span>
         <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-400">
-          同批滚动外推
+          {uiText('auto.components.280')}
         </span>
         <span
           data-testid="second-day-not-then"
           className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-500"
         >
-          非目标日当天预测
+          {uiText('auto.components.281')}
         </span>
       </div>
 
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text">
         <span>
-          预测日 <span className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 font-mono font-semibold text-foreground">“{targetLabel}”</span>
+          {uiText('auto.components.282')} <span className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 font-mono font-semibold text-foreground">“{targetLabel}”</span>
         </span>
         <span data-testid="second-day-generation-label">
-          生成 {generatedText}{phase ? ` ${phase}` : ''}
+          {uiText('auto.components.246')} {generatedText}{phase ? ` ${phase}` : ''}
         </span>
-        {anchorDate ? <span>锚定 {anchorDate} 收盘</span> : null}
+        {anchorDate ? <span>{uiText('auto.components.283')} {anchorDate} {uiText('auto.components.284')}</span> : null}
       </div>
 
       <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -144,16 +145,14 @@ export const KronosSecondDayProjection: React.FC<KronosSecondDayProjectionProps>
       </div>
 
       <div className="mt-1 text-[9px] text-muted-text">
-        涨跌幅基准：本日预测开盘（开盘 = 0.00%）
+        {uiText('auto.components.285')}
       </div>
 
       <div className="mt-2 flex items-start gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-2 py-1.5 text-[10px] leading-snug text-muted-text">
         <Info className="mt-px h-3 w-3 shrink-0 text-amber-500" />
         <span>
-          特殊口径：这是在{generatedText}{phase ? `（${phase}）` : ''}同批生成的第 2 根未来 K 线，
-          <span className="font-semibold text-foreground">不是在 {targetDate || '目标日'} 当天生成的当时预测</span>。
-          若前一交易日实际走势与本次同批外推不同，下下交易日的 OHLC 应按实际收盘重新预测；
-          此处涨跌幅仅描述本日预测 OHLC 的内部结构，不代表跨交易日收益。
+          {uiText('auto.components.286')}{generatedText}{phase ? `（${phase}）` : ''}{uiText('auto.components.287')}
+          <span className="font-semibold text-foreground">{uiText('auto.components.288')} {targetDate || uiText('auto.components.289')} {uiText('auto.components.290')}</span>{uiText('auto.components.291')}
         </span>
       </div>
     </section>

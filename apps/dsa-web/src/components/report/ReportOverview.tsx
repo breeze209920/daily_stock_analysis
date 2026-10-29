@@ -24,6 +24,7 @@ import {
   Target,
   TrendingUp,
 } from 'lucide-react';
+import { uiText } from '../../i18n/translate';
 
 /** 手动展开/收起核心洞察的本地偏好：自动找平只是默认值，用户点过之后以手动选择为准。 */
 const CORE_INSIGHT_VISIBILITY_KEY = 'dsa.reportOverview.coreInsight';
@@ -360,12 +361,12 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   <PriceSparkline currentPrice={displayPrice} changePct={displayChangePct} />
                   {/* 只刷新盘价：元信息 chips 已上提到中控台页眉 */}
                   {meta.reportType !== 'market_review' ? (
-                    <Tooltip content="刷新实时盘价">
+                    <Tooltip content={uiText('auto.components.1933')}>
                       <button
                         onClick={() => refreshQuote()}
                         disabled={isQuoteLoading}
                         className="group/refresh rounded-md p-0.5 text-muted-text transition-colors hover:bg-background/80 hover:text-foreground"
-                        aria-label="刷新实时盘价"
+                        aria-label={uiText('auto.components.1933')}
                       >
                         <RefreshCw className={`h-3.5 w-3.5 ${isQuoteLoading ? 'animate-spin text-primary' : 'group-hover/refresh:text-primary'}`} />
                       </button>
@@ -395,7 +396,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   </span>
                 ) : null}
                 <span className="rounded bg-background/55 px-1.5 py-0.5 text-[9px] text-muted-text">
-                  数据日 <span className="font-mono">{effectiveDataDate}</span>
+                  {uiText('auto.components.1934')} <span className="font-mono">{effectiveDataDate}</span>
                 </span>
               </div>
               <div className="mt-1 h-1 overflow-hidden rounded-full bg-border/45">
@@ -433,7 +434,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 ) : null}
                 {hasFourPriceDecision && fourPriceDecision?.stopLoss !== null ? (
                   <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
-                    防守 <span className="font-mono">{fourPriceDecision?.stopLoss?.toFixed(2)}</span>
+                    {uiText('auto.components.1535')} <span className="font-mono">{fourPriceDecision?.stopLoss?.toFixed(2)}</span>
                   </span>
                 ) : strategy?.stopLoss ? (
                   <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
@@ -442,7 +443,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 ) : null}
                 {hasFourPriceDecision && fourPriceDecision?.targetPrice !== null ? (
                   <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
-                    {fourPriceDecision?.direction === 'bearish' ? '压力' : '目标'} <span className="font-mono">{fourPriceDecision?.targetPrice?.toFixed(2)}</span>
+                    {fourPriceDecision?.direction === 'bearish' ? uiText('auto.components.632') : uiText('auto.components.17')} <span className="font-mono">{fourPriceDecision?.targetPrice?.toFixed(2)}</span>
                   </span>
                 ) : strategy?.takeProfit ? (
                   <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
@@ -472,7 +473,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               <div className="mt-1 flex flex-wrap gap-1 text-[9px] text-muted-text">
                 {modelProbability != null ? (
                   <span className="rounded bg-background/55 px-1.5 py-0.5">
-                    概率 <span className="font-mono text-foreground">{modelProbability.toFixed(1)}%</span>
+                    {uiText('auto.components.556')} <span className="font-mono text-foreground">{modelProbability.toFixed(1)}%</span>
                   </span>
                 ) : null}
                 {expectedMovePct != null ? (
@@ -505,7 +506,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               <span className="label-uppercase">{text.keyInsights}</span>
               {!coreInsightHidden && (hasFourPriceDecision || liveCoreInsight) ? (
                 <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                  实时研判
+                  {uiText('auto.components.1935')}
                 </span>
               ) : null}
               {!coreInsightHidden ? (
@@ -517,11 +518,11 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 type="button"
                 onClick={toggleCoreInsight}
                 aria-expanded={!coreInsightHidden}
-                aria-label={coreInsightHidden ? '展开核心洞察' : '收起核心洞察'}
+                aria-label={coreInsightHidden ? uiText('auto.components.2579') : uiText('auto.components.2580')}
                 className="ml-auto inline-flex shrink-0 items-center gap-0.5 rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] text-muted-text transition-colors hover:border-primary/40 hover:text-foreground"
               >
                 {coreInsightHidden ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
-                {coreInsightHidden ? '展开' : '收起'}
+                {coreInsightHidden ? uiText('auto.components.1936') : uiText('auto.components.102')}
               </button>
             </div>
             {!coreInsightHidden ? (
@@ -531,7 +532,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 </p>
                 {liveCoreInsight && !hasFourPriceDecision ? (
                   <p className="mt-1 line-clamp-2 max-w-[86ch] text-[10px] leading-4 text-muted-text">
-                    <span className="mr-1 font-semibold text-secondary-text">快照研判</span>
+                    <span className="mr-1 font-semibold text-secondary-text">{uiText('auto.components.1937')}</span>
                     {summary.analysisSummary || text.noAnalysisSummary}
                   </p>
                 ) : null}
@@ -578,7 +579,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               </svg>
             </div>
             <div className="flex-1 space-y-1.5">
-              <h4 className="home-insight-title text-caption font-medium uppercase tracking-[0.16em]">风控约束</h4>
+              <h4 className="home-insight-title text-caption font-medium uppercase tracking-[0.16em]">{uiText('auto.components.1938')}</h4>
               <div className="home-insight-body mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
                 {Object.entries((details!.rawResult!.risk_controls || details!.rawResult!.riskControls) as Record<string, string>).map(([key, value]) => (
                   <div key={key} className="flex items-center gap-2">

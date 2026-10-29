@@ -5,6 +5,7 @@ import type { TaskInfo } from '../../types/analysis';
 import { TaskPanel } from './TaskPanel';
 import { AuthorizationCapsule } from './AuthorizationCapsule';
 import { MembershipNotice } from './MembershipNotice';
+import { uiText } from '../../i18n/translate';
 
 interface TaskDrawerProps {
   isOpen: boolean;
@@ -73,11 +74,11 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     <Layers className="w-4 h-4" />
                   </div>
                   <div>
-                    <h2 className="text-sm font-bold text-foreground">任务控制面板</h2>
+                    <h2 className="text-sm font-bold text-foreground">{uiText('auto.components.2457')}</h2>
                     <p className="text-[11px] text-muted-text">
                       {activeTasks.length > 0
                         ? `${activeTasks.length} 个任务运行处理中`
-                        : '暂无进行中的分析任务'}
+                        : uiText('auto.components.2458')}
                     </p>
                   </div>
                 </div>
@@ -87,7 +88,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     <button
                       type="button"
                       onClick={onRefreshTasks}
-                      aria-label="刷新任务"
+                      aria-label={uiText('auto.components.2459')}
                       className="p-1.5 rounded-lg text-muted-text hover:text-foreground hover:bg-surface transition-colors"
                     >
                       <RefreshCw className="w-4 h-4" />
@@ -96,7 +97,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                   <button
                     type="button"
                     onClick={onClose}
-                    aria-label="关闭面板"
+                    aria-label={uiText('auto.components.2460')}
                     className="p-1.5 rounded-lg text-muted-text hover:text-foreground hover:bg-surface transition-colors"
                   >
                     <X className="w-4 h-4" />
@@ -113,7 +114,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-cyan animate-pulse" />
-                        当前活跃任务 ({activeTasks.length})
+                        {uiText('auto.components.2461')}{activeTasks.length})
                       </span>
                     </div>
                     <TaskPanel
@@ -128,9 +129,9 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     <div className="w-10 h-10 rounded-full bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
                       <CheckCircle2 className="w-5 h-5" />
                     </div>
-                    <span className="text-xs font-bold text-foreground">队列处于空闲就绪状态</span>
+                    <span className="text-xs font-bold text-foreground">{uiText('auto.components.2462')}</span>
                     <p className="text-[11px] text-muted-text max-w-xs leading-relaxed">
-                      可在上方天气雷达精选池、个股栏或搜索栏中选择股票点击“加入分析”，系统将自动在此实时排队并推演生成量化与 AI 研判。
+                      {uiText('auto.components.2463')}
                     </p>
                     <MembershipNotice fallbackText="" />
                   </div>
@@ -140,7 +141,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                 {completedTasks.length > 0 && (
                   <div className="pt-2 border-t border-border/20">
                     <span className="text-xs font-semibold text-muted-text mb-2 block">
-                      最近已结束任务 ({completedTasks.slice(0, 5).length})
+                      {uiText('auto.components.2464')}{completedTasks.slice(0, 5).length})
                     </span>
                     <div className="space-y-1.5">
                       {completedTasks.slice(0, 5).map((task) => (
@@ -159,7 +160,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                                 : 'bg-muted/30 text-muted-text border-border/30'
                             }`}
                           >
-                            {task.status === 'completed' ? '已完成' : task.status === 'cancelled' ? '已取消' : '失败'}
+                            {task.status === 'completed' ? uiText('auto.components.2465') : task.status === 'cancelled' ? uiText('auto.components.2466') : uiText('auto.components.2467')}
                           </span>
                         </div>
                       ))}
@@ -170,13 +171,13 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
 
               {/* 底部操作条 */}
               <div className="p-3 border-t border-border/30 bg-surface/40 flex items-center justify-between text-xs text-muted-text">
-                <span className="text-[11px]">任务自动与调度器保持 3s 实时心跳同步</span>
+                <span className="text-[11px]">{uiText('auto.components.2468')}</span>
                 <button
                   type="button"
                   onClick={onClose}
                   className="px-3 py-1 rounded-lg bg-surface border border-border/40 text-foreground hover:bg-hover transition-colors font-medium text-xs"
                 >
-                  关闭
+                  {uiText('auto.components.207')}
                 </button>
               </div>
             </motion.div>

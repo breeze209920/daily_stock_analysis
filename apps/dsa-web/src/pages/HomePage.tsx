@@ -73,6 +73,7 @@ import { pollIntervalMs } from '../utils/realtime';
 import type { SetupStatusResponse } from '../types/systemConfig';
 import { normalizeReportLanguage } from '../utils/reportLanguage';
 import type { TaskInfo } from '../types/analysis';
+import { uiText } from '../i18n/translate';
 
 type StockAnalysisNavigationState = {
   stockCode?: string;
@@ -1186,7 +1187,7 @@ const HomePage: React.FC = () => {
               <div className="mb-3">
                 <InlineAlert
                   variant="danger"
-                  title="大盘复盘正在执行中"
+                  title={uiText('auto.pages.220')}
                   message="若任务已因意外退出导致卡死（锁未释放），您可尝试强制解锁："
                   className="rounded-xl px-3 py-2 text-xs shadow-none"
                   action={(
@@ -1244,13 +1245,13 @@ const HomePage: React.FC = () => {
                       <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
                     </span>
                     <span className="text-lg font-bold text-foreground">
-                      {pendingConsoleTarget.name || consoleStockCode || '当前个股'}
+                      {pendingConsoleTarget.name || consoleStockCode || uiText('auto.pages.221')}
                     </span>
                     {consoleStockCode ? (
                       <span className="font-mono text-sm text-secondary-text">{consoleStockCode}</span>
                     ) : null}
                     <span className="rounded-md bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary ring-1 ring-primary/30">
-                      {analyzingTarget ? '正在分析' : '正在打开报告'}
+                      {analyzingTarget ? uiText('auto.pages.222') : uiText('auto.pages.223')}
                     </span>
                   </div>
 
@@ -1265,11 +1266,11 @@ const HomePage: React.FC = () => {
                         />
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-secondary-text">
-                        <span>进度 {pendingTaskProgress > 0 ? `${pendingTaskProgress}%` : '启动中'}</span>
+                        <span>{uiText('auto.pages.224')} {pendingTaskProgress > 0 ? `${pendingTaskProgress}%` : uiText('auto.pages.225')}</span>
                         {pendingTask?.message ? <span className="truncate">{pendingTask.message}</span> : null}
                       </div>
                       <p className="mt-4 text-sm text-secondary-text">
-                        分析任务已提交，报告完成后会自动在这里打开；期间可以先用下方功能查看这只票的行情与凯利/引擎信号。
+                        {uiText('auto.pages.226')}
                       </p>
                     </>
                   ) : (

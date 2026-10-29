@@ -120,6 +120,83 @@ export interface NextDayHistoryPayload {
   stats: NextDayHistoryStats;
 }
 
+/** 实时风控提醒（与 `next_day_live_monitor.build_live_monitor` 的 warnings 同构）。 */
+export interface NextDayLiveAlert {
+  level: 'danger' | 'warn' | 'info' | string;
+  code: string;
+  text: string;
+}
+
+/** 单只标的的「固定预测 × 当日实时」风控行。 */
+export interface NextDayLiveItem {
+  stockCode: string;
+  stockName?: string | null;
+  targetDate?: string | null;
+  /** trading=盘中；closed=已收盘；premarket=盘前；unknown=时段未知 */
+  phase: 'trading' | 'closed' | 'premarket' | 'unknown' | string;
+  /** 已收盘：当日最终值，前端停止刷新 */
+  final: boolean;
+  riskLevel: 'danger' | 'warn' | 'normal' | 'pending' | 'closed' | string;
+  alerts: NextDayLiveAlert[];
+  prediction: {
+    open?: number | null;
+    high?: number | null;
+    low?: number | null;
+    close?: number | null;
+    prevClose?: number | null;
+    targetDate?: string | null;
+  };
+  /** 当前交易日运行高 / 低 / 最新（含行情时间与滞后秒数） */
+  track: {
+    open?: number | null;
+    high?: number | null;
+    low?: number | null;
+    last?: number | null;
+    prevClose?: number | null;
+    changePct?: number | null;
+    tradeDate?: string | null;
+    updatedAt?: string | null;
+    staleSeconds?: number | null;
+    dataSource?: string | null;
+  };
+  breach: {
+    position?: 'above' | 'below' | 'inside' | null;
+    highPct?: number | null;
+    lowPct?: number | null;
+    lastPct?: number | null;
+    rangePositionPct?: number | null;
+    bandCovered?: boolean | null;
+  };
+  /** 收盘后的最终偏差（台账口径：预测−实际；source=actual 优先，live 为行情兜底） */
+  finalDeviation?: {
+    source: 'actual' | 'live' | string;
+    actual: { open?: number | null; high?: number | null; low?: number | null; close?: number | null };
+    openPct?: number | null;
+    highPct?: number | null;
+    lowPct?: number | null;
+    closePct?: number | null;
+  } | null;
+}
+
+export interface NextDayLivePayload {
+  targetDate: string;
+  session: string;
+  isTrading: boolean;
+  updatedAt?: string | null;
+  /** 后端生成该视图的耗时（毫秒） */
+  latencyMs: number;
+  summary: {
+    monitored: number;
+    trading: number;
+    closed: number;
+    breachedHigh: number;
+    breachedLow: number;
+    alerting: number;
+    pending: number;
+  };
+  items: NextDayLiveItem[];
+}
+
 export const analysisApi = {
   /**
    * Predict future K-lines using Kronos.
@@ -371,6 +448,27 @@ export const analysisApi = {
   /** 台账 CSV 下载地址（供 `<a download>` 直接使用）。 */
   nextDayHistoryCsvUrl: (days = 30, code = ''): string =>
     `/api/v1/kronos/next-day-history.csv?days=${days}${code ? `&code=${encodeURIComponent(code)}` : ''}`,
+
+  /**
+   * 入库后实时风控：预测区间 × 当前交易日运行高 / 低 / 最新。
+   *
+   * 只读，不触发推理；行情时间超过 120s 时后端会带 `live_stale` 提醒。
+   * 收盘后返回 `phase=closed`、`final=true`，调用方应停止轮询。
+   */
+  nextDayLive: async (code = '', targetDate = ''): Promise<NextDayLivePayload> => {
+    const response = await apiClient.get<Record<string, unknown>>(
+      '/api/v1/kronos/next-day-live',
+      {
+        params: {
+          ...(code ? { code } : {}),
+          ...(targetDate ? { target_date: targetDate } : {}),
+        },
+        timeout: 20000,
+      },
+    );
+    const payload = toCamelCase<{ success: boolean; data: NextDayLivePayload }>(response.data);
+    return payload.data;
+  },
 };
 
 // ============ Custom Error Classes ============

@@ -15,6 +15,7 @@ import type {
   PreMarketIndexGroup,
   PreMarketSectorGroup,
 } from '../../api/preMarket';
+import { uiText } from '../../i18n/translate';
 
 // ---------------------------------------------------------------------------
 // 类型定义
@@ -115,7 +116,7 @@ const SentimentGauge: React.FC<{ score?: number }> = ({ score }) => {
 
 // 全球市场联动卡片行
 const GlobalMarketRow: React.FC<{ indexGroups?: PreMarketIndexGroup[] }> = ({ indexGroups }) => {
-  if (!indexGroups?.length) return <div className="text-xs text-muted-text/60 italic text-center py-3 rounded-xl border border-dashed border-border/40">全球市场数据暂不可用（开盘前研判尚未生成）</div>;
+  if (!indexGroups?.length) return <div className="text-xs text-muted-text/60 italic text-center py-3 rounded-xl border border-dashed border-border/40">{uiText('auto.components.1005')}</div>;
   const flagMap: Record<string, string> = { us: '🇺🇸', a50_fx: '🇨🇳', kr: '🇰🇷', hk: '🇭🇰', jp: '🇯🇵', eu: '🇪🇺' };
   // 列宽自适应：按容器宽度自动决定能放几列（每列至少 9rem），卡片再等分剩余宽度。
   // 之前写死 lg:grid-cols-6，而实际只有 5 个市场 → 空出一列、每列被压窄。
@@ -197,16 +198,16 @@ const IndexCard: React.FC<{ idx: MarketReviewIndexItem; period: PeriodKey }> = (
         <span className="inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold bg-violet-500/10 text-violet-500 border-violet-500/30 whitespace-nowrap">{idx.trend_label}</span>
       </div>
       {isPeriodDataMissing
-        ? <div className="text-[10px] text-muted-text/50 text-center py-1">{PERIOD_LABELS[period]}数据暂无（需重新运行复盘）</div>
+        ? <div className="text-[10px] text-muted-text/50 text-center py-1">{PERIOD_LABELS[period]}{uiText('auto.components.1006')}</div>
         : sparkScores.length >= 2 ? <div className="flex justify-center"><MiniSparkline scores={sparkScores} color={arcColor} /></div> : null}
       {period === 'day' && idx.kline ? (
         <div className="text-[10px] text-muted-text">
-          近3日：{idx.kline.up_days}涨 {idx.kline.down_days}跌
+          {uiText('auto.components.1007')}{idx.kline.up_days}{uiText('auto.components.806')} {idx.kline.down_days}{uiText('auto.components.807')}
         </div>
       ) : null}
       <div>
         <div className="flex items-center justify-between text-[10px] text-muted-text mb-0.5">
-          <span>技术评分</span>
+          <span>{uiText('auto.components.1008')}</span>
           <span className={`font-bold ${scoreTextColor}`}>{idx.signal_score}</span>
         </div>
         <div className="h-1 rounded-full bg-muted/30 overflow-hidden">
@@ -225,8 +226,8 @@ const IndexCard: React.FC<{ idx: MarketReviewIndexItem; period: PeriodKey }> = (
         MA5 {idx.ma5?.toFixed(1) ?? '—'} · MA10 {idx.ma10?.toFixed(1) ?? '—'} · MA20 {idx.ma20?.toFixed(1) ?? '—'}
       </div>
       <div className="flex gap-1.5 text-[10px]">
-        <span className="text-green-500">支撑 {(idx.support_levels ?? []).slice(0, 2).join('/') || '—'}</span>
-        <span className="text-red-500">压力 {(idx.resistance_levels ?? []).slice(0, 2).join('/') || '—'}</span>
+        <span className="text-green-500">{uiText('auto.components.631')} {(idx.support_levels ?? []).slice(0, 2).join('/') || '—'}</span>
+        <span className="text-red-500">{uiText('auto.components.632')} {(idx.resistance_levels ?? []).slice(0, 2).join('/') || '—'}</span>
       </div>
       {period !== 'day' && !isPeriodDataMissing && (
         <div className="flex flex-wrap gap-1">
@@ -263,17 +264,17 @@ const SectorHeatTable: React.FC<{
         {(['industry', 'concept'] as const).map((key) => (
           <button key={key} type="button" onClick={() => setTab(key)}
             className={`px-3 py-0.5 rounded-full text-[11px] font-medium border transition-all ${tab === key ? 'bg-primary text-primary-foreground border-primary' : 'bg-surface/50 text-muted-text border-border/40 hover:border-border/70'}`}>
-            {key === 'industry' ? '行业板块' : '概念板块'}
+            {key === 'industry' ? uiText('auto.components.1009') : uiText('auto.components.1010')}
           </button>
         ))}
       </div>
       {sectorRotation?.[tab]?.top?.[0] || sectorRotation?.[tab]?.bottom?.[0] ? (
         <div className="mb-2 text-[10px] text-muted-text">
-          领涨：{sectorRotation?.[tab]?.top?.[0]?.name || '—'} · 领跌：{sectorRotation?.[tab]?.bottom?.[0]?.name || '—'}
+          {uiText('auto.components.1011')}{sectorRotation?.[tab]?.top?.[0]?.name || '—'} {uiText('auto.components.1012')}{sectorRotation?.[tab]?.bottom?.[0]?.name || '—'}
         </div>
       ) : null}
       {items.length === 0
-        ? <div className="text-xs text-muted-text/60 italic text-center py-3 rounded-xl border border-dashed border-border/40">板块数据暂不可用</div>
+        ? <div className="text-xs text-muted-text/60 italic text-center py-3 rounded-xl border border-dashed border-border/40">{uiText('auto.components.1013')}</div>
         : (
           <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-1.5">
             {items.slice(0, 18).map((board) => (
@@ -351,7 +352,7 @@ export const MarketReviewDashboard: React.FC<MarketReviewDashboardProps> = ({
       <div>
         <div className="flex items-center gap-1.5 mb-1.5">
           <Globe2 className="w-3.5 h-3.5 text-primary" />
-          <span className="text-xs font-bold text-foreground">全球市场联动</span>
+          <span className="text-xs font-bold text-foreground">{uiText('auto.components.1014')}</span>
         </div>
         <GlobalMarketRow indexGroups={indexGroups} />
       </div>
@@ -361,12 +362,12 @@ export const MarketReviewDashboard: React.FC<MarketReviewDashboardProps> = ({
         <div className="shrink-0">
           <div className="flex items-center gap-1.5 mb-1">
             <Activity className="w-3.5 h-3.5 text-primary" />
-            <span className="text-xs font-bold text-foreground">市场情绪</span>
+            <span className="text-xs font-bold text-foreground">{uiText('auto.components.1015')}</span>
           </div>
           <SentimentGauge score={sentimentScore} />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-[11px] text-muted-text/80 mb-2 leading-relaxed">{sentiment?.text ?? '盘面情绪数据暂不可用'}</div>
+          <div className="text-[11px] text-muted-text/80 mb-2 leading-relaxed">{sentiment?.text ?? uiText('auto.components.1016')}</div>
           <SentimentMetricsRow sentiment={sentiment} />
         </div>
       </div>
@@ -376,21 +377,21 @@ export const MarketReviewDashboard: React.FC<MarketReviewDashboardProps> = ({
         <div>
           <div className="flex items-center gap-1.5 mb-1.5">
             <BarChart3 className="w-3.5 h-3.5 text-primary" />
-            <span className="text-xs font-bold text-foreground">A股三大指数 · {PERIOD_LABELS[period]}视图</span>
+            <span className="text-xs font-bold text-foreground">{uiText('auto.components.1017')} {PERIOD_LABELS[period]}{uiText('auto.components.1018')}</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {indices.map((idx) => <IndexCard key={idx.code} idx={idx} period={period} />)}
           </div>
         </div>
       ) : (
-        <div className="text-xs text-muted-text/60 italic text-center py-3 rounded-xl border border-dashed border-border/40">指数技术面数据暂不可用（请运行大盘复盘）</div>
+        <div className="text-xs text-muted-text/60 italic text-center py-3 rounded-xl border border-dashed border-border/40">{uiText('auto.components.1019')}</div>
       )}
 
       {/* Row4：板块热力表 */}
       <div>
         <div className="flex items-center gap-1.5 mb-1.5">
           <TrendingUp className="w-3.5 h-3.5 text-primary" />
-          <span className="text-xs font-bold text-foreground">板块热力表</span>
+          <span className="text-xs font-bold text-foreground">{uiText('auto.components.1020')}</span>
           <TrendingDown className="w-3.5 h-3.5 text-muted-text" />
         </div>
         <SectorHeatTable sectorGroups={sectorGroups} sectorRotation={sectorRotation} />

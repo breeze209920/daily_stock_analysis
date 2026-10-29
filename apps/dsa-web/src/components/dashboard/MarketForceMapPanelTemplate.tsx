@@ -37,6 +37,7 @@ import {
 } from '../../utils/svgLabelLayout';
 import './industryForceTemplate.css';
 import './industryForceTemplateOverrides.css';
+import { uiText } from '../../i18n/translate';
 
 const SANS = 'Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif';
 
@@ -1371,11 +1372,11 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
             <span className="tip-change" style={{ color: layerColor(category.layer) }}>{alignment?.sourceLabel || category.status}</span>
           </div>
           <div className="tip-grid">
-            <span>状态</span><b>{category.status}</b>
-            <span>覆盖</span><b>{String(category.metrics?.coverage ?? category.metrics?.records ?? '--')}</b>
-            <span>当前个股对齐</span><b>{alignment ? `${alignment.valueLabel} · ${alignment.sourceLabel}` : '--'}</b>
+            <span>{uiText('auto.components.15')}</span><b>{category.status}</b>
+            <span>{uiText('auto.components.194')}</span><b>{String(category.metrics?.coverage ?? category.metrics?.records ?? '--')}</b>
+            <span>{uiText('auto.components.875')}</span><b>{alignment ? `${alignment.valueLabel} · ${alignment.sourceLabel}` : '--'}</b>
           </div>
-          <div className="tip-foot">{category.note || '按当前快照覆盖口径展示'}</div>
+          <div className="tip-foot">{category.note || uiText('auto.components.876')}</div>
         </div>
       ) : null;
     }
@@ -1386,20 +1387,20 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
           <div className="tip-head">
             <div>
               <div className="tip-title">{industry.name}</div>
-              <div className="tip-parent">申万一级 · {industry.metrics?.memberCount || 0} 只</div>
+              <div className="tip-parent">{uiText('auto.components.877')} {industry.metrics?.memberCount || 0} {uiText('auto.components.292')}</div>
             </div>
             <div className="tip-change" style={{ color: colorForTone(toneFor(industry.metrics?.changePct)) }}>
               {fmtPct(industry.metrics?.changePct)}
             </div>
           </div>
           <div className="tip-grid">
-            <span>成交额</span><b>{fmtAmount(industry.metrics?.amountYi)}</b>
-            <span>主力净流入</span><b>{fmtYi(industry.metrics?.mainNetInflowYi)}</b>
-            <span>龙虎净买</span><b>{fmtYi(industry.metrics?.hotMoneyNetBuyYi)}</b>
-            <span>融资余额</span><b>{fmtAmount(industry.metrics?.marginBalanceYi)}</b>
-            <span>大宗成交</span><b>{fmtYi(industry.metrics?.blockTradeAmountYi)}</b>
+            <span>{uiText('auto.components.696')}</span><b>{fmtAmount(industry.metrics?.amountYi)}</b>
+            <span>{uiText('auto.components.878')}</span><b>{fmtYi(industry.metrics?.mainNetInflowYi)}</b>
+            <span>{uiText('auto.components.879')}</span><b>{fmtYi(industry.metrics?.hotMoneyNetBuyYi)}</b>
+            <span>{uiText('auto.components.880')}</span><b>{fmtAmount(industry.metrics?.marginBalanceYi)}</b>
+            <span>{uiText('auto.components.881')}</span><b>{fmtYi(industry.metrics?.blockTradeAmountYi)}</b>
           </div>
-          <div className="tip-foot">点击查看行业档案；面积映射成交额，颜色映射涨跌。</div>
+          <div className="tip-foot">{uiText('auto.components.882')}</div>
         </div>
       ) : null;
     }
@@ -1409,17 +1410,17 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
           <div className="tip-head">
             <div>
               <div className="tip-title">{selectedStockName || liveQuote?.stockName || selectedStockCode}</div>
-              <div className="tip-parent">{stockIndustryRef?.level2?.name || stockIndustryRef?.level1?.name || '未匹配行业'}</div>
+              <div className="tip-parent">{stockIndustryRef?.level2?.name || stockIndustryRef?.level1?.name || uiText('auto.components.883')}</div>
             </div>
             <div className="tip-change" style={{ color: directionColor }}>{fmtPct(changePct)}</div>
           </div>
           <div className="tip-grid">
-            <span>最新价</span><b>{price != null ? price.toFixed(2) : '--'}</b>
-            <span>方向</span><b>{directionLabel}</b>
-            <span>资金属性</span><b style={{ color: flow.positive ? 'var(--cyan)' : GOLD }}>{flowStateLabel}</b>
+            <span>{uiText('auto.components.884')}</span><b>{price != null ? price.toFixed(2) : '--'}</b>
+            <span>{uiText('auto.components.764')}</span><b>{directionLabel}</b>
+            <span>{uiText('auto.components.885')}</span><b style={{ color: flow.positive ? 'var(--cyan)' : GOLD }}>{flowStateLabel}</b>
             <span>{flow.label}</span><b>{flow.value != null ? fmtYi(flow.value) : '--'}</b>
           </div>
-          <div className="tip-foot">{isTrading ? `实时叠加 · ${latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : '休市 · 最近快照'}</div>
+          <div className="tip-foot">{isTrading ? `实时叠加 · ${latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : uiText('auto.components.886')}</div>
         </div>
       );
     }
@@ -1459,7 +1460,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
         <div className="page-frame">
           <div className="app-shell" style={{ display: 'grid', placeItems: 'center', minHeight: 420 }}>
             <div style={{ color: 'var(--muted)', fontSize: 12 }}>
-              {loading ? '全维市场势力图加载中…' : message || '暂无全维市场势力图快照'}
+              {loading ? uiText('auto.components.887') : message || uiText('auto.components.888')}
             </div>
           </div>
         </div>
@@ -1482,20 +1483,20 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
               </span>
               <div className="brand-copy">
                 <div className="title-line">
-                  <h1>全维市场势力图</h1>
+                  <h1>{uiText('auto.components.889')}</h1>
                   <span
                     className="live-dot"
                     data-tooltip={isTrading ? '实时行情已连接' : '当前为休市快照'}
                     role="img"
-                    aria-label={isTrading ? '实时行情已连接' : '当前为休市快照'}
+                    aria-label={isTrading ? uiText('auto.components.2521') : uiText('auto.components.2522')}
                   />
                   <span className="trade-date">{snapshot.tradeDate}</span>
                 </div>
-                <p>申万一级 → 二级 · {industries.length} / {subIndustryCount} · 全市场 {universe.toLocaleString()} 只标的</p>
+                <p>{uiText('auto.components.890')} {industries.length} / {subIndustryCount} {uiText('auto.components.891')} {universe.toLocaleString()} {uiText('auto.components.74')}</p>
               </div>
             </div>
 
-            <div className="view-switch" role="group" aria-label="视图切换">
+            <div className="view-switch" role="group" aria-label={uiText('auto.components.892')}>
               <button
                 className={`seg-btn ${view === 'force' ? 'is-active' : ''}`}
                 type="button"
@@ -1503,7 +1504,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                 aria-pressed={view === 'force'}
               >
                 <Network />
-                势力图
+                {uiText('auto.components.893')}
               </button>
               <button
                 className={`seg-btn ${view === 'factor' ? 'is-active' : ''}`}
@@ -1512,7 +1513,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                 aria-pressed={view === 'factor'}
               >
                 <Waypoints />
-                因子图谱
+                {uiText('auto.components.894')}
               </button>
               <button
                 className={`seg-btn ${view === 'heatmap' ? 'is-active' : ''}`}
@@ -1521,13 +1522,13 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                 aria-pressed={view === 'heatmap'}
               >
                 <Grid3X3 />
-                热力图
+                {uiText('auto.components.895')}
               </button>
             </div>
 
             <div className="control-deck">
-              <div className="control-group" aria-label="维度">
-                <span className="control-label">维度</span>
+              <div className="control-group" aria-label={uiText('auto.components.896')}>
+                <span className="control-label">{uiText('auto.components.896')}</span>
                 <div className="segmented compact">
                   {(Object.keys(LAYER_META) as Array<MarketForceLayer | 'all'>).map((key) => (
                     <button
@@ -1541,8 +1542,8 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                   ))}
                 </div>
               </div>
-              <div className="control-group" aria-label="行业数量">
-                <span className="control-label">行业数量</span>
+              <div className="control-group" aria-label={uiText('auto.components.897')}>
+                <span className="control-label">{uiText('auto.components.897')}</span>
                 <div className="segmented compact">
                   {[3, 5, 1].map((value) => (
                     <button
@@ -1551,21 +1552,21 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                       className={minMembers === value ? 'is-active' : ''}
                       onClick={() => setMinMembers(value)}
                     >
-                      {value === 1 ? '全部' : `≥${value}`}
+                      {value === 1 ? uiText('auto.components.79') : `≥${value}`}
                     </button>
                   ))}
                 </div>
               </div>
-              <div className="control-group" aria-label="资金流向">
-                <span className="control-label">资金流向</span>
+              <div className="control-group" aria-label={uiText('auto.components.898')}>
+                <span className="control-label">{uiText('auto.components.898')}</span>
                 <div className="segmented compact">
-                  <button type="button" className={flowFilter === 'all' ? 'is-active' : ''} onClick={() => setFlowFilter('all')}>全部</button>
-                  <button type="button" className={flowFilter === 'inflow' ? 'is-active' : ''} onClick={() => setFlowFilter('inflow')}>净流入</button>
-                  <button type="button" className={flowFilter === 'outflow' ? 'is-active' : ''} onClick={() => setFlowFilter('outflow')}>净流出</button>
+                  <button type="button" className={flowFilter === 'all' ? 'is-active' : ''} onClick={() => setFlowFilter('all')}>{uiText('auto.components.79')}</button>
+                  <button type="button" className={flowFilter === 'inflow' ? 'is-active' : ''} onClick={() => setFlowFilter('inflow')}>{uiText('auto.components.781')}</button>
+                  <button type="button" className={flowFilter === 'outflow' ? 'is-active' : ''} onClick={() => setFlowFilter('outflow')}>{uiText('auto.components.782')}</button>
                 </div>
               </div>
               <div className="action-strip">
-                <button className="icon-btn" type="button" data-tooltip={paused ? '继续轮播' : '暂停轮播'} aria-label={paused ? '继续轮播' : '暂停轮播'} onClick={() => setPaused((value) => !value)}>
+                <button className="icon-btn" type="button" data-tooltip={paused ? '继续轮播' : '暂停轮播'} aria-label={paused ? uiText('auto.components.2523') : uiText('auto.components.2524')} onClick={() => setPaused((value) => !value)}>
                   {paused ? <Play /> : <Pause />}
                 </button>
                 <button
@@ -1579,42 +1580,42 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                   }}
                 >
                   <Crosshair />
-                  <span>聚焦</span>
+                  <span>{uiText('auto.components.787')}</span>
                 </button>
-                <button className="icon-btn" type="button" data-tooltip="复位" aria-label="复位" onClick={() => { setSelection({ kind: 'market', id: 'market' }); setFocusIndustry(null); setFlowFilter('all'); setActiveLayer('all'); }}>
+                <button className="icon-btn" type="button" data-tooltip="复位" aria-label={uiText('auto.components.786')} onClick={() => { setSelection({ kind: 'market', id: 'market' }); setFocusIndustry(null); setFlowFilter('all'); setActiveLayer('all'); }}>
                   <RotateCcw />
                 </button>
-                <button className="icon-btn" type="button" data-tooltip="刷新数据" aria-label="刷新数据" onClick={() => void handleRefresh()} disabled={refreshing}>
+                <button className="icon-btn" type="button" data-tooltip="刷新数据" aria-label={uiText('auto.components.899')} onClick={() => void handleRefresh()} disabled={refreshing}>
                   <RefreshCw className={refreshing ? 'animate-spin' : ''} />
                 </button>
               </div>
             </div>
           </header>
 
-          <section className="metric-ribbon" aria-label="市场统计">
+          <section className="metric-ribbon" aria-label={uiText('auto.components.900')}>
             <div className="metric-cell rise">
-              <span className="metric-label">上涨行业</span>
-              <div className="metric-value">{upIndustries}<small>个</small></div>
+              <span className="metric-label">{uiText('auto.components.812')}</span>
+              <div className="metric-value">{upIndustries}<small>{uiText('auto.components.901')}</small></div>
             </div>
             <div className="metric-cell fall">
-              <span className="metric-label">下跌行业</span>
-              <div className="metric-value">{downIndustries}<small>个</small></div>
+              <span className="metric-label">{uiText('auto.components.813')}</span>
+              <div className="metric-value">{downIndustries}<small>{uiText('auto.components.901')}</small></div>
             </div>
             <div className="metric-cell gold">
-              <span className="metric-label">主力净流入</span>
+              <span className="metric-label">{uiText('auto.components.878')}</span>
               <div className="metric-value">{fmtYi(mainInflow)}</div>
             </div>
             <div className="metric-cell rise">
-              <span className="metric-label">龙虎榜净买</span>
+              <span className="metric-label">{uiText('auto.components.902')}</span>
               <div className="metric-value">{fmtYi(hotMoneyNet)}</div>
             </div>
             <div className="metric-cell gold">
-              <span className="metric-label">大宗成交</span>
+              <span className="metric-label">{uiText('auto.components.881')}</span>
               <div className="metric-value">{fmtYi(blockTradeAmount)}</div>
             </div>
             <div className="metric-cell">
-              <span className="metric-label">覆盖标的</span>
-              <div className="metric-value">{universe.toLocaleString()}<small>只</small></div>
+              <span className="metric-label">{uiText('auto.components.903')}</span>
+              <div className="metric-value">{universe.toLocaleString()}<small>{uiText('auto.components.292')}</small></div>
             </div>
           </section>
 
@@ -1626,7 +1627,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
           ) : null}
 
           <main className="workspace">
-            <div className="mobile-view-switch" role="group" aria-label="移动端视图切换">
+            <div className="mobile-view-switch" role="group" aria-label={uiText('auto.components.904')}>
               <button
                 type="button"
                 className={view === 'force' ? 'is-active' : ''}
@@ -1634,7 +1635,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                 aria-pressed={view === 'force'}
               >
                 <Network size={13} />
-                势力图
+                {uiText('auto.components.893')}
               </button>
               <button
                 type="button"
@@ -1643,7 +1644,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                 aria-pressed={view === 'factor'}
               >
                 <Waypoints size={13} />
-                因子图谱
+                {uiText('auto.components.894')}
               </button>
               <button
                 type="button"
@@ -1652,11 +1653,11 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                 aria-pressed={view === 'heatmap'}
               >
                 <Grid3X3 size={13} />
-                热力图
+                {uiText('auto.components.895')}
               </button>
             </div>
             {view === 'force' || view === 'factor' ? (
-              <section className="view-panel force-view" aria-label="全维市场势力图">
+              <section className="view-panel force-view" aria-label={uiText('auto.components.889')}>
                 {view === 'force' ? (
                   <div className="visual-stage" ref={stageRef}>
                   <svg
@@ -1665,7 +1666,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                     viewBox={`0 0 ${stageSize.width} ${stageSize.height}`}
                     preserveAspectRatio="xMidYMid meet"
                     role="img"
-                    aria-label="全维市场势力图"
+                    aria-label={uiText('auto.components.889')}
                     onMouseLeave={() => setHover(null)}
                     onPointerDown={handleStagePointerDown}
                     onPointerMove={handleStagePointerMove}
@@ -1954,10 +1955,10 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                         opacity={0.58}
                       />
                       <text x={centerX} y={centerY + 1} textAnchor="middle" fill="var(--text)" fontSize={13} fontWeight={500} fontFamily={SANS}>
-                        A股市场
+                        {uiText('auto.components.905')}
                       </text>
                       <text x={centerX} y={centerY + 17} textAnchor="middle" fill="var(--muted)" fontSize={10} fontFamily={SANS}>
-                        {universe.toLocaleString()} 只
+                        {universe.toLocaleString()} {uiText('auto.components.292')}
                       </text>
                     </g>
 
@@ -2081,8 +2082,8 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                           <rect width={stockCardWidth} height={82} rx={5} fill="var(--surface)" stroke="var(--cyan)" strokeOpacity={0.45} />
                           <text x={10} y={18} fill="var(--text)" fontSize={13} fontWeight={500} fontFamily={SANS}>{shortName(selectedStockName || liveQuote?.stockName || selectedStockCode, 14)}</text>
                           <text x={10} y={38} fill={directionColor} fontSize={13} fontFamily={MONO}>{price != null ? price.toFixed(2) : '--'} · {fmtPct(changePct)} · {directionLabel}</text>
-                          <text x={10} y={58} fill={flow.positive ? 'var(--cyan)' : GOLD} fontSize={12} fontFamily={SANS}>资金{flowStateLabel} · {flow.label} {flow.value != null ? fmtYi(flow.value) : '--'}</text>
-                          <text x={10} y={74} fill="var(--muted)" fontSize={12} fontFamily={SANS}>{isTrading ? 'UI 250ms · 行情 500ms' : '休市 · 最近快照'}</text>
+                          <text x={10} y={58} fill={flow.positive ? 'var(--cyan)' : GOLD} fontSize={12} fontFamily={SANS}>{uiText('auto.components.906')}{flowStateLabel} · {flow.label} {flow.value != null ? fmtYi(flow.value) : '--'}</text>
+                          <text x={10} y={74} fill="var(--muted)" fontSize={12} fontFamily={SANS}>{isTrading ? uiText('auto.components.907') : uiText('auto.components.886')}</text>
                         </g>
                       </g>
                     ) : null}
@@ -2094,29 +2095,29 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                   <div className="zone-row">
                     <div className="zone-label zone-up">
                       <span className="zone-arrow">↑</span>
-                      <span>上涨区</span>
+                      <span>{uiText('auto.components.908')}</span>
                       <strong>{upIndustries}</strong>
                     </div>
                     <div className="migration-label">
                       <span className="migration-line" />
-                      资金迁移 · 净流出 → 净流入
+                      {uiText('auto.components.909')}
                     </div>
                   </div>
                   <div className="zone-label zone-down">
                     <span className="zone-arrow">↓</span>
-                    <span>下跌区</span>
+                    <span>{uiText('auto.components.910')}</span>
                     <strong>{downIndustries}</strong>
                   </div>
                   <aside
                     className="factor-inspector"
-                    aria-label="因子贡献与数据对齐"
+                    aria-label={uiText('auto.components.911')}
                     data-testid="factor-inspector"
                     data-compute-ms={factorModel.computedInMs.toFixed(2)}
                     data-factor-coverage={factorModel.factorCoverage.toFixed(4)}
                     data-association-coverage={factorModel.associationCoverage.toFixed(4)}
                   >
                     <div className="factor-inspector-head">
-                      <span><Waypoints size={13} />因子贡献</span>
+                      <span><Waypoints size={13} />{uiText('auto.components.912')}</span>
                       <em>{factorModel.computedInMs.toFixed(1)}ms</em>
                     </div>
                     <div className="factor-contribution-list">
@@ -2139,31 +2140,31 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                       ))}
                     </div>
                     <div className="alignment-summary">
-                      <span><ShieldCheck size={12} />因子关联</span>
+                      <span><ShieldCheck size={12} />{uiText('auto.components.913')}</span>
                       <b>{factorAssociationCoverageLabel(factorModel.associationCoverage)}</b>
-                      <span>实数据覆盖</span>
+                      <span>{uiText('auto.components.914')}</span>
                       <b>{factorAssociationCoverageLabel(factorModel.factorCoverage)}</b>
                     </div>
                     <div className="compute-align-grid">
                       <div>
-                        <span><Waypoints size={11} />算力</span>
-                        <b>{estimatedGraphNodes.toLocaleString()} 节点</b>
-                        <small>{factorModel.computedInMs.toFixed(1)}ms 计算</small>
+                        <span><Waypoints size={11} />{uiText('auto.components.915')}</span>
+                        <b>{estimatedGraphNodes.toLocaleString()} {uiText('auto.components.643')}</b>
+                        <small>{factorModel.computedInMs.toFixed(1)}{uiText('auto.components.916')}</small>
                       </div>
                       <div>
-                        <span><ShieldCheck size={11} />对齐</span>
-                        <b>{factorAssociationCoverageLabel(factorModel.associationCoverage)} 关联</b>
+                        <span><ShieldCheck size={11} />{uiText('auto.components.917')}</span>
+                        <b>{factorAssociationCoverageLabel(factorModel.associationCoverage)} {uiText('auto.components.644')}</b>
                         <small>
                           {quoteDataAgeMs != null
                             ? `${Math.min(quoteDataAgeMs, 9999)}ms 行情`
-                            : '休市快照'}
+                            : uiText('auto.components.918')}
                         </small>
                       </div>
                     </div>
                     <div className="risk-mini-list">
                       <div className="risk-mini-head">
-                        <span>资金流出风险</span>
-                        <em>{downIndustries} 个板块</em>
+                        <span>{uiText('auto.components.919')}</span>
+                        <em>{downIndustries} {uiText('auto.components.920')}</em>
                       </div>
                       {outflowRisks.length ? outflowRisks.map((industry) => (
                         <button
@@ -2175,7 +2176,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                           <b>{fmtYi(industry.metrics?.mainNetInflowYi)}</b>
                         </button>
                       )) : (
-                        <span className="risk-mini-empty">当前无显著净流出行业</span>
+                        <span className="risk-mini-empty">{uiText('auto.components.921')}</span>
                       )}
                     </div>
                   </aside>
@@ -2185,12 +2186,12 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                       <div className="category-dossier">
                         <div className="dossier-head">
                           <div>
-                            <span className="dossier-kicker">类别披露线索</span>
+                            <span className="dossier-kicker">{uiText('auto.components.922')}</span>
                             <strong>{dossier.title}</strong>
                             <small>{dossier.parent}</small>
                           </div>
                           <span className="dossier-ranking">{dossier.ranking}</span>
-                          <button type="button" aria-label="关闭类别详情" onClick={() => setSelection({ kind: 'market', id: 'market' })}>
+                          <button type="button" aria-label={uiText('auto.components.923')} onClick={() => setSelection({ kind: 'market', id: 'market' })}>
                             <X />
                           </button>
                         </div>
@@ -2236,17 +2237,17 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                     <span className="status-dot" />
                     <span>{isTrading ? 'LIVE' : 'SNAPSHOT'} · {snapshot.tradeDate}</span>
                     <span className="status-divider" />
-                    <span>{isTrading ? `UI 250ms · ${latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : '休市快照'}</span>
+                    <span>{isTrading ? `UI 250ms · ${latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : uiText('auto.components.918')}</span>
                     <span className="status-divider" />
-                    <span>{industries.length} 一级 / {subIndustryCount} 二级</span>
+                    <span>{industries.length} {uiText('auto.components.924')} {subIndustryCount} {uiText('auto.components.925')}</span>
                   </div>
                   <div className="stage-legend">
-                    <span><i className="legend-dot rise" />涨</span>
-                    <span><i className="legend-dot fall" />跌</span>
-                    <span><i className="legend-ring" />动能</span>
-                    <span><i className="legend-ring is-heat" />热度</span>
-                    <span><i className="legend-area" />面积 ∝ 成交额</span>
-                    <span className="legend-note">悬停查看行业 · 点击打开档案</span>
+                    <span><i className="legend-dot rise" />{uiText('auto.components.806')}</span>
+                    <span><i className="legend-dot fall" />{uiText('auto.components.807')}</span>
+                    <span><i className="legend-ring" />{uiText('auto.components.926')}</span>
+                    <span><i className="legend-ring is-heat" />{uiText('auto.components.927')}</span>
+                    <span><i className="legend-area" />{uiText('auto.components.928')}</span>
+                    <span className="legend-note">{uiText('auto.components.929')}</span>
                   </div>
                   </div>
                 ) : (
@@ -2262,11 +2263,11 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                     }}
                   />
                 )}
-                <section className="market-dock" data-story-tone={story.tone} aria-label="市场核心 Dock">
+                <section className="market-dock" data-story-tone={story.tone} aria-label={uiText('auto.components.930')}>
                   <div className="dock-topline">
                     <span className="story-label">{story.label}</span>
                     <span className="story-counter">{storyMode + 1} / {storyModes.length}</span>
-                    <div className="story-modes" aria-label="市场核心轮播">
+                    <div className="story-modes" aria-label={uiText('auto.components.931')}>
                       {storyModes.map((mode, index) => (
                         <button
                           key={mode.label}
@@ -2307,10 +2308,10 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                           />
                         </div>
                         <span>
-                          涨跌比 <b>{Number.isFinite(breadthRatio) ? breadthRatio.toFixed(2) : '∞'}</b>
+                          {uiText('auto.components.932')} <b>{Number.isFinite(breadthRatio) ? breadthRatio.toFixed(2) : '∞'}</b>
                         </span>
                         <span>
-                          主力 <b>{fmtYi(mainInflow)}</b>
+                          {uiText('auto.components.933')} <b>{fmtYi(mainInflow)}</b>
                         </span>
                       </div>
                     </div>
@@ -2348,19 +2349,19 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                       <strong>{selectedStockName || liveQuote?.stockName || selectedStockCode}</strong>
                       <span className="stock-dock-code">{selectedStockCode}</span>
                       <span className="stock-dock-industry">
-                        {stockIndustryRef?.level2?.name || stockIndustryRef?.level1?.name || '未匹配申万行业'}
+                        {stockIndustryRef?.level2?.name || stockIndustryRef?.level1?.name || uiText('auto.components.934')}
                       </span>
                       <span className="stock-dock-price">{price != null ? price.toFixed(2) : '--'}</span>
                       <span className="stock-dock-change" style={{ color: directionColor }}>{fmtPct(changePct)}</span>
                       <span className="stock-dock-direction" style={{ color: directionColor }}>{directionLabel}</span>
                       <span className={`stock-dock-status ${(quoteDataAgeMs ?? latencyMs ?? 0) > 1000 ? 'is-lagging' : ''}`}>
-                        {isTrading ? `实时 · ${quoteDataAgeMs != null ? Math.min(quoteDataAgeMs, 9999) : latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : '休市快照'}
+                        {isTrading ? `实时 · ${quoteDataAgeMs != null ? Math.min(quoteDataAgeMs, 9999) : latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : uiText('auto.components.918')}
                       </span>
                     </div>
                     <div
                       className="capital-lords"
                       data-testid="capital-lords"
-                      aria-label="资金主体明细"
+                      aria-label={uiText('auto.components.935')}
                     >
                       <div className="capital-lords-grid">
                         {capitalLordRows.map((row) => (
@@ -2373,17 +2374,17 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                       </div>
                     </div>
                     <div className={`stock-linkage-line ${stockIndustryRef ? '' : 'is-warning'}`}>
-                      <span>连动</span>
+                      <span>{uiText('auto.components.870')}</span>
                       <b style={{ color: directionColor }}>{directionLabel}</b>
-                      <b style={{ color: flow.positive ? 'var(--cyan)' : GOLD }}>资金{flowStateLabel}</b>
+                      <b style={{ color: flow.positive ? 'var(--cyan)' : GOLD }}>{uiText('auto.components.906')}{flowStateLabel}</b>
                       {stockIndustryRef ? (
                         <>
-                          <span>行业 {stockIndustryRef.level1.name} · {fmtPct(industryChange)}</span>
-                          <span>相对强弱 {fmtPct(relativeStrength)}</span>
-                          <span>与中控台当前标的同步</span>
+                          <span>{uiText('auto.components.738')} {stockIndustryRef.level1.name} · {fmtPct(industryChange)}</span>
+                          <span>{uiText('auto.components.873')} {fmtPct(relativeStrength)}</span>
+                          <span>{uiText('auto.components.936')}</span>
                         </>
                       ) : (
-                        <span>当前标的未匹配 A 股申万行业；个股行情仍与中控台同步，行业连动暂不显示。</span>
+                        <span>{uiText('auto.components.937')}</span>
                       )}
                     </div>
                   </section>
@@ -2391,14 +2392,14 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                   <section className="current-stock-dock is-empty" data-testid="current-stock-dock">
                     <div className="stock-dock-head">
                       <span className="stock-live-dot" />
-                      <strong>中控台尚未选择个股</strong>
-                      <span className="stock-dock-status">选择个股后，这里单独显示个股与行业的连动动态</span>
+                      <strong>{uiText('auto.components.938')}</strong>
+                      <span className="stock-dock-status">{uiText('auto.components.939')}</span>
                     </div>
                   </section>
                 )}
               </section>
             ) : (
-              <section className="view-panel heatmap-view" aria-label="行业热力图">
+              <section className="view-panel heatmap-view" aria-label={uiText('auto.components.940')}>
                 <div className="heatmap-scroll">
                   <div className="heat-grid">
                     {industries
@@ -2458,9 +2459,9 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
           </main>
 
           <footer className="method-foot">
-            <span><Database size={12} />数据基准 {snapshot.tradeDate} · 全市场 {universe} 只 · 申万 2021 层级</span>
-            <span>{snapshot.methodology || '参与主体 / 交易行为 / 异动 / 基本面 → 行业关联'}</span>
-            <span>数据源 {availableSources}/{statusEntries.length} 可用 · 部分覆盖 {partialCategories} 项</span>
+            <span><Database size={12} />{uiText('auto.components.941')} {snapshot.tradeDate} {uiText('auto.components.891')} {universe} {uiText('auto.components.942')}</span>
+            <span>{snapshot.methodology || uiText('auto.components.943')}</span>
+            <span>{uiText('auto.components.20')} {availableSources}/{statusEntries.length} {uiText('auto.components.944')} {partialCategories} {uiText('auto.components.192')}</span>
           </footer>
         </div>
       </div>

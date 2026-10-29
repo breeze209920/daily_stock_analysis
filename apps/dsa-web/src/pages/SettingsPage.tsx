@@ -11,6 +11,8 @@ import { systemConfigApi } from '../api/systemConfig';
 import { clearSystemCache } from '../utils/systemCache';
 import { ApiErrorAlert, Button, ConfirmDialog, EmptyState } from '../components/common';
 import { StockCategoryManager } from '../components/category';
+import { PromptTemplatePanel } from '../components/settings/PromptTemplatePanel';
+import { UiTextConfigPanel } from '../components/settings/UiTextConfigPanel';
 import {
   AuthSettingsCard,
   ChangePasswordCard,
@@ -40,6 +42,7 @@ import type {
   SystemConfigUpdateItem,
 } from '../types/systemConfig';
 import type { UiLanguage, UiTextKey } from '../i18n/uiText';
+import { uiText } from '../i18n/translate';
 
 // 用量与服务器目录只在切到对应子页签时才挂载，按需加载，避免撑大设置页首屏 chunk。
 const LazyTokenUsagePage = lazy(() => import('./TokenUsagePage'));
@@ -700,9 +703,17 @@ const SettingsPage: React.FC = () => {
   // 原独立的「用量」「服务器目录」并入设置页子页签：?tab=usage / ?tab=files 可直接定位。
   const [searchParams, setSearchParams] = useSearchParams();
   const rawSection = searchParams.get('tab');
-  const settingsSection: 'config' | 'usage' | 'files' =
-    rawSection === 'usage' ? 'usage' : rawSection === 'files' ? 'files' : 'config';
-  const switchSection = (next: 'config' | 'usage' | 'files') => {
+  const settingsSection: 'config' | 'usage' | 'files' | 'copy' | 'prompt' =
+    rawSection === 'usage'
+      ? 'usage'
+      : rawSection === 'files'
+        ? 'files'
+        : rawSection === 'copy'
+          ? 'copy'
+          : rawSection === 'prompt'
+            ? 'prompt'
+            : 'config';
+  const switchSection = (next: 'config' | 'usage' | 'files' | 'copy' | 'prompt') => {
     const nextParams = new URLSearchParams(searchParams);
     if (next === 'config') {
       nextParams.delete('tab');
@@ -1215,11 +1226,13 @@ const SettingsPage: React.FC = () => {
   return (
     <div className="settings-page min-h-full px-3 pb-4 pt-3 md:px-4">
       <div className="mb-3 rounded-2xl border settings-border bg-card/94 px-4 py-3.5 shadow-soft-card-strong backdrop-blur-sm">
-        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="设置页模块">
+        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label={uiText('auto.pages.348')}>
           {[
-            { id: 'config' as const, label: '系统配置' },
-            { id: 'usage' as const, label: '用量' },
-            { id: 'files' as const, label: '服务器目录' },
+            { id: 'config' as const, label: t('settings.tab.config') },
+            { id: 'usage' as const, label: t('settings.tab.usage') },
+            { id: 'files' as const, label: t('settings.tab.files') },
+            { id: 'copy' as const, label: t('settings.tab.copy') },
+            { id: 'prompt' as const, label: t('settings.tab.prompt') },
           ].map((section) => {
             const active = settingsSection === section.id;
             return (
@@ -1255,7 +1268,7 @@ const SettingsPage: React.FC = () => {
               variant="settings-secondary"
               onClick={() => setShowClearCacheConfirm(true)}
               disabled={isClearingCache || isSaving}
-              title="清除 localStorage / sessionStorage / Service Worker 缓存 / IndexedDB，全平台通用"
+              title={uiText('auto.pages.349')}
               className={[
                 'flex items-center gap-1.5 transition-colors',
                 clearCacheStatus === 'success' ? '!text-emerald-500 !border-emerald-500/40' : '',
@@ -1268,28 +1281,28 @@ const SettingsPage: React.FC = () => {
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
                   </svg>
-                  清理中...
+                  {uiText('auto.components.1633')}
                 </>
               ) : clearCacheStatus === 'success' ? (
                 <>
                   <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                   </svg>
-                  已清除，刷新中...
+                  {uiText('auto.pages.350')}
                 </>
               ) : clearCacheStatus === 'error' ? (
                 <>
                   <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
                   </svg>
-                  清理失败
+                  {uiText('auto.pages.351')}
                 </>
               ) : (
                 <>
                   <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                   </svg>
-                  清系统缓存
+                  {uiText('auto.pages.352')}
                 </>
               )}
             </Button>
@@ -1298,13 +1311,13 @@ const SettingsPage: React.FC = () => {
               type="button"
               variant="settings-secondary"
               onClick={() => window.dispatchEvent(new Event('toggle-debug-console'))}
-              title="查看系统日志"
+              title={uiText('auto.pages.353')}
               className="flex items-center gap-1.5 transition-colors"
             >
               <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
               </svg>
-              日志
+              {uiText('auto.pages.354')}
             </Button>
             {/* ── 重置草稿 ── */}
             <Button
@@ -1482,9 +1495,9 @@ const SettingsPage: React.FC = () => {
                   <div className="mt-4 space-y-3 rounded-2xl border settings-border bg-background/30 px-4 py-4">
                     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                       <div>
-                        <p className="text-sm font-medium text-foreground">移动端更新</p>
+                        <p className="text-sm font-medium text-foreground">{uiText('auto.pages.355')}</p>
                         <p className="text-xs leading-6 text-muted-text">
-                          检查移动端是否发布了新的版本。
+                          {uiText('auto.pages.356')}
                         </p>
                       </div>
                       <Button
@@ -1493,9 +1506,9 @@ const SettingsPage: React.FC = () => {
                         onClick={() => void checkMobileUpdate(true)}
                         disabled={mobileUpdateState.status === 'checking'}
                         isLoading={mobileUpdateState.status === 'checking'}
-                        loadingText="检查中..."
+                        loadingText={uiText('auto.pages.357')}
                       >
-                        检查移动端更新
+                        {uiText('auto.pages.358')}
                       </Button>
                     </div>
                     {mobileUpdateNotice ? (
@@ -1510,7 +1523,7 @@ const SettingsPage: React.FC = () => {
                       />
                     ) : (
                       <p className="text-xs leading-6 text-muted-text">
-                        暂无更新状态
+                        {uiText('auto.pages.359')}
                       </p>
                     )}
                   </div>
@@ -1605,17 +1618,17 @@ const SettingsPage: React.FC = () => {
                 </SettingsSectionCard>
 
                 <SettingsSectionCard
-                  title="股票分类体系与规则管理"
-                  description="管理系统内置及自定义股票类别（科技、农业、建筑、计算机、通信等）、判定关键词标准与个股分类映射台账。"
+                  title={uiText('auto.pages.360')}
+                  description={uiText('auto.pages.361')}
                 >
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-xl border border-primary/20 bg-primary/5">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <FolderTree className="w-4 h-4 text-primary" />
-                        <span className="text-sm font-semibold text-foreground">个股类别多维判定与标记</span>
+                        <span className="text-sm font-semibold text-foreground">{uiText('auto.pages.362')}</span>
                       </div>
                       <p className="text-xs text-muted-text">
-                        支持多维特征判定（行业、主营业务、产品类型、概念）、单股手动覆盖、全量定时同步与 JSON/CSV 导入导出。
+                        {uiText('auto.pages.363')}
                       </p>
                     </div>
                     <Button
@@ -1624,7 +1637,7 @@ const SettingsPage: React.FC = () => {
                       size="sm"
                       onClick={() => setIsCategoryManagerOpen(true)}
                     >
-                      打开分类管理中心
+                      {uiText('auto.pages.364')}
                     </Button>
                   </div>
                 </SettingsSectionCard>
@@ -1693,6 +1706,8 @@ const SettingsPage: React.FC = () => {
           <LazyServerFilesPage embedded />
         </Suspense>
       ) : null}
+      {settingsSection === 'copy' ? <UiTextConfigPanel /> : null}
+      {settingsSection === 'prompt' ? <PromptTemplatePanel /> : null}
 
       {toast ? (
         <div className="fixed bottom-5 right-5 z-50 w-[320px] max-w-[calc(100vw-24px)]">
@@ -1710,9 +1725,9 @@ const SettingsPage: React.FC = () => {
       ) : null}
       <ConfirmDialog
         isOpen={showClearCacheConfirm}
-        title="清空系统缓存"
+        title={uiText('auto.components.1635')}
         message="将清空 localStorage / sessionStorage / Service Worker 缓存 / IndexedDB，并重新加载页面。确定继续吗？"
-        confirmText="清空并重载"
+        confirmText={uiText('auto.components.1636')}
         cancelText={t('common.cancel')}
         isDanger
         onConfirm={() => {

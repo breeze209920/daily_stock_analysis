@@ -44,6 +44,7 @@ import {
   restoreIntradayView,
   toChartTime,
 } from './multiPeriodKLineChartModel';
+import { uiText } from '../../i18n/translate';
 
 function getCSSColor(varName: string, defaultColor: string): string {
   if (typeof window === 'undefined') return defaultColor;
@@ -2184,24 +2185,24 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <div className="flex items-center gap-2.5 text-[11px] font-mono tracking-tight bg-card/60 px-2 py-0.5 rounded shadow-sm backdrop-blur-md border border-border/50">
                 {predHoveredBar.isPrediction ? (
                   <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-bold text-violet-500">
-                    预测
+                    {uiText('auto.components.110')}
                   </span>
                 ) : null}
                 <span className="font-semibold text-foreground">{formatTradingDateLabel(predHoveredBar.time)}</span>
                 <span>
-                  <span className="text-secondary-text mr-1">开</span>
+                  <span className="text-secondary-text mr-1">{uiText('auto.components.111')}</span>
                   <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.open.toFixed(2)}</span>
                 </span>
                 <span>
-                  <span className="text-secondary-text mr-1">高</span>
+                  <span className="text-secondary-text mr-1">{uiText('auto.components.112')}</span>
                   <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.high.toFixed(2)}</span>
                 </span>
                 <span>
-                  <span className="text-secondary-text mr-1">低</span>
+                  <span className="text-secondary-text mr-1">{uiText('auto.components.113')}</span>
                   <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.low.toFixed(2)}</span>
                 </span>
                 <span>
-                  <span className="text-secondary-text mr-1">收</span>
+                  <span className="text-secondary-text mr-1">{uiText('auto.components.114')}</span>
                   <span className="font-bold" style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.close.toFixed(2)}</span>
                 </span>
                 {predHoveredBar.changePct !== undefined && (
@@ -2211,7 +2212,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 )}
                 {predHoveredBar.volume != null && (
                   <span className="text-secondary-text">
-                    <span className="mr-1">量</span>{fmtVolume(predHoveredBar.volume)}
+                    <span className="mr-1">{uiText('auto.components.115')}</span>{fmtVolume(predHoveredBar.volume)}
                   </span>
                 )}
               </div>
@@ -2319,7 +2320,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             <AlertTriangle className={`h-4 w-4 relative z-10 ${t0Result.currentStatus === 'HOLD' ? 'opacity-60' : ''}`} />
           </div>
           <div className="flex flex-col min-w-0 relative z-10">
-            <span className="text-[10px] uppercase tracking-wider opacity-60 font-bold mb-0.5">T+0 监控雷达</span>
+            <span className="text-[10px] uppercase tracking-wider opacity-60 font-bold mb-0.5">{uiText('auto.components.116')}</span>
             <span className="text-sm font-bold tracking-wide truncate">{t0Result.currentDesc}</span>
           </div>
         </div>
@@ -2342,25 +2343,25 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           </div>
           <div className="flex flex-col min-w-0 gap-0.5">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] uppercase tracking-wider opacity-60 font-bold">做T实时提醒</span>
+              <span className="text-[10px] uppercase tracking-wider opacity-60 font-bold">{uiText('auto.components.117')}</span>
               <span className={`text-sm font-bold ${
                 t0LiveStatus.action === 'B' ? 'text-green-500' :
                 t0LiveStatus.action === 'S' ? 'text-red-500' : ''
               }`}>
-                {t0LiveStatus.action === 'B' ? '🔻 低吸（B）' :
-                 t0LiveStatus.action === 'S' ? '🔺 高抛（S）' : '⏸ 观望'}
+                {t0LiveStatus.action === 'B' ? uiText('auto.components.118') :
+                 t0LiveStatus.action === 'S' ? uiText('auto.components.119') : uiText('auto.components.120')}
               </span>
-              <span className="text-xs opacity-80">日内位置 {t0LiveStatus.dayPosPct.toFixed(0)}%</span>
+              <span className="text-xs opacity-80">{uiText('auto.components.121')} {t0LiveStatus.dayPosPct.toFixed(0)}%</span>
               {t0LiveStatus.action === 'B' && isSettlementPhaseNow() && (
                 <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-500 border border-amber-500/40">
-                  尾盘纪律：禁开新T仓
+                  {uiText('auto.components.122')}
                 </span>
               )}
             </div>
             <div className="text-xs opacity-90 flex flex-wrap gap-x-3">
-              <span>日高 <span className="font-mono">{t0LiveStatus.dayHigh.toFixed(2)}</span></span>
-              <span>日低 <span className="font-mono">{t0LiveStatus.dayLow.toFixed(2)}</span></span>
-              <span>均价 <span className="font-mono">{t0LiveStatus.vwap.toFixed(2)}</span></span>
+              <span>{uiText('auto.components.123')} <span className="font-mono">{t0LiveStatus.dayHigh.toFixed(2)}</span></span>
+              <span>{uiText('auto.components.124')} <span className="font-mono">{t0LiveStatus.dayLow.toFixed(2)}</span></span>
+              <span>{uiText('auto.components.125')} <span className="font-mono">{t0LiveStatus.vwap.toFixed(2)}</span></span>
               <span>{t0LiveStatus.refLabel} <span className="font-mono">{t0LiveStatus.refPrice != null ? t0LiveStatus.refPrice.toFixed(2) : '-'}</span></span>
             </div>
             {t0LiveStatus.reasons.length > 0 && (
@@ -2451,7 +2452,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               showVolume ? 'bg-blue-500/10 text-blue-400 ring-blue-500/30' : 'text-secondary-text ring-border/40'
             }`}>
             {showVolume ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-            成交量
+            {uiText('auto.components.126')}
           </button>
 
           {/* 预警设置 */}
@@ -2461,14 +2462,14 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 alertLines.length > 0 ? 'bg-yellow-500/10 text-yellow-400 ring-yellow-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
               }`}>
               {alertLines.length > 0 ? <Bell className="h-3 w-3" /> : <BellOff className="h-3 w-3" />}
-              <span className="hidden sm:inline">预警{alertLines.length > 0 ? `(${alertLines.length})` : ''}</span>
+              <span className="hidden sm:inline">{uiText('auto.components.127')}{alertLines.length > 0 ? `(${alertLines.length})` : ''}</span>
             </button>
             {showAlertInput && (
               <div className="absolute right-0 top-7 z-20 rounded-xl border border-border bg-card shadow-xl p-3 w-52">
-                <div className="text-xs font-semibold mb-2">设置价格预警</div>
+                <div className="text-xs font-semibold mb-2">{uiText('auto.components.128')}</div>
                 <div className="flex gap-1.5">
                   <input
-                    type="number" step="0.01" placeholder="目标价格"
+                    type="number" step="0.01" placeholder={uiText('auto.components.129')}
                     value={alertPrice}
                     onChange={(e) => setAlertPrice(e.target.value)}
                     className="flex-1 rounded-lg border border-border bg-background px-2 py-1 text-xs"
@@ -2483,7 +2484,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                       }
                     }}
                     className="rounded-lg bg-primary/15 px-2 py-1 text-xs text-primary hover:bg-primary/25">
-                    添加
+                    {uiText('auto.components.106')}
                   </button>
                 </div>
                 {alertLines.length > 0 && (
@@ -2509,7 +2510,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 : 'text-secondary-text ring-border/40 hover:ring-border hover:text-foreground'
             }`}>
             <TrendingUp className="h-3.5 w-3.5" />
-            做T
+            {uiText('auto.components.130')}
             {showTaoT ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
           </button>
 
@@ -2517,7 +2518,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           <button type="button" onClick={() => setIsFullscreen(!isFullscreen)}
             className="flex items-center gap-1 rounded-lg bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-text transition-all hover:bg-hover hover:text-foreground">
             {isFullscreen ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
-            {isFullscreen ? '退出' : '全屏'}
+            {isFullscreen ? uiText('auto.components.131') : uiText('auto.components.132')}
           </button>
         </div>
       </div>
@@ -2548,10 +2549,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               : 'border-border/30 bg-background/40 text-muted-text/80'
           }`}
         >
-          <span className="shrink-0 font-bold">筹码</span>
+          <span className="shrink-0 font-bold">{uiText('auto.components.133')}</span>
           {chip.source === 'estimated_from_kline' ? (
             <span className="shrink-0 rounded-full border border-border/40 bg-background/60 px-1.5 py-px font-bold">
-              本地估算
+              {uiText('auto.components.134')}
             </span>
           ) : null}
           <span className="min-w-0">{chip.mainForceDesc}</span>
@@ -2594,19 +2595,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           <div
             className="absolute left-2 top-2 z-10 rounded shadow-sm border border-border/50 bg-card/80 px-2 py-1 text-[11px] font-mono tracking-tight backdrop-blur-md cursor-pointer flex flex-wrap items-center gap-x-2.5 gap-y-0.5 max-w-[90%]"
             onClick={handleTooltipClick}
-            aria-label="点击查看详情"
+            aria-label={uiText('auto.components.135')}
           >
             <span className="font-semibold text-foreground">{tooltip.date}</span>
-            <span><span className="text-secondary-text mr-1">开</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.open.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-1">高</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.high.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-1">低</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.low.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-1">收</span><span className="font-bold" style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.close.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-1">{uiText('auto.components.111')}</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.open.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-1">{uiText('auto.components.112')}</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.high.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-1">{uiText('auto.components.113')}</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.low.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-1">{uiText('auto.components.114')}</span><span className="font-bold" style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.close.toFixed(2)}</span></span>
             <span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.isUp ? '+' : ''}{tooltip.changePct.toFixed(2)}%</span>
             {tooltip.volume != null && tooltip.volume > 0 && (
-              <span><span className="text-secondary-text mr-1">量</span><span className="text-foreground">{fmtVolume(tooltip.volume)}</span></span>
+              <span><span className="text-secondary-text mr-1">{uiText('auto.components.115')}</span><span className="text-foreground">{fmtVolume(tooltip.volume)}</span></span>
             )}
             {tooltip.volumeRatio != null && (
-              <span><span className="text-secondary-text mr-0.5">量比</span><span className={tooltip.volumeRatio > 2 ? 'text-yellow-400 font-bold' : 'text-foreground'}>{tooltip.volumeRatio.toFixed(2)}x</span></span>
+              <span><span className="text-secondary-text mr-0.5">{uiText('auto.components.136')}</span><span className={tooltip.volumeRatio > 2 ? 'text-yellow-400 font-bold' : 'text-foreground'}>{tooltip.volumeRatio.toFixed(2)}x</span></span>
             )}
           </div>
         )}
@@ -2627,15 +2628,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               <div className="flex items-center gap-1.5">
                 <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="text-xs font-bold text-emerald-400">做T系统分析</span>
+                <span className="text-xs font-bold text-emerald-400">{uiText('auto.components.137')}</span>
               </div>
               <span className="flex items-center gap-1 text-[10px]">
                 <span className="font-black text-sm leading-none" style={{ color: '#10d9a0' }}>↑</span>
-                <span className="text-secondary-text">绿箭=入场</span>
+                <span className="text-secondary-text">{uiText('auto.components.138')}</span>
               </span>
               <span className="flex items-center gap-1 text-[10px]">
                 <span className="font-black text-sm leading-none" style={{ color: '#ff6b6b' }}>↓</span>
-                <span className="text-secondary-text">红箭=离场</span>
+                <span className="text-secondary-text">{uiText('auto.components.139')}</span>
               </span>
             </div>
             <button type="button" onClick={() => setShowTaoT(false)}
@@ -2652,19 +2653,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">📈</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#22c55e' }}>三线齐上</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#16a34a', background: '#22c55e20', border: '1px solid #22c55e40' }}>强势</span>
+                  <span className="text-xs font-bold" style={{ color: '#22c55e' }}>{uiText('auto.components.140')}</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#16a34a', background: '#22c55e20', border: '1px solid #22c55e40' }}>{uiText('auto.components.141')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-[10px]">
                     <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
-                    <span className="font-semibold" style={{ color: '#10d9a0' }}>建仓</span>
-                    <span className="text-secondary-text opacity-70">— 价格回踩中轨(MA20)</span>
+                    <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.142')}</span>
+                    <span className="text-secondary-text opacity-70">{uiText('auto.components.143')}</span>
                   </span>
                   <span className="flex items-center gap-0.5 text-[10px]">
                     <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
-                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>减仓</span>
-                    <span className="text-secondary-text opacity-70">— 价格触及上轨(BB+2σ)</span>
+                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.144')}</span>
+                    <span className="text-secondary-text opacity-70">{uiText('auto.components.145')}</span>
                   </span>
                 </div>
               </div>
@@ -2676,19 +2677,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">➡️</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#3b82f6' }}>三线走平</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#2563eb', background: '#3b82f620', border: '1px solid #3b82f640' }}>震荡</span>
+                  <span className="text-xs font-bold" style={{ color: '#3b82f6' }}>{uiText('auto.components.146')}</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#2563eb', background: '#3b82f620', border: '1px solid #3b82f640' }}>{uiText('auto.components.147')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-[10px]">
                     <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
-                    <span className="font-semibold" style={{ color: '#10d9a0' }}>低吸</span>
-                    <span className="text-secondary-text opacity-70">— 价格触及下轨(BB−2σ)</span>
+                    <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.148')}</span>
+                    <span className="text-secondary-text opacity-70">{uiText('auto.components.149')}</span>
                   </span>
                   <span className="flex items-center gap-0.5 text-[10px]">
                     <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
-                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>高抛</span>
-                    <span className="text-secondary-text opacity-70">— 价格触及上轨(BB+2σ)</span>
+                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.150')}</span>
+                    <span className="text-secondary-text opacity-70">{uiText('auto.components.145')}</span>
                   </span>
                 </div>
               </div>
@@ -2700,19 +2701,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">📉</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#f87171' }}>三线齐跌</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#dc2626', background: '#f8717120', border: '1px solid #f8717140' }}>弱势</span>
+                  <span className="text-xs font-bold" style={{ color: '#f87171' }}>{uiText('auto.components.151')}</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#dc2626', background: '#f8717120', border: '1px solid #f8717140' }}>{uiText('auto.components.152')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-[10px]">
                     <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
-                    <span className="font-semibold" style={{ color: '#10d9a0' }}>博弈</span>
-                    <span className="text-secondary-text opacity-70">— 超跌至下轨（风险高）</span>
+                    <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.153')}</span>
+                    <span className="text-secondary-text opacity-70">{uiText('auto.components.154')}</span>
                   </span>
                   <span className="flex items-center gap-0.5 text-[10px]">
                     <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
-                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>止盈</span>
-                    <span className="text-secondary-text opacity-70">— 反弹触及中轨(MA20)</span>
+                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.155')}</span>
+                    <span className="text-secondary-text opacity-70">{uiText('auto.components.156')}</span>
                   </span>
                 </div>
               </div>
@@ -2724,14 +2725,14 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">🚀</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#f59e0b' }}>三线开口向上</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#d97706', background: '#f59e0b20', border: '1px solid #f59e0b40' }}>启动</span>
+                  <span className="text-xs font-bold" style={{ color: '#f59e0b' }}>{uiText('auto.components.157')}</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#d97706', background: '#f59e0b20', border: '1px solid #f59e0b40' }}>{uiText('auto.components.158')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-[10px]">
                     <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
-                    <span className="font-semibold" style={{ color: '#10d9a0' }}>启动</span>
-                    <span className="text-secondary-text opacity-70">— 三线加速分叉，趋势确立</span>
+                    <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.158')}</span>
+                    <span className="text-secondary-text opacity-70">{uiText('auto.components.159')}</span>
                   </span>
                 </div>
               </div>
@@ -2743,10 +2744,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">🔍</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#a78bfa' }}>三线持续收口</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#7c3aed', background: '#a78bfa20', border: '1px solid #a78bfa40' }}>观望</span>
+                  <span className="text-xs font-bold" style={{ color: '#a78bfa' }}>{uiText('auto.components.160')}</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#7c3aed', background: '#a78bfa20', border: '1px solid #a78bfa40' }}>{uiText('auto.components.161')}</span>
                 </div>
-                <span className="text-[10px] text-secondary-text opacity-70">方向未明，不产生买卖信号，静观其变</span>
+                <span className="text-[10px] text-secondary-text opacity-70">{uiText('auto.components.162')}</span>
               </div>
             </div>
 
@@ -2756,14 +2757,14 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">🚨</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#ef4444' }}>三线开口向下</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#b91c1c', background: '#ef444420', border: '1px solid #ef444440' }}>离场</span>
+                  <span className="text-xs font-bold" style={{ color: '#ef4444' }}>{uiText('auto.components.163')}</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#b91c1c', background: '#ef444420', border: '1px solid #ef444440' }}>{uiText('auto.components.164')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-[10px]">
                     <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
-                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>离场</span>
-                    <span className="text-secondary-text opacity-70">— 三线加速向下分叉，果断清仓</span>
+                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.164')}</span>
+                    <span className="text-secondary-text opacity-70">{uiText('auto.components.165')}</span>
                   </span>
                 </div>
               </div>
@@ -2774,7 +2775,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
       {/* 五大规则说明 */}
       <div className="grid grid-cols-1 gap-1.5 rounded-xl border border-border/50 bg-card/40 p-3">
-        <div className="text-xs font-bold text-foreground mb-1">📋 五大操盘规则</div>
+        <div className="text-xs font-bold text-foreground mb-1">{uiText('auto.components.166')}</div>
         {[
           { color: '#ff4d4f', rule: '①大阳线', desc: '涨幅≥5%为主力进场信号，无大阳线的股票一律不碰' },
           { color: '#52c41a', rule: '②回踩买点', desc: '大阳线后回踩MA5不破，直接买入（阳线定主力，回踩定买点）' },
@@ -2802,12 +2803,12 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         >
           <div className="flex items-center gap-1.5 text-xs font-bold">
             {t0Toast.type === 'B' ? <TrendingUp className="w-3.5 h-3.5" /> : t0Toast.type === 'S' ? <TrendingDown className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
-            <span>{t0Toast.type === 'B' ? '做T买点提醒（B）' : t0Toast.type === 'S' ? '做T卖点提醒（S）' : '日内关键位提醒'}</span>
+            <span>{t0Toast.type === 'B' ? uiText('auto.components.167') : t0Toast.type === 'S' ? uiText('auto.components.168') : uiText('auto.components.169')}</span>
             <button
               type="button"
               onClick={() => setT0Toast(null)}
               className="ml-auto rounded px-1 text-muted-text hover:text-foreground"
-              aria-label="关闭提醒"
+              aria-label={uiText('auto.components.170')}
             >
               ×
             </button>

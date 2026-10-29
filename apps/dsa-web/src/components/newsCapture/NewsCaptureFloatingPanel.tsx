@@ -18,6 +18,7 @@ import {
 import { useNewsCaptureStore } from '../../stores/newsCaptureStore';
 import { useStockPoolStore } from '../../stores';
 import { notification, Tooltip } from '../common';
+import { uiText } from '../../i18n/translate';
 
 const formatBytes = (value: number | null | undefined): string => {
   if (!value || value <= 0) return '--';
@@ -290,7 +291,7 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
         <span className="flex items-center gap-1.5 text-xs font-semibold">
           <Link2 className="h-3.5 w-3.5 text-primary" />
-          资讯速记
+          {uiText('auto.components.1702')}
           <span className="font-normal text-muted-text">Ctrl/Cmd+Shift+S</span>
         </span>
         <div className="flex items-center gap-1">
@@ -299,11 +300,11 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
             onClick={() => { resetForm(); }}
             className="rounded-md px-1.5 py-0.5 text-[10px] text-muted-text transition-colors hover:bg-hover hover:text-foreground"
           >
-            新建
+            {uiText('auto.components.1703')}
           </button>
           <button
             type="button"
-            aria-label="收起资讯速记"
+            aria-label={uiText('auto.components.1704')}
             onClick={() => setOpen(false)}
             className="flex h-6 w-6 items-center justify-center rounded-md text-muted-text transition-colors hover:bg-hover hover:text-foreground"
           >
@@ -317,7 +318,7 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
           <input
             value={url}
             onChange={(event) => setUrl(event.target.value)}
-            placeholder="粘贴资讯网页地址"
+            placeholder={uiText('auto.components.1705')}
             className="min-w-0 flex-1 rounded-lg border border-border/60 bg-background/60 px-2 py-1.5 text-xs focus:border-primary/50 focus:outline-none"
           />
           <button
@@ -327,7 +328,7 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
             className="flex h-7 items-center gap-1 rounded-lg border border-border/60 px-2 text-[11px] transition-colors hover:bg-hover disabled:opacity-50"
           >
             {pending === 'fetch' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Link2 className="h-3 w-3" />}
-            抓取
+            {uiText('auto.components.198')}
           </button>
         </div>
 
@@ -341,14 +342,14 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
         <input
           value={title}
           onChange={(event) => setTitle(event.target.value)}
-          placeholder="标题（抓取后自动带出）"
+          placeholder={uiText('auto.components.1706')}
           className="w-full rounded-lg border border-border/60 bg-background/60 px-2 py-1.5 text-xs focus:border-primary/50 focus:outline-none"
         />
         <div className="flex items-center gap-1.5">
           <input
             value={tags}
             onChange={(event) => setTags(event.target.value)}
-            placeholder="标签"
+            placeholder={uiText('auto.components.1707')}
             className="min-w-0 flex-1 rounded-lg border border-border/60 bg-background/60 px-2 py-1.5 text-xs focus:border-primary/50 focus:outline-none"
           />
           <button
@@ -358,11 +359,11 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
             className="flex h-7 items-center gap-1 rounded-lg border border-border/60 px-2 text-[11px] transition-colors hover:bg-hover disabled:opacity-50"
           >
             {pending === 'shot' ? <Loader2 className="h-3 w-3 animate-spin" /> : <MonitorDown className="h-3 w-3" />}
-            截屏
+            {uiText('auto.components.1708')}
           </button>
           <label className="flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-border/60 px-2 text-[11px] transition-colors hover:bg-hover">
             <ClipboardPaste className="h-3 w-3" />
-            图片
+            {uiText('auto.components.1709')}
             <input
               type="file"
               accept="image/*"
@@ -378,13 +379,13 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
 
         {shot ? (
           <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/[0.04] p-1.5">
-            <img src={shot.preview} alt="待上传截图" className="h-12 w-20 rounded object-cover" />
+            <img src={shot.preview} alt={uiText('auto.components.1710')} className="h-12 w-20 rounded object-cover" />
             <div className="min-w-0 flex-1 text-[10px] leading-snug text-muted-text">
-              截图已就绪（{formatBytes(shot.blob.size)}），保存时自动压缩并提取文字。
+              {uiText('auto.components.1711')}{formatBytes(shot.blob.size)}{uiText('auto.components.1712')}
             </div>
             <button
               type="button"
-              aria-label="移除截图"
+              aria-label={uiText('auto.components.1713')}
               onClick={() => { if (shot.preview) window.URL.revokeObjectURL(shot.preview); setShot(null); }}
               className="text-muted-text transition-colors hover:text-foreground"
             >
@@ -392,13 +393,13 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
             </button>
           </div>
         ) : (
-          <p className="text-[10px] text-muted-text">截图可来自屏幕捕捉、剪贴板粘贴（Ctrl+V）或本地图片。</p>
+          <p className="text-[10px] text-muted-text">{uiText('auto.components.1714')}</p>
         )}
 
         <textarea
           value={note}
           onChange={(event) => setNote(event.target.value)}
-          placeholder="备注（催化剂、盘口观察…）"
+          placeholder={uiText('auto.components.1715')}
           rows={2}
           className="w-full resize-none rounded-lg border border-border/60 bg-background/60 px-2 py-1.5 text-xs focus:border-primary/50 focus:outline-none"
         />
@@ -411,13 +412,13 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
             className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-60"
           >
             {pending === 'save' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            保存记录
+            {uiText('auto.components.1716')}
           </button>
           {active ? (
             <>
               <button
                 type="button"
-                aria-label="复制提取文字"
+                aria-label={uiText('auto.components.1717')}
                 onClick={() => void copyOcr(active)}
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-border/60 text-muted-text transition-colors hover:bg-hover hover:text-foreground"
               >
@@ -431,12 +432,12 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
                   className="flex h-8 items-center gap-1 rounded-lg border border-border/60 px-2 text-[11px] text-muted-text transition-colors hover:bg-hover hover:text-foreground disabled:opacity-50"
                 >
                   {pending === 'ocr' ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-                  重提取
+                  {uiText('auto.components.1718')}
                 </button>
               ) : null}
               <button
                 type="button"
-                aria-label="删除记录"
+                aria-label={uiText('auto.components.1719')}
                 onClick={() => void removeItem(active.id)}
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-danger/40 text-danger transition-colors hover:bg-danger/10"
               >
@@ -454,8 +455,8 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
           <div className="rounded-lg border border-border/50 bg-background/50 p-2">
             <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-muted-text">
               <span>
-                截图文字 · {OCR_STATUS_TEXT[active.ocr_status] ?? active.ocr_status}
-                {active.ocr_engine === 'tesseract' ? '（本地离线）' : active.ocr_engine === 'vision' ? '（视觉模型）' : ''}
+                {uiText('auto.components.1720')} {OCR_STATUS_TEXT[active.ocr_status] ?? active.ocr_status}
+                {active.ocr_engine === 'tesseract' ? uiText('auto.components.1721') : active.ocr_engine === 'vision' ? uiText('auto.components.1722') : ''}
               </span>
               {active.original_bytes > 0 ? (
                 <span className="font-normal">
@@ -469,9 +470,9 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
             </pre>
             {active.stocks?.length ? (
               <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border/40 pt-1.5">
-                <span className="text-[10px] text-muted-text">关联个股</span>
+                <span className="text-[10px] text-muted-text">{uiText('auto.components.1723')}</span>
                 {active.stocks.map((stock) => (
-                  <Tooltip key={stock.code} content="点击加入个股栏">
+                  <Tooltip key={stock.code} content={uiText('auto.components.1724')}>
                     <button
                       type="button"
                       onClick={() => void addToStockPool(stock)}
@@ -492,14 +493,14 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
             <input
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
-              placeholder="搜索标题 / 备注 / 文字"
+              placeholder={uiText('auto.components.1725')}
               className="min-w-0 flex-1 rounded-lg border border-border/60 bg-background/60 px-2 py-1 text-[11px] focus:border-primary/50 focus:outline-none"
             />
-            <span className="shrink-0 text-[10px] text-muted-text">{items.length} 条</span>
+            <span className="shrink-0 text-[10px] text-muted-text">{items.length} {uiText('auto.components.566')}</span>
           </div>
           <div className="space-y-1">
             {items.length === 0 ? (
-              <p className="py-3 text-center text-[10px] text-muted-text">还没有记录，抓个网址或截张图就开始了。</p>
+              <p className="py-3 text-center text-[10px] text-muted-text">{uiText('auto.components.1726')}</p>
             ) : null}
             {items.map((item) => (
               <div
@@ -518,15 +519,15 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
                   />
                 ) : (
                   <span className="flex h-8 w-12 shrink-0 items-center justify-center rounded bg-surface/60 text-[9px] text-muted-text">
-                    无图
+                    {uiText('auto.components.1727')}
                   </span>
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[11px] font-medium text-foreground">{item.title || item.url || '未命名'}</div>
+                  <div className="truncate text-[11px] font-medium text-foreground">{item.title || item.url || uiText('auto.components.1426')}</div>
                   <div className="flex items-center gap-1.5 text-[9px] text-muted-text">
                     <span>{formatTime(item.captured_at)}</span>
                     {item.tags ? <span className="truncate">· {item.tags}</span> : null}
-                    {item.ocr_status === 'ok' ? <span className="text-primary/80">· 有文字</span> : null}
+                    {item.ocr_status === 'ok' ? <span className="text-primary/80">{uiText('auto.components.1728')}</span> : null}
                   </div>
                 </div>
                 {item.url ? (
@@ -534,7 +535,7 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
                     href={item.url}
                     target="_blank"
                     rel="noreferrer"
-                    aria-label="打开原网页"
+                    aria-label={uiText('auto.components.1729')}
                     className="shrink-0 text-muted-text transition-colors hover:text-foreground"
                     onClick={(event) => event.stopPropagation()}
                   >

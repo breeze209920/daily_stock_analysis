@@ -24,6 +24,7 @@ import {
   type ChartBar,
   type LiveQuoteSlice,
 } from './compactKronosLive';
+import { uiText } from '../../i18n/translate';
 
 interface CompactKronosChartProps {
   stockCode: string;
@@ -391,7 +392,7 @@ export const CompactKronosChart: React.FC<CompactKronosChartProps> = ({
     >
       <div className="pointer-events-none absolute left-2 right-2 top-1.5 z-10 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden text-[9px] font-medium text-muted-text">
         <span className="shrink-0 rounded bg-background/75 px-1.5 py-0.5">
-          {period === '1min' ? '分时' : '近 60 日'}
+          {period === '1min' ? uiText('auto.components.410') : uiText('auto.components.2058')}
         </span>
         {predictionCandle ? (
           <span className="hidden shrink-0 rounded border border-cyan/25 bg-cyan/10 px-1.5 py-0.5 text-cyan @[190px]:inline">
@@ -400,19 +401,19 @@ export const CompactKronosChart: React.FC<CompactKronosChartProps> = ({
         ) : null}
         {intradayForecast ? (
           <span className="hidden shrink-0 rounded border border-warning/25 bg-warning/10 px-1.5 py-0.5 text-warning @[260px]:inline">
-            今日 OHLC
+            {uiText('auto.components.2059')}
           </span>
         ) : null}
       </div>
       <div ref={containerRef} style={{ height }} className="w-full" />
       {loading && history.length === 0 ? (
         <div className="absolute inset-0 flex items-center justify-center bg-background/55 text-xs text-muted-text">
-          K 线加载中…
+          {uiText('auto.components.2060')}
         </div>
       ) : null}
       {!loading && history.length === 0 ? (
         <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-muted-text">
-          {error || '暂无可用 K 线'}
+          {error || uiText('auto.components.2061')}
         </div>
       ) : null}
     </div>

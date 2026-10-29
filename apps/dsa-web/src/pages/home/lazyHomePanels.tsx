@@ -5,6 +5,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react';
+import { uiText } from '../../i18n/translate';
 
 /**
  * Registry for homepage panels that are not required by the initial workspace.
@@ -16,7 +17,7 @@ export const HomePanelSkeleton: React.FC<{ minHeight?: number }> = ({
 }) => (
   <div
     role="status"
-    aria-label="模块加载中"
+    aria-label={uiText('auto.pages.678')}
     className="animate-pulse rounded-xl border border-border/45 bg-background/25 p-3"
     style={{ minHeight }}
   >

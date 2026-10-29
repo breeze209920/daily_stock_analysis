@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { playbookApi } from '../../api/playbook';
 import type { PlaybookData, PlaybookHistoryItem } from '../../api/playbook';
+import { uiText } from '../../i18n/translate';
 
 export const PreMarketPlaybookConsole: React.FC = () => {
   const [data, setData] = useState<PlaybookData | null>(null);
@@ -74,7 +75,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
     return (
       <div className="flex items-center justify-center py-20 text-muted-text gap-3">
         <RefreshCw className="w-5 h-5 animate-spin text-primary" />
-        <span>正在加载操盘作战指引控制台...</span>
+        <span>{uiText('auto.components.1744')}</span>
       </div>
     );
   }
@@ -83,13 +84,13 @@ export const PreMarketPlaybookConsole: React.FC = () => {
     return (
       <div className="text-center py-16 text-muted-text">
         <Compass className="w-12 h-12 mx-auto text-muted-text mb-3" />
-        <p className="text-sm">暂无操盘指引数据，点击下方按钮生成</p>
+        <p className="text-sm">{uiText('auto.components.1745')}</p>
         <button
           type="button"
           onClick={() => handleRefresh()}
           className="mt-4 px-4 py-2 bg-primary text-white rounded-xl text-xs font-semibold shadow-lg hover:bg-primary/90 transition-all"
         >
-          立即生成今日指引
+          {uiText('auto.components.1746')}
         </button>
       </div>
     );
@@ -110,19 +111,19 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 <Compass className="w-5 h-5" />
               </div>
               <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                <span>开盘前 30 分钟操盘作战指引 (Pre-Market Playbook)</span>
+                <span>{uiText('auto.components.1066')}</span>
               </h2>
               <span className="px-2.5 py-0.5 rounded-full bg-surface border border-border text-secondary-text text-xs font-medium">
                 {data.date}
               </span>
               {selectedDate && (
                 <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-500 text-[11px]">
-                  历史复盘模式
+                  {uiText('auto.components.1747')}
                 </span>
               )}
             </div>
             <p className="text-xs md:text-sm text-muted-text leading-relaxed max-w-3xl">
-              {data.open_action || '重点监控集合竞价开盘溢价真实性与早盘龙头量能承接，严格执行均价线防守纪律。'}
+              {data.open_action || uiText('auto.components.1748')}
             </p>
           </div>
 
@@ -134,7 +135,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface hover:bg-hover text-foreground text-xs font-medium border border-border transition-all shadow cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-primary' : ''}`} />
-              <span>{refreshing ? '正在扫描...' : '实时扫描'}</span>
+              <span>{refreshing ? uiText('auto.components.1749') : uiText('auto.components.1750')}</span>
             </button>
             {selectedDate && (
               <button
@@ -142,7 +143,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 onClick={() => { setSelectedDate(''); loadData(); }}
                 className="px-3 py-1.5 rounded-xl bg-primary/15 text-primary text-xs font-medium hover:bg-primary/25 transition-all"
               >
-                返回今日
+                {uiText('auto.components.1751')}
               </button>
             )}
           </div>
@@ -153,17 +154,17 @@ export const PreMarketPlaybookConsole: React.FC = () => {
           <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
             <span className="text-[11px] text-muted-text flex items-center gap-1">
               <TrendingUp className="w-3.5 h-3.5 text-blue-400" />
-              市场基调
+              {uiText('auto.components.1752')}
             </span>
             <div className="text-sm font-bold text-foreground mt-1 truncate">
-              {data.tone_label || '中性平稳'}
+              {data.tone_label || uiText('auto.components.1753')}
             </div>
           </div>
 
           <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
             <span className="text-[11px] text-muted-text flex items-center gap-1">
               <Activity className="w-3.5 h-3.5 text-amber-400" />
-              富时 A50 期指
+              {uiText('auto.components.1754')}
             </span>
             <div className="text-sm font-bold mt-1 flex items-center gap-1.5">
               <span className="text-foreground">{data.a50_quote?.price || 0}</span>
@@ -177,7 +178,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
           <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
             <span className="text-[11px] text-muted-text flex items-center gap-1">
               <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
-              建议仓位
+              {uiText('auto.components.1755')}
             </span>
             <div className="text-sm font-bold text-foreground mt-1 truncate">
               {data.suggested_position || '40%~50%'}
@@ -187,10 +188,10 @@ export const PreMarketPlaybookConsole: React.FC = () => {
           <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
             <span className="text-[11px] text-muted-text flex items-center gap-1">
               <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
-              机动现金防守线
+              {uiText('auto.components.1756')}
             </span>
             <div className="text-sm font-bold text-emerald-400 mt-1">
-              ≥ {data.min_cash_ratio || 30}% (强制保留)
+              ≥ {data.min_cash_ratio || 30}{uiText('auto.components.1757')}
             </div>
           </div>
         </div>
@@ -209,7 +210,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                    <span>集合竞价 (09:15-09:25) 溢价真实性评估</span>
+                    <span>{uiText('auto.components.1758')}</span>
                     {auction?.authenticity_label && (
                       <span className="text-xs px-2 py-0.5 rounded-full bg-surface border border-border text-secondary-text font-normal">
                         {auction.authenticity_label}
@@ -217,14 +218,14 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                     )}
                   </h3>
                   <span className="text-[11px] text-muted-text">
-                    北向撮合意向 + 富时 A50 期指 + 龙头竞价量比交叉验证
+                    {uiText('auto.components.1759')}
                   </span>
                 </div>
               </div>
 
               {auction && (
                 <div className="flex flex-col items-end">
-                  <span className="text-xs text-muted-text">可信度评分</span>
+                  <span className="text-xs text-muted-text">{uiText('auto.components.1760')}</span>
                   <span className={`text-lg font-black ${auction.authenticity_score >= 70 ? 'text-emerald-400' : auction.authenticity_score <= 45 ? 'text-rose-400' : 'text-amber-400'}`}>
                     {auction.authenticity_score} <span className="text-xs font-normal text-muted-text">/ 100</span>
                   </span>
@@ -237,40 +238,40 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 <div className="p-3.5 rounded-xl bg-surface/40 border border-border/30 text-xs text-secondary-text leading-relaxed">
                   <div className="font-semibold text-foreground mb-1 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-primary" />
-                    <span>研判推导与定性：</span>
+                    <span>{uiText('auto.components.1761')}</span>
                   </div>
                   {auction.assessment}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-2.5 rounded-lg bg-surface/30 border border-border/20">
-                    <span className="text-[11px] text-muted-text">富时 A50 期指</span>
+                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1754')}</span>
                     <div className="text-xs font-bold text-foreground mt-0.5">
                       {auction.data_sources?.a50?.change_pct >= 0 ? '+' : ''}
                       {auction.data_sources?.a50?.change_pct}%
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-surface/30 border border-border/20">
-                    <span className="text-[11px] text-muted-text">北向撮合意向</span>
+                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1762')}</span>
                     <div className="text-xs font-bold text-foreground mt-0.5">
                       {auction.data_sources?.northbound?.net_flow_str} ({auction.data_sources?.northbound?.intensity})
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-surface/30 border border-border/20">
-                    <span className="text-[11px] text-muted-text">科技/权重龙头竞价</span>
+                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1763')}</span>
                     <div className="text-xs font-bold text-foreground mt-0.5">
-                      科技 {auction.data_sources?.leaders_auction?.tech_avg_pct}% · 权重 {auction.data_sources?.leaders_auction?.weight_avg_pct}%
+                      {uiText('auto.components.1764')} {auction.data_sources?.leaders_auction?.tech_avg_pct}{uiText('auto.components.1765')} {auction.data_sources?.leaders_auction?.weight_avg_pct}%
                     </div>
                   </div>
                 </div>
 
                 <div className="text-xs text-amber-500/90 bg-amber-500/10 border border-amber-500/20 p-2.5 rounded-lg">
-                  💡 <strong>操作指令：</strong>{auction.action_advice}
+                  💡 <strong>{uiText('auto.components.1766')}</strong>{auction.action_advice}
                 </div>
               </div>
             ) : (
               <div className="py-6 text-center text-xs text-muted-text">
-                09:15 集合竞价开始后将自动采集并输出真实性报告
+                {uiText('auto.components.1767')}
               </div>
             )}
           </div>
@@ -284,7 +285,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                    <span>开盘前 15 分钟 (09:30-09:45) 龙头量能承接与虚高预警</span>
+                    <span>{uiText('auto.components.1768')}</span>
                     {momentum?.intake_label && (
                       <span className="text-xs px-2 py-0.5 rounded-full bg-surface border border-border text-secondary-text font-normal">
                         {momentum.intake_label}
@@ -292,7 +293,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                     )}
                   </h3>
                   <span className="text-[11px] text-muted-text">
-                    监控科技与权重龙头量能承接，自动标记集合竞价虚高个股
+                    {uiText('auto.components.1769')}
                   </span>
                 </div>
               </div>
@@ -300,7 +301,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
               {momentum && (
                 <div className="flex items-center gap-2">
                   <span className="text-xs px-2 py-1 rounded-md bg-surface text-secondary-text font-medium">
-                    承接评分：{momentum.overall_intake_score}分
+                    {uiText('auto.components.1770')}{momentum.overall_intake_score}{uiText('auto.components.35')}
                   </span>
                 </div>
               )}
@@ -310,15 +311,15 @@ export const PreMarketPlaybookConsole: React.FC = () => {
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
-                    <span className="text-[11px] text-muted-text">科技龙头健康度 (半导体/算力)</span>
+                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1771')}</span>
                     <div className="text-sm font-bold text-blue-400 mt-1">
-                      {momentum.tech_health_pct}% 标的多头承接
+                      {momentum.tech_health_pct}{uiText('auto.components.1772')}
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
-                    <span className="text-[11px] text-muted-text">权重蓝筹健康度 (金融/中字头)</span>
+                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1773')}</span>
                     <div className="text-sm font-bold text-indigo-400 mt-1">
-                      {momentum.weight_health_pct}% 标的多头承接
+                      {momentum.weight_health_pct}{uiText('auto.components.1772')}
                     </div>
                   </div>
                 </div>
@@ -328,7 +329,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                   <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 space-y-2">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-rose-400">
                       <AlertTriangle className="w-4 h-4 text-rose-400" />
-                      <span>【追买风险预警】集合竞价虚高无承接标的（{momentum.chasing_risk_stocks.length} 只）</span>
+                      <span>{uiText('auto.components.1774')}{momentum.chasing_risk_stocks.length} {uiText('auto.components.1488')}</span>
                     </div>
                     <div className="space-y-1.5 pt-1">
                       {momentum.chasing_risk_stocks.map((stock) => (
@@ -341,9 +342,9 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                             <span className="text-[11px] text-muted-text">{stock.sector}</span>
                           </div>
                           <div className="flex items-center gap-3">
-                            <span className="text-muted-text">开盘 +{stock.open_pct}% → 现 {stock.current_pct}%</span>
+                            <span className="text-muted-text">{uiText('auto.components.1775')}{stock.open_pct}{uiText('auto.components.1776')} {stock.current_pct}%</span>
                             <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-500 text-[10px] font-bold">
-                              严禁追高
+                              {uiText('auto.components.1777')}
                             </span>
                           </div>
                         </div>
@@ -353,13 +354,13 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 ) : (
                   <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-500 flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>当前无高开虚高跳水标的，早盘龙头承接力健康。</span>
+                    <span>{uiText('auto.components.1778')}</span>
                   </div>
                 )}
               </div>
             ) : (
               <div className="py-6 text-center text-xs text-muted-text">
-                09:30 开盘后将自动计算 15 分钟龙头量能承接率
+                {uiText('auto.components.1779')}
               </div>
             )}
           </div>
@@ -373,17 +374,17 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                    <span>盘中防守与止损：分时均价线 (VWAP) 风控机制</span>
+                    <span>{uiText('auto.components.1780')}</span>
                   </h3>
                   <span className="text-[11px] text-muted-text">
-                    若外围传导偏暖但 A 股冲高回落跌破均价线，严格启动防守纪律，保留机动现金
+                    {uiText('auto.components.1781')}
                   </span>
                 </div>
               </div>
 
               {defense && (
                 <span className={`text-xs px-2.5 py-1 rounded-full font-semibold ${defense.is_defense_triggered ? 'bg-rose-500/20 text-rose-500 border border-rose-500/40' : 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/40'}`}>
-                  {defense.is_defense_triggered ? '🚨 防守纪律生效中' : '✅ 均线支撑正常'}
+                  {defense.is_defense_triggered ? uiText('auto.components.1782') : uiText('auto.components.1783')}
                 </span>
               )}
             </div>
@@ -397,15 +398,15 @@ export const PreMarketPlaybookConsole: React.FC = () => {
 
                 {defense.broken_indices && defense.broken_indices.length > 0 && (
                   <div className="space-y-1.5">
-                    <span className="text-[11px] font-semibold text-muted-text">破均线指数列表：</span>
+                    <span className="text-[11px] font-semibold text-muted-text">{uiText('auto.components.1784')}</span>
                     {defense.broken_indices.map((idx) => (
                       <div
                         key={idx.code}
                         className="flex items-center justify-between p-2 rounded-lg bg-surface/30 text-xs text-secondary-text border border-border/20"
                       >
                         <span className="font-medium text-foreground">{idx.name}</span>
-                        <span className="text-muted-text">现价 {idx.price} &lt; 均价 {idx.vwap}</span>
-                        <span className="text-rose-400 font-semibold">自高点回落 -{idx.fall_from_high_pct}%</span>
+                        <span className="text-muted-text">{uiText('auto.components.25')} {idx.price} &lt; 均价 {idx.vwap}</span>
+                        <span className="text-rose-400 font-semibold">{uiText('auto.components.1785')}{idx.fall_from_high_pct}%</span>
                       </div>
                     ))}
                   </div>
@@ -413,7 +414,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
               </div>
             ) : (
               <div className="py-6 text-center text-xs text-muted-text">
-                盘中持续监控分时均价线与冲高回落风控指标
+                {uiText('auto.components.1786')}
               </div>
             )}
           </div>
@@ -427,10 +428,10 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                    <span>分时量价真假突破与分级止盈网格 (Tiered Targets)</span>
+                    <span>{uiText('auto.components.1787')}</span>
                   </h3>
                   <span className="text-[11px] text-muted-text">
-                    放量真突破确认买点，缩量假突破诱多扣分，动态分级止盈锁定利润
+                    {uiText('auto.components.1788')}
                   </span>
                 </div>
               </div>
@@ -438,21 +439,21 @@ export const PreMarketPlaybookConsole: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="p-3 rounded-xl bg-surface/40 border border-border/30 space-y-1">
-                <div className="text-muted-text font-medium">第一止盈档 (落袋 50%)</div>
+                <div className="text-muted-text font-medium">{uiText('auto.components.1789')}</div>
                 <div className="text-sm font-bold text-emerald-400">+2.5% ~ +3.0% / 1.2×ATR</div>
-                <p className="text-[11px] text-muted-text">达到后锁定半仓利润，余仓上移止损线</p>
+                <p className="text-[11px] text-muted-text">{uiText('auto.components.1790')}</p>
               </div>
 
               <div className="p-3 rounded-xl bg-surface/40 border border-border/30 space-y-1">
-                <div className="text-muted-text font-medium">第二止盈档 (利润奔跑)</div>
+                <div className="text-muted-text font-medium">{uiText('auto.components.1791')}</div>
                 <div className="text-sm font-bold text-blue-400">+5.0% ~ +7.5% / 2.5×ATR</div>
-                <p className="text-[11px] text-muted-text">顺势持有至分时跌破 VWAP 均价线清仓</p>
+                <p className="text-[11px] text-muted-text">{uiText('auto.components.1792')}</p>
               </div>
 
               <div className="p-3 rounded-xl bg-surface/40 border border-border/30 space-y-1">
-                <div className="text-muted-text font-medium">动态跟踪止损 (Trailing Stop)</div>
+                <div className="text-muted-text font-medium">{uiText('auto.components.1793')}</div>
                 <div className="text-sm font-bold text-rose-400">最高点回撤 &gt; 1.5%</div>
-                <p className="text-[11px] text-muted-text">盈利后回落至保本线强制平仓，杜绝盈利转亏损</p>
+                <p className="text-[11px] text-muted-text">{uiText('auto.components.1794')}</p>
               </div>
             </div>
           </div>
@@ -464,7 +465,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
           <div className="rounded-2xl bg-card/60 border border-border/40 p-5 backdrop-blur-md shadow-lg space-y-4">
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2 border-b border-border/40 pb-3">
               <Clock className="w-4 h-4 text-primary" />
-              <span>三大作战节点执行纪律</span>
+              <span>{uiText('auto.components.1795')}</span>
             </h3>
 
             <div className="space-y-3">
@@ -480,10 +481,10 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-secondary-text text-[11px] leading-relaxed">
-                    <strong>重点：</strong>{item.focus}
+                    <strong>{uiText('auto.components.1796')}</strong>{item.focus}
                   </p>
                   <p className="text-muted-text text-[11px] leading-relaxed">
-                    <strong>纪律：</strong>{item.rule}
+                    <strong>{uiText('auto.components.1797')}</strong>{item.rule}
                   </p>
                 </div>
               ))}
@@ -494,7 +495,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
           <div className="rounded-2xl bg-card/60 border border-border/40 p-5 backdrop-blur-md shadow-lg space-y-3">
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2 border-b border-border/40 pb-3">
               <Calendar className="w-4 h-4 text-amber-400" />
-              <span>历史操盘指引回溯</span>
+              <span>{uiText('auto.components.1798')}</span>
             </h3>
 
             <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -512,7 +513,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                   <div className="flex items-center gap-1.5">
                     {item.authenticity_score && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface text-secondary-text">
-                        {item.authenticity_score}分
+                        {item.authenticity_score}{uiText('auto.components.35')}
                       </span>
                     )}
                     <ChevronRight className="w-3.5 h-3.5 text-muted-text" />

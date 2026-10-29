@@ -2,6 +2,7 @@ import React from 'react';
 import { BriefcaseBusiness, Flame, UserRound, UsersRound } from 'lucide-react';
 import { Tooltip } from '../common';
 import type { YouziHolding, YouziOverviewItem } from '../../api/youzi';
+import { uiText } from '../../i18n/translate';
 
 interface StockBarPeopleSignalProps {
   signal?: YouziOverviewItem | null;
@@ -60,9 +61,9 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[9px] leading-none">
         <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-violet-400">
           <UsersRound className="h-3 w-3" />
-          大佬持仓
+          {uiText('auto.components.1542')}
         </span>
-        <span className="shrink-0 font-mono font-bold text-foreground">{totalParticipants} 条</span>
+        <span className="shrink-0 font-mono font-bold text-foreground">{totalParticipants} {uiText('auto.components.566')}</span>
         <span className="shrink-0 text-muted-text">{signal.capitalDirection}</span>
         {signal.system.available && signal.system.direction !== '待核验' ? (
           <span className={`ml-auto shrink-0 font-semibold ${
@@ -72,7 +73,7 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
                 ? 'text-success'
                 : 'text-amber-400'
           }`}>
-            系统 {signal.system.direction}
+            {uiText('auto.components.1543')} {signal.system.direction}
             {signal.system.score != null ? ` ${Math.round(signal.system.score)}` : ''}
           </span>
         ) : null}
@@ -83,7 +84,7 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
           {youzis.length > 0 ? (
             <div className="flex min-w-0 items-center gap-1 text-[9px] leading-tight">
               <Flame className="h-2.5 w-2.5 shrink-0 text-rose-400" />
-              <span className="shrink-0 text-muted-text">席位</span>
+              <span className="shrink-0 text-muted-text">{uiText('auto.components.1544')}</span>
               <Tooltip content={youzis.join(' · ')} className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-foreground/90">
                   {youzis.slice(0, 3).join(' · ')}
@@ -104,14 +105,14 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
                   {category.icon}
                   {category.label}
                 </span>
-                <Tooltip content={`${holding.investor} · ${holding.period || '披露期未知'} · ${holding.style || '风格未知'}`} className="min-w-0 flex-1">
+                <Tooltip content={`${holding.investor} · ${holding.period || uiText('auto.components.2567')} · ${holding.style || uiText('auto.components.2568')}`} className="min-w-0 flex-1">
                   <span className="block truncate font-medium text-foreground/90">{holding.investor}</span>
                 </Tooltip>
                 <span className={`shrink-0 rounded px-1 py-0.5 font-semibold ${change.className}`}>
                   {change.label}
                 </span>
                 <span className="shrink-0 font-mono font-semibold text-foreground/85">
-                  保有 {formatShares(holding.sharesTenThousand)}
+                  {uiText('auto.components.1545')} {formatShares(holding.sharesTenThousand)}
                 </span>
               </div>
             );
@@ -119,11 +120,11 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
           {holdings.length > 3 ? (
             <Tooltip
               content={holdings.slice(3).map((holding) => (
-                `${holding.investor} ${CHANGE_META[holding.change]?.label || '持有'} ${formatShares(holding.sharesTenThousand)}`
+                `${holding.investor} ${CHANGE_META[holding.change]?.label || uiText('auto.components.2212')} ${formatShares(holding.sharesTenThousand)}`
               )).join(' · ')}
             >
               <span className="inline-flex text-[9px] text-muted-text">
-                另有 {holdings.length - 3} 条持仓披露
+                {uiText('auto.components.1501')} {holdings.length - 3} {uiText('auto.components.1546')}
               </span>
             </Tooltip>
           ) : null}

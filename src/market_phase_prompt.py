@@ -40,6 +40,20 @@ _WARNING_LABELS_EN = {
 }
 
 
+def _resolve_phase_override() -> str:
+    """Return the admin override for the market phase section (empty when unset).
+
+    默认段落由代码按语言 / 阶段动态生成，因此这里只读取显式覆盖值，避免把
+    “默认示例”当成真实运行内容。
+    """
+    try:
+        from src.services.prompt_registry import get_override_content
+
+        return get_override_content("prompt.market.phase") or ""
+    except Exception:  # noqa: BLE001 - 覆盖值失效时回退默认动态段落
+        return ""
+
+
 def format_market_phase_prompt_section(
     market_phase_context: Optional[Dict[str, Any]],
     *,
@@ -54,6 +68,10 @@ def format_market_phase_prompt_section(
     """
     if not isinstance(market_phase_context, dict) or not market_phase_context:
         return ""
+
+    override = _resolve_phase_override()
+    if override:
+        return override if override.endswith("\n") else f"{override}\n"
 
     # Korean reuses the English structural context; the output-language
     # directive (see decision agent) constrains the model to write in Korean.

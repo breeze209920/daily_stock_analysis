@@ -5,6 +5,7 @@ import { HomeOverviewCards } from '../../components/dashboard/HomeOverviewCards'
 import type { TaskInfo } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 import { ModuleCollapse } from './homeConsoleUi';
+import { uiText } from '../../i18n/translate';
 
 type VisibilityState = ReturnType<typeof useSmartVisibility>;
 type OverviewProps = ComponentProps<typeof HomeOverviewCards>;
@@ -132,26 +133,26 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
       >
         {!stockBarVisible ? (
           <span className="hidden items-center gap-1.5 lg:flex">
-            <span className="text-amber-400 font-medium shrink-0">个股栏已隐藏：</span>
+            <span className="text-amber-400 font-medium shrink-0">{uiText('auto.pages.666')}</span>
             <button
               type="button"
               onClick={onRestoreStockBar}
               className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
             >
-              个股栏 · 点击恢复
+              {uiText('auto.pages.667')}
             </button>
           </span>
         ) : null}
         {hasCollapsedModule ? (
           <>
-            <span className="text-amber-400 font-medium shrink-0">已收起（滚动到顶部自动展开）：</span>
+            <span className="text-amber-400 font-medium shrink-0">{uiText('auto.pages.668')}</span>
             {weatherVis.mode === 'pinned-closed' && !weatherVis.visible ? (
               <button
                 type="button"
                 onClick={onRestoreWeather}
                 className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
               >
-                实时推理中枢 · 点击恢复
+                {uiText('auto.pages.669')}
               </button>
             ) : null}
             {preMarketVis.mode === 'pinned-closed' && !preMarketVis.visible ? (
@@ -160,7 +161,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
                 onClick={onRestorePreMarket}
                 className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
               >
-                开盘前研判 · 点击恢复
+                {uiText('auto.pages.670')}
               </button>
             ) : null}
             {screeningVis.mode === 'pinned-closed' && !screeningVis.visible ? (
@@ -169,7 +170,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
                 onClick={onRestoreScreening}
                 className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
               >
-                最新选股成果 · 点击恢复
+                {uiText('auto.pages.671')}
               </button>
             ) : null}
             {t0Vis.mode === 'pinned-closed' && !t0Vis.visible ? (
@@ -178,7 +179,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
                 onClick={onRestoreT0}
                 className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
               >
-                T+0 矩阵 · 点击恢复
+                {uiText('auto.pages.672')}
               </button>
             ) : null}
           </>

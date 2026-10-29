@@ -14,6 +14,7 @@ import {
 } from '../../contexts/ReasoningHubContext';
 import { useInViewport } from '../../hooks/useInViewport';
 import { formatOhlc, summarizeOhlc } from '../../types/ohlc';
+import { uiText } from '../../i18n/translate';
 
 /**
  * 首页常驻「智能体盯盘大屏」场景。
@@ -2390,7 +2391,7 @@ export function AgentTradingScene({
         <canvas
           ref={canvasRef}
           role="img"
-          aria-label="智能体盯盘大屏：实时 K 线走势与多因子 agent 协同推理过程的可视化动画"
+          aria-label={uiText('auto.components.1583')}
           className="block aspect-[1280/560] max-h-[560px] w-full"
         />
 
@@ -2399,7 +2400,7 @@ export function AgentTradingScene({
         <div className="pointer-events-none absolute bottom-8 right-3">
           <span className="inline-flex items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground backdrop-blur">
             <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
-            推理中枢 · {hubStatusText}
+            {uiText('auto.components.1584')} {hubStatusText}
           </span>
         </div>
       </div>

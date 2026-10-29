@@ -11,6 +11,7 @@ from typing import List
 
 from bot.commands.base import BotCommand
 from bot.models import BotMessage, BotResponse, ChatType
+from src.services.backend_copy import backend_copy
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,7 @@ class HistoryCommand(BotCommand):
             db = get_db()
         except Exception as e:
             logger.error(f"History: storage unavailable: {e}")
-            return BotResponse.text_response("⚠️ 存储模块不可用，无法查询对话历史。")
+            return BotResponse.text_response(backend_copy("backend.bot.history.storageUnavailable"))
 
         prefix = _user_prefix(message)
         legacy_chat_session_id = _legacy_chat_session_id(message)
@@ -84,7 +85,7 @@ class HistoryCommand(BotCommand):
                 if current_chat_session_id == f"{prefix}chat":
                     deleted += db.delete_conversation_session(legacy_chat_session_id)
                 return BotResponse.text_response(
-                    f"✅ 已清除当前会话 ({deleted} 条消息)"
+                    backend_copy("backend.bot.history.cleared", count=deleted)
                 )
             except Exception as e:
                 logger.error(f"History clear failed: {e}")
@@ -95,7 +96,7 @@ class HistoryCommand(BotCommand):
         if args and not args[0].isdigit():
             session_id = args[0]
             if not (session_id.startswith(prefix) or session_id == legacy_chat_session_id):
-                return BotResponse.text_response("⚠️ 你只能查看自己的会话记录。")
+                return BotResponse.text_response(backend_copy("backend.bot.history.foreignSession"))
             try:
                 messages_list = db.get_conversation_messages(session_id, limit=20)
                 if not messages_list:
@@ -129,11 +130,11 @@ class HistoryCommand(BotCommand):
                 extra_session_ids=[legacy_chat_session_id],
             )
             if not sessions:
-                return BotResponse.text_response("📭 暂无对话历史记录")
+                return BotResponse.text_response(backend_copy("backend.bot.history.empty"))
 
-            lines = ["📋 **最近对话会话**", ""]
+            lines = [backend_copy("backend.bot.history.listTitle"), ""]
             for i, sess in enumerate(sessions, 1):
-                title = sess.get("title", "新对话")
+                title = sess.get("title", backend_copy("backend.bot.history.newSessionTitle"))
                 msg_count = sess.get("message_count", 0)
                 last_active = sess.get("last_active", "")[:16] if sess.get("last_active") else ""
                 sid = sess["session_id"]
@@ -142,7 +143,7 @@ class HistoryCommand(BotCommand):
                 lines.append(f"   ID: `{sid}`")
                 lines.append("")
 
-            lines.append("💡 使用 `/history <session_id>` 查看具体会话内容")
+            lines.append(backend_copy("backend.bot.history.listHint"))
             return BotResponse.markdown_response("\n".join(lines))
 
         except Exception as e:

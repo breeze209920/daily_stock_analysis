@@ -28,6 +28,7 @@ import { Tooltip } from '../common';
 import { industryHeatmapApi } from '../../api/industryHeatmap';
 import { jiayiScoreApi } from '../../api/jiayiScore';
 import { newsLinkApi } from '../../api/newsLink';
+import { uiText } from '../../i18n/translate';
 
 interface StockOutlookPanelProps {
   stockCode?: string;
@@ -84,7 +85,7 @@ const DimensionBar: React.FC<{ item: OutlookDimension }> = ({ item }) => (
       <span className="min-w-0 truncate text-[10px] font-medium text-secondary-text">{item.label}</span>
       {/* 计权与否必须看得见：面板展示 10 维，但方向分只由计权维（按可用项归一化）决定 */}
       <span className="shrink-0 text-[9px] text-muted-text">
-        {item.counted ? `${Math.round(item.weight * 100)}%` : '展示'}
+        {item.counted ? `${Math.round(item.weight * 100)}%` : uiText('auto.components.1939')}
       </span>
       <span className={`ml-auto shrink-0 font-mono text-[11px] font-bold ${IMPACT_CLASS[item.impact]}`}>
         {item.score}
@@ -105,7 +106,7 @@ const ProjectionChart: React.FC<{ outlook: StockOutlook }> = ({ outlook }) => {
   if (points.length < 2 || outlook.projection.max <= outlook.projection.min) {
     return (
       <div className="flex h-[170px] items-center justify-center rounded-xl border border-dashed border-border/50 text-xs text-muted-text">
-        暂无足够数据绘制未来路径
+        {uiText('auto.components.1940')}
       </div>
     );
   }
@@ -118,7 +119,7 @@ const ProjectionChart: React.FC<{ outlook: StockOutlook }> = ({ outlook }) => {
   const yFor = (price: number) => height - padding - ((price - min) / (max - min)) * (height - padding * 2);
   const polyline = points.map((point, index) => `${xFor(index)},${yFor(point.price)}`).join(' ');
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="h-[170px] w-full" role="img" aria-label="个股未来价格路径">
+    <svg viewBox={`0 0 ${width} ${height}`} className="h-[170px] w-full" role="img" aria-label={uiText('auto.components.1941')}>
       <defs>
         <linearGradient id="outlook-area" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity="0.22" />
@@ -149,7 +150,7 @@ const ProjectionChart: React.FC<{ outlook: StockOutlook }> = ({ outlook }) => {
             strokeOpacity="0.7"
           />
           <text x={width - padding} y={yFor(stop.price) - 4} textAnchor="end" fill="currentColor" opacity="0.6" fontSize="8">
-            防守 {stop.price.toFixed(2)}
+            {uiText('auto.components.1535')} {stop.price.toFixed(2)}
           </text>
         </>
       ) : null}
@@ -294,57 +295,57 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
             <Target className="h-4 w-4" />
           </span>
           <div>
-            <h3 className="text-sm font-semibold text-foreground">核心结果统计与未来研判</h3>
-            <p className="text-[10px] text-muted-text">开盘点位至当日行情的多维聚合 · 概率为模型估计值</p>
+            <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.1911')}</h3>
+            <p className="text-[10px] text-muted-text">{uiText('auto.components.1942')}</p>
           </div>
         </div>
         <div className="flex items-center gap-2 text-[10px]">
           <span className="rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-muted-text">
-            研判覆盖度 <span className="font-mono font-bold text-foreground">{outlook.completeness}%</span>
+            {uiText('auto.components.1943')} <span className="font-mono font-bold text-foreground">{outlook.completeness}%</span>
           </span>
-          <span className="text-muted-text">截至 {outlook.asOf.slice(0, 16).replace('T', ' ')}</span>
+          <span className="text-muted-text">{uiText('auto.components.1944')} {outlook.asOf.slice(0, 16).replace('T', ' ')}</span>
         </div>
       </div>
 
       <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1.5 ${standardTone}`}>
-        <span className="text-[10px] font-semibold">雷达</span>
+        <span className="text-[10px] font-semibold">{uiText('auto.components.1945')}</span>
         {standard.available ? (
           <>
             <span className="rounded border border-current/25 px-1.5 py-px text-[10px] font-bold">
               {standard.grade}
             </span>
             <span className="text-[10px] text-muted-text">
-              质量 <span className="font-mono font-semibold text-foreground">{standard.qualityScore ?? '--'}</span>
+              {uiText('auto.components.1946')} <span className="font-mono font-semibold text-foreground">{standard.qualityScore ?? '--'}</span>
             </span>
             <span className="font-mono text-[10px] text-muted-text">
               {standard.tradeDate || '--'} → {standard.targetTradeDate || '--'}
             </span>
             {standard.strictOpportunity ? (
               <span className="rounded-full bg-danger/10 px-1.5 py-px text-[10px] font-semibold text-danger">
-                严格机会
+                {uiText('auto.components.954')}
               </span>
             ) : (
               <Tooltip
                 content={
                   standard.hardFilterReasons.length > 0
                     ? `严格门禁未通过：${standard.hardFilterReasons.join('、')}`
-                    : '未达到严格机会门槛'
+                    : uiText('auto.components.2581')
                 }
               >
                 <span className="cursor-help rounded-full bg-warning/10 px-1.5 py-px text-[10px] font-semibold text-warning">
-                  门禁未通过{standard.hardFilterReasons.length > 0 ? ` (${standard.hardFilterReasons.length})` : ''}
+                  {uiText('auto.components.1947')}{standard.hardFilterReasons.length > 0 ? ` (${standard.hardFilterReasons.length})` : ''}
                 </span>
               </Tooltip>
             )}
           </>
         ) : (
           <span className="text-[10px] text-muted-text">
-            {isMarketQuantLoading ? '正在同步个股雷达结论' : '个股未进入最新全市场快照'}
+            {isMarketQuantLoading ? uiText('auto.components.1948') : uiText('auto.components.1949')}
           </span>
         )}
         {standard.available && !standard.strictOpportunity ? (
           <span className="ml-auto text-[9px] text-muted-text">
-            备选观察 · 不触发严格买入{lowCoverage ? ` · 覆盖 ${outlook.completeness}%` : ''}
+            {uiText('auto.components.1950')}{lowCoverage ? ` · 覆盖 ${outlook.completeness}%` : ''}
           </span>
         ) : null}
       </div>
@@ -352,7 +353,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(280px,1.1fr)]">
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-caption font-semibold text-secondary-text">短线入场 · 未来 1-2 天</span>
+            <span className="text-caption font-semibold text-secondary-text">{uiText('auto.components.1951')}</span>
             <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
               {outlook.shortTerm.entryStatus}
             </span>
@@ -361,7 +362,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
             <span className="font-mono text-3xl font-bold leading-none text-foreground">
               {outlook.shortTerm.successProbability.toFixed(0)}
             </span>
-            <span className="pb-0.5 text-sm text-muted-text">% 成功率</span>
+            <span className="pb-0.5 text-sm text-muted-text">{uiText('auto.components.1952')}</span>
           </div>
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-border/35">
             <div
@@ -371,29 +372,29 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
             <div className="rounded-lg bg-background/45 p-2">
-              <div className="text-muted-text">预期收益</div>
+              <div className="text-muted-text">{uiText('auto.components.1953')}</div>
               <div className={`mt-0.5 font-mono text-sm font-bold ${outlook.shortTerm.expectedReturnPct >= 0 ? 'text-danger' : 'text-success'}`}>
                 {formatSigned(outlook.shortTerm.expectedReturnPct)}
               </div>
             </div>
             <div className="rounded-lg bg-background/45 p-2">
-              <div className="text-muted-text">持有周期</div>
+              <div className="text-muted-text">{uiText('auto.components.1954')}</div>
               <div className="mt-0.5 text-xs font-semibold text-foreground">{outlook.shortTerm.holdingPeriod}</div>
             </div>
           </div>
           <div className="mt-3 space-y-1.5 text-[10px]">
             <div className="flex justify-between gap-2">
-              <span className="text-muted-text">入场区间</span>
+              <span className="text-muted-text">{uiText('auto.components.1955')}</span>
               <span className="font-mono text-foreground">
                 {outlook.shortTerm.entryLow?.toFixed(2) ?? '--'} ~ {outlook.shortTerm.entryHigh?.toFixed(2) ?? '--'}
               </span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-muted-text">短线目标</span>
+              <span className="text-muted-text">{uiText('auto.components.1956')}</span>
               <span className="font-mono font-semibold text-danger">{outlook.shortTerm.targetPrice?.toFixed(2) ?? '--'}</span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-muted-text">防守位</span>
+              <span className="text-muted-text">{uiText('auto.components.1957')}</span>
               <span className="font-mono font-semibold text-success">{outlook.shortTerm.stopLoss?.toFixed(2) ?? '--'}</span>
             </div>
           </div>
@@ -404,7 +405,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
 
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-caption font-semibold text-secondary-text">长线趋势 · 20-60 天</span>
+            <span className="text-caption font-semibold text-secondary-text">{uiText('auto.components.1958')}</span>
             <span className="rounded-full bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">
               {outlook.longTerm.trend}
             </span>
@@ -413,29 +414,29 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
             <span className={`font-mono text-3xl font-bold leading-none ${outlook.longTerm.expectedReturnPct >= 0 ? 'text-danger' : 'text-success'}`}>
               {formatSigned(outlook.longTerm.expectedReturnPct)}
             </span>
-            <span className="pb-0.5 text-xs text-muted-text">潜在收益</span>
+            <span className="pb-0.5 text-xs text-muted-text">{uiText('auto.components.1959')}</span>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
             <div className="rounded-lg bg-background/45 p-2">
-              <div className="text-muted-text">长线目标</div>
+              <div className="text-muted-text">{uiText('auto.components.1960')}</div>
               <div className="mt-0.5 font-mono text-sm font-bold text-primary">{outlook.longTerm.targetPrice?.toFixed(2) ?? '--'}</div>
             </div>
             <div className="rounded-lg bg-background/45 p-2">
-              <div className="text-muted-text">模型置信</div>
+              <div className="text-muted-text">{uiText('auto.components.1961')}</div>
               <div className="mt-0.5 font-mono text-sm font-bold text-foreground">{outlook.longTerm.confidence}%</div>
             </div>
           </div>
           <div className="mt-3 space-y-1.5 text-[10px]">
             <div className="flex justify-between gap-2">
-              <span className="text-muted-text">综合评分</span>
+              <span className="text-muted-text">{uiText('auto.components.1962')}</span>
               <span className="font-mono text-foreground">{outlook.longTerm.score}/100</span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-muted-text">风险等级</span>
+              <span className="text-muted-text">{uiText('auto.components.1963')}</span>
               <span className="font-semibold text-warning">{outlook.longTerm.riskLevel}</span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-muted-text">评估周期</span>
+              <span className="text-muted-text">{uiText('auto.components.1964')}</span>
               <span className="text-foreground">{outlook.longTerm.horizon}</span>
             </div>
           </div>
@@ -446,18 +447,18 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
 
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-caption font-semibold text-secondary-text">未来路径</span>
-            <span className="text-[10px] text-muted-text">现价 → 短线 → 长线</span>
+            <span className="text-caption font-semibold text-secondary-text">{uiText('auto.components.1965')}</span>
+            <span className="text-[10px] text-muted-text">{uiText('auto.components.1966')}</span>
           </div>
           <ProjectionChart outlook={outlook} />
           {outlook.dataWarnings.length > 0 ? (
             <Tooltip content={outlook.dataWarnings.join('；')} className="w-full">
               <div className="line-clamp-2 text-left text-[10px] leading-snug text-muted-text">
-                数据提示：{outlook.dataWarnings.join('、')}
+                {uiText('auto.components.1967')}{outlook.dataWarnings.join('、')}
               </div>
             </Tooltip>
           ) : (
-            <div className="text-[10px] text-success">关键维度数据覆盖完整</div>
+            <div className="text-[10px] text-success">{uiText('auto.components.1968')}</div>
           )}
         </div>
       </div>
@@ -465,13 +466,13 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
       <div className="rounded-lg border border-border/40 bg-background/20 p-2.5">
         <div className="mb-2 flex items-center gap-2">
           <BarChart3 className="h-3.5 w-3.5 text-primary" />
-          <span className="text-xs font-semibold text-foreground">多维市场数据整合</span>
+          <span className="text-xs font-semibold text-foreground">{uiText('auto.components.1969')}</span>
           {/* 口径写清楚：方向分 = 计权维度按"有数据的那些"归一化；波动/成交额/估值只作风险与质量标签 */}
-          <Tooltip content="方向分仅由计权维度按「已有数据的那些」归一化得出（缺口降权，不用 50 分替它们投票）">
-            <span className="cursor-help text-[10px] text-muted-text">口径</span>
+          <Tooltip content={uiText('auto.components.1970')}>
+            <span className="cursor-help text-[10px] text-muted-text">{uiText('auto.components.220')}</span>
           </Tooltip>
           <span className="ml-auto shrink-0 rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-[10px] text-muted-text">
-            {outlook.usableDimensionCount}/{outlook.countedDimensionCount} 维 · 覆盖 {outlook.directionCoverage}%
+            {outlook.usableDimensionCount}/{outlook.countedDimensionCount} {uiText('auto.components.1971')} {outlook.directionCoverage}%
           </span>
         </div>
         <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">

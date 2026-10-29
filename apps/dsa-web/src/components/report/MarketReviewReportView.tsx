@@ -16,6 +16,7 @@ import { Card } from '../common';
 import { Tooltip } from '../common/Tooltip';
 import { ReportMarkdownBody } from './ReportMarkdownBody';
 import { useMarketColor } from '../../hooks';
+import { uiText } from '../../i18n/translate';
 
 interface MarketReviewReportViewProps {
   report?: AnalysisReport;
@@ -811,7 +812,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
       ) : sections.length > 0 ? null : (
         <div data-testid="market-review-report-fallback">
           <Card variant="bordered" padding="sm" className="text-left">
-            <ReportMarkdownBody content={content || '未能生成复盘详情。'} className="market-review-markdown" />
+            <ReportMarkdownBody content={content || uiText('auto.components.2578')} className="market-review-markdown" />
           </Card>
         </div>
       )}

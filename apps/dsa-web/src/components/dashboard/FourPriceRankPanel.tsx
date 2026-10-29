@@ -14,6 +14,7 @@ import {
 } from '../../api/jiayiScore';
 import { poolAnalysisApi } from '../../api/poolAnalysis';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
+import { uiText } from '../../i18n/translate';
 
 const SELF_CHECK_LABEL: Record<FourPriceSelfCheckLevel, string> = {
   ok: '通过',
@@ -215,15 +216,15 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       <Tooltip
         content={
           expanded
-            ? '收起为默认 TOP5 视图（榜单排名不变，只减少展示条数）'
-            : '展开查看 TOP10（后端在全量样本上排好序，展开不额外请求）'
+            ? uiText('auto.components.2503')
+            : uiText('auto.components.2504')
         }
       >
         <button
           type="button"
           role="switch"
           aria-checked={expanded}
-          aria-label={expanded ? '收起 TOP10，恢复 TOP5' : '展开 TOP10 排名'}
+          aria-label={expanded ? uiText('auto.components.2505') : uiText('auto.components.2506')}
           data-testid="four-price-top10-toggle"
           data-state={expanded ? 'expanded' : 'collapsed'}
           disabled={!canExpand}
@@ -236,14 +237,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           )}
         >
           {expanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          {expanded ? '收起 TOP5' : '展开 TOP10'}
+          {expanded ? uiText('auto.components.649') : uiText('auto.components.650')}
         </button>
       </Tooltip>
       <div
         className="flex flex-wrap items-center gap-0.5 rounded border border-border/50"
         data-testid="four-price-tier-filter"
         role="group"
-        aria-label="档位口径"
+        aria-label={uiText('auto.components.651')}
       >
         {[
           { value: 'all' as FourPriceTier, label: '同时全部', tip: '引擎 / 面板 / 兜底同时展示（兜底行带徽标）' },
@@ -277,7 +278,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         className="flex flex-wrap items-center gap-0.5 rounded border border-border/50"
         data-testid="four-price-gain-mode"
         role="group"
-        aria-label="涨幅口径"
+        aria-label={uiText('auto.components.652')}
       >
         {([
           {
@@ -344,14 +345,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           {lowPriceSuspect ? (
             <Tooltip content={`锚定价 ${item.anchorClose?.toFixed(2)} 元偏低，可能是面值退市风险股或行情错价，请人工核对`}>
               <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500">
-                低价待核
+                {uiText('auto.components.653')}
               </span>
             </Tooltip>
           ) : null}
         </span>
         {gainMode === 'day-ohlc' ? (
           <Tooltip
-            content="同日路径：预测开盘→收盘、预测最低→收盘；不显示单独预测收盘价"
+            content={uiText('auto.components.654')}
             className="shrink-0"
           >
             <span
@@ -419,7 +420,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </span>
           </Tooltip>
         ) : null}
-        <Tooltip content={item.probUp != null ? `模型给出的收涨概率 ${item.probUp.toFixed(1)}%` : '该档未给出概率'}>
+        <Tooltip content={item.probUp != null ? `模型给出的收涨概率 ${item.probUp.toFixed(1)}%` : uiText('auto.components.2507')}>
           <span
             className="shrink-0 whitespace-nowrap text-right font-mono text-[10px] tabular-nums text-muted-text"
           >
@@ -433,19 +434,19 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   return (
     <div className={cn('dashboard-card p-3', className)} data-testid="four-price-rank-panel">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-sm font-bold text-foreground">四价强弱榜</span>
+        <span className="text-sm font-bold text-foreground">{uiText('auto.components.655')}</span>
         <span className="rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-text">
-          目标日 {data?.targetDate ?? '--'}
+          {uiText('auto.components.289')} {data?.targetDate ?? '--'}
         </span>
-        <Tooltip content="样本 = 该目标日全部可用个股（每只票只取最新一次写入）；排名在全量样本上完成，展示条数（TOP5/TOP10）不影响名次">
+        <Tooltip content={uiText('auto.components.656')}>
           <span className="font-mono text-[10px] text-muted-text">
-            样本 {data?.cohortSize ?? 0} 只
+            {uiText('auto.components.657')} {data?.cohortSize ?? 0} {uiText('auto.components.292')}
             {typeof data?.rankedSize === 'number' ? ` · 排名 ${data.rankedSize} 只` : ''}
-            {' · '}台账写入 {data?.asOf ? data.asOf.slice(5, 16).replace('T', ' ') : '--'}
+            {' · '}{uiText('auto.components.658')} {data?.asOf ? data.asOf.slice(5, 16).replace('T', ' ') : '--'}
           </span>
         </Tooltip>
         <span className="rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 text-[10px] font-bold text-foreground/80">
-          下一交易日选股 · 收盘后回看
+          {uiText('auto.components.659')}
         </span>
         {poolStats?.universeSize ? (
           <Tooltip
@@ -460,17 +461,17 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               data-testid="four-price-pool-coverage"
               className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary"
             >
-              池内 {poolMatched}/{poolStats.universeSize}
+              {uiText('auto.components.660')} {poolMatched}/{poolStats.universeSize}
               {typeof poolStats.coveragePct === 'number' ? `（${poolStats.coveragePct}%）` : ''}
             </span>
           </Tooltip>
         ) : null}
-        <Tooltip content="样本台账：导出该目标日全量 CSV（每只票最新一次写入）">
+        <Tooltip content={uiText('auto.components.661')}>
           <a
             href={fourPriceRankCsvUrl(data?.targetDate, tierFilter)}
             download
             data-testid="four-price-rank-csv"
-            aria-label="导出样本台账 CSV（该目标日全量，每只票最新一次写入）"
+            aria-label={uiText('auto.components.662')}
             className="ml-auto rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
           >
             <Download className="h-3 w-3" />
@@ -479,7 +480,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         <button
           type="button"
           onClick={() => void mutate()}
-          aria-label="刷新四价强弱榜"
+          aria-label={uiText('auto.components.663')}
           className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
         >
           <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} />
@@ -509,8 +510,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                   </div>
                 ))}
                 <div className="pt-0.5 text-muted-text">
-                  自检时间 {selfCheck.checkedAt.replace('T', ' ')} ｜ 去重前 {selfCheck.rawRows} 行 / 有效{' '}
-                  {selfCheck.usableRows} 行
+                  {uiText('auto.components.2508')} {selfCheck.checkedAt.replace('T', ' ')} {uiText('auto.components.2509')} {selfCheck.rawRows} {uiText('auto.components.2510')}{' '}
+                  {selfCheck.usableRows} {uiText('auto.components.2511')}
                 </div>
               </div>
             }
@@ -526,7 +527,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               )}
             >
               <ShieldCheck className="h-3 w-3" />
-              台账自检 · {SELF_CHECK_LABEL[selfCheck.status]} {selfCheckPassed}/{selfCheck.checks.length}
+              {uiText('auto.components.664')} {SELF_CHECK_LABEL[selfCheck.status]} {selfCheckPassed}/{selfCheck.checks.length}
             </span>
           </Tooltip>
           {selfCheckProblems.length > 0 ? (
@@ -551,9 +552,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       <div className="mt-2 flex items-start gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-2 py-1 text-[10px] leading-snug text-muted-text">
         <AlertTriangle className="mt-px h-3 w-3 shrink-0 text-amber-500" />
         <span>
-          面板档（kronos）台账实测：close MAPE 4.9%、高低包住率 38%（引擎档 2.16% / 63%）——
-          徽标为「面板」的行仅作参考；徽标为「兜底」的行连量化快照都没有（次新/北交所等），
-          精度最低，判断请以「引擎」档与实盘行情为准。
+          {uiText('auto.components.665')}
         </span>
       </div>
 
@@ -562,10 +561,10 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           {ledgerErrorMessage}
         </div>
       ) : isLoading && !hasRows ? (
-        <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">正在读取生产台账…</div>
+        <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">{uiText('auto.components.666')}</div>
       ) : !hasRows ? (
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">
-          台账里还没有下一交易日的四价记录（全量四价每晚 20:30 生成，生成后这里自动刷新）
+          {uiText('auto.components.667')}
         </div>
       ) : (
         <div className="mt-2 flex flex-col gap-2 lg:flex-row lg:items-start lg:gap-3">
@@ -576,7 +575,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </div>
             <div className="space-y-1" data-testid="four-price-rank-gainers">
               {gainers.length > 0 ? gainers.map((item) => renderRow(item, 'up')) : (
-                <div className="px-2 py-2 text-center text-[10px] text-muted-text">暂无</div>
+                <div className="px-2 py-2 text-center text-[10px] text-muted-text">{uiText('auto.components.668')}</div>
               )}
             </div>
           </div>
@@ -587,7 +586,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </div>
             <div className="space-y-1" data-testid="four-price-rank-losers">
               {losers.length > 0 ? losers.map((item) => renderRow(item, 'down')) : (
-                <div className="px-2 py-2 text-center text-[10px] text-muted-text">暂无</div>
+                <div className="px-2 py-2 text-center text-[10px] text-muted-text">{uiText('auto.components.668')}</div>
               )}
             </div>
           </div>
@@ -595,7 +594,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       )}
 
       {data?.caliber ? (
-        <div className="mt-2 text-[9px] leading-snug text-muted-text">口径：{data.caliber}</div>
+        <div className="mt-2 text-[9px] leading-snug text-muted-text">{uiText('auto.components.669')}{data.caliber}</div>
       ) : null}
     </div>
   );

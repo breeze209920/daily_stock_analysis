@@ -22,6 +22,7 @@ import { useAuth } from '../hooks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { SettingsAlert } from '../components/settings';
 import { WebBrowserDeviceNotice } from '../components/tasks/WebBrowserDeviceNotice';
+import { uiText } from '../i18n/translate';
 
 const LoginPage: React.FC = () => {
   const {
@@ -557,7 +558,7 @@ const LoginPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] text-[var(--login-text-secondary)] sm:text-xs">
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <MessageCircle className="h-3.5 w-3.5 text-[var(--login-accent-text)]" aria-hidden="true" />
-              联系客服 QQVX：3332992
+              {uiText('auto.pages.227')}
             </span>
             <a
               href="https://www.jiayiai.vip/"

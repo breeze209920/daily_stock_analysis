@@ -237,12 +237,12 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
             {/* P4: 一致性门禁降级标记 */}
             {coherenceGuardTriggered && (
               <Tooltip
-                content={guardrailRules ? guardrailRules.join('；') : '信号已由一致性门禁降级'}
+                content={guardrailRules ? guardrailRules.join('；') : uiText('auto.components.2549')}
                 side="top"
               >
                 <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[11px] font-medium text-amber-400 cursor-help">
-                  ⚠️ 门禁降级
-                  {originalAction && <span className="text-amber-300/70">({originalAction}→观望)</span>}
+                  {uiText('auto.components.1384')}
+                  {originalAction && <span className="text-amber-300/70">({originalAction}{uiText('auto.components.1385')}</span>}
                 </span>
               </Tooltip>
             )}
@@ -279,7 +279,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
           {/* 风险收益比 RR 展示 */}
           {rrRatio !== null && (
             <div className="mt-2 flex items-center gap-1.5 border-t border-border/40 pt-2">
-              <span className="text-[11px] text-muted-text">风险收益比</span>
+              <span className="text-[11px] text-muted-text">{uiText('auto.components.1386')}</span>
               <span
                 className={cn(
                   'rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
@@ -294,7 +294,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
                 RR {rrRatio.toFixed(1)}x
               </span>
               {rrRatio < 1 && (
-                <span className="text-[10px] text-danger/70">赔率偏低，慎入</span>
+                <span className="text-[10px] text-danger/70">{uiText('auto.components.1387')}</span>
               )}
             </div>
           )}
@@ -521,6 +521,7 @@ type PortfolioSignalSummaryProps = {
 };
 
 import { motion } from 'motion/react';
+import { uiText } from '../../i18n/translate';
 
 export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ item, loading = false }) => {
   const { t } = useUiLanguage();
@@ -542,7 +543,7 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
     haloClass = "relative shadow-[0_0_15px_rgba(16,185,129,0.7)] border-emerald-500/60";
     extraBadge = (
       <span className="absolute -top-3.5 -right-3 bg-gradient-to-br from-emerald-400 to-green-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-md z-10 whitespace-nowrap border border-green-300/30">
-        ⚡ 中期看多
+        {uiText('auto.components.1388')}
       </span>
     );
     pulseVariants = {
@@ -555,7 +556,7 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
     haloClass = "relative shadow-[0_0_15px_rgba(239,68,68,0.7)] border-red-500/60";
     extraBadge = (
       <span className="absolute -top-3.5 -right-3 bg-gradient-to-br from-red-500 to-rose-700 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-md z-10 whitespace-nowrap border border-red-300/30">
-        🔴 中期回避
+        {uiText('auto.components.1389')}
       </span>
     );
     pulseVariants = {
@@ -585,7 +586,7 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
         {item.horizon ? <span className="text-[11px] text-secondary-text">{getDecisionSignalHorizonLabel(item.horizon, t)}</span> : null}
       </div>
       {/* 时间框架说明：提示用户这是中期 AI 分析信号，与短线 MA5 技术面可能有时框差 */}
-      <p className="mt-1 text-[10px] text-muted-text/60 text-right pr-3">中期AI信号 · 与短线技术面独立</p>
+      <p className="mt-1 text-[10px] text-muted-text/60 text-right pr-3">{uiText('auto.components.1390')}</p>
       {item.riskSummary ? <p className="mt-1 line-clamp-2 text-[11px] text-warning">{item.riskSummary}</p> : null}
       {item.watchConditions ? <p className="mt-1 line-clamp-2 text-[11px] text-secondary-text">{item.watchConditions}</p> : null}
     </div>

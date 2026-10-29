@@ -1,6 +1,7 @@
 import React from 'react';
 import { Newspaper, ExternalLink, Clock } from 'lucide-react';
 import { Card } from '../common/Card';
+import { uiText } from '../../i18n/translate';
 
 export interface MarketNewsItem {
   title?: string;
@@ -24,9 +25,9 @@ export const MarketNews: React.FC<MarketNewsProps> = ({ news, className = '' }) 
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500 ring-1 ring-blue-500/20">
           <Newspaper className="h-4 w-4" />
         </div>
-        <h3 className="text-lg font-semibold text-foreground">资讯动态</h3>
+        <h3 className="text-lg font-semibold text-foreground">{uiText('auto.components.945')}</h3>
         <span className="ml-2 text-xs text-secondary-text bg-secondary rounded-full px-2 py-0.5">
-          相关资讯
+          {uiText('auto.components.946')}
         </span>
       </div>
 
@@ -44,7 +45,7 @@ export const MarketNews: React.FC<MarketNewsProps> = ({ news, className = '' }) 
             
             <div>
               <h4 className="line-clamp-2 text-sm font-medium leading-snug text-foreground group-hover:text-blue-500 transition-colors">
-                {item.title || '无标题资讯'}
+                {item.title || uiText('auto.components.947')}
               </h4>
               {item.snippet && (
                 <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-secondary-text">
@@ -55,7 +56,7 @@ export const MarketNews: React.FC<MarketNewsProps> = ({ news, className = '' }) 
 
             <div className="mt-4 flex items-center justify-between border-t border-border/30 pt-3 text-[10px] text-muted-text">
               <div className="flex items-center gap-2">
-                <span className="font-medium text-secondary-text">{item.source || '未知来源'}</span>
+                <span className="font-medium text-secondary-text">{item.source || uiText('auto.components.948')}</span>
                 {item.published_date && (
                   <span className="flex items-center gap-1">
                     <Clock className="h-3 w-3" />

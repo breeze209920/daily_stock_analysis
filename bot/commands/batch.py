@@ -14,6 +14,7 @@ from typing import List
 
 from bot.commands.base import BotCommand
 from bot.models import BotMessage, BotResponse
+from src.services.backend_copy import backend_copy
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +61,7 @@ class BatchCommand(BotCommand):
         stock_list = config.stock_list
 
         if not stock_list:
-            return BotResponse.error_response(
-                "自选股列表为空，请先配置 STOCK_LIST"
-            )
+            return BotResponse.error_response(backend_copy("backend.bot.batch.emptyStockList"))
 
         # 解析数量参数
         limit = None
@@ -70,9 +69,11 @@ class BatchCommand(BotCommand):
             try:
                 limit = int(args[0])
                 if limit <= 0:
-                    return BotResponse.error_response("数量必须大于0")
+                    return BotResponse.error_response(backend_copy("backend.bot.batch.invalidLimit"))
             except ValueError:
-                return BotResponse.error_response(f"无效的数量: {args[0]}")
+                return BotResponse.error_response(
+                    backend_copy("backend.bot.batch.invalidNumber", value=args[0])
+                )
 
         # 限制分析数量
         if limit:
@@ -89,11 +90,12 @@ class BatchCommand(BotCommand):
         thread.start()
 
         return BotResponse.markdown_response(
-            f"✅ **批量分析任务已启动**\n\n"
-            f"• 分析数量: {len(stock_list)} 只\n"
-            f"• 股票列表: {', '.join(stock_list[:5])}"
-            f"{'...' if len(stock_list) > 5 else ''}\n\n"
-            f"分析完成后将自动推送汇总报告。"
+            backend_copy(
+                "backend.bot.batch.started",
+                count=len(stock_list),
+                stocks=", ".join(stock_list[:5]),
+                ellipsis="..." if len(stock_list) > 5 else "",
+            )
         )
 
     def _run_batch_analysis(self, stock_list: List[str], message: BotMessage) -> None:

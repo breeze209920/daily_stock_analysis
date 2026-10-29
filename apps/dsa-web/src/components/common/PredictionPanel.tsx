@@ -40,6 +40,7 @@ import {
   type T0TradeSignal,
   type T0SignalParams,
 } from '../../utils/intradayT0Signals';
+import { uiText } from '../../i18n/translate';
 
 const T0_PARAMS_KEY = 'dsa.t0SignalParams';
 const T0_ALERT_KEY = 'dsa.t0AlertEnabled';
@@ -496,7 +497,7 @@ const DataTag: React.FC<{ kind: 'realtime' | 'forecast'; className?: string }> =
     } ${className}`}
   >
     <span className={`h-1 w-1 rounded-full ${kind === 'realtime' ? 'animate-pulse bg-success' : 'bg-forecast'}`} />
-    {kind === 'realtime' ? '实时' : '预测'}
+    {kind === 'realtime' ? uiText('auto.components.407') : uiText('auto.components.110')}
   </span>
 );
 
@@ -1791,20 +1792,20 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     <div className="flex w-full flex-col">
       {/* 极简图层控制台 (Toolbar) */}
       <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-2 bg-card/50 border-b border-border/50 text-caption sm:text-xs overflow-x-auto whitespace-nowrap [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-        <span className="text-muted-text font-medium shrink-0">周期:</span>
-        <button onClick={() => setSelectedPeriod('day')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === 'day' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>日K</button>
-        <button onClick={() => setSelectedPeriod('1min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '1min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>分时</button>
-        <button onClick={() => setSelectedPeriod('5min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '5min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>5分</button>
-        <button onClick={() => setSelectedPeriod('15min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '15min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>15分</button>
-        <button onClick={() => setSelectedPeriod('60min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '60min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>60分</button>
+        <span className="text-muted-text font-medium shrink-0">{uiText('auto.components.408')}</span>
+        <button onClick={() => setSelectedPeriod('day')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === 'day' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>{uiText('auto.components.409')}</button>
+        <button onClick={() => setSelectedPeriod('1min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '1min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>{uiText('auto.components.410')}</button>
+        <button onClick={() => setSelectedPeriod('5min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '5min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>{uiText('auto.components.411')}</button>
+        <button onClick={() => setSelectedPeriod('15min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '15min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>{uiText('auto.components.412')}</button>
+        <button onClick={() => setSelectedPeriod('60min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '60min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>{uiText('auto.components.413')}</button>
         
         <div className="w-px h-3 bg-border mx-1 shrink-0"></div>
-        <span className="text-muted-text font-medium shrink-0">图层:</span>
-        <button onClick={() => setShowMA(!showMA)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showMA ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>均线</button>
+        <span className="text-muted-text font-medium shrink-0">{uiText('auto.components.414')}</span>
+        <button onClick={() => setShowMA(!showMA)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showMA ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>{uiText('auto.components.415')}</button>
         {selectedPeriod === 'day' && (
           <>
-            <button onClick={() => setShowPrediction(!showPrediction)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showPrediction ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>预测 K线</button>
-            <button onClick={() => setShowFunnel(!showFunnel)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showFunnel ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>置信漏斗</button>
+            <button onClick={() => setShowPrediction(!showPrediction)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showPrediction ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>{uiText('auto.components.416')}</button>
+            <button onClick={() => setShowFunnel(!showFunnel)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showFunnel ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>{uiText('auto.components.417')}</button>
           </>
         )}
         <div className="w-px h-3 bg-border mx-1 shrink-0"></div>
@@ -1817,7 +1818,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-card/70 backdrop-blur-[2px]">
             <div className="flex items-center gap-2.5 rounded-full border border-border bg-card px-4 py-2 text-sm text-muted-text shadow-sm">
               <RefreshCw className="h-4 w-4 animate-spin text-primary" />
-              正在推理预测…
+              {uiText('auto.components.418')}
             </div>
           </div>
         )}
@@ -1854,12 +1855,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           >
             <div className="flex items-center gap-1.5 text-xs font-bold">
               {t0Toast.type === 'B' ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-              <span>{t0Toast.type === 'B' ? '做T买点提醒（B）' : '做T卖点提醒（S）'}</span>
+              <span>{t0Toast.type === 'B' ? uiText('auto.components.167') : uiText('auto.components.168')}</span>
               <button
                 type="button"
                 onClick={() => setT0Toast(null)}
                 className="ml-auto rounded px-1 text-muted-text hover:text-foreground"
-                aria-label="关闭提醒"
+                aria-label={uiText('auto.components.170')}
               >
                 ×
               </button>
@@ -1888,14 +1889,14 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       <div className="fixed inset-0 z-[100] bg-card flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card/90 backdrop-blur-sm">
           <div className="font-semibold text-foreground tracking-wide">
-            甲乙分析 K线预测
+            {uiText('auto.components.419')}
             <span className="ml-2 font-mono text-sm text-muted-text">{stockCode}</span>
-            {isMobile && <span className="ml-3 text-xs text-muted-text font-normal">建议横屏查看</span>}
+            {isMobile && <span className="ml-3 text-xs text-muted-text font-normal">{uiText('auto.components.420')}</span>}
           </div>
           <button
             onClick={() => setIsFullscreen(false)}
             className="p-1.5 rounded-lg bg-background border border-border/60 text-muted-text hover:text-foreground transition-colors"
-            aria-label="关闭全屏"
+            aria-label={uiText('auto.components.421')}
           >
             <Minimize2 className="w-4 h-4" />
           </button>
@@ -1928,7 +1929,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         </div>
         {summary.directionRevised ? (
           <div className="mt-1 line-clamp-2 text-[10px] leading-tight text-amber-500/80">
-            技术面共识已降级方向{summary.directionReviseReason ? `：${summary.directionReviseReason}` : ''}
+            {uiText('auto.components.422')}{summary.directionReviseReason ? `：${summary.directionReviseReason}` : ''}
           </div>
         ) : null}
       </div>
@@ -1941,7 +1942,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
         <div className="mb-1 flex items-center gap-1.5 text-caption font-medium tracking-wide text-muted-text">
           <Target className="h-3 w-3" />
-          <span>策略点位</span>
+          <span>{uiText('auto.components.423')}</span>
           <DataTag kind="forecast" />
         </div>
         <div className="grid grid-cols-4 gap-1.5">
@@ -1976,7 +1977,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/50 bg-card/50 px-2.5 py-1.5">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 min-w-0">
           <span className="whitespace-nowrap text-xs font-semibold tracking-wide text-foreground sm:text-sm">
-            甲乙分析 · 个股研判与 {params.predLen} 日 K 线预测
+            {uiText('auto.components.424')} {params.predLen} {uiText('auto.components.425')}
           </span>
           {data && (
             <>
@@ -1993,19 +1994,19 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               {ENABLE_ENGINE_SIGNAL_CHIP ? (
                 data.engineSignal?.score != null && (
                   <span
-                    aria-label={`本系统引擎 v3.x 信号：${data.engineSignal.score} 分 ${data.engineSignal.actionCn ?? ''}（${data.engineSignal.bias ?? ''}）· 情绪高潮旗标 ${data.engineSignal.climaxFlags ?? 0}/4（${data.engineSignal.climaxDetail ?? '无'}）· 周线 ${data.engineSignal.weeklyTrend ?? '未知'}`}
+                    aria-label={`本系统引擎 v3.x 信号：${data.engineSignal.score} 分 ${data.engineSignal.actionCn ?? ''}（${data.engineSignal.bias ?? ''}）· 情绪高潮旗标 ${data.engineSignal.climaxFlags ?? 0}/4（${data.engineSignal.climaxDetail ?? uiText('auto.pages.448')}）· 周线 ${data.engineSignal.weeklyTrend ?? uiText('auto.components.2496')}`}
                     className="inline-flex items-center px-1.5 py-0.5 rounded border border-forecast/25 bg-forecast/10 text-forecast text-[10px] font-bold whitespace-nowrap"
                   >
-                    引擎 {data.engineSignal.score} {data.engineSignal.actionCn ?? ''} · 高潮 {data.engineSignal.climaxFlags ?? 0}/4
+                    {uiText('auto.components.426')} {data.engineSignal.score} {data.engineSignal.actionCn ?? ''} {uiText('auto.components.427')} {data.engineSignal.climaxFlags ?? 0}/4
                   </span>
                 )
               ) : (
-                <Tooltip content="1 日回测（100 只 / 792 条）显示次日方向 / 动作 / 上涨概率无预测力（方向甚至相反），故已下线交易建议。本预测仅供研究参考。">
+                <Tooltip content={uiText('auto.components.428')}>
                   <span
                     data-testid="engine-non-trading-signal"
                     className="inline-flex items-center px-1.5 py-0.5 rounded border border-border/50 bg-background/60 text-muted-text text-[10px] font-bold whitespace-nowrap"
                   >
-                    非交易信号
+                    {uiText('auto.components.273')}
                   </span>
                 </Tooltip>
               )}
@@ -2030,7 +2031,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 size="sm"
                 className="px-2 text-[10px] sm:text-xs h-6 sm:h-7 min-w-[32px]"
               >
-                {days}日
+                {days}{uiText('auto.components.429')}
               </Button>
             ))}
           </div>
@@ -2041,7 +2042,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             className="whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            做T
+            {uiText('auto.components.130')}
           </Button>
           <Tooltip
             content={
@@ -2059,25 +2060,25 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               }`}
               aria-pressed={isTracked}
             >
-              {isTracked ? '已加监控' : '+入监控'}
+              {isTracked ? uiText('auto.components.430') : uiText('auto.components.431')}
             </button>
           </Tooltip>
           <button
             className="flex items-center gap-0.5 text-caption sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
             onClick={() => setShowAdv((v) => !v)}
             aria-expanded={showAdv}
-            aria-label={showAdv ? '收起参数' : '展开高级参数'}
+            aria-label={showAdv ? uiText('auto.components.2497') : uiText('auto.components.2498')}
           >
             {showAdv ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            {showAdv ? '收起' : '高级'}
+            {showAdv ? uiText('auto.components.102') : uiText('auto.components.432')}
           </button>
           <button
             onClick={() => setIsFullscreen(!isFullscreen)}
             className="flex items-center gap-1 px-2 py-1 text-caption sm:text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground transition-colors shadow-sm"
-            aria-label={isFullscreen ? '退出全屏' : '全屏显示'}
+            aria-label={isFullscreen ? uiText('auto.components.2499') : uiText('auto.components.2500')}
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            {isFullscreen ? '退出' : '全屏'}
+            {isFullscreen ? uiText('auto.components.131') : uiText('auto.components.132')}
           </button>
           <Button
             onClick={() => void fetchPrediction()}
@@ -2089,17 +2090,17 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             {loading ? (
               <>
                 <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" />
-                预测中…
+                {uiText('auto.components.433')}
               </>
             ) : bgLoading ? (
               <>
                 <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin text-white/80" />
-                同步中…
+                {uiText('auto.components.434')}
               </>
             ) : (
               <>
                 <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                预测走势
+                {uiText('auto.components.435')}
               </>
             )}
           </Button>
@@ -2118,7 +2119,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         {/* 基础参数行 */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-3.5 border-b border-border text-sm bg-background/40">
           <label className="flex items-center gap-2 text-muted-text">
-            模型：
+            {uiText('auto.components.436')}
             <select
               className="bg-card border border-border/70 focus:border-primary/50 focus:ring-1 focus:ring-primary/30 rounded-lg px-2.5 py-1.5 text-foreground text-sm outline-none transition-all shadow-sm cursor-pointer"
               value={params.modelType}
@@ -2131,7 +2132,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           </label>
 
           <label className="flex items-center gap-2 text-muted-text">
-            历史K线：
+            {uiText('auto.components.437')}
             <input
               type="number" min={20} max={2048} step={50}
               className="w-20 bg-card border border-border/70 focus:border-primary/50 focus:ring-1 focus:ring-primary/30 rounded-lg px-2.5 py-1.5 text-foreground text-sm outline-none transition-all"
@@ -2141,7 +2142,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           </label>
 
           <label className="flex items-center gap-2 text-muted-text">
-            预测天数：
+            {uiText('auto.components.438')}
             <input
               type="number" min={1} max={500} step={1}
               className="w-20 bg-card border border-border/70 focus:border-primary/50 focus:ring-1 focus:ring-primary/30 rounded-lg px-2.5 py-1.5 text-foreground text-sm outline-none transition-all"
@@ -2157,7 +2158,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               checked={params.applyPriceLimit}
               onChange={(e) => setParams((p) => ({ ...p, applyPriceLimit: e.target.checked }))}
             />
-            A股涨跌停限制
+            {uiText('auto.components.439')}
           </label>
         </div>
 
@@ -2184,20 +2185,20 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           </label>
 
           <label className="flex items-center gap-1.5 text-muted-text">
-            采样次数：
+            {uiText('auto.components.440')}
             <input
               type="number" min={1} max={10} step={1}
               className="w-14 bg-card border border-border/70 rounded-lg px-2 py-1 text-foreground text-sm outline-none focus:border-primary/50 transition-all"
               value={params.sampleCount}
               onChange={(e) => setParams((p) => ({ ...p, sampleCount: Number(e.target.value) }))}
             />
-            <span className="text-xs text-muted-text">次均值（越多越稳定）</span>
+            <span className="text-xs text-muted-text">{uiText('auto.components.441')}</span>
           </label>
         </div>
 
         {data?.inferenceParams?.adjustments && Object.keys(data.inferenceParams.adjustments).length > 0 ? (
           <div className="border-b border-border px-5 py-2 text-caption text-amber-300/90">
-            实际推理参数已按预测周期提升：历史K线 {data.inferenceParams.effective?.lookback ?? '--'} 根，采样 {data.inferenceParams.effective?.sampleCount ?? '--'} 次
+            {uiText('auto.components.442')} {data.inferenceParams.effective?.lookback ?? '--'} {uiText('auto.components.443')} {data.inferenceParams.effective?.sampleCount ?? '--'} {uiText('auto.components.444')}
           </div>
         ) : null}
         
@@ -2237,13 +2238,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               checked={showBOLL}
               onChange={(e) => setShowBOLL(e.target.checked)}
             />
-            BOLL通道
+            {uiText('auto.components.445')}
           </label>
         </div>
 
         {/* 快捷预测周期按钮 */}
         <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-border text-sm bg-background/10">
-          <span className="text-muted-text shrink-0">快捷预测：</span>
+          <span className="text-muted-text shrink-0">{uiText('auto.components.446')}</span>
           {([3, 5, 7, 10, 15, 20] as const).map((days) => (
             <Button
               key={days}
@@ -2258,7 +2259,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               size="sm"
               className="px-2 text-[10px] sm:text-xs h-6 sm:h-7 min-w-[32px]"
             >
-              {days}日
+              {days}{uiText('auto.components.429')}
             </Button>
           ))}
         </div>
@@ -2280,26 +2281,26 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             className="border-b border-border/50 bg-background/10 px-3 py-2.5"
           >
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-foreground">周期校准与证据分解</div>
+              <div className="text-xs font-semibold text-foreground">{uiText('auto.components.447')}</div>
               <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-text">
                 {summary.bullBearRatio != null && (
                   <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
-                    加权多空 <span className="font-mono font-semibold text-foreground">{summary.bullBearRatio.toFixed(1)}</span>
+                    {uiText('auto.components.448')} <span className="font-mono font-semibold text-foreground">{summary.bullBearRatio.toFixed(1)}</span>
                   </span>
                 )}
                 {summary.confidenceComponents?.evidenceScore != null && (
                   <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
-                    证据分 <span className="font-mono font-semibold text-foreground">{summary.confidenceComponents.evidenceScore.toFixed(1)}</span>
+                    {uiText('auto.components.449')} <span className="font-mono font-semibold text-foreground">{summary.confidenceComponents.evidenceScore.toFixed(1)}</span>
                   </span>
                 )}
                 {summary.intervalWidthPct != null && (
                   <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
-                    区间宽度 <span className="font-mono font-semibold text-foreground">{summary.intervalWidthPct.toFixed(2)}%</span>
+                    {uiText('auto.components.450')} <span className="font-mono font-semibold text-foreground">{summary.intervalWidthPct.toFixed(2)}%</span>
                   </span>
                 )}
                 {summary.empiricalCalibration?.[`${params.predLen}d`]?.empiricalFactor != null && (
                   <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
-                    历史校准因子 <span className="font-mono font-semibold text-foreground">
+                    {uiText('auto.components.451')} <span className="font-mono font-semibold text-foreground">
                       {summary.empiricalCalibration[`${params.predLen}d`]?.empiricalFactor?.toFixed(2)}
                     </span>
                   </span>
@@ -2322,7 +2323,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                       </span>
                     </div>
                     <div className="mt-1 text-[10px] text-muted-text">
-                      区间 {item.intervalLow.toFixed(2)}~{item.intervalHigh.toFixed(2)}
+                      {uiText('auto.components.452')} {item.intervalLow.toFixed(2)}~{item.intervalHigh.toFixed(2)}
                     </div>
                   </div>
                 ))}
@@ -2343,9 +2344,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             <p className="inline-flex items-start gap-1.5 text-caption leading-relaxed text-amber-500">
               <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
               <span>
-                历史数据落后有效交易日
+                {uiText('auto.components.453')}
                 {summary.dataFreshness.lagTradingDays != null ? ` ${summary.dataFreshness.lagTradingDays} 个交易日` : ''}
-                ，系统已按 “{summary.dataFreshness.effectiveTradingDate || data?.nextTradingDate || '下一交易日'}” 切换预测窗口，请等待行情源补齐后再复核。
+                {uiText('auto.components.454')}{summary.dataFreshness.effectiveTradingDate || data?.nextTradingDate || uiText('auto.components.260')}{uiText('auto.components.455')}
               </span>
             </p>
           </div>
@@ -2354,7 +2355,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           <div className="px-5 pb-3 bg-background/20 border-b border-border">
             <span className="inline-flex items-center gap-1 text-caption font-medium text-amber-500 bg-amber-500/10 border border-amber-500/20 rounded-full px-2.5 py-1">
               <AlertTriangle className="h-3 w-3" />
-              样本离散度 {summary.dispersionPct.toFixed(1)}%，预测区间偏宽，请控制仓位谨慎参考
+              {uiText('auto.components.456')} {summary.dispersionPct.toFixed(1)}{uiText('auto.components.457')}
             </span>
           </div>
         )}
@@ -2477,21 +2478,21 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       {showT0 && (
         <div className="border-b border-border/50 bg-background/20 px-2 pb-1.5 pt-2">
           <div className="flex items-center gap-1.5 mb-2 text-primary font-semibold text-sm">
-            <RefreshCw className="h-4 w-4" /> 做T系统分析
-            <span className="text-[10px] font-normal text-muted-text">操盘纪律与日内高抛低吸细则</span>
+            <RefreshCw className="h-4 w-4" /> {uiText('auto.components.137')}
+            <span className="text-[10px] font-normal text-muted-text">{uiText('auto.components.458')}</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* 五大规则底部看板 */}
             <div className="rounded-lg bg-card/60 border border-border/50 p-3 shadow-sm">
               <div className="flex items-center gap-1.5 mb-2 text-primary font-semibold text-xs uppercase tracking-wider">
-                <FileText className="h-4 w-4" /> 操盘系统五大规则 (趋势与底仓)
+                <FileText className="h-4 w-4" /> {uiText('auto.components.459')}
               </div>
               <div className="grid grid-cols-1 gap-y-2 text-caption text-muted-text">
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">① 不参与:</span><span>没有涨超5%的阳线一律不参与。</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">② 买入点:</span><span>大阳线后回落触碰MA5，不跌破即为绝佳买点。</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">③ 远离卖:</span><span>股价向上远离MA5过大时，先卖出一半锁定利润。</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">④ 跌破减:</span><span>收盘(14:50)跌破MA5，立即减掉一半仓位。</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">⑤ 破线清:</span><span>跌破MA5后连续3天无法站回，必须全部清仓。</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.460')}</span><span>{uiText('auto.components.461')}</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.462')}</span><span>{uiText('auto.components.463')}</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.464')}</span><span>{uiText('auto.components.465')}</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.466')}</span><span>{uiText('auto.components.467')}</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.468')}</span><span>{uiText('auto.components.469')}</span></div>
               </div>
             </div>
 
@@ -2499,16 +2500,16 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             <div className="rounded-lg bg-card/60 border border-border/50 p-3 shadow-sm hover:border-warning/30 transition-colors">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-1.5 text-warning font-semibold text-xs uppercase tracking-wider">
-                  <RefreshCw className="h-4 w-4" /> 当天做T规则 (日内高抛低吸)
+                  <RefreshCw className="h-4 w-4" /> {uiText('auto.components.470')}
                 </div>
-                <span className="text-[10px] bg-warning/10 text-warning px-1.5 py-0.5 rounded border border-warning/20">绝不隔夜</span>
+                <span className="text-[10px] bg-warning/10 text-warning px-1.5 py-0.5 rounded border border-warning/20">{uiText('auto.components.471')}</span>
               </div>
               <div className="grid grid-cols-1 gap-y-2 text-caption text-muted-text">
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">✅ 低吸(正T):</span><span>回踩分时均价线/支撑且5分钟止跌企稳。</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">❌ 高抛(反T):</span><span>冲高触碰压力位，大幅偏离均价且量价背离。</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">⚠️ 纪律约束:</span><span>14:40后停止新开T仓；破支撑0.8%无条件止损。</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">⚖️ 仓位限制:</span><span>单次做T动用资金绝不超过底仓 30%-50%。</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">⏰ 核心窗口:</span><span>10:00-11:30, 13:00-14:30为主交易期。</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.472')}</span><span>{uiText('auto.components.473')}</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.474')}</span><span>{uiText('auto.components.475')}</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.476')}</span><span>{uiText('auto.components.477')}</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.478')}</span><span>{uiText('auto.components.479')}</span></div>
+                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.480')}</span><span>{uiText('auto.components.481')}</span></div>
               </div>
             </div>
           </div>
@@ -2522,12 +2523,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             <>
               <RefreshCw className="h-8 w-8 animate-spin text-primary mb-3" />
               <div className="text-sm font-medium text-foreground">
-                {loadingStage === 'fast' ? '快速研判生成中，请稍候…' : 'Kronos 推理中，请稍候…'}
+                {loadingStage === 'fast' ? uiText('auto.components.482') : uiText('auto.components.483')}
               </div>
               <div className="mt-1 text-xs text-muted-text">
                 {loadingStage === 'fast'
-                  ? '先展示本地引擎结果，Kronos 稍后静默升级'
-                  : '首次加载模型约需 10–30 秒'}
+                  ? uiText('auto.components.484')
+                  : uiText('auto.components.485')}
               </div>
             </>
           ) : (
@@ -2537,9 +2538,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
                 </svg>
               </div>
-              <div className="text-sm text-center text-foreground font-medium">选择模型参数后点击预测</div>
+              <div className="text-sm text-center text-foreground font-medium">{uiText('auto.components.486')}</div>
               <div className="text-xs text-muted-text text-center mt-1">
-                使用 <span className="font-medium text-primary">Kronos</span> 时序大模型生成未来 K 线预测
+                {uiText('auto.components.487')} <span className="font-medium text-primary">Kronos</span> {uiText('auto.components.488')}
               </div>
             </>
           )}
@@ -2551,7 +2552,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         <div className="px-2.5 pb-1.5">
           <div className="rounded-xl border border-border/60 bg-background/25 p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">预测剧本与关键价位</h4>
+              <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">{uiText('auto.components.489')}</h4>
               {/* 交易建议徽章已于 2026-10-07 下线，且已收敛为仅在标题栏保留一处「非交易信号」全局声明
                   （见 SHOW_INLINE_NON_TRADING_LABELS）；scenario.advice 字段仍在响应中保留。 */}
               {SHOW_INLINE_NON_TRADING_LABELS && data.scenario.advice && (
@@ -2560,12 +2561,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                     {data.scenario.advice.bias} · {data.scenario.advice.action}
                   </span>
                 ) : (
-                  <Tooltip content="1 日回测（100 只 / 792 条）显示次日方向 / 动作无预测力（方向甚至相反），故已下线交易建议。本预测仅供研究参考。">
+                  <Tooltip content={uiText('auto.components.490')}>
                     <span
                       data-testid="scenario-non-trading-signal"
                       className="text-caption font-medium text-muted-text bg-background/60 border border-border/50 rounded-full px-2.5 py-1"
                     >
-                      非交易信号
+                      {uiText('auto.components.273')}
                     </span>
                   </Tooltip>
                 )
@@ -2587,25 +2588,25 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             {data.scenario.keyLevels && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-[10px] text-muted-text mb-0.5">预测区间</div>
+                  <div className="text-[10px] text-muted-text mb-0.5">{uiText('auto.components.271')}</div>
                   <div className="text-[12px] font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.predLow?.toFixed(2)} ~ {data.scenario.keyLevels.predHigh?.toFixed(2)}
                   </div>
                 </div>
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-[10px] text-muted-text mb-0.5">支撑位</div>
+                  <div className="text-[10px] text-muted-text mb-0.5">{uiText('auto.components.491')}</div>
                   <div className="text-[12px] font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.support?.map((v) => v.toFixed(2)).join(' / ') ?? '--'}
                   </div>
                 </div>
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-[10px] text-muted-text mb-0.5">压力位</div>
+                  <div className="text-[10px] text-muted-text mb-0.5">{uiText('auto.components.492')}</div>
                   <div className="text-[12px] font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.resistance?.map((v) => v.toFixed(2)).join(' / ') ?? '--'}
                   </div>
                 </div>
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-[10px] text-muted-text mb-0.5">VWAP 参考</div>
+                  <div className="text-[10px] text-muted-text mb-0.5">{uiText('auto.components.493')}</div>
                   <div className="text-[12px] font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.vwapEst != null ? `≈ ${data.scenario.keyLevels.vwapEst.toFixed(2)}` : '--'}
                   </div>
@@ -2621,41 +2622,41 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         <div className="px-2.5 pb-1.5">
           <div className="rounded-xl border border-border/60 bg-background/25 p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">模型在该股历史自评估</h4>
+              <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">{uiText('auto.components.494')}</h4>
               <div className="flex items-baseline gap-1.5">
                 <span className="text-xl font-bold font-mono text-primary">{data.evaluation.metrics.directionAccuracy}%</span>
-                <span className="text-caption text-muted-text">方向准确率</span>
+                <span className="text-caption text-muted-text">{uiText('auto.components.495')}</span>
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-caption">
               {data.evaluation.metrics.nextDayHitRate != null && (
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-muted-text mb-0.5">次日命中率</div>
+                  <div className="text-muted-text mb-0.5">{uiText('auto.components.496')}</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.metrics.nextDayHitRate}%</div>
                 </div>
               )}
               {data.evaluation.metrics.overallMape != null && (
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-muted-text mb-0.5">整体 MAPE</div>
+                  <div className="text-muted-text mb-0.5">{uiText('auto.components.497')}</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.metrics.overallMape}%</div>
                 </div>
               )}
               {data.evaluation.metrics.overallBiasPct != null && (
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-muted-text mb-0.5">整体偏差</div>
+                  <div className="text-muted-text mb-0.5">{uiText('auto.components.498')}</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.metrics.overallBiasPct}%</div>
                 </div>
               )}
               {data.evaluation.metrics.profitFactor != null && (
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-muted-text mb-0.5">盈利因子</div>
+                  <div className="text-muted-text mb-0.5">{uiText('auto.components.499')}</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.metrics.profitFactor}</div>
                 </div>
               )}
               {data.evaluation.evaluatedSteps != null && (
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-muted-text mb-0.5">回测步数</div>
-                  <div className="font-mono font-semibold text-foreground">{data.evaluation.evaluatedSteps} 步</div>
+                  <div className="text-muted-text mb-0.5">{uiText('auto.components.500')}</div>
+                  <div className="font-mono font-semibold text-foreground">{data.evaluation.evaluatedSteps} {uiText('auto.components.501')}</div>
                 </div>
               )}
             </div>
@@ -2669,30 +2670,30 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       {/* ── 免责声明及图例 ──────────────────────────────────── */}
       <div className="px-2.5 py-2 border-t border-border bg-background/20 flex flex-col gap-2">
         <div className="flex items-center gap-3 text-caption text-muted-text mt-1">
-          <span className="font-medium">图例说明：</span>
+          <span className="font-medium">{uiText('auto.components.502')}</span>
           <div className="flex items-center gap-1">
             <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: '#F5A623' }}></span>
-            <span>MA5 (生命线)</span>
+            <span>{uiText('auto.components.503')}</span>
           </div>
           <div className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center bg-red-500 text-white">●</span>
-            <span>大阳线</span>
+            <span>{uiText('auto.components.504')}</span>
           </div>
           <div className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center text-green-500">▲</span>
-            <span>买入点</span>
+            <span>{uiText('auto.components.505')}</span>
           </div>
           <div className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center text-warning">▼</span>
-            <span>减仓</span>
+            <span>{uiText('auto.components.144')}</span>
           </div>
           <div className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center text-blue-500">▼</span>
-            <span>清仓</span>
+            <span>{uiText('auto.components.506')}</span>
           </div>
         </div>
         <p className="text-caption text-muted-text/80 leading-relaxed mt-1">
-          ⚠️ 以上预测结果由 Kronos AI 概率模型生成，仅供技术研究与参考，不构成任何投资建议。市场存在不确定性，请谨慎决策。
+          {uiText('auto.components.507')}
         </p>
       </div>
     </div>

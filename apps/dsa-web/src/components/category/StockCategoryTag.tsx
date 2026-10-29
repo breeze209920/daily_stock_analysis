@@ -4,6 +4,7 @@ type MenuProps = any;
 import { User, HelpCircle, Check, ChevronDown, X, Tag as TagIcon, Sparkles } from 'lucide-react';
 import type { StockCategoryTag as StockCategoryTagType, StockCategoryItem } from '../../types/stockCategory';
 import { stockCategoryApi } from '../../api/stockCategory';
+import { uiText } from '../../i18n/translate';
 
 // 常用推荐个性化标签
 const PRESET_CUSTOM_TAGS = [
@@ -163,7 +164,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
           }}
         >
           <TagIcon className="w-3.5 h-3.5" />
-          <span>管理自定义个性标签...</span>
+          <span>{uiText('auto.components.93')}</span>
         </div>
       ),
     },
@@ -182,7 +183,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
           <span className="text-[10px] text-muted-text font-normal">({code})</span>
         </div>
         <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted/50 text-muted-text">
-          {src === 'manual' ? '手动指定' : '算法判定'}
+          {src === 'manual' ? uiText('auto.components.94') : uiText('auto.components.95')}
         </span>
       </div>
 
@@ -191,7 +192,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
         <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 space-y-1">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
-              <span>全球联动态势</span>
+              <span>{uiText('auto.components.96')}</span>
             </span>
             <span className="text-[11px] font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-500">
               {trendLabel}
@@ -207,21 +208,21 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
 
       {effectiveStockCode && (
         <div className="text-[11px] text-muted-text">
-          股票: <span className="font-mono text-foreground font-medium">{effectiveStockCode}</span>{' '}
+          {uiText('auto.components.97')} <span className="font-mono text-foreground font-medium">{effectiveStockCode}</span>{' '}
           {effectiveStockName && <span className="text-foreground">({effectiveStockName})</span>}
         </div>
       )}
 
       {src === 'auto' && (
         <div className="flex items-center justify-between text-[11px]">
-          <span className="text-muted-text">判定置信度:</span>
+          <span className="text-muted-text">{uiText('auto.components.98')}</span>
           <span className="font-medium text-emerald-500">{Math.round(conf * 100)}%</span>
         </div>
       )}
 
       {reasonText && (
         <div className="text-[11px] leading-relaxed text-gray-700 dark:text-gray-300 bg-gray-100/80 dark:bg-gray-800 p-1.5 rounded border border-gray-200 dark:border-gray-700 shadow-sm">
-          <span className="text-gray-900 dark:text-gray-100 font-semibold">依据：</span>
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">{uiText('auto.components.99')}</span>
           {reasonText}
         </div>
       )}
@@ -231,7 +232,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
         <div className="space-y-1">
           <div className="text-[10px] text-muted-text flex items-center gap-1">
             <Sparkles className="w-3 h-3 text-amber-500" />
-            <span>核心题材概念：</span>
+            <span>{uiText('auto.components.100')}</span>
           </div>
           <div className="flex flex-wrap gap-1">
             {currentConceptTags.map((ct) => (
@@ -251,7 +252,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
         <div className="text-[10px] text-muted-text flex items-center justify-between">
           <span className="flex items-center gap-1">
             <TagIcon className="w-3 h-3 text-primary" />
-            <span>自定义个性标签：</span>
+            <span>{uiText('auto.components.101')}</span>
           </span>
           {editable && (
             <button
@@ -261,7 +262,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
               }}
               className="text-[10px] text-primary hover:underline"
             >
-              {isTagInputOpen ? '收起' : '+ 添加'}
+              {isTagInputOpen ? uiText('auto.components.102') : uiText('auto.components.103')}
             </button>
           )}
         </div>
@@ -287,7 +288,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
             ))}
           </div>
         ) : (
-          <div className="text-[10px] text-muted-text/70 italic">暂无个性化标签</div>
+          <div className="text-[10px] text-muted-text/70 italic">{uiText('auto.components.104')}</div>
         )}
 
         {/* 快速添加标签交互区 */}
@@ -304,7 +305,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
                     handleToggleCustomTag(customTagInput);
                   }
                 }}
-                placeholder="输入标签名按回车..."
+                placeholder={uiText('auto.components.105')}
                 className="flex-1 text-[11px] px-1.5 py-0.5 bg-background border border-border rounded text-foreground outline-none focus:border-primary"
               />
               <button
@@ -313,7 +314,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
                 onClick={() => handleToggleCustomTag(customTagInput)}
                 className="px-2 py-0.5 text-[10px] bg-primary text-white rounded disabled:opacity-50"
               >
-                添加
+                {uiText('auto.components.106')}
               </button>
             </div>
             <div className="flex flex-wrap gap-1">
@@ -341,7 +342,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
 
       {editable && (
         <div className="pt-1 text-[10px] text-muted-text text-center">
-          点击标签可快速切换主分类
+          {uiText('auto.components.107')}
         </div>
       )}
     </div>
@@ -377,9 +378,9 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
         </span>
       )}
       {src === 'manual' ? (
-        <span aria-label="手动指定"><User className="w-2.5 h-2.5 opacity-70 shrink-0" /></span>
+        <span aria-label={uiText('auto.components.94')}><User className="w-2.5 h-2.5 opacity-70 shrink-0" /></span>
       ) : conf < 0.6 ? (
-        <span aria-label="置信度较低"><HelpCircle className="w-2.5 h-2.5 opacity-60 shrink-0" /></span>
+        <span aria-label={uiText('auto.components.108')}><HelpCircle className="w-2.5 h-2.5 opacity-60 shrink-0" /></span>
       ) : null}
       {editable && <ChevronDown className="w-2.5 h-2.5 opacity-60 -mr-0.5" />}
     </span>

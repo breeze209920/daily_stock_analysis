@@ -5,6 +5,7 @@ import { useCapitalStrategy } from '../hooks/useCapitalStrategy';
 import type { CapitalScale } from '../hooks/useCapitalStrategy';
 import { TurnoverMonitorTab } from '../components/playbook/TurnoverMonitorTab';
 import { PreMarketPlaybookConsole } from '../components/playbook/PreMarketPlaybookConsole';
+import { uiText } from '../i18n/translate';
 
 type TabId = 'premarket' | 'trend' | 'signal' | 'rules' | 't0' | 'capital' | 'turnover';
 
@@ -22,12 +23,12 @@ const TrendContent = () => (
           <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-500 group-hover:scale-110 transition-transform">
             <TrendingUp className="h-5 w-5" />
           </div>
-          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-emerald-500 to-emerald-300">上升趋势</h4>
+          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-emerald-500 to-emerald-300">{uiText('auto.pages.589')}</h4>
         </div>
-        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">多头排列，斜率向上</p>
+        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">{uiText('auto.pages.590')}</p>
         <ul className="text-sm space-y-2.5 text-[hsl(var(--secondary-foreground))] font-medium">
           <li className="flex gap-2 items-center"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />短期 &gt; 中期 &gt; 长期</li>
-          <li className="flex gap-2 items-center"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />股价回调不破中期均线</li>
+          <li className="flex gap-2 items-center"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />{uiText('auto.pages.591')}</li>
         </ul>
       </div>
       
@@ -36,12 +37,12 @@ const TrendContent = () => (
           <div className="p-2 rounded-xl bg-rose-500/10 text-rose-500 group-hover:scale-110 transition-transform">
             <ArrowDownRight className="h-5 w-5" />
           </div>
-          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-rose-500 to-rose-300">下降趋势</h4>
+          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-rose-500 to-rose-300">{uiText('auto.pages.592')}</h4>
         </div>
-        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">空头排列，斜率向下</p>
+        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">{uiText('auto.pages.593')}</p>
         <ul className="text-sm space-y-2.5 text-[hsl(var(--secondary-foreground))] font-medium">
           <li className="flex gap-2 items-center"><XCircle className="h-4 w-4 text-rose-500 shrink-0" />短期 &lt; 中期 &lt; 长期</li>
-          <li className="flex gap-2 items-center"><XCircle className="h-4 w-4 text-rose-500 shrink-0" />股价反弹不过中期均线</li>
+          <li className="flex gap-2 items-center"><XCircle className="h-4 w-4 text-rose-500 shrink-0" />{uiText('auto.pages.594')}</li>
         </ul>
       </div>
 
@@ -50,12 +51,12 @@ const TrendContent = () => (
           <div className="p-2 rounded-xl bg-amber-500/10 text-amber-500 group-hover:scale-110 transition-transform">
             <Activity className="h-5 w-5" />
           </div>
-          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-amber-500 to-amber-300">震荡/横盘</h4>
+          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-amber-500 to-amber-300">{uiText('auto.pages.595')}</h4>
         </div>
-        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">无明显斜率，布林带收窄</p>
+        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">{uiText('auto.pages.596')}</p>
         <ul className="text-sm space-y-2.5 text-[hsl(var(--secondary-foreground))] font-medium">
-          <li className="flex gap-2 items-center"><Info className="h-4 w-4 text-amber-500 shrink-0" />三线反复缠绕</li>
-          <li className="flex gap-2 items-center"><Info className="h-4 w-4 text-amber-500 shrink-0" />箱体震荡，高抛低吸</li>
+          <li className="flex gap-2 items-center"><Info className="h-4 w-4 text-amber-500 shrink-0" />{uiText('auto.pages.597')}</li>
+          <li className="flex gap-2 items-center"><Info className="h-4 w-4 text-amber-500 shrink-0" />{uiText('auto.pages.598')}</li>
         </ul>
       </div>
     </div>
@@ -68,23 +69,23 @@ const TrendContent = () => (
         <div className="p-1.5 rounded-lg bg-[hsl(var(--primary))]/10">
           <Info className="h-5 w-5 text-[hsl(var(--primary))]" />
         </div>
-        核心参数与确认机制
+        {uiText('auto.pages.599')}
       </h3>
       <div className="grid md:grid-cols-2 gap-8 relative z-10">
         <div className="space-y-2">
           <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--primary))]"></span>指标参数 (三线)
+            <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--primary))]"></span>{uiText('auto.pages.600')}
           </h4>
           <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed pl-3.5">
-            短期（如 MA5 / EMA8）、中期（如 MA20 / EMA21）、长期（如 MA60 / EMA55）。该系统直接与底层回测引擎配置联动对齐。
+            {uiText('auto.pages.601')}
           </p>
         </div>
         <div className="space-y-2">
           <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--primary))]"></span>转换与强度评估
+            <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--primary))]"></span>{uiText('auto.pages.602')}
           </h4>
           <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed pl-3.5">
-            利用 MACD 的动能柱配合三线交叉判断趋势反转早期信号；根据均线乖离率 (BIAS) 动态判断趋势强度与超买超卖状态。
+            {uiText('auto.pages.603')}
           </p>
         </div>
       </div>
@@ -97,41 +98,41 @@ const SignalContent = () => (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <div className="space-y-4">
         <h3 className="text-lg font-bold flex items-center gap-2 text-emerald-500 px-1">
-          <div className="p-1.5 rounded-lg bg-emerald-500/10"><ArrowUpRight className="h-5 w-5" /></div> 买入信号 (Buy)
+          <div className="p-1.5 rounded-lg bg-emerald-500/10"><ArrowUpRight className="h-5 w-5" /></div> {uiText('auto.pages.604')}
         </h3>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-emerald-500/20 hover:border-emerald-500/60 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3">
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-500 text-white">S级</span>
-            强底背离突破
+            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-500 text-white">{uiText('auto.pages.605')}</span>
+            {uiText('auto.pages.606')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">下降趋势末期，MACD 形成底背离 + 放量突破中期均线，且长期均线走平，标志着反转确立。</p>
+          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.607')}</p>
         </div>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-[hsl(var(--border))]/60 hover:border-[hsl(var(--primary))]/50 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3">
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-[hsl(var(--primary))] text-white">A级</span>
-            顺势回调确认
+            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-[hsl(var(--primary))] text-white">{uiText('auto.pages.608')}</span>
+            {uiText('auto.pages.609')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">上升趋势中的缩量回调至短期或中期均线附近，出现明确止跌K线组合（如锤子线、孕线）。</p>
+          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.610')}</p>
         </div>
       </div>
       
       <div className="space-y-4">
         <h3 className="text-lg font-bold flex items-center gap-2 text-rose-500 px-1">
-          <div className="p-1.5 rounded-lg bg-rose-500/10"><ArrowDownRight className="h-5 w-5" /></div> 卖出信号 (Sell)
+          <div className="p-1.5 rounded-lg bg-rose-500/10"><ArrowDownRight className="h-5 w-5" /></div> {uiText('auto.pages.611')}
         </h3>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-rose-500/20 hover:border-rose-500/60 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3 text-rose-600 dark:text-rose-400">
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-500 text-white">绝对卖出</span>
-            无条件止损信号
+            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-500 text-white">{uiText('auto.pages.612')}</span>
+            {uiText('auto.pages.613')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">跌破关键支撑位或中期均线，且趋势确认为有效跌破（如收盘价连续两日低于该线，或单日实体跌幅超 3%）。</p>
+          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.614')}</p>
         </div>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-[hsl(var(--border))]/60 hover:border-amber-500/50 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3">
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-amber-500 text-white">警示</span>
-            止盈/衰竭信号
+            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-amber-500 text-white">{uiText('auto.pages.615')}</span>
+            {uiText('auto.pages.616')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">上升趋势中价格极度发散（乖离率过大），伴随高位放量滞涨或 MACD 顶背离，随时准备落袋为安。</p>
+          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.617')}</p>
         </div>
       </div>
     </div>
@@ -141,8 +142,8 @@ const SignalContent = () => (
         <AlertTriangle className="h-5 w-5" />
       </div>
       <div>
-        <strong className="block mb-1 text-sm font-bold">系统级过滤机制 (Filter)</strong>
-        <p className="text-sm opacity-90 leading-relaxed">利用大盘温度计环境过滤（大盘处于极度弱势时，主动屏蔽个股的 A 级买入信号）；利用成交量特征过滤（无量突破直接视为假突破，剥夺买点资格）。</p>
+        <strong className="block mb-1 text-sm font-bold">{uiText('auto.pages.618')}</strong>
+        <p className="text-sm opacity-90 leading-relaxed">{uiText('auto.pages.619')}</p>
       </div>
     </div>
   </div>
@@ -155,8 +156,8 @@ const RulesContent = () => (
         <AlertTriangle className="h-6 w-6" />
       </div>
       <div>
-        <h3 className="font-bold text-lg mb-0.5">核心交易纪律（不可逾越）</h3>
-        <p className="text-sm opacity-80">纪律是克服人性弱点的唯一武器。以下五大规则必须被无条件刻入每一次交易决策。</p>
+        <h3 className="font-bold text-lg mb-0.5">{uiText('auto.pages.620')}</h3>
+        <p className="text-sm opacity-80">{uiText('auto.pages.621')}</p>
       </div>
     </div>
 
@@ -190,29 +191,29 @@ const T0Content = () => (
       </div>
       <h3 className="text-xl font-bold mb-3 flex items-center gap-3">
         <div className="p-2 rounded-xl bg-[hsl(var(--primary))]/10 text-[hsl(var(--primary))]"><Clock className="h-6 w-6" /></div>
-        T+0 盘中操作规则
+        {uiText('auto.pages.622')}
       </h3>
       <p className="text-sm text-[hsl(var(--muted-foreground))] mb-8 max-w-3xl leading-relaxed">
-        在绝对不增加隔夜底仓风险的前提下，利用日内的波动特征做高抛低吸，积少成多降低持仓成本。
+        {uiText('auto.pages.623')}
       </p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 relative z-10">
         <div className="bg-[hsl(var(--background))]/50 p-5 rounded-xl border border-[hsl(var(--border))]/40">
-          <h4 className="font-bold text-sm mb-4 flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>适用场景与限制</h4>
+          <h4 className="font-bold text-sm mb-4 flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>{uiText('auto.pages.624')}</h4>
           <ul className="text-sm space-y-3 text-[hsl(var(--muted-foreground))]">
-            <li className="flex gap-2.5 items-start"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" /> <span>只在活跃震荡期或稳健上升期，且拥有高流动性底仓时操作。</span></li>
-            <li className="flex gap-2.5 items-start"><XCircle className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" /> <span className="text-rose-500/90 font-medium">单边暴跌的股票严禁做 T，切勿接飞刀。</span></li>
-            <li className="flex gap-2.5 items-start"><Info className="h-4 w-4 text-[hsl(var(--primary))] shrink-0 mt-0.5" /> <span>单日 T+0 动用资金或底仓比例最高不超过总仓位的 50%。</span></li>
-            <li className="flex gap-2.5 items-start"><AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" /> <span className="font-medium text-amber-600/90 dark:text-amber-400/90">必须在收盘前完成对等双向交易，严禁将日内浮亏熬成隔夜加仓。</span></li>
+            <li className="flex gap-2.5 items-start"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" /> <span>{uiText('auto.pages.625')}</span></li>
+            <li className="flex gap-2.5 items-start"><XCircle className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" /> <span className="text-rose-500/90 font-medium">{uiText('auto.pages.626')}</span></li>
+            <li className="flex gap-2.5 items-start"><Info className="h-4 w-4 text-[hsl(var(--primary))] shrink-0 mt-0.5" /> <span>{uiText('auto.pages.627')}</span></li>
+            <li className="flex gap-2.5 items-start"><AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" /> <span className="font-medium text-amber-600/90 dark:text-amber-400/90">{uiText('auto.pages.628')}</span></li>
           </ul>
         </div>
         
         <div className="flex flex-col justify-center">
-          <h4 className="font-bold text-sm mb-3 flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>绝对红线：日内止损</h4>
+          <h4 className="font-bold text-sm mb-3 flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>{uiText('auto.pages.629')}</h4>
           <div className="p-5 bg-rose-500/10 rounded-xl border border-rose-500/30 text-sm text-rose-700 dark:text-rose-400 relative group overflow-hidden">
             <div className="absolute top-0 right-0 w-full h-full bg-gradient-to-l from-rose-500/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
-            当做 T 的交易部分浮亏超过 <strong className="text-rose-600 dark:text-rose-300 text-base mx-1">1.5% - 2%</strong> 时，说明分时判断彻底错误。<br/><br/>
-            必须在尾盘前无条件平仓认错，防止“做 T”最后演变成被动“加重套牢”。
+            {uiText('auto.pages.630')} <strong className="text-rose-600 dark:text-rose-300 text-base mx-1">1.5% - 2%</strong> {uiText('auto.pages.631')}<br/><br/>
+            {uiText('auto.pages.632')}
           </div>
         </div>
       </div>
@@ -223,11 +224,11 @@ const T0Content = () => (
         <div className="absolute -top-6 -right-6 p-4 opacity-[0.03] group-hover:opacity-10 text-emerald-500 group-hover:scale-110 transition-all duration-500 rotate-12"><TrendingUp className="h-40 w-40" /></div>
         <div className="flex items-center gap-3 mb-4 relative z-10">
           <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500"><TrendingUp className="h-5 w-5" /></div>
-          <h4 className="font-black text-lg text-emerald-600 dark:text-emerald-400">正 T <span className="text-sm font-medium opacity-70 ml-1">(先买后卖)</span></h4>
+          <h4 className="font-black text-lg text-emerald-600 dark:text-emerald-400">{uiText('auto.pages.633')} <span className="text-sm font-medium opacity-70 ml-1">{uiText('auto.pages.634')}</span></h4>
         </div>
         <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed relative z-10">
-          当分时图发生急跌，价格大幅偏离 VWAP (成交量加权均价) <strong className="text-emerald-600 dark:text-emerald-400">2%</strong> 以上且底部出现量能放大支撑时，果断买入；<br/>
-          待分时线回归均价或反弹 <strong className="text-emerald-600 dark:text-emerald-400">1.5%</strong> 左右，立即卖出相同数量筹码。
+          {uiText('auto.pages.635')} <strong className="text-emerald-600 dark:text-emerald-400">2%</strong> {uiText('auto.pages.636')}<br/>
+          {uiText('auto.pages.637')} <strong className="text-emerald-600 dark:text-emerald-400">1.5%</strong> {uiText('auto.pages.638')}
         </p>
       </div>
 
@@ -235,11 +236,11 @@ const T0Content = () => (
         <div className="absolute -top-6 -right-6 p-4 opacity-[0.03] group-hover:opacity-10 text-rose-500 group-hover:scale-110 transition-all duration-500 -rotate-12"><Activity className="h-40 w-40" /></div>
         <div className="flex items-center gap-3 mb-4 relative z-10">
           <div className="p-2 rounded-lg bg-rose-500/10 text-rose-500"><Activity className="h-5 w-5" /></div>
-          <h4 className="font-black text-lg text-rose-600 dark:text-rose-400">反 T <span className="text-sm font-medium opacity-70 ml-1">(先卖后买)</span></h4>
+          <h4 className="font-black text-lg text-rose-600 dark:text-rose-400">{uiText('auto.pages.639')} <span className="text-sm font-medium opacity-70 ml-1">{uiText('auto.pages.640')}</span></h4>
         </div>
         <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed relative z-10">
-          当股价出现直线脉冲拉升，但下方毫无量能跟随，或逼近重要阻力位时，果断卖出底仓；<br/>
-          待股价自然回落至分时均线支撑或出现急跌企稳信号时，接回相同数量筹码。
+          {uiText('auto.pages.641')}<br/>
+          {uiText('auto.pages.642')}
         </p>
       </div>
     </div>
@@ -253,11 +254,11 @@ const CapitalContent = () => {
     <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
         <div>
-          <h2 className="text-xl font-bold text-[hsl(var(--foreground))]">定制您的资金管理方案</h2>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] mt-1">系统将根据您选择的资金体量，动态调整自动盯盘与做 T 的风控参数及仓位建议。</p>
+          <h2 className="text-xl font-bold text-[hsl(var(--foreground))]">{uiText('auto.pages.643')}</h2>
+          <p className="text-sm text-[hsl(var(--muted-foreground))] mt-1">{uiText('auto.pages.644')}</p>
         </div>
         <div className="flex items-center gap-2 px-3 py-1.5 bg-[hsl(var(--primary))]/10 rounded-lg text-[hsl(var(--primary))] font-medium text-sm">
-          <Wallet className="h-4 w-4" /> 当前生效: {strategy.label}
+          <Wallet className="h-4 w-4" /> {uiText('auto.pages.645')} {strategy.label}
         </div>
       </div>
 
@@ -303,15 +304,15 @@ const CapitalContent = () => {
               <ul className="space-y-3 text-sm">
                 <li className="flex items-start gap-2">
                   <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />
-                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">单票仓位上限:</span> {config.maxPositionPct}%</span>
+                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">{uiText('auto.pages.646')}</span> {config.maxPositionPct}%</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">建议做T比例:</span> 占仓位 {config.t0BatchPct}%</span>
+                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">{uiText('auto.pages.647')}</span> {uiText('auto.pages.648')} {config.t0BatchPct}%</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
-                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">动态止损乘数:</span> {config.stopLossAtrMultiplier.toFixed(1)} 倍</span>
+                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">{uiText('auto.pages.649')}</span> {config.stopLossAtrMultiplier.toFixed(1)} {uiText('auto.pages.650')}</span>
                 </li>
               </ul>
             </div>
@@ -324,20 +325,20 @@ const CapitalContent = () => {
           <div className="p-1.5 rounded-lg bg-[hsl(var(--primary))]/10">
             <Info className="h-5 w-5 text-[hsl(var(--primary))]" />
           </div>
-          不同市场环境的适配指引
+          {uiText('auto.pages.651')}
         </h3>
         <div className="grid md:grid-cols-3 gap-6">
           <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/10">
-            <h4 className="font-bold text-emerald-600 dark:text-emerald-400 mb-2 flex items-center gap-2"><TrendingUp className="h-4 w-4" /> 牛市环境</h4>
-            <p className="text-sm text-[hsl(var(--muted-foreground))]">各类资金均可适度放宽最大仓位限制。小资金可专注核心领涨龙头满仓做T；大资金可将底仓比例由 50% 提升至 70% 减少做 T 频率以免卖飞。</p>
+            <h4 className="font-bold text-emerald-600 dark:text-emerald-400 mb-2 flex items-center gap-2"><TrendingUp className="h-4 w-4" /> {uiText('auto.pages.652')}</h4>
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.653')}</p>
           </div>
           <div className="p-4 rounded-xl bg-amber-500/5 border border-amber-500/10">
-            <h4 className="font-bold text-amber-600 dark:text-amber-400 mb-2 flex items-center gap-2"><Activity className="h-4 w-4" /> 震荡市环境</h4>
-            <p className="text-sm text-[hsl(var(--muted-foreground))]">做 T (波段与日内) 的黄金期。中等资金可发挥最大效用，通过 3-5 只股票的动态网格反复收割；严格执行网格区间，不要追高突破。</p>
+            <h4 className="font-bold text-amber-600 dark:text-amber-400 mb-2 flex items-center gap-2"><Activity className="h-4 w-4" /> {uiText('auto.pages.654')}</h4>
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.655')}</p>
           </div>
           <div className="p-4 rounded-xl bg-rose-500/5 border border-rose-500/10">
-            <h4 className="font-bold text-rose-600 dark:text-rose-400 mb-2 flex items-center gap-2"><ArrowDownRight className="h-4 w-4" /> 熊市环境</h4>
-            <p className="text-sm text-[hsl(var(--muted-foreground))]">防守第一。大资金需强制降低股票类资产配置至 30% 以下，停止网格补仓；小资金只做高频超跌反弹 T，收盘必须平掉 T 仓，不过夜。</p>
+            <h4 className="font-bold text-rose-600 dark:text-rose-400 mb-2 flex items-center gap-2"><ArrowDownRight className="h-4 w-4" /> {uiText('auto.pages.656')}</h4>
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.657')}</p>
           </div>
         </div>
       </div>
@@ -367,16 +368,16 @@ export const TradingPlaybookPage: React.FC = () => {
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[hsl(var(--foreground))] sm:text-3xl">
-              {'操盘手册'}
+              {uiText('auto.pages.658')}
             </h1>
             <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))] max-w-2xl">
-              开盘前 30 分钟作战指引、集合竞价真实性评估、早盘龙头量能承接监控与盘中均价线防守纪律。
+              {uiText('auto.pages.659')}
             </p>
           </div>
         </header>
 
         <div className="w-full">
-          <p className="sr-only">三线走势与趋势判定框架及规则总结，作为日常分析与量化回测的理论基础。</p>
+          <p className="sr-only">{uiText('auto.pages.660')}</p>
           <div className="border-b border-[hsl(var(--border))] mb-6">
             <nav className="-mb-px flex space-x-8 overflow-x-auto" aria-label="Tabs">
               {tabs.map((tab) => {

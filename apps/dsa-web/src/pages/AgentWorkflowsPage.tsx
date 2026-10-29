@@ -4,6 +4,7 @@ import { agentApi } from '../api/agent';
 import { Button, Input, InlineAlert, Badge } from '../components/common';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { uiText } from '../i18n/translate';
 
 interface WorkflowOption {
   id: string;
@@ -142,8 +143,8 @@ export function AgentWorkflowsPage() {
   return (
     <div className="flex h-full flex-col p-4 space-y-4 max-w-5xl mx-auto overflow-y-auto">
       <div className="flex flex-col space-y-2">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Agent 深度工作流</h1>
-        <p className="text-gray-500 dark:text-gray-400">一键拉起多智能体协作网络，执行复杂的深度分析任务。</p>
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{uiText('auto.pages.112')}</h1>
+        <p className="text-gray-500 dark:text-gray-400">{uiText('auto.pages.113')}</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -169,18 +170,18 @@ export function AgentWorkflowsPage() {
       <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm space-y-4">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white flex items-center">
           <Play className="w-5 h-5 mr-2 text-indigo-600" />
-          运行配置
+          {uiText('auto.components.1155')}
         </h2>
         
         {activeWorkflow?.requiresStockCode && (
           <div className="max-w-md">
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              目标股票代码
+              {uiText('auto.pages.114')}
             </label>
             <Input
               value={stockCode}
               onChange={(e) => setStockCode(e.target.value)}
-              placeholder="例如: 600519.SH, AAPL"
+              placeholder={uiText('auto.pages.115')}
               disabled={isRunning}
             />
           </div>
@@ -195,10 +196,10 @@ export function AgentWorkflowsPage() {
             {isRunning ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                智能体协作中...
+                {uiText('auto.pages.116')}
               </>
             ) : (
-              '启动工作流'
+              uiText('auto.pages.117')
             )}
           </Button>
         </div>
@@ -221,13 +222,13 @@ export function AgentWorkflowsPage() {
           <div className="space-y-3">
             <h3 className="text-base font-semibold text-gray-900 dark:text-white flex items-center">
               <Loader2 className={`w-4 h-4 mr-2 ${isRunning ? 'animate-spin text-indigo-600' : 'text-green-600 hidden'}`} />
-              {isRunning ? '执行日志' : '执行完毕'}
+              {isRunning ? uiText('auto.pages.118') : uiText('auto.pages.119')}
             </h3>
             <div className="space-y-2 font-mono text-sm">
               {events.map((evt, idx) => (
                 <div key={idx} className="flex items-start space-x-2 text-gray-600 dark:text-gray-400">
                   <span className="text-gray-400">[{new Date(evt.receivedAt ?? Date.now()).toLocaleTimeString()}]</span>
-                  {evt.type === 'stage_start' && <Badge variant="info">阶段开始</Badge>}
+                  {evt.type === 'stage_start' && <Badge variant="info">{uiText('auto.pages.120')}</Badge>}
                   <span>{evt.message || `${evt.stage} ${evt.type}`}</span>
                 </div>
               ))}
@@ -239,7 +240,7 @@ export function AgentWorkflowsPage() {
             <div className="mt-8 pt-6 border-t border-gray-200 dark:border-gray-700">
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white flex items-center mb-4">
                 <CheckCircle2 className="w-5 h-5 mr-2 text-green-600" />
-                最终分析报告
+                {uiText('auto.pages.121')}
               </h3>
               <div className="prose prose-sm sm:prose-base dark:prose-invert max-w-none">
                 <Markdown remarkPlugins={[remarkGfm]}>{finalReport}</Markdown>

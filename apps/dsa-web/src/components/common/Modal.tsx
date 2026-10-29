@@ -2,6 +2,7 @@ import type { FC, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
+import { uiText } from '../../i18n/translate';
 
 export interface ModalProps {
   title?: ReactNode;
@@ -62,7 +63,7 @@ export const Modal: FC<ModalProps> & { confirm?: (config: any) => void } = ({
           <h3 className="min-w-0 text-base font-semibold sm:text-lg">{title}</h3>
           <button
             onClick={onCancel}
-            aria-label="关闭"
+            aria-label={uiText('auto.components.207')}
             className="ml-3 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-text transition-colors hover:bg-surface hover:text-foreground focus:outline-none"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -83,14 +84,14 @@ export const Modal: FC<ModalProps> & { confirm?: (config: any) => void } = ({
                   onClick={onCancel}
                   className="rounded-lg border border-border bg-card px-4 py-2 text-sm text-foreground transition-colors hover:bg-surface focus:outline-none"
                 >
-                  取消
+                  {uiText('auto.components.295')}
                 </button>
                 <button
                   onClick={onOk}
                   disabled={confirmLoading}
                   className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-opacity hover:opacity-90 focus:outline-none disabled:opacity-50"
                 >
-                  {confirmLoading ? '处理中...' : '确定'}
+                  {confirmLoading ? uiText('auto.components.296') : uiText('auto.components.297')}
                 </button>
               </>
             )}
@@ -164,7 +165,7 @@ const ThemedConfirm: FC<{ config: ModalConfirmConfig; onClose: () => void }> = (
             onClick={onClose}
             className="rounded-lg border border-border/70 px-4 py-2 text-sm font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
           >
-            {config.cancelText ?? '取消'}
+            {config.cancelText ?? uiText('auto.components.295')}
           </button>
           <button
             type="button"
@@ -174,7 +175,7 @@ const ThemedConfirm: FC<{ config: ModalConfirmConfig; onClose: () => void }> = (
               isDanger ? 'bg-red-500 text-white shadow-lg shadow-red-500/20' : 'bg-primary text-primary-foreground'
             }`}
           >
-            {submitting ? '处理中...' : (config.okText ?? '确定')}
+            {submitting ? uiText('auto.components.296') : (config.okText ?? uiText('auto.components.297'))}
           </button>
         </div>
       </div>

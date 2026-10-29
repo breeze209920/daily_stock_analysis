@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useCallback, useState } from 'react';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 /** 折叠状态记忆前缀（按分区标题存，跨页/刷新保持） */
 const STORAGE_PREFIX = 'dsa:settings-section-collapsed:';
@@ -85,7 +86,7 @@ export const SettingsSectionCard: React.FC<SettingsSectionCardProps> = ({
               type="button"
               onClick={toggle}
               aria-expanded={open}
-              aria-label={`${open ? '收起' : '展开'}「${title}」`}
+              aria-label={`${open ? uiText('auto.components.102') : uiText('auto.components.1936')}「${title}」`}
               className="flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-secondary-text transition-colors hover:border-border hover:bg-hover hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <svg

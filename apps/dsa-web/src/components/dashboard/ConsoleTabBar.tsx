@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 export interface ConsoleTab {
   /** 模块标识，与中控台面板一一对应 */
@@ -91,7 +92,7 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
       <div
         ref={listRef}
         role="tablist"
-        aria-label="中控台功能模块"
+        aria-label={uiText('auto.components.558')}
         onKeyDown={handleKeyDown}
         className={cn(
           'flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain',

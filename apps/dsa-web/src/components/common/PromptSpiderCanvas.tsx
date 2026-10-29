@@ -27,6 +27,7 @@ import {
 } from './spiderTelemetry';
 import { useCrawlerStore } from '../../stores/crawlerStore';
 import { crawlerApi } from '../../api/crawler';
+import { uiText } from '../../i18n/translate';
 
 export interface PromptSpiderCanvasProps {
   events: SpiderCrawlEvent[];
@@ -484,8 +485,8 @@ export const PromptSpiderCanvas: React.FC<PromptSpiderCanvasProps> = ({
         mode === 'fullscreen' ? 'h-full min-h-[320px]' : 'h-[108px]'
       } ${interactive ? 'cursor-crosshair' : ''} ${className}`}
       aria-label={mode === 'fullscreen'
-        ? 'Crawl4AI 机械蜘蛛自动遍历整个页面并采集动态内容'
-        : 'Crawl4AI 机械蜘蛛沿真实抓取事件自主移动'}
+        ? uiText('auto.components.2501')
+        : uiText('auto.components.2502')}
     />
   );
 };

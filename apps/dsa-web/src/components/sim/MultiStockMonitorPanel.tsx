@@ -88,6 +88,7 @@ import {
   MONITOR_FIELD_META,
   type MonitorForecastMetrics,
 } from '../../utils/monitorMarketView';
+import { uiText } from '../../i18n/translate';
 
 const CompactKronosChart = lazy(() =>
   import('./CompactKronosChart').then((module) => ({
@@ -258,7 +259,7 @@ function BuyPriceEditor({
               event.currentTarget.blur();
             }
           }}
-          placeholder="成本"
+          placeholder={uiText('auto.components.706')}
           aria-label={`${item.name || item.code} 买入价`}
           className="h-6 w-14 min-w-0 bg-transparent px-0 font-mono text-xs text-foreground outline-none placeholder:text-muted-text/70 @[320px]:w-16"
         />
@@ -285,7 +286,7 @@ function BuyPriceEditor({
               event.currentTarget.blur();
             }
           }}
-          placeholder="数量"
+          placeholder={uiText('auto.components.756')}
           aria-label={`${item.name || item.code} 持股数量`}
           className="h-6 w-12 min-w-0 bg-transparent px-0 font-mono text-xs text-foreground outline-none placeholder:text-muted-text/70 @[320px]:w-14"
         />
@@ -303,7 +304,7 @@ function BuyPriceEditor({
       <button
         type="button"
         aria-pressed={calcOpen}
-        aria-label={`${calcOpen ? '收起' : '展开'} ${item.name || item.code} 持仓计算器`}
+        aria-label={`${calcOpen ? uiText('auto.components.102') : uiText('auto.components.1936')} ${item.name || item.code} 持仓计算器`}
         data-testid={`monitor-calc-toggle-${item.code}`}
         onClick={onToggleCalc}
         className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors ${
@@ -571,7 +572,7 @@ const MonitorCard = React.memo(function MonitorCard({
         <span className="ml-auto flex shrink-0 items-center gap-0.5">
           <span
             role="status"
-            aria-label={isLive ? '行情实时更新' : '行情快照'}
+            aria-label={isLive ? uiText('auto.components.2589') : uiText('auto.components.2590')}
             className={`inline-flex h-7 w-5 items-center justify-center ${
               isLive ? 'text-success' : 'text-muted-text'
             }`}
@@ -608,10 +609,10 @@ const MonitorCard = React.memo(function MonitorCard({
             : `持仓 ${fmtPct(pnlPct)}${pnlAmount != null ? `（${pnlAmount > 0 ? '+' : ''}${pnlAmount.toFixed(2)}）` : ''}`}
         >
           {pnlPct == null
-            ? '持仓盈亏 --'
+            ? uiText('auto.components.2072')
             : (
               <>
-                持仓 {fmtPct(pnlPct)}
+                {uiText('auto.components.1197')} {fmtPct(pnlPct)}
                 {pnlAmount != null
                   ? `（${pnlAmount > 0 ? '+' : ''}${pnlAmount.toFixed(2)}）`
                   : ''}
@@ -639,7 +640,7 @@ const MonitorCard = React.memo(function MonitorCard({
           data-testid={`monitor-calc-panel-${item.code}`}
         >
           <span className="shrink-0">
-            成本额{' '}
+            {uiText('auto.components.2073')}{' '}
             <b className="font-bold text-foreground">
               {item.buyPrice != null && item.quantity != null
                 ? (item.buyPrice * item.quantity).toFixed(2)
@@ -647,7 +648,7 @@ const MonitorCard = React.memo(function MonitorCard({
             </b>
           </span>
           <span className="shrink-0">
-            市值{' '}
+            {uiText('auto.components.707')}{' '}
             <b className="font-bold text-foreground">
               {price != null && item.quantity != null
                 ? (price * item.quantity).toFixed(2)
@@ -655,14 +656,14 @@ const MonitorCard = React.memo(function MonitorCard({
             </b>
           </span>
           <span className="shrink-0">
-            盈亏{' '}
+            {uiText('auto.components.1512')}{' '}
             <b className={`font-bold ${pnlClass(pnlAmount)}`}>
               {pnlAmount == null ? '--' : `${pnlAmount > 0 ? '+' : ''}${pnlAmount.toFixed(2)}`}
             </b>
           </span>
           <span className="ml-auto hidden min-w-0 truncate text-[9px] text-muted-text/80 @[360px]:inline">
             {item.buyPrice == null || item.quantity == null
-              ? '填写成本与数量后自动计算'
+              ? uiText('auto.components.2074')
               : `${item.quantity} 股 × ${item.buyPrice.toFixed(2)}`}
           </span>
         </div>
@@ -683,7 +684,7 @@ const MonitorCard = React.memo(function MonitorCard({
         >
           <div className="flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden">
             <span className="hidden shrink-0 whitespace-nowrap font-medium text-cyan @[420px]:inline">
-              Kronos 预测 OHLC
+              {uiText('auto.components.2075')}
             </span>
             <span className="shrink-0 whitespace-nowrap">
               H <b className="font-mono text-danger">{fmtPrice(prediction.high)}</b>
@@ -702,7 +703,7 @@ const MonitorCard = React.memo(function MonitorCard({
               data-testid={`monitor-value-open-close-${item.code}`}
               data-tooltip="预测 开→收：开盘买入、收盘卖出的日内理论收益，价值排序主口径（权重 0.7）"
             >
-              开→收{' '}
+              {uiText('auto.components.2076')}{' '}
               <b className={`font-mono ${pnlClass(forecastMetrics.openToClose)}`}>
                 {fmtPct(forecastMetrics.openToClose)}
               </b>
@@ -712,7 +713,7 @@ const MonitorCard = React.memo(function MonitorCard({
               data-testid={`monitor-value-low-close-${item.code}`}
               data-tooltip="预测 低→收：最低点买入、收盘卖出的弹性空间，价值排序辅口径（权重 0.3）"
             >
-              低→收{' '}
+              {uiText('auto.components.2077')}{' '}
               <b className={`font-mono ${pnlClass(forecastMetrics.lowToClose)}`}>
                 {fmtPct(forecastMetrics.lowToClose)}
               </b>
@@ -762,7 +763,7 @@ const MonitorCard = React.memo(function MonitorCard({
             style={{ height: item.height }}
             data-testid={`monitor-chart-placeholder-${item.code}`}
           >
-            滚动到此处加载 K 线
+            {uiText('auto.components.2078')}
           </div>
         )}
       </div>
@@ -1155,8 +1156,8 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
       ) : null}
 
       <SimSection
-        title="多股 Kronos 盯盘"
-        subtitle="默认分时，可切日线；锁定布局后保留排列与尺寸，宽屏自动增加列数"
+        title={uiText('auto.components.2079')}
+        subtitle={uiText('auto.components.2080')}
         icon={MonitorUp}
         actions={(
           // 首屏只放"加股票 + 常用动作"：搜索/添加在最左（移动端独占一行），
@@ -1229,8 +1230,8 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
         {items.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border/60 bg-background/25 px-4 py-12 text-center">
             <MonitorUp className="mx-auto h-7 w-7 text-muted-text/70" />
-            <div className="mt-2 text-sm font-semibold text-foreground">还没有盯盘个股</div>
-            <p className="mt-1 text-xs text-muted-text">从标题栏搜索添加，或同步 T+0 监控个股。</p>
+            <div className="mt-2 text-sm font-semibold text-foreground">{uiText('auto.components.2081')}</div>
+            <p className="mt-1 text-xs text-muted-text">{uiText('auto.components.2082')}</p>
             <Button
               size="sm"
               variant="outline"
@@ -1239,7 +1240,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
             >
               <span className="sm:hidden" aria-hidden="true">⭐</span>
               <Star className="mr-1 hidden h-3.5 w-3.5 sm:block" />
-              <span className="hidden sm:inline">同步 T+0 监控个股</span>
+              <span className="hidden sm:inline">{uiText('auto.components.2083')}</span>
             </Button>
           </div>
         ) : (
@@ -1248,10 +1249,10 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                 下层「排序/分组/字段」允许换行（字段浮层不能被滚动容器裁切）。 */}
             <div className="space-y-1.5 rounded-lg border border-border/50 bg-background/30 p-1.5">
               <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
-                <span className="shrink-0 text-[9px] font-bold tracking-wide text-muted-text">视图</span>
+                <span className="shrink-0 text-[9px] font-bold tracking-wide text-muted-text">{uiText('auto.components.1018')}</span>
                 <div
                   role="group"
-                  aria-label="行情展示模式"
+                  aria-label={uiText('auto.components.2084')}
                   className="flex shrink-0 overflow-hidden rounded-md border border-border/50 bg-background/45 p-0.5"
                 >
                   {([
@@ -1279,10 +1280,10 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                   })}
                 </div>
                 <span className="h-4 w-px shrink-0 bg-border/60" aria-hidden="true" />
-                <span className="shrink-0 text-[9px] font-bold tracking-wide text-muted-text">布局</span>
+                <span className="shrink-0 text-[9px] font-bold tracking-wide text-muted-text">{uiText('auto.components.2085')}</span>
                 <div
                   role="group"
-                  aria-label="K线图布局"
+                  aria-label={uiText('auto.components.2086')}
                   className="flex shrink-0 items-center overflow-hidden rounded-md border border-border/60 bg-background/40 p-0.5"
                 >
                   {([
@@ -1317,49 +1318,49 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                   className="shrink-0"
                   disabled={layoutLocked}
                   onClick={toggleWideMode}
-                  aria-label={wideMode ? '恢复标准宽度' : '宽屏浏览'}
-                  title={wideMode ? '恢复标准宽度' : '展开到浏览器可用宽度，不占用系统全屏'}
+                  aria-label={wideMode ? uiText('auto.components.2591') : uiText('auto.components.2088')}
+                  title={wideMode ? uiText('auto.components.2591') : uiText('auto.components.2592')}
                 >
                   {wideMode ? <Shrink className="h-3.5 w-3.5 sm:mr-1" /> : <Expand className="h-3.5 w-3.5 sm:mr-1" />}
-                  <span className="hidden whitespace-nowrap sm:inline">{wideMode ? '标准宽度' : '宽屏浏览'}</span>
+                  <span className="hidden whitespace-nowrap sm:inline">{wideMode ? uiText('auto.components.2087') : uiText('auto.components.2088')}</span>
                 </Button>
                 <Button
                   size="sm"
                   variant={layoutLocked ? 'primary' : 'secondary'}
                   className="shrink-0"
                   onClick={toggleLayoutLock}
-                  title={layoutLocked ? '解锁后可拖动、缩放和调整宽度' : '锁定后保持当前排列与尺寸'}
-                  aria-label={layoutLocked ? '解锁布局' : '锁定布局'}
+                  title={layoutLocked ? uiText('auto.components.2593') : uiText('auto.components.2594')}
+                  aria-label={layoutLocked ? uiText('auto.components.2595') : uiText('auto.components.2089')}
                 >
                   {layoutLocked ? <Lock className="h-3.5 w-3.5 sm:mr-1" /> : <Unlock className="h-3.5 w-3.5 sm:mr-1" />}
-                  <span className="hidden whitespace-nowrap sm:inline">{layoutLocked ? '已锁定' : '锁定布局'}</span>
+                  <span className="hidden whitespace-nowrap sm:inline">{layoutLocked ? uiText('auto.components.1655') : uiText('auto.components.2089')}</span>
                 </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                 <label className="flex shrink-0 items-center gap-1 text-[9px] text-muted-text">
-                  排序
+                  {uiText('auto.components.1465')}
                   <select
-                    aria-label="行情排序"
+                    aria-label={uiText('auto.components.2090')}
                     value={sortKey}
                     disabled={layoutLocked}
                     onChange={(event) => setSortKey(event.target.value as MonitorSortKey)}
                     className="h-7 rounded border border-border/50 bg-background px-1.5 text-[10px] text-foreground outline-none focus:border-cyan/45 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <option value="predValue">价值排序（预测 开→收/低→收）</option>
-                    <option value="predOpenClose">预测 开→收</option>
-                    <option value="predLowClose">预测 低→收</option>
-                    <option value="changePct">涨跌幅</option>
-                    <option value="turnoverRate">换手率</option>
-                    <option value="volumeRatio">量比</option>
-                    <option value="manual">手动顺序</option>
+                    <option value="predValue">{uiText('auto.components.2091')}</option>
+                    <option value="predOpenClose">{uiText('auto.components.2092')}</option>
+                    <option value="predLowClose">{uiText('auto.components.2093')}</option>
+                    <option value="changePct">{uiText('auto.components.704')}</option>
+                    <option value="turnoverRate">{uiText('auto.components.2094')}</option>
+                    <option value="volumeRatio">{uiText('auto.components.136')}</option>
+                    <option value="manual">{uiText('auto.components.2095')}</option>
                   </select>
                 </label>
                 <button
                   type="button"
                   disabled={layoutLocked}
                   onClick={toggleSortDirection}
-                  aria-label={sortDirection === 'desc' ? '当前降序，切换为升序' : '当前升序，切换为降序'}
+                  aria-label={sortDirection === 'desc' ? uiText('auto.components.2596') : uiText('auto.components.2597')}
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-border/50 text-muted-text hover:bg-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   {sortDirection === 'desc'
@@ -1367,23 +1368,23 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                     : <ArrowUp className="h-3.5 w-3.5" />}
                 </button>
                 <label className="flex shrink-0 items-center gap-1 text-[9px] text-muted-text">
-                  分组
+                  {uiText('auto.components.2096')}
                   <select
-                    aria-label="行情分组"
+                    aria-label={uiText('auto.components.2097')}
                     value={groupMode}
                     disabled={layoutLocked}
                     onChange={(event) => setGroupMode(event.target.value as MonitorGroupMode)}
                     className="h-7 rounded border border-border/50 bg-background px-1.5 text-[10px] text-foreground outline-none focus:border-cyan/45 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <option value="none">不分组</option>
-                    <option value="movement">按涨跌</option>
-                    <option value="custom">自定义</option>
+                    <option value="none">{uiText('auto.components.2098')}</option>
+                    <option value="movement">{uiText('auto.components.2099')}</option>
+                    <option value="custom">{uiText('auto.components.2100')}</option>
                   </select>
                 </label>
                 <details className="relative shrink-0">
                   <summary className="flex h-7 cursor-pointer list-none items-center gap-1 rounded border border-border/50 px-2 text-[10px] text-muted-text hover:bg-hover hover:text-foreground [&::-webkit-details-marker]:hidden">
                     <SlidersHorizontal className="h-3.5 w-3.5" />
-                    字段
+                    {uiText('auto.components.2101')}
                   </summary>
                   <div className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-border/60 bg-elevated p-2 shadow-xl">
                     {MONITOR_DISPLAY_FIELDS.map((field) => (
@@ -1400,8 +1401,8 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                   </div>
                 </details>
                 <span className="ml-auto text-[9px] text-muted-text">
-                  {items.length} 只 · 置顶 {pinnedCount}
-                  {groupMode === 'custom' ? ' · 长按行编辑分组' : ''}
+                  {items.length} {uiText('auto.components.2102')} {pinnedCount}
+                  {groupMode === 'custom' ? ' ' + uiText('auto.components.2103') : ''}
                 </span>
               </div>
             </div>

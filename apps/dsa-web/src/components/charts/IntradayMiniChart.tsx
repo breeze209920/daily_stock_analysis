@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { klineApi, type KLineBar } from '../../api/kline';
 import { normalizeStockCode } from '../../utils/stockCode';
+import { uiText } from '../../i18n/translate';
 
 /** 迷你分时数据缓存：同一代码 60s 内不重复请求（盯盘多卡片共享） */
 const cache = new Map<string, { bars: KLineBar[]; ts: number }>();
@@ -72,7 +73,7 @@ export const IntradayMiniChart: React.FC<IntradayMiniChartProps> = ({ stockCode,
   }, [isAShare, normalized]);
 
   if (!isAShare) return null;
-  if (failed) return <div className="text-[10px] text-muted-text">分时暂无</div>;
+  if (failed) return <div className="text-[10px] text-muted-text">{uiText('auto.components.109')}</div>;
   if (!displayBars || displayBars.length === 0) {
     return <div className="w-full animate-pulse rounded bg-surface/50" style={{ height }} />;
   }

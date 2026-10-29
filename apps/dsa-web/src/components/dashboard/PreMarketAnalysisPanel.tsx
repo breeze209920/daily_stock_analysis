@@ -33,6 +33,7 @@ import {
 } from '../../api/trendEval';
 import { MarketReviewDashboard } from './MarketReviewDashboard';
 import { AllGoodZhuangPanel } from './AllGoodZhuangPanel';
+import { uiText } from '../../i18n/translate';
 
 interface PreMarketAnalysisPanelProps {
   /** 显隐模式（auto/pinned-open/pinned-closed），与首页智能显隐拼接区联动 */
@@ -120,7 +121,7 @@ const SectorBoardRow: React.FC<{
         {/* 上涨与下跌综合指标双向能量条 */}
         {(board.bullish_composite_index !== undefined || board.bearish_composite_index !== undefined) && (
           <div className="flex items-center gap-2 my-1.5 text-[9px] font-mono text-muted-text bg-background/50 px-2 py-1 rounded border border-border/20">
-            <span className="text-red-400 font-semibold shrink-0">多 {board.bullish_composite_index?.toFixed(0) ?? '—'}</span>
+            <span className="text-red-400 font-semibold shrink-0">{uiText('auto.components.1047')} {board.bullish_composite_index?.toFixed(0) ?? '—'}</span>
             <div className="flex-1 h-1.5 rounded-full bg-muted/40 overflow-hidden flex">
               <div
                 className="h-full bg-gradient-to-r from-red-500 to-rose-400 rounded-l"
@@ -131,7 +132,7 @@ const SectorBoardRow: React.FC<{
                 style={{ width: `${board.bearish_composite_index ?? 50}%` }}
               />
             </div>
-            <span className="text-emerald-400 font-semibold shrink-0">空 {board.bearish_composite_index?.toFixed(0) ?? '—'}</span>
+            <span className="text-emerald-400 font-semibold shrink-0">{uiText('auto.components.1048')} {board.bearish_composite_index?.toFixed(0) ?? '—'}</span>
           </div>
         )}
 
@@ -317,13 +318,13 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-foreground truncate min-w-0">开盘前市场研判</h3>
+              <h3 className="text-sm font-bold text-foreground truncate min-w-0">{uiText('auto.components.1049')}</h3>
               {analysis?.record_date ? (
                 <span className="text-xs text-muted-text whitespace-nowrap">{analysis.record_date}</span>
               ) : null}
             </div>
             <p className="text-xs text-muted-text truncate">
-              隔夜美股 · 韩国股市 · 全球指数 → A股板块方向研判
+              {uiText('auto.components.1050')}
             </p>
           </div>
         </div>
@@ -338,7 +339,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             type="button"
             onClick={() => void handleRun()}
             disabled={running}
-            aria-label="立即执行开盘前分析（基于最新隔夜外围数据重新研判）"
+            aria-label={uiText('auto.components.1051')}
             className="group flex items-center justify-center w-6 h-6 rounded-full bg-elevated border border-border/50 text-muted-text hover:text-violet-500 hover:border-violet-500/40 hover:bg-violet-500/10 transition-all duration-200 active:scale-90 disabled:opacity-50"
           >
             <Zap className={`w-3.5 h-3.5 ${running ? 'animate-pulse' : 'group-hover:scale-110 transition-transform'}`} />
@@ -349,7 +350,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               void fetchLatest(true);
               void fetchMarketReview(true);
             }}
-            aria-label="刷新开盘前市场研判"
+            aria-label={uiText('auto.components.1052')}
             className="group flex items-center justify-center w-6 h-6 rounded-full bg-elevated border border-border/50 text-muted-text hover:text-primary hover:border-primary/40 hover:bg-primary/8 transition-all duration-200 active:scale-90"
           >
             <RefreshCw className="w-3.5 h-3.5 transition-transform duration-500 group-active:rotate-180" />
@@ -360,10 +361,10 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               onClick={onToggleVisibility}
               aria-label={
                 visibilityMode === 'auto'
-                  ? '随页面滚动浏览（点击改为收起并固定）'
+                  ? uiText('auto.components.2518')
                   : visibilityMode === 'pinned-closed'
-                    ? '已收起：滚动到页面顶部自动展开（点击改为固定显示）'
-                    : '已固定显示（点击恢复智能跟随）'
+                    ? uiText('auto.components.2519')
+                    : uiText('auto.components.2520')
               }
               className="flex items-center justify-center w-6 h-6 rounded-full bg-elevated border border-border/50 text-muted-text hover:text-primary transition-all active:scale-90"
             >
@@ -380,7 +381,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
       </div>
 
       {loading && !analysis ? (
-        <div className="py-8 text-center text-sm text-muted-text animate-pulse">正在加载开盘前市场研判...</div>
+        <div className="py-8 text-center text-sm text-muted-text animate-pulse">{uiText('auto.components.1053')}</div>
       ) : analysis ? (
         <div
           data-smart-scroll-region
@@ -392,12 +393,12 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`inline-flex items-center whitespace-nowrap gap-1 px-2.5 py-1 rounded-full border text-xs font-bold shrink-0 ${posture?.className}`}>
                   <span>{posture?.icon}</span>
-                  整体姿态：{posture?.label}
+                  {uiText('auto.components.1054')}{posture?.label}
                 </span>
                 <span className={`text-base font-mono font-bold ${pctColor(analysis.global_score)}`}>
                   {analysis.global_score > 0 ? '+' : ''}{analysis.global_score.toFixed(2)}
                 </span>
-                <span className="text-[11px] text-muted-text">全球综合评分</span>
+                <span className="text-[11px] text-muted-text">{uiText('auto.components.1055')}</span>
 
                 {/* A股大盘开盘预期 */}
                 {analysis.open_forecast && (
@@ -416,7 +417,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
 
               {analysis.open_forecast?.risk_level && (
                 <span className="text-[10px] text-muted-text/80 bg-background/50 px-2 py-0.5 rounded border border-border/40 shrink-0">
-                  风险预警：{analysis.open_forecast.risk_level}
+                  {uiText('auto.components.1056')}{analysis.open_forecast.risk_level}
                 </span>
               )}
             </div>
@@ -430,9 +431,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               <div className="flex items-center justify-between mb-1.5">
                 <div className="flex items-center gap-1.5">
                   <Activity className="w-3.5 h-3.5 text-muted-text" />
-                  <span className="text-xs font-semibold text-muted-text">宏观风向标与资金流向观测</span>
+                  <span className="text-xs font-semibold text-muted-text">{uiText('auto.components.1057')}</span>
                 </div>
-                <span className="text-[10px] text-muted-text">VIX · 美债 · 美元 · 原油 · 黄金 · 北向/南向</span>
+                <span className="text-[10px] text-muted-text">{uiText('auto.components.1058')}</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {macroItems.map((item) => (
@@ -453,9 +454,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-1.5">
                 <Globe2 className="w-3.5 h-3.5 text-primary" />
-                <span className="text-xs font-bold text-foreground">全球主要市场（隔夜表现与外围传导）</span>
+                <span className="text-xs font-bold text-foreground">{uiText('auto.components.1059')}</span>
               </div>
-              <span className="text-[10px] text-muted-text">加权测算 · 数据维度与A股板块全链路对齐</span>
+              <span className="text-[10px] text-muted-text">{uiText('auto.components.1060')}</span>
             </div>
             {/* 列数随可用宽度递进：早先大屏也固定 5 列，中控台内容列宽约 938px 时
                 每张卡只剩 ~171px，组名「隔夜美股」与「纳斯达克综合指数」被压到 1~2 个字。 */}
@@ -514,7 +515,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     {status && status.missing.length > 0 ? (
                       <div className="mt-2 pt-1 border-t border-border/20">
                         <span className={`inline-flex items-center gap-0.5 text-[9px] rounded px-1 py-0.5 border ${STATUS_META[status.status]?.className ?? ''}`}>
-                          {STATUS_META[status.status]?.label ?? '缺失'}: {status.missing.join('/')}
+                          {STATUS_META[status.status]?.label ?? uiText('auto.components.1061')}: {status.missing.join('/')}
                         </span>
                       </div>
                     ) : null}
@@ -523,7 +524,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               })}
               {(!analysis.index_groups || analysis.index_groups.length === 0) ? (
                 <div className="col-span-full text-xs text-muted-text/70 italic p-3 text-center rounded-xl border border-dashed border-border/40">
-                  暂无指数数据（数据源不可用，已按缺失处理并给出替代分析）
+                  {uiText('auto.components.1062')}
                 </div>
               ) : null}
             </div>
@@ -535,9 +536,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5 text-primary" />
-                  <span className="text-xs font-bold text-foreground">外围向 A 股传导矩阵与赛道映射 (Transmission Matrix)</span>
+                  <span className="text-xs font-bold text-foreground">{uiText('auto.components.1063')}</span>
                 </div>
-                <span className="text-[10px] text-primary/80">4大传导通道 · 定量测算映射赛道</span>
+                <span className="text-[10px] text-primary/80">{uiText('auto.components.1064')}</span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
@@ -569,7 +570,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
 
                         {/* 外围驱动源 */}
                         <div className="text-[10px] text-muted-text flex flex-wrap gap-1 mb-1.5">
-                          <span className="text-secondary-text">外围源:</span>
+                          <span className="text-secondary-text">{uiText('auto.components.1065')}</span>
                           {channel.external_sources.map((s) => (
                             <span key={s.code} className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-background/50 border border-border/30">
                               {s.name} <span className={pctColor(s.change_pct)}>{signed(s.change_pct)}</span>
@@ -601,7 +602,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                 <div className="pt-1 border-t border-primary/15 text-[11px] text-muted-text space-y-1">
                   <div className="font-semibold text-foreground text-xs flex items-center gap-1">
                     <span>📋</span>
-                    <span>开盘前 30 分钟操盘作战指引 (Pre-Market Playbook)</span>
+                    <span>{uiText('auto.components.1066')}</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5">
                     {analysis.open_forecast.playbook_points.map((point, idx) => (
@@ -626,7 +627,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               >
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
                   <TrendingUp className="w-3.5 h-3.5" />
-                  市场整体态势分析
+                  {uiText('auto.components.1067')}
                 </span>
                 <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showAssessment ? 'rotate-180' : ''}`} />
               </button>
@@ -641,16 +642,16 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-1.5">
               <div className="flex items-center gap-1.5">
                 <TrendingDown className="w-3.5 h-3.5 text-primary" />
-                <span className="text-xs font-bold text-foreground">A股板块方向研判（多维加权综合指标）</span>
+                <span className="text-xs font-bold text-foreground">{uiText('auto.components.1068')}</span>
               </div>
               {/* 多空统计概览胶囊 */}
               {sectorGroup ? (
                 <div className="flex items-center gap-2 text-[10px] text-muted-text">
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-500/10 text-red-500 border border-red-500/20 font-medium">
-                    🔥 强势领涨 {sectorGroup.top.filter(b => b.direction === 'up').length}
+                    {uiText('auto.components.1069')} {sectorGroup.top.filter(b => b.direction === 'up').length}
                   </span>
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-green-500/10 text-green-500 border border-green-500/20 font-medium">
-                    🛡️ 承压调整 {sectorGroup.bottom.filter(b => b.direction === 'down').length}
+                    {uiText('auto.components.1070')} {sectorGroup.bottom.filter(b => b.direction === 'down').length}
                   </span>
                 </div>
               ) : null}
@@ -661,14 +662,14 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                 外围只占 0.4、是拖累项而非决定项，领涨榜自带的强势动量（+7% 量级）仍会把预期分顶过 +0.3 → 判「看涨」。
                 另：外围是隔夜实时行情，A 股休市/盘前时板块只能取最近交易日收盘，两者时点天然不同。 */}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 text-[10px] text-muted-text">
-              <span>口径：板块动量 × 0.6 + 外围综合分 × 0.4</span>
+              <span>{uiText('auto.components.1071')}</span>
               <span className="text-muted-text/50">|</span>
               <span>
-                外围
+                {uiText('auto.components.1072')}
                 <span className={`mx-1 font-mono font-semibold ${pctColor(analysis.global_score)}`}>
                   {signed(analysis.global_score)}
                 </span>
-                ，对每个板块的贡献
+                {uiText('auto.components.1073')}
                 <span className={`mx-1 font-mono font-semibold ${pctColor(analysis.global_score)}`}>
                   {(analysis.global_score * 0.4).toFixed(2)}
                 </span>
@@ -677,7 +678,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                 <>
                   <span className="text-muted-text/50">|</span>
                   <span>
-                    外围为隔夜实时；A股板块取最近交易日收盘（采集于 {analysis.data_status.collected_at.slice(11, 16)}）
+                    {uiText('auto.components.1074')} {analysis.data_status.collected_at.slice(11, 16)}）
                   </span>
                 </>
               ) : null}
@@ -708,9 +709,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     <div className="px-3 py-2 text-[11px] font-bold text-red-500 bg-red-500/8 border-b border-border/30 shrink-0 flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <TrendingUp className="w-3.5 h-3.5" />
-                        <span>领涨方向（综合指标排序）</span>
+                        <span>{uiText('auto.components.1075')}</span>
                       </div>
-                      <span className="text-[10px] text-muted-text font-mono font-normal">多/空能量 · 量比 · 共振</span>
+                      <span className="text-[10px] text-muted-text font-mono font-normal">{uiText('auto.components.1076')}</span>
                     </div>
                     <div className="overflow-y-auto flex-1 divide-y divide-border/20">
                       {sectorGroup.top.map((board) => (
@@ -724,9 +725,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     <div className="px-3 py-2 text-[11px] font-bold text-green-500 bg-green-500/8 border-b border-border/30 shrink-0 flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <TrendingDown className="w-3.5 h-3.5" />
-                        <span>领跌方向（综合指标排序）</span>
+                        <span>{uiText('auto.components.1077')}</span>
                       </div>
-                      <span className="text-[10px] text-muted-text font-mono font-normal">多/空能量 · 量比 · 共振</span>
+                      <span className="text-[10px] text-muted-text font-mono font-normal">{uiText('auto.components.1076')}</span>
                     </div>
                     <div className="overflow-y-auto flex-1 divide-y divide-border/20">
                       {sectorGroup.bottom.map((board) => (
@@ -737,7 +738,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                 </>
               ) : (
                 <div className="col-span-full text-xs text-muted-text/70 italic p-4 text-center rounded-xl border border-dashed border-border/40">
-                  暂无板块数据
+                  {uiText('auto.components.1078')}
                 </div>
               )}
             </div>
@@ -766,32 +767,32 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               >
               <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
                 <BarChart3 className="w-3.5 h-3.5" />
-                大盘复盘
+                {uiText('auto.components.1079')}
                 {indexReview ? (
                   <span className="inline-flex px-1.5 py-0.5 rounded border text-[9px] font-bold bg-violet-500/10 text-violet-500 border-violet-500/30">
-                    全球联动 · 板块热力 · 多周期
+                    {uiText('auto.components.1080')}
                   </span>
                 ) : null}
               </span>
               </button>
               <span className="flex items-center gap-1.5">
-                {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
+                {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">{uiText('auto.components.174')}</span> : null}
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); void handleRunMarketReview(); }}
                   disabled={marketReviewRunning}
-                  aria-label="立即生成市场复盘"
+                  aria-label={uiText('auto.components.1081')}
                   className="flex h-5 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
                 >
                   <Zap className={`w-2.5 h-2.5 ${marketReviewRunning ? 'animate-pulse' : ''}`} />
-                  {marketReviewRunning ? '生成中...' : indexReview ? '刷新' : '生成'}
+                  {marketReviewRunning ? uiText('auto.components.1082') : indexReview ? uiText('auto.components.547') : uiText('auto.components.246')}
                 </button>
                 <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showIndexReview ? 'rotate-180' : ''}`} />
               </span>
             </div>
             {!indexReview ? (
               <div className="border-t border-border/30 px-3 py-2 text-[11px] text-muted-text/70">
-                大盘复盘（三大指数技术面）尚未生成
+                {uiText('auto.components.1083')}
               </div>
             ) : null}
             {/* 大盘研判只在这里渲染一次：MarketReviewDashboard 里那份同名摘要框已删除，
@@ -800,7 +801,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             {indexReview?.summary ? (
               indexReview.indices?.length ? (
                 <div className="border-t border-border/30 px-3 py-2 text-[11px] leading-relaxed text-muted-text">
-                  <span className="mr-2 font-semibold text-foreground">大盘研判</span>
+                  <span className="mr-2 font-semibold text-foreground">{uiText('auto.components.1084')}</span>
                   <span>{indexReview.summary}</span>
                 </div>
               ) : (
@@ -848,21 +849,21 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               >
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
                   <Gauge className="w-3.5 h-3.5" />
-                  模型可信度（预测命中率 · 分桶校准 · 再校准建议）
+                  {uiText('auto.components.1085')}
                 </span>
               </button>
               <span className="flex items-center gap-1.5">
-                {trustLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
+                {trustLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">{uiText('auto.components.174')}</span> : null}
                 <button
                   type="button"
                   onClick={() => void handleRunTrust()}
                   disabled={trustRunning}
-                  aria-label="立即生成台账回放"
-                  title="按当前登录用户的自选股回放 K 线台账（后台运行，约数分钟）"
+                  aria-label={uiText('auto.components.1086')}
+                  title={uiText('auto.components.1087')}
                   className="flex h-5 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
                 >
                   <Zap className={`w-2.5 h-2.5 ${trustRunning ? 'animate-pulse' : ''}`} />
-                  {trustRunning ? '回放中...' : '生成'}
+                  {trustRunning ? uiText('auto.components.1088') : uiText('auto.components.246')}
                 </button>
                 <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showTrustPanel ? 'rotate-180' : ''}`} />
               </span>
@@ -877,12 +878,12 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     {/* 融合预测验证（短期 3 日 · 中期 10 日） */}
                     <div className="rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1.5">
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-                        <Activity className="w-3 h-3" /> 融合预测验证（技术×资讯×价值）
+                        <Activity className="w-3 h-3" /> {uiText('auto.components.1089')}
                       </div>
                       <div className="flex flex-col gap-1 text-[10px] text-muted-text">
                         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-                          <span>已验证 <span className="font-mono text-foreground">{trustSummary.prediction_verification.verified}</span></span>
-                          <span>待验证 <span className="font-mono text-foreground">{trustSummary.prediction_verification.pending}</span></span>
+                          <span>{uiText('auto.components.1090')} <span className="font-mono text-foreground">{trustSummary.prediction_verification.verified}</span></span>
+                          <span>{uiText('auto.components.1091')} <span className="font-mono text-foreground">{trustSummary.prediction_verification.pending}</span></span>
                         </div>
                         {(() => {
                           const cum = trustSummary.prediction_verification.cumulative;
@@ -891,18 +892,18 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                           return (
                             <div className="flex flex-wrap gap-x-3 gap-y-0.5">
                               <span>
-                                短期3日命中率{' '}
+                                {uiText('auto.components.1092')}{' '}
                                 <span className={`font-mono ${short.hit_rate != null && short.hit_rate >= 50 ? 'text-red-500' : 'text-foreground'}`}>
                                   {short.hit_rate != null ? `${short.hit_rate}%` : '—'}
                                 </span>{' '}
-                                <span className="text-muted-text/60">(样本 {short.samples})</span>
+                                <span className="text-muted-text/60">{uiText('auto.components.1093')} {short.samples})</span>
                               </span>
                               <span>
-                                中期10日命中率{' '}
+                                {uiText('auto.components.1094')}{' '}
                                 <span className={`font-mono ${medium.hit_rate != null && medium.hit_rate >= 50 ? 'text-red-500' : 'text-foreground'}`}>
                                   {medium.hit_rate != null ? `${medium.hit_rate}%` : '—'}
                                 </span>{' '}
-                                <span className="text-muted-text/60">(样本 {medium.samples})</span>
+                                <span className="text-muted-text/60">{uiText('auto.components.1093')} {medium.samples})</span>
                               </span>
                             </div>
                           );
@@ -911,9 +912,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                           const byDir = trustSummary.prediction_verification.cumulative.by_direction ?? null;
                           if (!byDir) return null;
                           const rows: Array<[string, PredVerifyMetric | null | undefined, PredVerifyMetric | null | undefined]> = [
-                            ['看多', byDir.short_term?.['看多'], byDir.medium_term?.['看多']],
-                            ['看空', byDir.short_term?.['看空'], byDir.medium_term?.['看空']],
-                            ['震荡', byDir.short_term?.['震荡'] ?? byDir.short_term?.['看震荡'], byDir.medium_term?.['震荡'] ?? byDir.medium_term?.['看震荡']],
+                            [uiText('auto.components.1095'), byDir.short_term?.['看多'], byDir.medium_term?.['看多']],
+                            [uiText('auto.components.1096'), byDir.short_term?.['看空'], byDir.medium_term?.['看空']],
+                            [uiText('auto.components.147'), byDir.short_term?.['震荡'] ?? byDir.short_term?.['看震荡'], byDir.medium_term?.['震荡'] ?? byDir.medium_term?.['看震荡']],
                           ].filter(
                             (row): row is [string, PredVerifyMetric | null | undefined, PredVerifyMetric | null | undefined] =>
                               Boolean(row[1] || row[2])
@@ -921,15 +922,15 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                           if (!rows.length) return null;
                           return (
                             <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1 text-[10px] text-muted-text">
-                              <span className="text-muted-text/70">方向命中率:</span>
+                              <span className="text-muted-text/70">{uiText('auto.components.1097')}</span>
                               {rows.map(([dir, s, m]) => {
                                 const fmt = (g?: PredVerifyMetric | null) =>
                                   g && typeof g === 'object' && g.hit_rate != null ? `${g.hit_rate}%(${g.samples})` : '—';
                                 return (
                                   <span key={String(dir)} className="inline-flex items-center gap-1">
                                     <span className="text-foreground">{String(dir)}</span>
-                                    <span className="font-mono">短{fmt(s)}</span>
-                                    <span className="font-mono">中{fmt(m)}</span>
+                                    <span className="font-mono">{uiText('auto.components.1098')}{fmt(s)}</span>
+                                    <span className="font-mono">{uiText('auto.components.978')}{fmt(m)}</span>
                                   </span>
                                 );
                               })}
@@ -942,21 +943,21 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     {/* 趋势信号台账：整体命中率 + 分桶校准 */}
                     <div className="rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1.5">
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-                        <BarChart3 className="w-3 h-3" /> 趋势信号台账（K线回放）
+                        <BarChart3 className="w-3 h-3" /> {uiText('auto.components.1099')}
                       </div>
                       <div className="text-[10px] text-muted-text">
-                        整体 1 日方向命中率{' '}
+                        {uiText('auto.components.1100')}{' '}
                         <span className="font-mono text-foreground">{trustSummary.trend_eval.baseline_1d != null ? `${trustSummary.trend_eval.baseline_1d}%` : '—'}</span>
-                        {' '}· 看空样本占比{' '}
+                        {' '}{uiText('auto.components.1101')}{' '}
                         <span className="font-mono text-foreground">{trustSummary.trend_eval.short_coverage.short_ratio != null ? `${trustSummary.trend_eval.short_coverage.short_ratio}%` : '—'}</span>
                       </div>
                       <div className="overflow-x-auto">
                         <table className="w-full text-[10px] text-muted-text">
                           <thead>
                             <tr className="text-left">
-                              <th className="py-0.5 pr-2 font-medium">档位</th>
-                              <th className="py-0.5 pr-2 font-medium">样本</th>
-                              <th className="py-0.5 font-medium">上涨概率</th>
+                              <th className="py-0.5 pr-2 font-medium">{uiText('auto.components.1102')}</th>
+                              <th className="py-0.5 pr-2 font-medium">{uiText('auto.components.657')}</th>
+                              <th className="py-0.5 font-medium">{uiText('auto.components.1103')}</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -978,12 +979,12 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                         const failed = strong.up_rate < buy.up_rate;
                         const weak = !failed && strong.up_rate < 50;
                         const statusColor = failed ? 'text-red-500' : weak ? 'text-amber-400' : 'text-emerald-400';
-                        const statusLabel = failed ? '校准失效' : weak ? '低于中性线' : '校准正常';
+                        const statusLabel = failed ? uiText('auto.components.1104') : weak ? uiText('auto.components.1105') : uiText('auto.components.1106');
                         return (
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
-                            <span className="font-semibold text-foreground">强共振档监控</span>
+                            <span className="font-semibold text-foreground">{uiText('auto.components.1107')}</span>
                             <span className="font-mono">
-                              80-100 {strong.up_rate}% <span className="text-muted-text/60">vs 买入档 {buy.up_rate}%</span>
+                              80-100 {strong.up_rate}% <span className="text-muted-text/60">{uiText('auto.components.1108')} {buy.up_rate}%</span>
                             </span>
                             <span className={`font-bold ${statusColor}`}>· {statusLabel}</span>
                           </div>
@@ -994,7 +995,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     {/* 再校准建议 */}
                     <div className="rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1">
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-                        <ShieldAlert className="w-3 h-3" /> 再校准建议
+                        <ShieldAlert className="w-3 h-3" /> {uiText('auto.components.1109')}
                       </div>
                       {/* 情绪高潮(climax)降级监控：健康强共振 vs 情绪高潮命中率 */}
                       {(() => {
@@ -1003,16 +1004,16 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                         const healthyWins = m.climax_rate_1d < m.healthy_rate_1d;
                         return (
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
-                            <span className="font-semibold text-foreground">climax 降级监控</span>
+                            <span className="font-semibold text-foreground">{uiText('auto.components.1110')}</span>
                             <span className="font-mono">
-                              健康强共振 {m.healthy_rate_1d}%
-                              <span className="text-muted-text/60"> vs 情绪高潮 {m.climax_rate_1d}%</span>
+                              {uiText('auto.components.1111')} {m.healthy_rate_1d}%
+                              <span className="text-muted-text/60"> {uiText('auto.components.1112')} {m.climax_rate_1d}%</span>
                             </span>
                             {m.climax_share_2plus != null && (
-                              <span className="font-mono text-muted-text/60">高潮占比 {m.climax_share_2plus}%</span>
+                              <span className="font-mono text-muted-text/60">{uiText('auto.components.1113')} {m.climax_share_2plus}%</span>
                             )}
                             <span className={`font-bold ${healthyWins ? 'text-emerald-400' : 'text-amber-400'}`}>
-                              · {healthyWins ? '降级方向正确' : '降级可能过度'}
+                              · {healthyWins ? uiText('auto.components.1114') : uiText('auto.components.1115')}
                             </span>
                           </div>
                         );
@@ -1040,26 +1041,26 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                           .join(' · ');
                         return (
                           <div className="flex flex-col gap-0.5 text-[10px] text-muted-text">
-                            <span className="font-semibold text-foreground">climax 阈值校准</span>
-                            <span className="font-mono">0旗标基线 {t.base_rate_1d}% · 强共振 {t.strong_samples} 样本</span>
+                            <span className="font-semibold text-foreground">{uiText('auto.components.1116')}</span>
+                            <span className="font-mono">{uiText('auto.components.1117')} {t.base_rate_1d}{uiText('auto.components.1118')} {t.strong_samples} {uiText('auto.components.657')}</span>
                             <span className="font-mono">
-                              当前阈值 ret3 {curRet3}% · %B {curPctb}
+                              {uiText('auto.components.1119')} {curRet3}% · %B {curPctb}
                               {(diffRet3 || diffPctb) && (
                                 <span className="text-amber-400">
-                                  {' '}· 建议{' '}
+                                  {' '}{uiText('auto.components.1120')}{' '}
                                   {diffRet3 ? `ret3 ${sugRet3! < curRet3 ? '↓' : '↑'}${sugRet3}%` : ''}
                                   {diffRet3 && diffPctb ? ' · ' : ''}
                                   {diffPctb ? `%B ${sugPctb! < curPctb ? '↓' : '↑'}${sugPctb}` : ''}
                                 </span>
                               )}
                             </span>
-                            {envHint && <span className="font-mono text-muted-text/70">落地: {envHint}</span>}
-                            {flagParts.length > 0 && <span className="font-mono">旗标衰减: {flagParts}</span>}
+                            {envHint && <span className="font-mono text-muted-text/70">{uiText('auto.components.1121')} {envHint}</span>}
+                            {flagParts.length > 0 && <span className="font-mono">{uiText('auto.components.1122')} {flagParts}</span>}
                             {t.ret3_buckets.length > 0 && (
-                              <span className="font-mono">ret3分段: {bucketStr(t.ret3_buckets)}</span>
+                              <span className="font-mono">{uiText('auto.components.1123')} {bucketStr(t.ret3_buckets)}</span>
                             )}
                             {t.pctb_buckets.length > 0 && (
-                              <span className="font-mono">%B分段: {bucketStr(t.pctb_buckets)}</span>
+                              <span className="font-mono">{uiText('auto.components.1124')} {bucketStr(t.pctb_buckets)}</span>
                             )}
                           </div>
                         );
@@ -1095,7 +1096,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                                     : ''}
                                 </span>
                               ) : (
-                                '维持'
+                                uiText('auto.components.1125')
                               )}
                             </span>
                           );
@@ -1103,10 +1104,10 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                         return (
                           <div className="flex flex-col gap-0.5 text-[10px] text-muted-text">
                             <span className="font-semibold text-foreground">
-                              权重校准（滚动 {w.window_days} 日 · 基线1日 {w.baseline_1d}%）
+                              {uiText('auto.components.1126')} {w.window_days} {uiText('auto.components.1127')} {w.baseline_1d}%）
                             </span>
-                            {termBlock(w.short_term, '短期(1日)')}
-                            {termBlock(w.medium_term, '中期(5日)')}
+                            {termBlock(w.short_term, uiText('auto.components.1128'))}
+                            {termBlock(w.medium_term, uiText('auto.components.1129'))}
                           </div>
                         );
                       })()}
@@ -1119,7 +1120,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                   </>
                 ) : (
                   <p className="text-[10px] text-muted-text/70">
-                    暂无模型可信度数据（收盘后自动生成趋势台账与预测验证，需积累 1-2 个交易日）
+                    {uiText('auto.components.1130')}
                   </p>
                 )}
               </div>
@@ -1135,7 +1136,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               >
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
                   <Zap className="w-3.5 h-3.5" />
-                  投资策略建议
+                  {uiText('auto.components.1131')}
                 </span>
                 <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showStrategy ? 'rotate-180' : ''}`} />
               </button>
@@ -1144,10 +1145,10 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                   {allocation ? (
                     <div>
                       <div className="flex items-center gap-1.5 mb-1 text-[11px] text-muted-text">
-                        <span>配置比例</span>
-                        <span className="font-mono">核心 {allocation.core}%</span>
-                        <span className="font-mono">卫星 {allocation.satellite}%</span>
-                        <span className="font-mono">主题 {allocation.theme}%</span>
+                        <span>{uiText('auto.components.1132')}</span>
+                        <span className="font-mono">{uiText('auto.components.1133')} {allocation.core}%</span>
+                        <span className="font-mono">{uiText('auto.components.1134')} {allocation.satellite}%</span>
+                        <span className="font-mono">{uiText('auto.components.1135')} {allocation.theme}%</span>
                       </div>
                       <div className="flex h-2 overflow-hidden rounded-full bg-muted/30">
                         <div className="bg-violet-500/70" style={{ width: `${allocation.core}%` }} />
@@ -1181,7 +1182,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               >
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
                   <ShieldAlert className="w-3.5 h-3.5" />
-                  风险提示
+                  {uiText('auto.components.1136')}
                 </span>
                 <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showRisks ? 'rotate-180' : ''}`} />
               </button>
@@ -1193,7 +1194,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                       <div key={item.name} className="rounded-lg border border-border/30 bg-muted/20 px-2 py-1.5">
                         <div className="text-[11px] font-semibold text-foreground">{item.name}</div>
                         <div className="text-[11px] text-muted-text leading-snug">
-                          监测：{item.monitor}；应对：{item.plan}
+                          {uiText('auto.components.1137')}{item.monitor}{uiText('auto.components.1138')}{item.plan}
                         </div>
                       </div>
                     ))}
@@ -1216,15 +1217,15 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               >
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
                   <LineChart className="w-3.5 h-3.5" />
-                  个股分析预测（短期1-3日 · 中期1-2周）
+                  {uiText('auto.components.1139')}
                   {stockSection.degraded ? (
                     <span className="inline-flex px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-[9px] font-bold text-amber-500">
-                      技术面降级
+                      {uiText('auto.components.1140')}
                     </span>
                   ) : null}
                 </span>
                 <span className="flex items-center gap-1.5">
-                  {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
+                  {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">{uiText('auto.components.174')}</span> : null}
                   <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showStockReview ? 'rotate-180' : ''}`} />
                 </span>
               </button>
@@ -1256,24 +1257,24 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                               <span className="text-[10px] text-muted-text font-mono">{stock.code}</span>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
-                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${short.className}`} aria-label={`短期评分 ${stock.short_term.score}`}>短 {short.label}</span>
-                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${medium.className}`} aria-label={`中期评分 ${stock.medium_term.score}`}>中 {medium.label}</span>
+                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${short.className}`} aria-label={`短期评分 ${stock.short_term.score}`}>{uiText('auto.components.1098')} {short.label}</span>
+                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${medium.className}`} aria-label={`中期评分 ${stock.medium_term.score}`}>{uiText('auto.components.978')} {medium.label}</span>
                               <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-text transition-colors group-hover:text-primary" />
                             </div>
                           </div>
                           <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-text">
-                            <span>现价 <span className="font-mono text-foreground">{stock.close > 0 ? stock.close.toFixed(2) : '—'}</span></span>
-                            <span>技术分 <span className="font-mono">{stock.tech_score}</span></span>
-                            <span className="text-green-500">支撑 {(stock.support_levels || []).join('/') || '—'}</span>
-                            <span className="text-red-500">压力 {(stock.resistance_levels || []).join('/') || '—'}</span>
-                            <span className="text-amber-500">止损 {stock.stop_loss ?? '—'}</span>
+                            <span>{uiText('auto.components.25')} <span className="font-mono text-foreground">{stock.close > 0 ? stock.close.toFixed(2) : '—'}</span></span>
+                            <span>{uiText('auto.components.1141')} <span className="font-mono">{stock.tech_score}</span></span>
+                            <span className="text-green-500">{uiText('auto.components.631')} {(stock.support_levels || []).join('/') || '—'}</span>
+                            <span className="text-red-500">{uiText('auto.components.632')} {(stock.resistance_levels || []).join('/') || '—'}</span>
+                            <span className="text-amber-500">{uiText('auto.components.832')} {stock.stop_loss ?? '—'}</span>
                           </div>
                           <div className="flex flex-wrap gap-1">
                             {stock.news_count > 0 ? (
-                              <span className="text-[10px] rounded px-1 py-0.5 bg-blue-500/10 text-blue-500 border border-blue-500/25">资讯 {stock.news_count} 条 · 影响 {stock.news_impact > 0 ? '+' : ''}{stock.news_impact}</span>
+                              <span className="text-[10px] rounded px-1 py-0.5 bg-blue-500/10 text-blue-500 border border-blue-500/25">{uiText('auto.components.1142')} {stock.news_count} {uiText('auto.components.1143')} {stock.news_impact > 0 ? '+' : ''}{stock.news_impact}</span>
                             ) : null}
                             {stock.value_rating_label ? (
-                              <span className="text-[10px] rounded px-1 py-0.5 bg-violet-500/10 text-violet-500 border border-violet-500/25">价值 {stock.value_rating_label}</span>
+                              <span className="text-[10px] rounded px-1 py-0.5 bg-violet-500/10 text-violet-500 border border-violet-500/25">{uiText('auto.components.557')} {stock.value_rating_label}</span>
                             ) : null}
                           </div>
                           {stock.risk_factors && stock.risk_factors.length > 0 ? (
@@ -1293,7 +1294,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             </div>
           ) : (
             <div className="rounded-xl border border-dashed border-border/40 bg-background/40 px-3 py-2.5 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-text">个股分析预测（短期/中期走势研判）尚未生成</span>
+              <span className="text-[11px] text-muted-text">{uiText('auto.components.1144')}</span>
               <button
                 type="button"
                 onClick={() => void handleRunMarketReview()}
@@ -1301,7 +1302,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                 className="flex h-6 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2.5 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
               >
                 <Zap className={`w-3 h-3 ${marketReviewRunning ? 'animate-pulse' : ''}`} />
-                {marketReviewRunning ? '生成中...' : '立即生成'}
+                {marketReviewRunning ? uiText('auto.components.1082') : uiText('auto.components.1145')}
               </button>
             </div>
           )}
@@ -1315,7 +1316,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
         </div>
       ) : (
         <div className="py-8 flex flex-col items-center gap-3 text-center">
-          <div className="text-sm text-muted-text">{error || '今日尚无开盘前分析，交易日 08:00-09:30 自动生成'}</div>
+          <div className="text-sm text-muted-text">{error || uiText('auto.components.1146')}</div>
           <button
             type="button"
             onClick={() => void handleRun()}
@@ -1323,7 +1324,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             className="btn-primary flex h-9 items-center gap-1.5 px-4 text-xs"
           >
             <Zap className="h-3.5 w-3.5" />
-            {running ? '分析中...' : '立即分析'}
+            {running ? uiText('auto.components.1147') : uiText('auto.components.1148')}
           </button>
         </div>
       )}

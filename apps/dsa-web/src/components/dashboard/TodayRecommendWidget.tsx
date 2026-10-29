@@ -10,6 +10,7 @@ import { areStockCodesEquivalent, normalizeStockCode } from '../../utils/stockCo
 import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../../utils/stockCategoryHelper';
 import { Tooltip } from '../common';
 import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
+import { uiText } from '../../i18n/translate';
 
 
 /* ─────────────────────────── types ─────────────────────────── */
@@ -110,12 +111,12 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
         <div className="mb-2 flex items-center gap-1.5">
           {stock.is_top_pick && (
             <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-600 px-2.5 py-0.5 text-[10px] font-bold text-black shadow-sm">
-              👑 最佳可入手股
+              {uiText('auto.components.1331')}
             </span>
           )}
           {stock.is_holding && (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
-              🏠 持仓
+              {uiText('auto.components.1332')}
             </span>
           )}
         </div>
@@ -147,7 +148,7 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
           <button
             type="button"
             onClick={onPin}
-            aria-label={isPinned ? '取消留存' : '留存到左侧个股栏'}
+            aria-label={isPinned ? uiText('auto.components.2547') : uiText('auto.components.2548')}
             className={clsx(
               'p-1.5 rounded-full transition-colors shrink-0',
               isPinned
@@ -170,26 +171,26 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
             <Zap className="w-9 h-9 text-amber-500" />
           </div>
           <div className="text-[10px] font-semibold text-amber-500/80 mb-1 flex items-center gap-1">
-            <TrendingUp className="w-3 h-3" /> 3 天预测
+            <TrendingUp className="w-3 h-3" /> {uiText('auto.components.1333')}
           </div>
           <div className="flex justify-between items-baseline relative z-10">
             <span className={clsx('text-sm font-black', getPctColor(stock.predicted_3d_increase))}>
               {stock.predicted_3d_increase}
             </span>
             <span className={clsx('text-[10px] font-bold px-1.5 py-0.5 rounded', getWinRateColor(stock.predicted_3d_up_prob))}>
-              {Math.round(stock.predicted_3d_up_prob * 100)}% 胜率
+              {Math.round(stock.predicted_3d_up_prob * 100)}{uiText('auto.components.1334')}
             </span>
           </div>
         </div>
         {/* 5 天 */}
         <div className="rounded-lg border border-border/40 bg-surface/50 p-2">
-          <div className="text-[10px] text-muted-text mb-1">5 天预测</div>
+          <div className="text-[10px] text-muted-text mb-1">{uiText('auto.components.1335')}</div>
           <div className="flex justify-between items-baseline">
             <span className={clsx('text-xs font-bold', getPctColor(stock.predicted_5d_increase))}>
               {stock.predicted_5d_increase}
             </span>
             <span className={clsx('text-[10px] font-semibold px-1.5 py-0.5 rounded', getWinRateColor(stock.predicted_5d_up_prob))}>
-              {Math.round(stock.predicted_5d_up_prob * 100)}% 胜率
+              {Math.round(stock.predicted_5d_up_prob * 100)}{uiText('auto.components.1334')}
             </span>
           </div>
         </div>
@@ -198,11 +199,11 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
       {/* 准确率 & 置信 */}
       <div className="flex items-center justify-between text-[10px] text-muted-text mb-2">
         <span className="flex items-center gap-1">
-          置信区间
+          {uiText('auto.components.1336')}
           <span className="text-foreground/70 font-mono">{stock.confidence_interval}</span>
         </span>
         <span className="bg-emerald-500/10 text-emerald-500 px-1.5 py-0.5 rounded font-semibold">
-          历史准确率 {fmtRate(stock.accuracy_rate)}
+          {uiText('auto.components.1337')} {fmtRate(stock.accuracy_rate)}
         </span>
       </div>
 
@@ -215,7 +216,7 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
             className="flex items-center gap-1 text-[10px] text-muted-text hover:text-foreground/80 transition-colors w-full"
           >
             <span className="text-primary">💡</span>
-            <span className="font-semibold text-foreground/70">推荐逻辑</span>
+            <span className="font-semibold text-foreground/70">{uiText('auto.components.1338')}</span>
             {reasonOpen ? <ChevronUp className="w-3 h-3 ml-auto" /> : <ChevronDown className="w-3 h-3 ml-auto" />}
           </button>
           {reasonOpen && (
@@ -229,7 +230,7 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
       {/* 操作提示 */}
       <div className="mt-2 flex items-center gap-1 text-[10px] text-muted-text/60 group-hover:text-amber-500/60 transition-colors">
         <ExternalLink className="w-3 h-3" />
-        <span>点击查看详细分析报告 / K 线图</span>
+        <span>{uiText('auto.components.1339')}</span>
       </div>
     </button>
   );
@@ -351,12 +352,12 @@ export const TodayRecommendWidget: React.FC = () => {
     >
       {/* ── 收起态：胶囊按钮 ── */}
       {isMinimized ? (
-        <Tooltip content="今日优选标的" side="top">
+        <Tooltip content={uiText('auto.components.1340')} side="top">
           <button
             type="button"
             onClick={openWidget}
             className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
-            aria-label="打开今日最佳买入推荐"
+            aria-label={uiText('auto.components.1341')}
           >
             <Sparkles className="w-4 h-4 text-amber-400 group-hover:text-amber-300 transition-colors shrink-0" />
             {data?.stocks?.length ? (
@@ -376,10 +377,10 @@ export const TodayRecommendWidget: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="text-base animate-pulse">👑</span>
               <div>
-                <h3 className="font-bold text-amber-500 text-sm leading-tight">今日最佳买入推荐</h3>
+                <h3 className="font-bold text-amber-500 text-sm leading-tight">{uiText('auto.components.1342')}</h3>
                 {fetchedAtStr && (
                   <span className="text-[10px] text-muted-text">
-                    {data?.source === 'realtime' ? '🔴 实时' : '📦 缓存'} · {fetchedAtStr} 更新
+                    {data?.source === 'realtime' ? uiText('auto.components.1343') : uiText('auto.components.1344')} · {fetchedAtStr} {uiText('auto.components.304')}
                   </span>
                 )}
               </div>
@@ -396,7 +397,7 @@ export const TodayRecommendWidget: React.FC = () => {
                 value={opacity}
                 onChange={(e) => setOpacity(Number(e.target.value))}
                 className="w-14 accent-amber-500 opacity-60 hover:opacity-100 transition-opacity"
-                aria-label="调整透明度"
+                aria-label={uiText('auto.components.1345')}
               />
               {/* 刷新 */}
               <button
@@ -404,7 +405,7 @@ export const TodayRecommendWidget: React.FC = () => {
                 onClick={() => void fetchData(useCache)}
                 disabled={loading}
                 className="p-1 rounded-full text-muted-text hover:text-amber-500 transition-colors disabled:opacity-40"
-                aria-label="刷新数据"
+                aria-label={uiText('auto.components.899')}
               >
                 <RefreshCw className={clsx('w-3.5 h-3.5', loading && 'animate-spin')} />
               </button>
@@ -413,7 +414,7 @@ export const TodayRecommendWidget: React.FC = () => {
                 type="button"
                 onClick={() => setIsMinimized(true)}
                 className="p-1 rounded-full text-muted-text hover:text-foreground hover:bg-surface/60 transition-colors text-base leading-none"
-                aria-label="收起"
+                aria-label={uiText('auto.components.102')}
               >
                 −
               </button>
@@ -428,12 +429,12 @@ export const TodayRecommendWidget: React.FC = () => {
             {/* 模式切换 */}
             <div className="flex items-center justify-between bg-surface/40 px-3 py-2 rounded-xl border border-border/40">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-text">全 A 实时扫描</span>
-                <span className="text-[10px] text-amber-500/70">(消耗 Token)</span>
+                <span className="text-xs text-muted-text">{uiText('auto.components.1346')}</span>
+                <span className="text-[10px] text-amber-500/70">{uiText('auto.components.1347')}</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] text-muted-text">
-                  {useCache ? <span className="text-success">缓存</span> : <span className="text-warning animate-pulse font-semibold">实时</span>}
+                  {useCache ? <span className="text-success">{uiText('auto.components.565')}</span> : <span className="text-warning animate-pulse font-semibold">{uiText('auto.components.407')}</span>}
                 </span>
                 <button
                   type="button"
@@ -461,21 +462,21 @@ export const TodayRecommendWidget: React.FC = () => {
                 <SkeletonCard />
                 <SkeletonCard />
                 <p className="text-center text-xs text-primary/60 animate-bounce pt-1">
-                  {useCache ? '正在加载分析数据…' : 'AI 量化引擎推演中，请稍候…'}
+                  {useCache ? uiText('auto.components.1348') : uiText('auto.components.1349')}
                 </p>
               </div>
             ) : error ? (
               /* Error State */
               <div className="py-6 flex flex-col items-center gap-3 text-center">
                 <AlertCircle className="w-8 h-8 text-danger/60" />
-                <p className="text-sm text-muted-text">获取推荐数据失败</p>
+                <p className="text-sm text-muted-text">{uiText('auto.components.1350')}</p>
                 <p className="text-xs text-muted-text/70 max-w-[260px] break-words">{error}</p>
                 <button
                   type="button"
                   onClick={() => void fetchData(useCache)}
                   className="mt-1 px-4 py-1.5 rounded-lg bg-amber-500/10 text-amber-500 text-xs font-semibold hover:bg-amber-500/20 transition-colors"
                 >
-                  重试
+                  {uiText('auto.components.206')}
                 </button>
               </div>
             ) : data?.stocks?.length ? (
@@ -483,7 +484,7 @@ export const TodayRecommendWidget: React.FC = () => {
                 {/* 行情概览 */}
                 <div className="text-xs text-secondary-text leading-relaxed bg-gradient-to-r from-primary/8 to-transparent p-2.5 rounded-xl border-l-2 border-primary/60">
                   <span className="font-bold text-primary flex items-center gap-1 mb-1 text-[11px]">
-                    <LineChart className="w-3.5 h-3.5" /> 行情概览
+                    <LineChart className="w-3.5 h-3.5" /> {uiText('auto.components.1351')}
                   </span>
                   {data.market_overview}
                 </div>
@@ -506,14 +507,14 @@ export const TodayRecommendWidget: React.FC = () => {
 
                 {/* 免责声明 */}
                 <div className="text-[10px] text-muted-text/70 bg-danger/4 p-2.5 rounded-xl border border-danger/10 leading-relaxed">
-                  <span className="font-bold text-danger/70">免责声明：</span>
+                  <span className="font-bold text-danger/70">{uiText('auto.components.1352')}</span>
                   {data.risk_warning}
                 </div>
               </>
             ) : (
               <div className="py-10 text-center text-sm text-muted-text">
                 <div className="text-3xl mb-2 opacity-40">📭</div>
-                暂无推荐数据
+                {uiText('auto.components.1353')}
               </div>
             )}
           </div>

@@ -97,7 +97,7 @@ def render(
     from datetime import datetime
 
     try:
-        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, select_autoescape
     except ImportError:
         logger.warning("jinja2 not installed, report renderer disabled")
         return None
@@ -213,13 +213,37 @@ def render(
         safe_extra_context.pop("report_language", None)
         context.update(safe_extra_context)
 
+    # 后台覆盖的模板文本优先；读不到 / 渲染失败时回退到磁盘上的默认模板文件。
+    template_source = None
+    try:
+        from src.services.prompt_registry import REPORT_TEMPLATE_IDS, resolve_prompt
+
+        template_source = resolve_prompt(REPORT_TEMPLATE_IDS[platform])
+    except Exception as e:
+        logger.debug("Report template override unavailable for %s: %s", template_name, e)
+
+    file_system_loader = FileSystemLoader(str(templates_dir))
+    loaders = []
+    if template_source:
+        loaders.append(DictLoader({template_name: template_source}))
+    loaders.append(file_system_loader)
+
     try:
         env = Environment(
-            loader=FileSystemLoader(str(templates_dir)),
+            loader=ChoiceLoader(loaders),
             autoescape=select_autoescape(default=False),
         )
         template = env.get_template(template_name)
         return template.render(**context)
     except Exception as e:
         logger.warning("Report render failed for %s: %s", template_name, e)
+        if template_source:
+            try:
+                fallback_env = Environment(
+                    loader=file_system_loader,
+                    autoescape=select_autoescape(default=False),
+                )
+                return fallback_env.get_template(template_name).render(**context)
+            except Exception as fallback_exc:
+                logger.warning("Report fallback render failed for %s: %s", template_name, fallback_exc)
         return None

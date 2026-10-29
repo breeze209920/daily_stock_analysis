@@ -5,6 +5,7 @@ import type { PortfolioImportBrokerItem, PortfolioImportParseResponse, Portfolio
 import type { ParsedApiError } from '../../api/error';
 import { getParsedApiError } from '../../api/error';
 import { getCsvCommitVariant, getCsvParseVariant, formatBrokerLabel } from '../../utils/portfolioFormat';
+import { uiText } from '../../i18n/translate';
 
 const FALLBACK_BROKERS: PortfolioImportBrokerItem[] = [
   { broker: 'huatai', aliases: ['htsc'], displayName: '华泰' },
@@ -97,7 +98,7 @@ export const PortfolioImportPanel: React.FC<PortfolioImportPanelProps> = ({
 
   return (
     <Card padding="md">
-      <h3 className="text-sm font-semibold text-foreground mb-3">券商 CSV 导入</h3>
+      <h3 className="text-sm font-semibold text-foreground mb-3">{uiText('auto.components.1886')}</h3>
       <div className="space-y-2">
         {brokerLoadWarning ? (
           <InlineAlert
@@ -111,32 +112,32 @@ export const PortfolioImportPanel: React.FC<PortfolioImportPanelProps> = ({
             {brokers.length > 0 ? (
               brokers.map((item: PortfolioImportBrokerItem) => <option key={item.broker} value={item.broker}>{formatBrokerLabel(item.broker, item.displayName)}</option>)
             ) : (
-              <option value="huatai">huatai（华泰）</option>
+              <option value="huatai">{uiText('auto.components.1887')}</option>
             )}
           </select>
           <label className={PORTFOLIO_FILE_PICKER_CLASS}>
-            选择 CSV
+            {uiText('auto.components.1888')}
             <input type="file" accept=".csv" className="hidden"
               onChange={(e) => setCsvFile(e.target.files && e.target.files[0] ? e.target.files[0] : null)} />
           </label>
         </div>
         <div className="flex items-center gap-2 text-xs text-secondary-text">
           <input id="csv-dry-run" type="checkbox" checked={csvDryRun} onChange={(e) => setCsvDryRun(e.target.checked)} />
-          <label htmlFor="csv-dry-run">仅预演（不写入）</label>
+          <label htmlFor="csv-dry-run">{uiText('auto.components.1889')}</label>
         </div>
         <div className="flex gap-2">
           <button type="button" className="btn-secondary flex-1" disabled={!csvFile || csvParsing} onClick={() => void handleParseCsv()}>
-            {csvParsing ? '解析中...' : '解析文件'}
+            {csvParsing ? uiText('auto.components.1890') : uiText('auto.components.1891')}
           </button>
           <button type="button" className="btn-secondary flex-1"
             disabled={!csvFile || !writableAccountId || csvCommitting} onClick={() => void handleCommitCsv()}>
-            {csvCommitting ? '提交中...' : '提交导入'}
+            {csvCommitting ? uiText('auto.components.1892') : uiText('auto.components.1893')}
           </button>
         </div>
         {csvParseResult ? (
           <InlineAlert
             variant={getCsvParseVariant(csvParseResult)}
-            title="CSV 解析结果"
+            title={uiText('auto.components.1894')}
             message={`有效 ${csvParseResult.recordCount} 条，跳过 ${csvParseResult.skippedCount} 条，错误 ${csvParseResult.errorCount} 条。`}
             className="rounded-lg px-3 py-2 text-xs shadow-none"
           />
@@ -144,7 +145,7 @@ export const PortfolioImportPanel: React.FC<PortfolioImportPanelProps> = ({
         {csvCommitResult ? (
           <InlineAlert
             variant={getCsvCommitVariant(csvCommitResult, csvDryRun)}
-            title={csvDryRun ? 'CSV 预演结果' : 'CSV 提交结果'}
+            title={csvDryRun ? uiText('auto.components.2576') : uiText('auto.components.2577')}
             message={`${csvDryRun ? '预演检查' : '实际写入'}：写入 ${csvCommitResult.insertedCount} 条，重复 ${csvCommitResult.duplicateCount} 条，失败 ${csvCommitResult.failedCount} 条。`}
             className="rounded-lg px-3 py-2 text-xs shadow-none"
           />

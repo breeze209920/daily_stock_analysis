@@ -12,6 +12,7 @@ import { formatDateTime, formatNumber } from '../../utils/format';
 import type { SimBacktest, SimStrategyCatalogItem } from '../../types/sim';
 import { Cell, DataTable, pnlClass, Row, SideTag, SimMetricStrip, SimSection } from './shared';
 import { SIM_STRATEGY_PRESETS } from './referencePresets';
+import { uiText } from '../../i18n/translate';
 
 interface SimBacktestPanelProps {
   accountId: number | null;
@@ -135,14 +136,14 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
       {error ? <InlineAlert variant="danger" message={error} /> : null}
 
       <SimSection
-        title="策略回测"
-        subtitle="与模拟盘共用信号与费率口径，按下一根日线开盘价成交"
+        title={uiText('auto.components.2230')}
+        subtitle={uiText('auto.components.2231')}
         icon={FlaskConical}
         tone="primary"
       >
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-7">
           <Select
-            label="参考方案"
+            label={uiText('auto.components.2152')}
             value={presetId}
             onChange={applyPreset}
             options={[
@@ -154,18 +155,18 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
             ]}
           />
           <Select
-            label="策略"
+            label={uiText('auto.components.2232')}
             value={strategyType}
             onChange={pickType}
             options={catalog.map((item) => ({ value: item.type, label: item.label }))}
           />
-          <Input label="标的" value={symbol} onChange={(event) => setSymbol(event.target.value.trim())} />
-          <Input label="初始资金" type="number" min="1000" step="10000" value={capital} onChange={(event) => setCapital(event.target.value)} />
-          <Input label="止损(%)" type="number" min="0" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} />
-          <Input label="止盈(%)" type="number" min="0" value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} />
+          <Input label={uiText('auto.components.336')} value={symbol} onChange={(event) => setSymbol(event.target.value.trim())} />
+          <Input label={uiText('auto.components.2233')} type="number" min="1000" step="10000" value={capital} onChange={(event) => setCapital(event.target.value)} />
+          <Input label={uiText('auto.components.2162')} type="number" min="0" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} />
+          <Input label={uiText('auto.components.2163')} type="number" min="0" value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} />
           <div className="flex items-end">
             <Button onClick={() => void run()} isLoading={busy} className="w-full">
-              <Play className="h-4 w-4" /> 运行回测
+              <Play className="h-4 w-4" /> {uiText('auto.components.2234')}
             </Button>
           </div>
         </div>
@@ -236,11 +237,11 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
                 </ResponsiveContainer>
               </div>
             ) : (
-              <EmptyState title="无净值数据" />
+              <EmptyState title={uiText('auto.components.2235')} />
             )}
           </SimSection>
 
-          <SimSection title="回测成交明细" subtitle="按成交时间列出价格、数量、费用与已实现盈亏" icon={History}>
+          <SimSection title={uiText('auto.components.2236')} subtitle={uiText('auto.components.2237')} icon={History}>
             <DataTable
               head={['日期', '方向', '价格', '数量', '费用', '已实现盈亏']}
               isEmpty={!selected.trades?.length}
@@ -264,7 +265,7 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
         </>
       ) : null}
 
-      <SimSection title="历史回测记录" subtitle="保留每次回测的参数、区间与关键绩效指标" icon={History}>
+      <SimSection title={uiText('auto.components.2238')} subtitle={uiText('auto.components.2239')} icon={History}>
         <DataTable
           head={['时间', '名称', '策略', '标的', '区间', '收益率', '最大回撤', '胜率', '操作']}
           isEmpty={!runs.length}
@@ -283,7 +284,7 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
               <Cell>{formatNumber(item.metrics.win_rate_pct ?? 0)}%</Cell>
               <Cell>
                 <div className="flex gap-2">
-                  <Button size="xsm" variant="outline" onClick={() => void openRun(item.id)}>查看</Button>
+                  <Button size="xsm" variant="outline" onClick={() => void openRun(item.id)}>{uiText('auto.components.2240')}</Button>
                   <Button size="xsm" variant="ghost" onClick={() => void removeRun(item.id)}><Trash2 className="h-3 w-3" /></Button>
                 </div>
               </Cell>

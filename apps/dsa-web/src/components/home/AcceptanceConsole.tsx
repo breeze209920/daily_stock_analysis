@@ -8,6 +8,7 @@ import {
   type AcceptanceStatus,
 } from '../../api/acceptance';
 import { Tooltip } from '../common';
+import { uiText } from '../../i18n/translate';
 
 /** 轮询间隔：自检/修复由后端调度推进，前端只负责展示最新结论。 */
 const POLL_MS = 60_000;
@@ -77,7 +78,7 @@ function RepairList({ repairs }: { repairs: AcceptanceRepairAction[] }) {
                   : 'text-rose-500'
             }`}
           >
-            {item.skipped ? '跳过' : item.ok ? '已修复' : '修复失败'}
+            {item.skipped ? uiText('auto.components.1552') : item.ok ? uiText('auto.components.1553') : uiText('auto.components.1554')}
           </span>
           <span className="shrink-0 text-foreground">{item.action}</span>
           <Tooltip content={item.detail} side="top" className="min-w-0">
@@ -113,7 +114,7 @@ function ModuleCard({ module }: { module: AcceptanceModuleStatus }) {
         </Tooltip>
         <span className={`text-[10px] ${LEVEL_TEXT[module.status]}`}>{LEVEL_LABEL[module.status]}</span>
         {module.running ? (
-          <span className="text-[10px] text-amber-600 dark:text-amber-400">体检/修复中…</span>
+          <span className="text-[10px] text-amber-600 dark:text-amber-400">{uiText('auto.components.1555')}</span>
         ) : null}
         <span className="ml-auto font-mono text-[10px] text-muted-foreground">
           {module.lastRunAt ?? module.checkedAt}
@@ -142,18 +143,18 @@ function ModuleCard({ module }: { module: AcceptanceModuleStatus }) {
         </ul>
       ) : (
         <p className="mt-1.5 text-[10px] text-emerald-600 dark:text-emerald-400">
-          10 项验收全部通过，对外数据完整可用。
+          {uiText('auto.components.1556')}
         </p>
       )}
 
       {module.repairs && module.repairs.length > 0 ? (
         <div className="mt-1.5">
-          <p className="text-[10px] font-semibold text-muted-foreground">最近一轮自动修复</p>
+          <p className="text-[10px] font-semibold text-muted-foreground">{uiText('auto.components.1557')}</p>
           <RepairList repairs={module.repairs} />
         </div>
       ) : problems.length > 0 ? (
         <p className="mt-1.5 text-[10px] text-muted-foreground">
-          本轮暂无修复动作（下一轮调度会自动补修，也可点「立即体检」）。
+          {uiText('auto.components.1558')}
         </p>
       ) : null}
     </div>
@@ -247,7 +248,7 @@ export function AcceptanceConsole() {
 
   return (
     <section
-      aria-label="模块自动验收控制台"
+      aria-label={uiText('auto.components.1559')}
       className="border-t border-border/50 bg-card/60 px-3 py-1.5 text-xs"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -258,7 +259,7 @@ export function AcceptanceConsole() {
           className="inline-flex items-center gap-1.5 font-semibold text-foreground"
         >
           <span className={`h-1.5 w-1.5 rounded-full ${overallLevel ? LEVEL_DOT[overallLevel] : 'bg-slate-400'}`} />
-          模块自动验收
+          {uiText('auto.components.1560')}
           <span className="font-normal text-muted-foreground">{headline}</span>
           <span aria-hidden className="text-[10px] text-muted-foreground">{open ? '▲' : '▼'}</span>
         </button>
@@ -267,8 +268,8 @@ export function AcceptanceConsole() {
           <span className="text-[10px] text-muted-foreground">
             {disabled
               ? 'ACCEPTANCE_ENABLED=false'
-              : `每 ${status.scheduler.tickSeconds ?? '—'}s 一轮${status.scheduler.alive ? '' : ' · 调度未运行'}`}
-            {' · 最近体检 '}
+              : `每 ${status.scheduler.tickSeconds ?? '—'}s 一轮${status.scheduler.alive ? '' : ' ' + uiText('auto.components.1561')}`}
+            {' ' + uiText('auto.components.1562') + ' '}
             {status.checkedAt}
           </span>
         ) : null}
@@ -285,7 +286,7 @@ export function AcceptanceConsole() {
             onClick={() => void refresh()}
             className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
           >
-            刷新
+            {uiText('auto.components.547')}
           </button>
           <button
             type="button"
@@ -293,7 +294,7 @@ export function AcceptanceConsole() {
             onClick={() => void handleRun()}
             className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
           >
-            {triggering || (status?.running.length ?? 0) > 0 ? '体检中…' : '立即体检'}
+            {triggering || (status?.running.length ?? 0) > 0 ? uiText('auto.components.1563') : uiText('auto.components.1564')}
           </button>
         </span>
       </div>
@@ -306,8 +307,8 @@ export function AcceptanceConsole() {
           {modules.length === 0 ? (
             <p className="text-[10px] text-muted-foreground">
               {disabled
-                ? '后端总开关已关闭（ACCEPTANCE_ENABLED=false），不会自动体检与修复。'
-                : '尚未取到验收结论，可点击「刷新」重试。'}
+                ? uiText('auto.components.1565')
+                : uiText('auto.components.1566')}
             </p>
           ) : null}
         </div>
@@ -315,8 +316,8 @@ export function AcceptanceConsole() {
 
       {open && status ? (
         <div className="mt-2 flex flex-wrap gap-x-3 text-[10px] text-muted-foreground">
-          <span>审计目录 <span className="font-mono text-foreground">{status.auditDir}</span></span>
-          <span>{modules.some((item) => (item.repairs?.length ?? 0) > 0) ? '本轮已执行自动修复（详见各模块）' : '本轮无需修复'}</span>
+          <span>{uiText('auto.components.1567')} <span className="font-mono text-foreground">{status.auditDir}</span></span>
+          <span>{modules.some((item) => (item.repairs?.length ?? 0) > 0) ? uiText('auto.components.1568') : uiText('auto.components.1569')}</span>
         </div>
       ) : null}
     </section>

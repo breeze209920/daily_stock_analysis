@@ -17,6 +17,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useMarketColor } from '../hooks';
 import useSWR, { mutate } from 'swr';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
+import { uiText } from '../i18n/translate';
 
 const StockKLineDrawer = React.lazy(() =>
   import('../components/charts/StockKLineDrawer').then((module) => ({
@@ -874,14 +875,14 @@ export const AgentScreeningPanel: React.FC = () => {
         {/* Header */}
         <div className="p-4 border-b border-border/50 bg-surface/30">
           <div className="flex justify-between items-center mb-3">
-            <h3 className="font-semibold text-foreground text-sm">筛选流编排</h3>
+            <h3 className="font-semibold text-foreground text-sm">{uiText('auto.pages.1')}</h3>
             <div className="flex gap-1.5">
               <input type="file" accept=".json" className="hidden" ref={fileInputRef} onChange={handleImport} />
-              <button onClick={handleExportPrompts} disabled={polling} aria-label="导出配置"
+              <button onClick={handleExportPrompts} disabled={polling} aria-label={uiText('auto.pages.2')}
                 className="h-7 w-7 rounded-lg border border-border/50 flex items-center justify-center text-secondary-text hover:text-foreground hover:border-border transition-colors disabled:opacity-40">
                 <Download className="h-3.5 w-3.5" />
               </button>
-              <button onClick={() => fileInputRef.current?.click()} disabled={polling} aria-label="导入配置"
+              <button onClick={() => fileInputRef.current?.click()} disabled={polling} aria-label={uiText('auto.pages.3')}
                 className="h-7 w-7 rounded-lg border border-border/50 flex items-center justify-center text-secondary-text hover:text-foreground hover:border-border transition-colors disabled:opacity-40">
                 <Upload className="h-3.5 w-3.5" />
               </button>
@@ -889,12 +890,12 @@ export const AgentScreeningPanel: React.FC = () => {
                 onClick={() => { setEditingPrompt({ name: '', content: '', category: 'custom', is_active: true }); setIsModalOpen(true); }}
                 disabled={polling}
                 className="h-7 px-2.5 rounded-lg bg-primary/10 border border-primary/30 flex items-center gap-1 text-primary text-xs font-medium hover:bg-primary/20 transition-colors disabled:opacity-40">
-                <PlusCircle className="h-3.5 w-3.5" /> 新建
+                <PlusCircle className="h-3.5 w-3.5" /> {uiText('auto.components.1703')}
               </button>
             </div>
           </div>
           <input
-            type="text" placeholder="搜索提示词..."
+            type="text" placeholder={uiText('auto.pages.4')}
             value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
             className="w-full bg-background border border-border/50 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-primary/60 placeholder:text-muted-text"
           />
@@ -921,7 +922,7 @@ export const AgentScreeningPanel: React.FC = () => {
               ))}
             </div>
           ) : filteredPrompts.length === 0 ? (
-            <div className="text-center py-10 text-muted-text text-sm">暂无提示词</div>
+            <div className="text-center py-10 text-muted-text text-sm">{uiText('auto.pages.5')}</div>
           ) : filteredPrompts.map((prompt, idx) => (
             <motion.div layout key={prompt._id}
               className={`p-3 rounded-xl border transition-all cursor-default ${prompt.is_active ? 'border-primary/40 bg-primary/5' : 'border-border/40 bg-surface/10 opacity-55'}`}>
@@ -934,13 +935,13 @@ export const AgentScreeningPanel: React.FC = () => {
                 </div>
                 <div className="flex-shrink-0 flex gap-1.5 items-center">
                   {idx > 0 && (
-                    <button onClick={() => handleMovePrompt(idx, -1)} disabled={polling} title="上移"
+                    <button onClick={() => handleMovePrompt(idx, -1)} disabled={polling} title={uiText('auto.pages.6')}
                       className="text-muted-text hover:text-primary transition-colors disabled:opacity-40">
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
                   )}
                   {idx < filteredPrompts.length - 1 && (
-                    <button onClick={() => handleMovePrompt(idx, 1)} disabled={polling} title="下移"
+                    <button onClick={() => handleMovePrompt(idx, 1)} disabled={polling} title={uiText('auto.pages.7')}
                       className="text-muted-text hover:text-primary transition-colors disabled:opacity-40">
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -951,16 +952,16 @@ export const AgentScreeningPanel: React.FC = () => {
                     <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-all ${prompt.is_active ? 'left-4' : 'left-0.5'}`} />
                   </button>
                   <button onClick={() => { setEditingPrompt({ ...prompt, _id: undefined, name: prompt.name + ' (副本)' }); setIsModalOpen(true); }}
-                    disabled={polling} title="复制" className="text-muted-text hover:text-emerald-400 transition-colors disabled:opacity-40">
+                    disabled={polling} title={uiText('auto.pages.8')} className="text-muted-text hover:text-emerald-400 transition-colors disabled:opacity-40">
                     <Copy className="w-3.5 h-3.5" />
                   </button>
                   <button onClick={() => { setEditingPrompt(prompt); setIsModalOpen(true); }}
-                    disabled={polling} title="编辑" className="text-muted-text hover:text-primary transition-colors disabled:opacity-40">
+                    disabled={polling} title={uiText('auto.components.1865')} className="text-muted-text hover:text-primary transition-colors disabled:opacity-40">
                     <Edit className="w-3.5 h-3.5" />
                   </button>
                   {!prompt.is_system && (
                     <button onClick={() => handleDeletePrompt(prompt._id)}
-                      disabled={polling} title="删除" className="text-muted-text hover:text-red-400 transition-colors disabled:opacity-40">
+                      disabled={polling} title={uiText('auto.components.1284')} className="text-muted-text hover:text-red-400 transition-colors disabled:opacity-40">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}
@@ -968,7 +969,7 @@ export const AgentScreeningPanel: React.FC = () => {
               </div>
               <p className="text-[11px] text-secondary-text line-clamp-2 mt-1.5 ml-7 leading-relaxed">{prompt.content}</p>
               {prompt.is_system && (
-                <span className="mt-1.5 ml-7 inline-block text-[10px] px-1.5 py-0.5 rounded bg-surface/80 text-muted-text border border-border/40">系统预设</span>
+                <span className="mt-1.5 ml-7 inline-block text-[10px] px-1.5 py-0.5 rounded bg-surface/80 text-muted-text border border-border/40">{uiText('auto.pages.9')}</span>
               )}
             </motion.div>
           ))}
@@ -976,7 +977,7 @@ export const AgentScreeningPanel: React.FC = () => {
 
         {/* Footer stats */}
         <div className="p-3 border-t border-border/50 bg-surface/20 flex justify-between items-center">
-          <span className="text-xs text-muted-text">{activeCount} / {prompts.length} 条已启用</span>
+          <span className="text-xs text-muted-text">{activeCount} / {prompts.length} {uiText('auto.pages.10')}</span>
           <div className="flex gap-1">
             {Array.from({ length: Math.min(prompts.length, 8) }).map((_, i) => (
               <div key={i} className={`h-1.5 w-1.5 rounded-full ${i < activeCount ? 'bg-primary' : 'bg-border'}`} />
@@ -995,10 +996,10 @@ export const AgentScreeningPanel: React.FC = () => {
           <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
             <div>
               <h2 className="text-base font-bold text-foreground flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-primary" /> 执行控制台
+                <Sparkles className="h-4 w-4 text-primary" /> {uiText('auto.pages.11')}
               </h2>
               <p className="text-xs text-secondary-text mt-1">
-                引擎将严格按照左侧启用的提示词顺序，多轮漏斗式筛选 A 股票池。
+                {uiText('auto.pages.12')}
               </p>
             </div>
 
@@ -1033,28 +1034,28 @@ export const AgentScreeningPanel: React.FC = () => {
                   {taskStatus.status === 'processing' ? (
                     <button onClick={() => handleControlTask('pause')}
                       className="h-9 px-3 rounded-xl border border-yellow-500/50 text-yellow-400 text-xs flex items-center gap-1.5 hover:bg-yellow-500/10 transition-colors">
-                      <Pause className="h-3.5 w-3.5" /> 暂停
+                      <Pause className="h-3.5 w-3.5" /> {uiText('auto.components.784')}
                     </button>
                   ) : (
                     <button onClick={() => handleControlTask('resume')}
                       className="h-9 px-3 rounded-xl border border-emerald-500/50 text-emerald-400 text-xs flex items-center gap-1.5 hover:bg-emerald-500/10 transition-colors">
-                      <Play className="h-3.5 w-3.5" /> 继续
+                      <Play className="h-3.5 w-3.5" /> {uiText('auto.components.783')}
                     </button>
                   )}
                   <button onClick={() => handleControlTask('skip')}
                     className="h-9 px-3 rounded-xl border border-cyan-500/50 text-cyan-400 text-xs flex items-center gap-1.5 hover:bg-cyan-500/10 transition-colors">
-                    <FastForward className="h-3.5 w-3.5" /> 跳过
+                    <FastForward className="h-3.5 w-3.5" /> {uiText('auto.components.1552')}
                   </button>
                   <button onClick={() => handleControlTask('stop')}
                     className="h-9 px-3 rounded-xl border border-red-500/50 text-red-400 text-xs flex items-center gap-1.5 hover:bg-red-500/10 transition-colors">
-                    <Square className="h-3.5 w-3.5" /> 停止
+                    <Square className="h-3.5 w-3.5" /> {uiText('auto.pages.13')}
                   </button>
                 </>
               ) : (
                 <button onClick={handleStartScreening} disabled={submitting || polling || loading || activeCount === 0}
                   className="h-9 px-5 rounded-xl bg-primary text-primary-foreground text-sm font-medium flex items-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-primary/20">
                   <Play className="h-4 w-4" />
-                  {polling ? '排队中...' : '开始筛选'}
+                  {polling ? uiText('auto.pages.14') : uiText('auto.pages.15')}
                 </button>
               )}
             </div>
@@ -1064,14 +1065,14 @@ export const AgentScreeningPanel: React.FC = () => {
           <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/50 bg-surface/30 px-4 py-3">
             <div className="flex items-center gap-1.5 text-xs text-secondary-text">
               <TrendingUp className="h-3.5 w-3.5 text-primary" />
-              <span>股价筛选（元）</span>
+              <span>{uiText('auto.pages.16')}</span>
             </div>
             <div className="flex items-center gap-2">
               <input
                 type="number"
                 min="0"
                 step="0.01"
-                placeholder="最低价"
+                placeholder={uiText('auto.pages.17')}
                 value={priceMinInput}
                 onChange={(e) => setPriceMinInput(e.target.value)}
                 disabled={polling}
@@ -1082,7 +1083,7 @@ export const AgentScreeningPanel: React.FC = () => {
                 type="number"
                 min="0"
                 step="0.01"
-                placeholder="最高价"
+                placeholder={uiText('auto.pages.18')}
                 value={priceMaxInput}
                 onChange={(e) => setPriceMaxInput(e.target.value)}
                 disabled={polling}
@@ -1095,11 +1096,11 @@ export const AgentScreeningPanel: React.FC = () => {
                 disabled={polling}
                 className="flex items-center gap-1 text-[11px] text-muted-text hover:text-red-400 transition-colors disabled:opacity-40"
               >
-                <X className="h-3 w-3" /> 清除
+                <X className="h-3 w-3" /> {uiText('auto.components.1991')}
               </button>
             )}
             <span className="text-[11px] text-muted-text ml-auto">
-              只保留最新股价在该区间内的股票，空值表示不限
+              {uiText('auto.pages.19')}
             </span>
           </div>
 
@@ -1108,8 +1109,8 @@ export const AgentScreeningPanel: React.FC = () => {
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-1.5 text-xs text-secondary-text">
                 <FileJson className="h-3.5 w-3.5 text-amber-400" />
-                <span>自定义筛选指令</span>
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 text-[10px] ring-1 ring-amber-500/25">最高优先级</span>
+                <span>{uiText('auto.pages.20')}</span>
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 text-[10px] ring-1 ring-amber-500/25">{uiText('auto.pages.21')}</span>
               </div>
               {customInstructions !== '' && (
                 <button
@@ -1117,15 +1118,15 @@ export const AgentScreeningPanel: React.FC = () => {
                   disabled={polling}
                   className="flex items-center gap-1 text-[11px] text-muted-text hover:text-red-400 transition-colors disabled:opacity-40"
                 >
-                  <X className="h-3 w-3" /> 清除
+                  <X className="h-3 w-3" /> {uiText('auto.components.1991')}
                 </button>
               )}
               <span className="text-[11px] text-muted-text ml-auto">
-                将作为硬约束注入全部筛选步骤（如：妖股方向 / 剔除XX行业 / 市值大于100亿）
+                {uiText('auto.pages.22')}
               </span>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] text-muted-text">快捷方向：</span>
+              <span className="text-[10px] text-muted-text">{uiText('auto.pages.23')}</span>
               {SCREENING_DIRECTION_TEMPLATES.map((d) => {
                 const active = customInstructions.trim().startsWith(d.prefix);
                 return (
@@ -1153,7 +1154,7 @@ export const AgentScreeningPanel: React.FC = () => {
               disabled={polling}
               rows={2}
               maxLength={2000}
-              placeholder="例：选择妖股方向，只保留连板高度≥3且流通市值<80亿的标的，剔除ST与地产板块…"
+              placeholder={uiText('auto.pages.24')}
               className="mt-2 w-full h-[3.4rem] rounded-lg bg-surface border border-border/60 px-3 py-2 text-xs text-foreground resize-y focus:outline-none focus:border-primary/60 disabled:opacity-40"
             />
 
@@ -1161,7 +1162,7 @@ export const AgentScreeningPanel: React.FC = () => {
             <div className="mt-2.5 p-2.5 rounded-lg bg-card/60 border border-amber-500/25 space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 font-bold text-xs text-amber-500">
-                  <span>🐲 首板定龙头 · 绝密三招擒龙过滤项</span>
+                  <span>{uiText('auto.pages.25')}</span>
                 </div>
                 <button
                   type="button"
@@ -1172,20 +1173,20 @@ export const AgentScreeningPanel: React.FC = () => {
                   }}
                   className="text-[10.5px] font-medium text-amber-400 hover:text-amber-300 underline transition-colors"
                 >
-                  一键应用擒龙战法全套条件
+                  {uiText('auto.pages.26')}
                 </button>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-secondary-text">
                 {[
-                  '股价 ≤ 35元',
-                  '流通市值 ≤ 200亿',
-                  '近半年涨停 ≥ 3次',
-                  '排除一年内 ≥4连板',
-                  '板块梯队共振支撑',
-                  '排除一字板(10:30前首封)',
-                  '封单金额/成交额 ≥ 10%',
-                  '次日竞价换手 10%~15%',
+                  uiText('auto.pages.27'),
+                  uiText('auto.pages.28'),
+                  uiText('auto.pages.29'),
+                  uiText('auto.pages.30'),
+                  uiText('auto.pages.31'),
+                  uiText('auto.pages.32'),
+                  uiText('auto.pages.33'),
+                  uiText('auto.pages.34'),
                 ].map((label) => (
                   <div key={label} className="flex items-center gap-1.5">
                     <span aria-hidden="true" className="text-amber-500">✓</span>
@@ -1214,10 +1215,10 @@ export const AgentScreeningPanel: React.FC = () => {
                 className="w-4 h-4 rounded accent-primary"
               />
               <span className="text-xs text-secondary-text">
-                筛选完成后自动留存精选池到<span className="text-primary">个股栏</span>（幂等补录）
+                {uiText('auto.pages.35')}<span className="text-primary">{uiText('auto.pages.36')}</span>{uiText('auto.pages.37')}
               </span>
             </label>
-            <span className="text-[11px] text-muted-text ml-auto">开启后每次完成筛选自动加入跟踪，无需手动点击</span>
+            <span className="text-[11px] text-muted-text ml-auto">{uiText('auto.pages.38')}</span>
           </div>
 
           {/* 操作提示 */}
@@ -1259,7 +1260,7 @@ export const AgentScreeningPanel: React.FC = () => {
                       </span>
                       {taskStatus.status === 'processing' && (
                         <span className="text-xs text-muted-text">
-                          {(taskStatus.steps?.length ?? 0)} / {taskStatus.prompt_count ?? '?'} 步
+                          {(taskStatus.steps?.length ?? 0)} / {taskStatus.prompt_count ?? '?'} {uiText('auto.components.501')}
                         </span>
                       )}
                     </div>
@@ -1294,7 +1295,7 @@ export const AgentScreeningPanel: React.FC = () => {
                             <CheckCircle2 className="h-3 w-3 text-emerald-400 flex-shrink-0" />
                           )}
                           <span className="text-secondary-text">
-                            <span className="text-muted-text mr-1">第{i + 1}步</span>
+                            <span className="text-muted-text mr-1">{uiText('auto.pages.39')}{i + 1}{uiText('auto.components.501')}</span>
                             {step.prompt_name}
                           </span>
                         </div>
@@ -1317,12 +1318,12 @@ export const AgentScreeningPanel: React.FC = () => {
                 {taskStatus.data_context && (taskStatus.data_context.stock_count > 0 || (taskStatus.data_context.hotspots?.length || 0) > 0) && (
                   <div className="mt-3 rounded-lg border border-border/30 bg-card/40 p-3">
                     <div className="flex items-center gap-2 mb-2">
-                      <span className="text-[11px] font-semibold text-secondary-text">数据底座</span>
+                      <span className="text-[11px] font-semibold text-secondary-text">{uiText('auto.pages.40')}</span>
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                        {taskStatus.data_context.source === 'hot_stocks' ? '行情热点池' : taskStatus.data_context.source === 'alphasift' ? 'AlphaSift 量化池' : '降级运行'}
+                        {taskStatus.data_context.source === 'hot_stocks' ? uiText('auto.pages.41') : taskStatus.data_context.source === 'alphasift' ? uiText('auto.pages.42') : uiText('auto.pages.43')}
                       </span>
                       <span className="text-[10px] text-muted-text">
-                        基础池 {taskStatus.data_context.stock_count} 只 · 热点 {taskStatus.data_context.hotspot_count || 0} 个
+                        {uiText('auto.pages.44')} {taskStatus.data_context.stock_count} {uiText('auto.pages.45')} {taskStatus.data_context.hotspot_count || 0} {uiText('auto.components.901')}
                       </span>
                     </div>
                     {(taskStatus.data_context.top_stocks?.length || 0) > 0 && (
@@ -1350,7 +1351,7 @@ export const AgentScreeningPanel: React.FC = () => {
                 {(taskStatus.status === 'completed' || taskStatus.status === 'failed' || taskStatus.status === 'stopped') && (
                   <button onClick={() => { setTaskStatus(null); setActionError(''); }}
                     className="mt-3 text-xs text-muted-text hover:text-secondary-text flex items-center gap-1 transition-colors">
-                    <RefreshCw className="h-3 w-3" /> 清除状态，重新筛选
+                    <RefreshCw className="h-3 w-3" /> {uiText('auto.pages.46')}
                   </button>
                 )}
               </motion.div>
@@ -1362,7 +1363,7 @@ export const AgentScreeningPanel: React.FC = () => {
             <div className="border border-dashed border-border/40 rounded-xl p-6 text-center">
               <TrendingUp className="h-8 w-8 text-muted-text/50 mx-auto mb-2" />
               <p className="text-sm text-muted-text">
-                {activeCount === 0 ? '请先在左侧启用至少一条提示词' : `已选 ${activeCount} 条提示词，点击「开始筛选」启动 AI 多维分析`}
+                {activeCount === 0 ? uiText('auto.pages.47') : `已选 ${activeCount} 条提示词，点击「开始筛选」启动 AI 多维分析`}
               </p>
             </div>
           )}
@@ -1378,27 +1379,27 @@ export const AgentScreeningPanel: React.FC = () => {
               <div className="flex items-center justify-between mb-4 relative z-10">
                 <h3 className="text-base font-bold text-emerald-400 flex items-center gap-2">
                   <CheckCircle2 className="h-5 w-5" />
-                  精选股票池 <span className="text-sm font-normal text-muted-text">({(taskStatus?.final_stocks || lastFinalStocks)?.length || 0} 只)</span>
+                  {uiText('auto.pages.48')} <span className="text-sm font-normal text-muted-text">({(taskStatus?.final_stocks || lastFinalStocks)?.length || 0} {uiText('auto.pages.49')}</span>
                 </h3>
                 <div className="flex items-center gap-2">
                   <button onClick={handleEvaluateTask} disabled={evaluating || (!completedTaskId && !taskStatus?._id)}
                     className="h-8 px-3 rounded-lg border border-amber-500/40 text-amber-400 text-xs flex items-center gap-1.5 hover:bg-amber-500/10 transition-colors disabled:opacity-40">
                     {evaluating ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />} 
-                    回归准确性评测
+                    {uiText('auto.pages.50')}
                   </button>
                   <button onClick={handleTrackAll} disabled={isTrackingAll}
                     className="h-8 px-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-500 text-xs flex items-center gap-1.5 hover:bg-amber-500/20 transition-colors disabled:opacity-50">
                     {isTrackingAll ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <BookmarkCheck className="h-3.5 w-3.5" />} 
-                    一键加入个股栏
+                    {uiText('auto.pages.51')}
                   </button>
                   <button onClick={handleBatchAnalysis} disabled={analyzingBatch || !((taskStatus?.final_stocks || lastFinalStocks)?.length)}
                     className="h-8 px-3 rounded-lg border border-cyan-500/40 text-cyan-400 text-xs flex items-center gap-1.5 hover:bg-cyan-500/10 transition-colors disabled:opacity-50">
                     {analyzingBatch ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    批量深度分析
+                    {uiText('auto.components.866')}
                   </button>
                   <button onClick={handleExportResults}
                     className="h-8 px-3 rounded-lg border border-emerald-500/40 text-emerald-400 text-xs flex items-center gap-1.5 hover:bg-emerald-500/10 transition-colors">
-                    <FileJson className="h-3.5 w-3.5" /> 导出 CSV
+                    <FileJson className="h-3.5 w-3.5" /> {uiText('auto.components.314')}
                   </button>
                 </div>
               </div>
@@ -1408,9 +1409,9 @@ export const AgentScreeningPanel: React.FC = () => {
                 <div className="mb-4 px-4 py-3 rounded-xl border border-amber-500/20 bg-amber-500/5 text-xs text-secondary-text flex items-center gap-2 relative z-10">
                   <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
                   <span>
-                    本次筛选方向：
+                    {uiText('auto.pages.52')}
                     <span className="font-semibold text-amber-400">{screeningDirectionLabel(taskStatus.direction)}</span>
-                    <span className="ml-1 text-muted-text">（留存到个股栏的标的将自动贴上该方向标签）</span>
+                    <span className="ml-1 text-muted-text">{uiText('auto.pages.53')}</span>
                   </span>
                 </div>
               )}
@@ -1420,11 +1421,11 @@ export const AgentScreeningPanel: React.FC = () => {
                 <div className="mb-4 px-4 py-3 rounded-xl border border-primary/20 bg-primary/5 text-xs text-secondary-text flex items-center gap-2 relative z-10">
                   <SlidersHorizontal className="h-4 w-4 shrink-0 text-primary" />
                   <span>
-                    本次筛选已应用股价条件：
-                    {taskStatus?.price_min != null && <span className="font-semibold text-foreground"> ≥ {taskStatus.price_min} 元</span>}
-                    {taskStatus?.price_min != null && taskStatus?.price_max != null && <span> 且 </span>}
-                    {taskStatus?.price_max != null && <span className="font-semibold text-foreground"> ≤ {taskStatus.price_max} 元</span>}
-                    （最终名单已按最新实时股价硬过滤）
+                    {uiText('auto.pages.54')}
+                    {taskStatus?.price_min != null && <span className="font-semibold text-foreground"> ≥ {taskStatus.price_min} {uiText('auto.components.263')}</span>}
+                    {taskStatus?.price_min != null && taskStatus?.price_max != null && <span> {uiText('auto.pages.55')} </span>}
+                    {taskStatus?.price_max != null && <span className="font-semibold text-foreground"> ≤ {taskStatus.price_max} {uiText('auto.components.263')}</span>}
+                    {uiText('auto.pages.56')}
                   </span>
                 </div>
               )}
@@ -1434,15 +1435,15 @@ export const AgentScreeningPanel: React.FC = () => {
                 <div className="mb-4 px-4 py-3 rounded-xl border border-amber-500/20 bg-amber-500/5 text-xs text-secondary-text relative z-10">
                   <div className="flex items-center gap-2">
                     <FileJson className="h-4 w-4 shrink-0 text-amber-400" />
-                    <span className="font-medium text-amber-400">本次筛选已应用自定义指令（最高优先级硬约束）</span>
+                    <span className="font-medium text-amber-400">{uiText('auto.pages.57')}</span>
                     <button
                       type="button"
                       onClick={handleCopyInstructions}
-                      aria-label="复制本次自定义指令"
+                      aria-label={uiText('auto.pages.58')}
                       className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-muted-text hover:text-amber-400 transition-colors"
                     >
                       {instructionsCopied ? <CheckCircle2 className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      {instructionsCopied ? '已复制' : '复制'}
+                      {instructionsCopied ? uiText('auto.pages.59') : uiText('auto.pages.8')}
                     </button>
                   </div>
                   <p className="mt-1.5 whitespace-pre-wrap break-words text-foreground/90 pl-6">
@@ -1463,22 +1464,22 @@ export const AgentScreeningPanel: React.FC = () => {
                 <div className="mb-4 bg-surface/50 border border-border/50 rounded-xl p-4 relative z-10">
                   <div className="flex justify-between items-center mb-3">
                     <h4 className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
-                      🎯 1D / 3D / 5D 后真实涨幅回归分析
+                      {uiText('auto.pages.60')}
                     </h4>
                     <span className="text-[10px] text-muted-text">
-                      评测时间：{formatLocalDateTime(evaluationResult.summary.evaluated_at)}
+                      {uiText('auto.pages.61')}{formatLocalDateTime(evaluationResult.summary.evaluated_at)}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
                     <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
-                      <span className="text-[10px] text-muted-text block mb-1">胜率 (1D / 3D / 5D)</span>
+                      <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.62')}</span>
                       <span className="text-xs font-semibold text-foreground">
                         {evaluationResult.summary.win_rate_1d}% / <span className="text-red-400">{evaluationResult.summary.win_rate_3d}%</span> / {evaluationResult.summary.win_rate_5d}%
                       </span>
                     </div>
                     <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
-                      <span className="text-[10px] text-muted-text block mb-1">平均收益 (1D / 3D / 5D)</span>
+                      <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.63')}</span>
                       <span className="text-xs font-semibold text-red-400">
                         {evaluationResult.summary.avg_return_1d >= 0 ? '+' : ''}{evaluationResult.summary.avg_return_1d}% / 
                         {evaluationResult.summary.avg_return_3d >= 0 ? '+' : ''}{evaluationResult.summary.avg_return_3d}% / 
@@ -1486,13 +1487,13 @@ export const AgentScreeningPanel: React.FC = () => {
                       </span>
                     </div>
                     <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
-                      <span className="text-[10px] text-muted-text block mb-1">平均最大下探 / 样本量</span>
+                      <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.64')}</span>
                       <span className="text-xs font-semibold text-emerald-400">
-                        {evaluationResult.summary.avg_max_drawdown}% <span className="text-[10px] text-muted-text font-normal">/ {evaluationResult.summary.valid_stocks_count}只</span>
+                        {evaluationResult.summary.avg_max_drawdown}% <span className="text-[10px] text-muted-text font-normal">/ {evaluationResult.summary.valid_stocks_count}{uiText('auto.components.292')}</span>
                       </span>
                     </div>
                     <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
-                      <span className="text-[10px] text-muted-text block mb-1">AI 打分与收益相关性</span>
+                      <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.65')}</span>
                       <span className="text-xs font-semibold text-amber-400">
                         {evaluationResult.summary.score_return_correlation}
                       </span>
@@ -1503,7 +1504,7 @@ export const AgentScreeningPanel: React.FC = () => {
                     {evaluationResult.summary.best_performer && (
                       <div className="flex-1 bg-red-500/5 border border-red-500/10 rounded-lg px-3 py-2 flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="text-[9px] bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded font-medium">最佳标的</span>
+                          <span className="text-[9px] bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded font-medium">{uiText('auto.pages.66')}</span>
                           <span className="text-xs font-bold text-foreground">{evaluationResult.summary.best_performer.name}</span>
                           <span className="text-[9px] font-mono text-muted-text">{evaluationResult.summary.best_performer.code}</span>
                         </div>
@@ -1513,7 +1514,7 @@ export const AgentScreeningPanel: React.FC = () => {
                     {evaluationResult.summary.worst_performer && (
                       <div className="flex-1 bg-emerald-500/5 border border-emerald-500/10 rounded-lg px-3 py-2 flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="text-[9px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-medium">防守表现</span>
+                          <span className="text-[9px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-medium">{uiText('auto.pages.67')}</span>
                           <span className="text-xs font-bold text-foreground">{evaluationResult.summary.worst_performer.name}</span>
                           <span className="text-[9px] font-mono text-muted-text">{evaluationResult.summary.worst_performer.code}</span>
                         </div>
@@ -1523,12 +1524,12 @@ export const AgentScreeningPanel: React.FC = () => {
                   </div>
 
                   <p className="text-[10px] text-muted-text mt-2 leading-relaxed">
-                    诊断结论：AI 打分与个股 3D 收益率的相关系数为 <span className="font-bold text-foreground">{evaluationResult.summary.score_return_correlation}</span>。
+                    {uiText('auto.pages.68')} <span className="font-bold text-foreground">{evaluationResult.summary.score_return_correlation}</span>。
                     {evaluationResult.summary.score_return_correlation > 0.3 
-                      ? ' 强正相关性，表明高评分选股池的未来表现显著优于低分，模型打分排序有效。' 
+                      ? ' ' + uiText('auto.pages.69') 
                       : evaluationResult.summary.score_return_correlation > 0 
-                      ? ' 弱正相关性，表明排序起到了温和的分类效果，需配合基本面二次核验。' 
-                      : ' 负相关或弱相关，说明模型给出的评分与未来走势出现了倒挂，需严格按照策略交易卡设定止损止盈防线。'}
+                      ? ' ' + uiText('auto.pages.70') 
+                      : ' ' + uiText('auto.pages.71')}
                   </p>
                 </div>
               )}
@@ -1542,9 +1543,9 @@ export const AgentScreeningPanel: React.FC = () => {
                     {appliedWeather.status === 'sunny' ? '☀️' : appliedWeather.status === 'cloudy' ? '⛅' : appliedWeather.status === 'rain' ? '🌧️' : '⛈️'}
                   </div>
                   <div className="flex-1">
-                    <div className="text-sm font-bold text-foreground mb-0.5">当前大盘气候系数已应用</div>
+                    <div className="text-sm font-bold text-foreground mb-0.5">{uiText('auto.pages.72')}</div>
                     <div className="text-xs text-secondary-text leading-relaxed">
-                      系统检测到筛选时大盘处于「{appliedWeather.status === 'sunny' ? '晴天' : appliedWeather.status === 'cloudy' ? '多云' : appliedWeather.status === 'rain' ? '雨天' : '暴风雨'}」状态（{appliedWeather.description}）。以下个股的预测与评级已自动叠加气候防御系数修正。
+                      {uiText('auto.pages.73')}{appliedWeather.status === 'sunny' ? uiText('auto.pages.74') : appliedWeather.status === 'cloudy' ? uiText('auto.pages.75') : appliedWeather.status === 'rain' ? uiText('auto.pages.76') : uiText('auto.pages.77')}{uiText('auto.pages.78')}{appliedWeather.description}{uiText('auto.pages.79')}
                     </div>
                   </div>
                 </div>
@@ -1554,8 +1555,8 @@ export const AgentScreeningPanel: React.FC = () => {
               <div className="flex flex-col gap-3 relative z-10">
                 {(taskStatus?.final_stocks || lastFinalStocks || []).length === 0 ? (
                   <div className="text-center py-10 text-muted-text bg-surface/20 rounded-xl border border-dashed border-border/50">
-                    <p>经过多维交叉验证，当前未筛选出完全符合所有条件的个股。</p>
-                    <p className="text-xs mt-2">提示：尝试减少筛选条件，或在不同市场环境下重试。</p>
+                    <p>{uiText('auto.pages.80')}</p>
+                    <p className="text-xs mt-2">{uiText('auto.pages.81')}</p>
                   </div>
                 ) : (taskStatus?.final_stocks || lastFinalStocks || []).map((stock: any, i: number) => {
                   const scoreColor = stock.score >= 80 ? 'text-emerald-400' : stock.score >= 60 ? 'text-yellow-400' : 'text-muted-text';
@@ -1580,7 +1581,7 @@ export const AgentScreeningPanel: React.FC = () => {
                                 <button
                                   onClick={() => toggleTrackStock(stock)}
                                   className={`p-1 rounded-md transition-colors flex items-center justify-center ${trackedStocks[stock.code] ? 'bg-amber-500/10 text-amber-400' : 'bg-surface/80 text-muted-text hover:bg-surface hover:text-secondary-text border border-border/50'}`}
-                                  title={trackedStocks[stock.code] ? '已留存' : '留存跟踪'}
+                                  title={trackedStocks[stock.code] ? uiText('auto.components.863') : uiText('auto.pages.679')}
                                 >
                                   {trackedStocks[stock.code] ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}
                                 </button>
@@ -1595,7 +1596,7 @@ export const AgentScreeningPanel: React.FC = () => {
                                     }
                                   }}
                                   className="p-1 rounded-md transition-colors flex items-center justify-center bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
-                                  title="加入个股栏进行深度分析与回测"
+                                  title={uiText('auto.pages.82')}
                                 >
                                   <Sparkles className="h-3.5 w-3.5" />
                                 </button>
@@ -1615,7 +1616,7 @@ export const AgentScreeningPanel: React.FC = () => {
 
                         {/* 中左侧：评分和星级 */}
                         <div className="flex items-center md:items-start justify-between md:flex-col md:w-24 shrink-0 border-t border-border/30 pt-3 md:pt-0 md:border-0">
-                          <div className={`text-sm font-bold ${scoreColor}`}>综合评分 {stock.score}</div>
+                          <div className={`text-sm font-bold ${scoreColor}`}>{uiText('auto.components.1962')} {stock.score}</div>
                           <div className="flex gap-0.5 text-yellow-400 mt-0 md:mt-1.5">
                             {Array.from({ length: 5 }).map((_, idx) => (
                               <svg key={idx} className={`w-3.5 h-3.5 ${idx < stars ? 'fill-current' : 'text-border/50 fill-current'}`} viewBox="0 0 20 20">
@@ -1629,26 +1630,26 @@ export const AgentScreeningPanel: React.FC = () => {
                         <div className="flex-1 flex flex-col gap-2 border-t border-border/30 pt-3 md:pt-0 md:border-0">
                           <div className="grid grid-cols-3 gap-3">
                             <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                              <span className="text-[10px] text-muted-text block mb-1">短期 (1-3月)</span>
-                              <span className="text-xs text-foreground leading-relaxed">{stock.short_term || '暂无数据'}</span>
+                              <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.83')}</span>
+                              <span className="text-xs text-foreground leading-relaxed">{stock.short_term || uiText('auto.pages.84')}</span>
                             </div>
                             <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                              <span className="text-[10px] text-muted-text block mb-1">中期 (3-6月)</span>
-                              <span className="text-xs text-foreground leading-relaxed">{stock.mid_term || '暂无数据'}</span>
+                              <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.85')}</span>
+                              <span className="text-xs text-foreground leading-relaxed">{stock.mid_term || uiText('auto.pages.84')}</span>
                             </div>
                             <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                              <span className="text-[10px] text-muted-text block mb-1">长期 (6月+)</span>
-                              <span className="text-xs text-foreground leading-relaxed">{stock.long_term || '暂无数据'}</span>
+                              <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.86')}</span>
+                              <span className="text-xs text-foreground leading-relaxed">{stock.long_term || uiText('auto.pages.84')}</span>
                             </div>
                           </div>
                           
                           <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                            <span className="text-[10px] text-muted-text block mb-1">核心风险</span>
-                            <span className="text-xs text-red-400/90 leading-relaxed">{stock.risk || '暂无数据'}</span>
+                            <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.87')}</span>
+                            <span className="text-xs text-red-400/90 leading-relaxed">{stock.risk || uiText('auto.pages.84')}</span>
                           </div>
                           
                           <div className="flex gap-2 items-start mt-1 bg-primary/5 rounded-lg p-2.5 border border-primary/10">
-                            <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-primary/20 text-primary border border-primary/30 font-medium">投资建议</span>
+                            <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-primary/20 text-primary border border-primary/30 font-medium">{uiText('auto.pages.88')}</span>
                             <span className="text-xs text-secondary-text leading-relaxed">{stock.advice || stock.reason}</span>
                           </div>
                         </div>
@@ -1666,12 +1667,12 @@ export const AgentScreeningPanel: React.FC = () => {
         <div className="border border-border/50 bg-card rounded-2xl p-4 shadow-sm">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-              <Clock className="h-4 w-4 text-primary" /> 任务历史
-              <span className="text-[11px] font-normal text-muted-text">最近 20 条</span>
+              <Clock className="h-4 w-4 text-primary" /> {uiText('auto.pages.89')}
+              <span className="text-[11px] font-normal text-muted-text">{uiText('auto.pages.90')}</span>
             </h3>
             <button onClick={refreshScreeningData} disabled={taskHistoryLoading}
               className="flex items-center gap-1 text-[11px] text-muted-text hover:text-primary transition-colors disabled:opacity-40">
-              <RefreshCw className={`h-3 w-3 ${taskHistoryLoading ? 'animate-spin' : ''}`} /> 刷新
+              <RefreshCw className={`h-3 w-3 ${taskHistoryLoading ? 'animate-spin' : ''}`} /> {uiText('auto.components.547')}
             </button>
           </div>
 
@@ -1684,19 +1685,19 @@ export const AgentScreeningPanel: React.FC = () => {
             <div className="mb-3 rounded-lg border border-border/30 bg-surface/20 p-3">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-2">
                 <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
-                  <div className="text-[10px] text-muted-text">已评测任务</div>
+                  <div className="text-[10px] text-muted-text">{uiText('auto.pages.91')}</div>
                   <div className="text-sm font-bold text-foreground">{screeningStats.count}</div>
                 </div>
                 <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
-                  <div className="text-[10px] text-muted-text">平均 1D 胜率</div>
+                  <div className="text-[10px] text-muted-text">{uiText('auto.pages.92')}</div>
                   <div className="text-sm font-bold text-foreground">{screeningStats.avgWin1d.toFixed(1)}%</div>
                 </div>
                 <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
-                  <div className="text-[10px] text-muted-text">平均 3D 胜率</div>
+                  <div className="text-[10px] text-muted-text">{uiText('auto.pages.93')}</div>
                   <div className="text-sm font-bold text-emerald-400">{screeningStats.avgWin3d.toFixed(1)}%</div>
                 </div>
                 <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
-                  <div className="text-[10px] text-muted-text">平均 3D 收益</div>
+                  <div className="text-[10px] text-muted-text">{uiText('auto.pages.94')}</div>
                   <div className={`text-sm font-bold ${screeningStats.avgRet3d >= 0 ? 'text-red-400' : 'text-emerald-400'}`}>
                     {screeningStats.avgRet3d > 0 ? '+' : ''}{screeningStats.avgRet3d.toFixed(2)}%
                   </div>
@@ -1704,12 +1705,12 @@ export const AgentScreeningPanel: React.FC = () => {
               </div>
               <div className="flex items-center gap-3">
                 <div className="text-[10px] text-muted-text shrink-0">
-                  最佳任务 3D 胜率 <span className="text-primary font-semibold">{screeningStats.bestWin3d}%</span>
+                  {uiText('auto.pages.95')} <span className="text-primary font-semibold">{screeningStats.bestWin3d}%</span>
                   {screeningStats.bestDate && (
                     <span className="block text-[9px] text-muted-text mt-0.5">{new Date(screeningStats.bestDate).toLocaleDateString('zh-CN')}</span>
                   )}
                 </div>
-                <div className="flex items-end gap-1 h-10 flex-1" aria-label="最近 10 次任务 3D 胜率趋势">
+                <div className="flex items-end gap-1 h-10 flex-1" aria-label={uiText('auto.pages.96')}>
                   {screeningStats.recent.map((v: number, i: number) => (
                     <div key={i}
                       className={`flex-1 rounded-t ${v >= 50 ? 'bg-emerald-400/70' : 'bg-red-400/50'}`}
@@ -1721,12 +1722,12 @@ export const AgentScreeningPanel: React.FC = () => {
               </div>
               {screeningStats.weatherBuckets.length > 0 && (
                 <div className="mt-2 pt-2 border-t border-border/30">
-                  <div className="text-[10px] text-muted-text mb-1.5">按筛选时大盘天气归因（3D 胜率）</div>
+                  <div className="text-[10px] text-muted-text mb-1.5">{uiText('auto.pages.97')}</div>
                   <div className="flex flex-wrap gap-2">
                     {screeningStats.weatherBuckets.map((b) => (
                       <div key={b.status} className="flex items-center gap-1.5 rounded-lg bg-card/60 border border-border/30 px-2 py-1 text-[10px]">
                         <span>{b.label}</span>
-                        <span className="text-muted-text">({b.count}次)</span>
+                        <span className="text-muted-text">({b.count}{uiText('auto.pages.98')}</span>
                         <span className={`font-semibold ${b.win3d >= 50 ? 'text-emerald-400' : 'text-red-400'}`}>{b.win3d.toFixed(1)}%</span>
                       </div>
                     ))}
@@ -1739,7 +1740,7 @@ export const AgentScreeningPanel: React.FC = () => {
           {taskHistory.length === 0 ? (
             !taskHistoryLoading && (
               <div className="text-center py-6 text-muted-text text-xs border border-dashed border-border/40 rounded-lg">
-                暂无历史筛选任务
+                {uiText('auto.pages.99')}
               </div>
             )
           ) : (
@@ -1753,8 +1754,8 @@ export const AgentScreeningPanel: React.FC = () => {
                         {STATUS_MAP[t.status]?.label ?? t.status}
                       </span>
                       {t.evaluation?.valid_stocks_count ? (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-normal" aria-label="已评测（1D/3D/5D 真实表现）">
-                          🎯 3D胜率 {t.evaluation.win_rate_3d}% · 收益 {t.evaluation.avg_return_3d}%
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-normal" aria-label={uiText('auto.pages.100')}>
+                          {uiText('auto.pages.101')} {t.evaluation.win_rate_3d}{uiText('auto.pages.102')} {t.evaluation.avg_return_3d}%
                         </span>
                       ) : null}
                       <span className="text-[10px] text-muted-text font-mono">
@@ -1770,11 +1771,11 @@ export const AgentScreeningPanel: React.FC = () => {
                       {t.prompt_count ? `${t.prompt_count} 条提示词 · ` : ''}
                       {t.final_stock_count != null ? `${t.final_stock_count} 只标的 · ` : ''}
                       {t.price_min != null || t.price_max != null
-                        ? `股价 ${t.price_min ?? '不限'} ~ ${t.price_max ?? '不限'} 元`
-                        : '无价格条件'}
+                        ? `股价 ${t.price_min ?? uiText('auto.pages.103')} ~ ${t.price_max ?? uiText('auto.pages.103')} 元`
+                        : uiText('auto.pages.104')}
                       {t.market_snapshot?.up_count != null && (
                         <>
-                          {' · '}涨 {t.market_snapshot.up_count} / 跌 {t.market_snapshot.down_count ?? 0}
+                          {' · '}{uiText('auto.components.806')} {t.market_snapshot.up_count} {uiText('auto.components.822')} {t.market_snapshot.down_count ?? 0}
                         </>
                       )}
                     </div>
@@ -1782,12 +1783,12 @@ export const AgentScreeningPanel: React.FC = () => {
                   <div className="flex items-center gap-1 shrink-0">
                     <button onClick={() => handleViewTask(t._id)}
                       className="h-7 px-2.5 rounded-lg border border-border/50 text-[11px] text-secondary-text hover:text-primary hover:border-primary/40 transition-colors">
-                      查看
+                      {uiText('auto.components.2240')}
                     </button>
                     <button onClick={() => handleDeleteTask(t._id)}
                       disabled={['pending', 'processing', 'paused'].includes(t.status)}
                       className="h-7 px-2.5 rounded-lg border border-border/50 text-[11px] text-muted-text hover:text-red-400 hover:border-red-400/40 transition-colors disabled:opacity-40"
-                      title={['pending', 'processing', 'paused'].includes(t.status) ? '运行中的任务不可删除' : '删除记录'}>
+                      title={['pending', 'processing', 'paused'].includes(t.status) ? uiText('auto.pages.680') : uiText('auto.components.1719')}>
                       <Trash2 className="h-3 w-3" />
                     </button>
                   </div>
@@ -1819,34 +1820,34 @@ export const AgentScreeningPanel: React.FC = () => {
             <motion.div initial={{ scale: 0.95, y: 10 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, y: 10 }}
               className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-lg p-6">
               <div className="flex justify-between items-center mb-5">
-                <h3 className="text-base font-bold">{editingPrompt._id ? '编辑提示词' : '新建自定义提示词'}</h3>
+                <h3 className="text-base font-bold">{editingPrompt._id ? uiText('auto.pages.105') : uiText('auto.pages.106')}</h3>
                 <button onClick={() => setIsModalOpen(false)} className="text-muted-text hover:text-foreground"><X className="w-5 h-5" /></button>
               </div>
               <div className="space-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-secondary-text mb-1.5">策略名称</label>
+                  <label className="block text-xs font-medium text-secondary-text mb-1.5">{uiText('auto.pages.107')}</label>
                   <input type="text"
                     className="w-full bg-surface border border-border rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-primary/60"
                     value={editingPrompt.name ?? ''} onChange={e => setEditingPrompt({ ...editingPrompt, name: e.target.value })}
-                    disabled={editingPrompt.is_system} placeholder="例如：高成长动量策略" />
+                    disabled={editingPrompt.is_system} placeholder={uiText('auto.pages.108')} />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-secondary-text mb-1.5">筛选指令（AI 提示词）</label>
+                  <label className="block text-xs font-medium text-secondary-text mb-1.5">{uiText('auto.pages.109')}</label>
                   <textarea
                     className="w-full bg-surface border border-border rounded-xl px-3 py-2.5 text-sm h-36 resize-none focus:outline-none focus:border-primary/60 leading-relaxed"
                     value={editingPrompt.content ?? ''} onChange={e => setEditingPrompt({ ...editingPrompt, content: e.target.value })}
-                    placeholder="请筛选出近3年净利润年均增速 > 25%，ROE > 15%，且市盈率低于行业均值的 A 股..." />
+                    placeholder={uiText('auto.pages.110')} />
                 </div>
                 <div className="flex justify-between items-center pt-2">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={editingPrompt.is_active ?? true}
                       onChange={e => setEditingPrompt({ ...editingPrompt, is_active: e.target.checked })}
                       className="w-4 h-4 rounded" />
-                    <span className="text-sm text-secondary-text">立即启用</span>
+                    <span className="text-sm text-secondary-text">{uiText('auto.pages.111')}</span>
                   </label>
                   <div className="flex gap-2">
-                    <button onClick={() => setIsModalOpen(false)} className="h-9 px-4 rounded-xl border border-border text-sm text-secondary-text hover:text-foreground transition-colors">取消</button>
-                    <button onClick={handleSavePrompt} className="h-9 px-4 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors">保存</button>
+                    <button onClick={() => setIsModalOpen(false)} className="h-9 px-4 rounded-xl border border-border text-sm text-secondary-text hover:text-foreground transition-colors">{uiText('auto.components.295')}</button>
+                    <button onClick={handleSavePrompt} className="h-9 px-4 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors">{uiText('auto.components.1862')}</button>
                   </div>
                 </div>
               </div>

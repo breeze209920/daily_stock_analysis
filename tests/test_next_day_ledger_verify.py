@@ -257,3 +257,33 @@ def test_verify_marks_large_deviation_as_quality_issue(monkeypatch, tmp_path):
     finally:
         conn.close()
     assert row["actual_quality_reason"] == ledger._ACTUAL_DEVIATION_REASON
+
+
+def test_grade_row_treats_flat_forecast_as_neutral(monkeypatch):
+    """D1b：预测收盘≈昨收（锚点优先）时不做方向判断，不把真实单边日判成「方向反转」。"""
+    monkeypatch.setenv("KRONOS_NEXT_DAY_GRADE_FLAT_PCT", "0.05")
+    row = {
+        "anchor_close": 10.0,
+        "actual_close": 10.30,       # 实际上涨 3%
+        "pred_close": 10.0,          # 预测持平（anchor 模式）
+        "dev_close_pct": (10.0 - 10.30) / 10.30 * 100.0,
+    }
+    out = ledger.grade_row(row)
+
+    assert out["direction_ok"] is None
+    assert out["grade"] == "偏离"          # 只按 |偏离| 分档，不再因方向判错
+
+
+def test_grade_row_still_flags_real_reversal(monkeypatch):
+    """预测有明确方向（> 死区）且与实际相反时，仍判「错误·方向反转」。"""
+    monkeypatch.setenv("KRONOS_NEXT_DAY_GRADE_FLAT_PCT", "0.05")
+    row = {
+        "anchor_close": 10.0,
+        "actual_close": 10.30,       # 实际 +3%
+        "pred_close": 9.90,          # 预测 −1%（明确看跌）
+        "dev_close_pct": (9.90 - 10.30) / 10.30 * 100.0,
+    }
+    out = ledger.grade_row(row)
+
+    assert out["direction_ok"] is False
+    assert out["grade"] == "错误"

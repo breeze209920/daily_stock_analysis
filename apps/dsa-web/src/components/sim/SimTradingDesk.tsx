@@ -52,6 +52,7 @@ import {
   pnlClass,
   type SimSegmentItem,
 } from './shared';
+import { uiText } from '../../i18n/translate';
 
 export interface SimTradingDeskProps {
   mode?: 'home' | 'page';
@@ -584,8 +585,8 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
   const renderPositions = () => (
     <div className="rounded-lg border border-border/60 bg-card/70">
       <PanelTitle
-        title="当前持仓"
-        subtitle="行情与浮动盈亏实时刷新；可直接从持仓发起买入或卖出。"
+        title={uiText('auto.components.2419')}
+        subtitle={uiText('auto.components.2420')}
         actions={
           <>
             {signals.length > 0 ? (
@@ -603,8 +604,8 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
       />
       {livePositions.length === 0 ? (
         <EmptyPanel
-          title="暂无持仓"
-          description="在右侧输入股票代码并提交买入委托。成交后，持仓、成本和盈亏会在这里更新。"
+          title={uiText('auto.components.2421')}
+          description={uiText('auto.components.2422')}
           action={
             <Button size="sm" variant="secondary" onClick={() => openTicket(symbol || candidates[0]?.code || '', 'buy')}>
               开始买入
@@ -663,7 +664,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                     {position.signal.label}
                   </span>
                 ) : (
-                  <span className="text-[10px] text-muted-text">观察</span>
+                  <span className="text-[10px] text-muted-text">{uiText('auto.components.1491')}</span>
                 )}
               </Cell>
               <Cell>
@@ -673,7 +674,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                     variant="danger-subtle"
                     onClick={() => openTicket(position.symbol, 'buy', { quantity: LOT_SIZE, name: position.name })}
                   >
-                    买
+                    {uiText('auto.components.1524')}
                   </Button>
                   <Button
                     size="xsm"
@@ -686,7 +687,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                       })
                     }
                   >
-                    卖
+                    {uiText('auto.components.1525')}
                   </Button>
                   {onSelectStock ? (
                     <Button
@@ -710,8 +711,8 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
   const renderOrders = () => (
     <div className="rounded-lg border border-border/60 bg-card/70">
       <PanelTitle
-        title="委托记录"
-        subtitle="待成交委托可撤单；人工买入成交后 10 分钟内可按规则撤销建仓。"
+        title={uiText('auto.components.2423')}
+        subtitle={uiText('auto.components.2424')}
         actions={
           <Button
             size="sm"
@@ -763,7 +764,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                 </span>
               </Cell>
               <Cell className="font-mono text-[11px]">
-                {order.orderType === 'limit' ? `限价 ${money(order.limitPrice)}` : '市价'}
+                {order.orderType === 'limit' ? `限价 ${money(order.limitPrice)}` : uiText('auto.components.2342')}
               </Cell>
               <Cell className="font-mono text-[11px]">
                 {qty(order.quantity)} / {qty(order.quantityFilled)}
@@ -774,19 +775,19 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               <Cell>
                 <div className="flex items-center gap-1.5">
                   <OrderStatusTag status={order.status} />
-                  {order.undoReverted ? <span className="text-[10px] text-warning">已撤销建仓</span> : null}
+                  {order.undoReverted ? <span className="text-[10px] text-warning">{uiText('auto.components.2425')}</span> : null}
                 </div>
               </Cell>
               <Cell>
                 <div className="flex items-center justify-end gap-1">
                   {canCancel ? (
                     <Button size="xsm" variant="danger-subtle" onClick={() => setCancelTarget(order)}>
-                      撤单
+                      {uiText('auto.components.2426')}
                     </Button>
                   ) : undoRemaining !== null ? (
                     <>
                       <Button size="xsm" variant="ghost" onClick={() => setCancelTarget(order)}>
-                        撤销建仓
+                        {uiText('auto.components.2427')}
                       </Button>
                       <span className="font-mono text-[10px] text-muted-text">
                         {Math.floor(undoRemaining / 60)}:{String(undoRemaining % 60).padStart(2, '0')}
@@ -807,8 +808,8 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
   const renderTrades = () => (
     <div className="rounded-lg border border-border/60 bg-card/70">
       <PanelTitle
-        title="成交明细"
-        subtitle="成交价、数量、费用与已实现盈亏统一按模拟撮合结果展示。"
+        title={uiText('auto.components.2428')}
+        subtitle={uiText('auto.components.2429')}
         actions={
           <span className="font-mono text-[10px] text-muted-text">
             今日 {todayTrades.length} 笔 · 成交额 {money(todayNotional)}
@@ -856,8 +857,8 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
   const renderOpportunities = () => (
     <div className="rounded-lg border border-border/60 bg-card/70">
       <PanelTitle
-        title="交易机会"
-        subtitle="自动选股与涨停梯队分开呈现；点击买入会把标的和参考价带入右侧下单票。"
+        title={uiText('auto.components.2430')}
+        subtitle={uiText('auto.components.2431')}
         actions={
           <div className="flex items-center gap-1.5">
             <div className="flex rounded-md border border-border/60 bg-background/40 p-0.5">
@@ -922,7 +923,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               </Cell>
               <Cell className="max-w-[260px] truncate text-[10px] text-muted-text">
                 <span className="block truncate" data-tooltip={candidate.reason}>
-                  {candidate.reason || candidate.fourPrice?.engineTier || '量化候选'}
+                  {candidate.reason || candidate.fourPrice?.engineTier || uiText('auto.components.2432')}
                 </span>
               </Cell>
               <Cell>
@@ -938,7 +939,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                       })
                     }
                   >
-                    买入
+                    {uiText('auto.components.721')}
                   </Button>
                   {onSelectStock ? (
                     <Button
@@ -971,7 +972,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               </Cell>
               <Cell>
                 <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-500">
-                  {stock.boardCount > 1 ? `${stock.boardCount} 连板` : '首板'}
+                  {stock.boardCount > 1 ? `${stock.boardCount} 连板` : uiText('auto.components.729')}
                 </span>
               </Cell>
               <Cell className="font-mono font-semibold text-danger">{money(stock.price)}</Cell>
@@ -998,7 +999,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                       })
                     }
                   >
-                    打板
+                    {uiText('auto.components.753')}
                   </Button>
                   {onSelectStock ? (
                     <Button
@@ -1032,8 +1033,8 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               ? <SimFollowPanel accountId={accountId} onChanged={refreshAll} />
               : (
                 <EmptyPanel
-                  title="跟随计划暂不可用"
-                  description="模拟账户就绪后即可查看每日跟随清单与执行进度。"
+                  title={uiText('auto.components.2433')}
+                  description={uiText('auto.components.2434')}
                 />
               );
 
@@ -1051,23 +1052,23 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="text-sm font-semibold text-foreground sm:text-base">
-                模拟交易工作台
+                {uiText('auto.components.2435')}
               </h2>
               <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-[10px] text-muted-text">
                 <span className={cn('h-1.5 w-1.5 rounded-full', account ? 'bg-success' : 'bg-warning')} />
-                {account?.name || (accountLoading ? '账户加载中' : '账户未就绪')}
+                {account?.name || (accountLoading ? uiText('auto.components.2436') : uiText('auto.components.2437'))}
               </span>
               <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-[10px] text-muted-text">
                 <Bot className={cn('h-3 w-3', autoRunning ? 'text-success' : 'text-muted-text')} />
-                自动操盘 {autoRunning ? '运行中' : '已停止'}
+                {uiText('auto.components.672')} {autoRunning ? uiText('auto.components.673') : uiText('auto.components.674')}
               </span>
               <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-[10px] text-muted-text">
                 <Activity className={cn('h-3 w-3', quotesLoading || accountValidating ? 'animate-pulse text-primary' : 'text-success')} />
-                {selectedQuote ? marketPhaseLabel(selectedQuote.marketPhase) : '行情就绪'}
+                {selectedQuote ? marketPhaseLabel(selectedQuote.marketPhase) : uiText('auto.components.2438')}
               </span>
             </div>
             <p className="mt-0.5 text-[10px] text-muted-text">
-              账户、持仓、委托与成交同源；所有操作均为模拟盘。
+              {uiText('auto.components.2439')}
             </p>
           </div>
         </div>
@@ -1077,15 +1078,15 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
             variant="ghost"
             onClick={handleRefresh}
             isLoading={accountValidating}
-            loadingText="刷新中"
+            loadingText={uiText('auto.components.677')}
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            刷新
+            {uiText('auto.components.547')}
           </Button>
           {mode === 'home' && onOpenFullDesk ? (
             <Button size="sm" variant="secondary" onClick={onOpenFullDesk}>
               <Maximize2 className="h-3.5 w-3.5" />
-              完整交易台
+              {uiText('auto.components.2440')}
             </Button>
           ) : null}
         </div>
@@ -1103,33 +1104,33 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
 
       <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-border/60 bg-card/72 sm:grid-cols-3 xl:grid-cols-5">
         <MetricCell
-          label="总权益"
+          label={uiText('auto.components.679')}
           value={money(totalEquity)}
-          hint={equity ? `收益率 ${pct(equity.totalReturnPct)}` : '账户加载后显示'}
+          hint={equity ? `收益率 ${pct(equity.totalReturnPct)}` : uiText('auto.components.2607')}
           tone="text-cyan"
           loading={accountLoading}
         />
         <MetricCell
-          label="可用资金"
+          label={uiText('auto.components.680')}
           value={money(cashAvailable)}
           hint={`冻结 ${money(equity?.cashFrozen ?? account?.cashFrozen ?? 0)}`}
           loading={accountLoading}
         />
         <MetricCell
-          label="持仓市值"
+          label={uiText('auto.components.681')}
           value={money(liveMarketValue)}
           hint={`${livePositions.length} 只持仓`}
           loading={accountLoading}
         />
         <MetricCell
-          label="浮动盈亏"
+          label={uiText('auto.components.682')}
           value={`${liveUnrealizedPnl > 0 ? '+' : ''}${money(liveUnrealizedPnl)}`}
-          hint="按最新行情估算"
+          hint={uiText('auto.components.2441')}
           tone={pnlClass(liveUnrealizedPnl)}
           loading={accountLoading}
         />
         <MetricCell
-          label="今日成交"
+          label={uiText('auto.components.683')}
           value={`${todayOrders.length} 笔`}
           hint={`已实现 ${todayRealizedPnl > 0 ? '+' : ''}${money(todayRealizedPnl)}`}
           tone={pnlClass(todayRealizedPnl)}
@@ -1140,7 +1141,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
       {signals.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-warning">
           <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-          <span className="font-medium">持仓触发 {signals.length} 条交易信号</span>
+          <span className="font-medium">{uiText('auto.components.2442')} {signals.length} {uiText('auto.components.2443')}</span>
           {signals.slice(0, 2).map((position) => (
             <button
               key={position.symbol}
@@ -1162,7 +1163,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
             onClick={() => setActivePanel('positions')}
             className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-medium hover:underline"
           >
-            查看持仓
+            {uiText('auto.components.2444')}
             <ChevronRight className="h-3 w-3" />
           </button>
         </div>
@@ -1172,7 +1173,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
         <div className="order-2 min-w-0 xl:order-1">
           <div className="mb-2 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <SimSegmentedControl<DeskPanel>
-              label="模拟交易分类"
+              label={uiText('auto.components.2445')}
               value={activePanel}
               onChange={setActivePanel}
               items={tabItems}
@@ -1181,7 +1182,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
             {activePanel === 'opportunities' ? (
               <span className="inline-flex items-center gap-1 text-[10px] text-muted-text">
                 <Target className="h-3 w-3" />
-                自动候选 {candidates.length} 只
+                {uiText('auto.components.2446')} {candidates.length} {uiText('auto.components.292')}
               </span>
             ) : null}
           </div>
@@ -1218,7 +1219,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-border/50 bg-background/30 px-2.5 py-2 text-[10px] leading-4 text-muted-text">
                 <ArrowRight className="mt-0.5 h-3 w-3 shrink-0" />
                 <span>
-                  市价单按最新行情撮合，限价单未达到价格时挂起。买入后当日不可卖，卖出数量以可用持仓为准。
+                  {uiText('auto.components.2447')}
                 </span>
               </div>
             ) : null}
@@ -1228,7 +1229,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
 
       <Modal
         open={Boolean(pendingDraft)}
-        title="确认委托"
+        title={uiText('auto.components.2448')}
         width={540}
         onCancel={() => {
           if (busy) return;
@@ -1272,19 +1273,19 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                       : 'bg-emerald-500/10 text-emerald-500',
                   )}
                 >
-                  {pendingDraft.side === 'buy' ? '买入' : '卖出'}
+                  {pendingDraft.side === 'buy' ? uiText('auto.components.721') : uiText('auto.components.722')}
                 </span>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-secondary-text">
-                <span>委托方式：{pendingDraft.orderType === 'limit' ? '限价' : '市价'}</span>
-                <span>委托价格：{pendingDraft.orderType === 'limit' ? money(pendingDraft.limitPrice) : '最新价'}</span>
-                <span>委托数量：{qty(pendingDraft.quantity)} 股</span>
+                <span>{uiText('auto.components.2449')}{pendingDraft.orderType === 'limit' ? uiText('auto.components.2341') : uiText('auto.components.2342')}</span>
+                <span>{uiText('auto.components.2450')}{pendingDraft.orderType === 'limit' ? money(pendingDraft.limitPrice) : uiText('auto.components.884')}</span>
+                <span>{uiText('auto.components.2451')}{qty(pendingDraft.quantity)} {uiText('auto.components.40')}</span>
                 <span>
-                  预计金额：
+                  {uiText('auto.components.2452')}
                   {money(draftEstimatedAmount)}
                 </span>
                 <span>
-                  预估费用：{money(draftEstimatedFee)}
+                  {uiText('auto.components.2453')}{money(draftEstimatedFee)}
                 </span>
               </div>
             </div>
@@ -1296,7 +1297,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               </div>
             ) : null}
             <p className="text-[11px] leading-5 text-muted-text">
-              提交后将进入模拟撮合。成交结果、委托编号和费用会在回报中明确展示。
+              {uiText('auto.components.2454')}
             </p>
           </div>
         ) : null}
@@ -1304,13 +1305,13 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
 
       <ConfirmDialog
         isOpen={Boolean(cancelTarget)}
-        title={cancelTarget?.status === 'filled' ? '撤销建仓' : '撤销委托'}
+        title={cancelTarget?.status === 'filled' ? uiText('auto.components.2427') : uiText('auto.components.2608')}
         message={
           cancelTarget?.status === 'filled'
             ? `确认撤销 ${cancelTarget?.name || cancelTarget?.symbol} 的人工买入建仓？系统会按当前可回滚数量处理。`
             : `确认撤销 ${cancelTarget?.name || cancelTarget?.symbol} 的未成交委托？`
         }
-        confirmText={busy ? '处理中...' : cancelTarget?.status === 'filled' ? '确认撤销建仓' : '确认撤单'}
+        confirmText={busy ? uiText('auto.components.296') : cancelTarget?.status === 'filled' ? uiText('auto.components.2609') : uiText('auto.components.2610')}
         isDanger
         confirmDisabled={busy}
         onCancel={() => {

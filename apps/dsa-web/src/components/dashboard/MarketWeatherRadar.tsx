@@ -22,6 +22,8 @@ import { systemApi } from '../../api/system';
 import type { ForecastResponse } from '../../types/analysis';
 import { Tooltip } from '../common';
 import { NextDayMarketForecast } from './NextDayMarketForecast';
+import { MarketInsightTicker } from './MarketInsightTicker';
+import { uiText } from '../../i18n/translate';
 
 interface MarketWeatherRadarProps {
   score?: number;       // 0 to 100
@@ -402,6 +404,9 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
 
   return (
     <div className="relative flex flex-col gap-1.5" data-testid="market-weather-radar">
+      {/* ── 顶部：交易五律滚动字幕（单行，不占用主区指标空间） ── */}
+      <MarketInsightTicker />
+
       {/* ── 主区：仪表盘 + 天气摘要 + 指标模块（窄屏指标自动落到下一行） ── */}
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 sm:flex-nowrap">
 
@@ -457,7 +462,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
               </span>
             )}
             {globalContext && (
-              <Tooltip content={globalContext.transmission_summary || '全球外围综合方向'}>
+              <Tooltip content={globalContext.transmission_summary || uiText('auto.components.2526')}>
                 <span
                   className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold backdrop-blur-sm ${
                     globalContext.risk_posture === 'risk_on'
@@ -481,7 +486,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
             </span>
             {updatedClock && (
               <span className="hidden text-[9px] font-mono text-muted-text/60 sm:inline">
-                更新 {updatedClock}
+                {uiText('auto.components.304')} {updatedClock}
               </span>
             )}
 
@@ -490,12 +495,12 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
               <button
                 type="button"
                 onClick={() => setDetailsOpen((prev) => !prev)}
-                aria-label={detailsOpen ? '收起天气详情' : '展开天气详情'}
+                aria-label={detailsOpen ? uiText('auto.components.2527') : uiText('auto.components.2528')}
                 aria-expanded={detailsOpen}
                 className="flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[9px] font-medium text-muted-text transition-colors hover:bg-surface/50 hover:text-foreground"
               >
                 {detailsOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                <span className="hidden sm:inline">详情</span>
+                <span className="hidden sm:inline">{uiText('auto.components.257')}</span>
               </button>
               {onToggleVisibility && (
                 <button
@@ -503,10 +508,10 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                   onClick={onToggleVisibility}
                   aria-label={
                     visibilityMode === 'auto'
-                      ? '随页面滚动浏览（点击改为收起并固定）'
+                      ? uiText('auto.components.2518')
                       : visibilityMode === 'pinned-closed'
-                        ? '已收起：滚动到页面顶部自动展开（点击改为固定显示）'
-                        : '已固定显示（点击恢复智能跟随）'
+                        ? uiText('auto.components.2519')
+                        : uiText('auto.components.2520')
                   }
                   className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-medium transition-colors ${
                     visibilityMode === 'auto'
@@ -522,7 +527,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                       ? <Pin className="w-3 h-3" />
                       : <PinOff className="w-3 h-3" />}
                   <span className="hidden sm:inline ml-0.5">
-                    {visibilityMode === 'auto' ? '智能' : visibilityMode === 'pinned-open' ? '固定显示' : '固定隐藏'}
+                    {visibilityMode === 'auto' ? uiText('auto.components.859') : visibilityMode === 'pinned-open' ? uiText('auto.components.860') : uiText('auto.components.861')}
                   </span>
                 </button>
               )}
@@ -533,7 +538,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                   onClick={handleRefresh}
                   disabled={isRefreshing}
                   className="p-1 rounded-md hover:bg-surface/50 text-muted-text transition-colors"
-                  aria-label="刷新大盘天气"
+                  aria-label={uiText('auto.components.1021')}
                 >
                   <svg className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-primary' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -555,31 +560,31 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         <div className="order-3 grid w-full grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border/20 pt-1.5 sm:order-none sm:w-auto sm:shrink-0 sm:grid-cols-4 sm:gap-3 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
           <MetricTile
             icon={<Thermometer className="h-2.5 w-2.5" />}
-            label="盘面温度"
+            label={uiText('auto.components.1022')}
             value={temperature === null || temperature === undefined ? '--' : `${temperature}°`}
             tone={temperatureTone}
-            hint="盘面温度 = 50 + 综合得分×10（0~100），越高越偏多；数据来自大盘天气复合算法"
+            hint={uiText('auto.components.1023')}
           />
           <MetricTile
             icon={<Droplets className="h-2.5 w-2.5" />}
-            label="湿度"
+            label={uiText('auto.components.1024')}
             value={humidityValue}
             tone={humidityTone}
-            hint="湿度以样本涨跌比表示（上涨家数/下跌家数），仅反映样本结构，不代表全市场"
+            hint={uiText('auto.components.1025')}
           />
           <MetricTile
             icon={<Wind className="h-2.5 w-2.5" />}
-            label="风力"
+            label={uiText('auto.components.1026')}
             value={netInflow ?? '--'}
             tone={inflowTone}
-            hint="风力以样本均涨跌幅折算的资金动能表示，正值偏流入、负值偏流出"
+            hint={uiText('auto.components.1027')}
           />
           <MetricTile
             icon={<AlertTriangle className="h-2.5 w-2.5" />}
-            label="预警"
+            label={uiText('auto.components.127')}
             value={alerts.length > 0 ? `${alerts.length} 条` : '无'}
             tone={alerts.length > 0 ? 'warn' : 'neutral'}
-            hint={alerts.length > 0 ? alerts.join('；') : '当前无天气/外围/数据风险提示'}
+            hint={alerts.length > 0 ? alerts.join('；') : uiText('auto.components.2529')}
           />
         </div>
       </div>
@@ -591,12 +596,12 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
           data-testid="market-weather-details"
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>更新：{updatedClock ?? '--'} · 每 {REFRESH_INTERVAL_LABEL}自动刷新</span>
-            <span>口径：样本行情 + 全球外围 60/40 加权</span>
+            <span>{uiText('auto.components.1028')}{updatedClock ?? '--'} {uiText('auto.components.1029')} {REFRESH_INTERVAL_LABEL}{uiText('auto.components.1030')}</span>
+            <span>{uiText('auto.components.1031')}</span>
           </div>
           {globalContext && (
             <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span className="font-semibold text-foreground">外围驱动</span>
+              <span className="font-semibold text-foreground">{uiText('auto.components.1032')}</span>
               {globalContext.drivers.length > 0 ? (
                 globalContext.drivers.map((driver) => (
                   <span key={`${driver.code}-${driver.name}`} className="font-mono text-muted-text/80">
@@ -604,21 +609,21 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                   </span>
                 ))
               ) : (
-                <span className="text-muted-text/70">暂无驱动明细</span>
+                <span className="text-muted-text/70">{uiText('auto.components.1033')}</span>
               )}
             </div>
           )}
           {globalContext?.transmission_summary && (
-            <p className="mt-1 text-muted-text/80">传导：{globalContext.transmission_summary}</p>
+            <p className="mt-1 text-muted-text/80">{uiText('auto.components.1034')}{globalContext.transmission_summary}</p>
           )}
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            <span className="font-semibold text-foreground">预警</span>
+            <span className="font-semibold text-foreground">{uiText('auto.components.127')}</span>
             {alerts.length > 0 ? (
               alerts.map((alert) => (
                 <span key={alert} className="text-amber-400/85">{alert}</span>
               ))
             ) : (
-              <span className="text-muted-text/70">当前无风险提示</span>
+              <span className="text-muted-text/70">{uiText('auto.components.1035')}</span>
             )}
           </div>
         </div>
@@ -634,18 +639,18 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
               <svg className="w-3.5 h-3.5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
-              <span className="sm:hidden">AI 3 日预测</span>
-              <span className="hidden sm:inline">AI 大盘 3个交易日走势预测</span>
+              <span className="sm:hidden">{uiText('auto.components.1036')}</span>
+              <span className="hidden sm:inline">{uiText('auto.components.1037')}</span>
             </span>
             <div className="flex shrink-0 items-center gap-3 whitespace-nowrap font-mono">
               <span className={
                 (prediction.summary.predChangePct ?? 0) > 0 ? 'text-red-500' :
                 (prediction.summary.predChangePct ?? 0) < 0 ? 'text-green-500' : 'text-muted-text'
               }>
-                预期变动: {prediction.summary.predChangePct > 0 ? '+' : ''}{prediction.summary.predChangePct?.toFixed(2)}%
+                {uiText('auto.components.1038')} {prediction.summary.predChangePct > 0 ? '+' : ''}{prediction.summary.predChangePct?.toFixed(2)}%
               </span>
               <span className="font-medium text-foreground">
-                目标: {prediction.summary.predFinalClose?.toFixed(2)}
+                {uiText('auto.components.1039')} {prediction.summary.predFinalClose?.toFixed(2)}
               </span>
             </div>
           </div>

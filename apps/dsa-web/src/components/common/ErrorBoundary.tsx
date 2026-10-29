@@ -1,6 +1,7 @@
 import React, { Component, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCcw } from 'lucide-react';
 import { Button } from './Button';
+import { uiText } from '../../i18n/translate';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -44,10 +45,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <AlertTriangle className="h-8 w-8" />
           </div>
           <h3 className="mb-2 text-lg font-bold text-foreground">
-            组件加载失败
+            {uiText('auto.components.204')}
           </h3>
           <p className="mb-6 max-w-sm text-sm text-secondary-text">
-            {this.state.error?.message || '发生未知错误，渲染异常。'}
+            {this.state.error?.message || uiText('auto.components.205')}
           </p>
           <Button
             variant="outline"
@@ -55,7 +56,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             className="gap-2"
           >
             <RefreshCcw className="h-4 w-4" />
-            重试
+            {uiText('auto.components.206')}
           </Button>
         </div>
       );

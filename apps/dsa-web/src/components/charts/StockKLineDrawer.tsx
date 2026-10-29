@@ -4,6 +4,7 @@ import { useKLineExplore } from '../../hooks/useKLineExplore';
 import { useT0Store } from '../../stores/t0Store';
 import { ALL_KLINE_PERIODS, KLINE_PERIOD_LABELS } from '../../utils/klineChartShared';
 import { Drawer, Loading } from '../common';
+import { uiText } from '../../i18n/translate';
 
 const MultiPeriodKLineChart = React.lazy(() =>
   import('./MultiPeriodKLineChart').then((module) => ({
@@ -60,7 +61,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
     <Drawer
       isOpen={isOpen}
       onClose={onClose}
-      title={stockName || resolvedName ? `${stockName || resolvedName} (${stockCode}) 走势分析` : '走势分析'}
+      title={stockName || resolvedName ? `${stockName || resolvedName} (${stockCode}) 走势分析` : uiText('auto.components.2475')}
       width="max-w-4xl"
     >
       <div className="p-4 flex flex-col gap-3">
@@ -77,7 +78,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
             }`}
           >
             <Target className="h-3.5 w-3.5" />
-            {isT0Enabled ? '已加做T盯盘' : '加入做T盯盘'}
+            {isT0Enabled ? uiText('auto.components.171') : uiText('auto.components.172')}
           </button>
           {stockCode && (
             <button
@@ -85,7 +86,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
               onClick={() => setLockModalVisible(true)}
               className="flex items-center gap-1 rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/40 px-2.5 py-1 text-xs font-medium transition-all hover:bg-amber-500/25"
             >
-              💼 标记买入
+              {uiText('auto.components.173')}
             </button>
           )}
           <span className="mx-1 h-4 w-px bg-border/50" />
@@ -103,7 +104,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
             </button>
           ))}
           {loading && (
-            <span className="ml-2 text-xs text-secondary-text animate-pulse">加载中...</span>
+            <span className="ml-2 text-xs text-secondary-text animate-pulse">{uiText('auto.components.174')}</span>
           )}
         </div>
 
@@ -120,7 +121,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
               className="flex flex-col items-center justify-center gap-3"
             >
               <Loading />
-              <span className="text-sm text-secondary-text">正在加载 K 线数据...</span>
+              <span className="text-sm text-secondary-text">{uiText('auto.components.175')}</span>
             </div>
           ) : error ? (
             <div
@@ -157,7 +158,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
                   <div className="flex flex-col items-center gap-2">
                     <Loading />
                     <span className="text-xs text-secondary-text">
-                      正在加载{KLINE_PERIOD_LABELS[activePeriod] ?? activePeriod}...
+                      {uiText('auto.components.176')}{KLINE_PERIOD_LABELS[activePeriod] ?? activePeriod}...
                     </span>
                   </div>
                 </div>
@@ -168,7 +169,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
               style={{ minHeight: chartBoxHeight }}
               className="flex items-center justify-center text-muted-text"
             >
-              暂无 K 线数据
+              {uiText('auto.components.177')}
             </div>
           )}
         </div>
@@ -184,10 +185,10 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
             >
               <span className="flex items-center gap-2 text-sm font-bold text-primary">
                 <Sparkles className="h-4 w-4" />
-                未来预测 · 做T计划
+                {uiText('auto.components.178')}
               </span>
               <span className="flex items-center gap-2 text-xs text-secondary-text">
-                <span className="hidden sm:inline">预测未来走势、关键价位与当日做T建议</span>
+                <span className="hidden sm:inline">{uiText('auto.components.179')}</span>
                 {showForecast ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
               </span>
             </button>

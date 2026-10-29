@@ -4,6 +4,7 @@ import { Target, Layers, Calculator, Info, Clock, Play, ArrowRight, ShieldAlert,
 import { gridApi } from '../api/grid';
 import type { GridPlan, UnwindingAdvice } from '../api/grid';
 import { notification } from '../components/common/Message';
+import { uiText } from '../i18n/translate';
 
 export const GridStrategyPage: React.FC = () => {
     const [activeTab, setActiveTab] = useState<'grid' | 'unwinding'>('grid');
@@ -68,9 +69,9 @@ export const GridStrategyPage: React.FC = () => {
                     <div className="p-2 bg-[hsl(var(--primary))]/10 rounded-xl">
                         <Layers className="w-8 h-8 text-[hsl(var(--primary))]" />
                     </div>
-                    网格与解套系统
+                    {uiText('auto.pages.181')}
                 </h1>
-                <p className="text-[hsl(var(--muted-foreground))]">基于底层 ATR 波动率与支撑位的动态网格与分批解套建议生成器。</p>
+                <p className="text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.182')}</p>
             </header>
 
             <div className="flex bg-[hsl(var(--card))] border border-[hsl(var(--border))]/50 rounded-lg p-1 w-fit mb-6 shadow-sm">
@@ -83,7 +84,7 @@ export const GridStrategyPage: React.FC = () => {
                     onClick={() => setActiveTab('grid')}
                 >
                     <div className="flex items-center gap-2">
-                        <Target className="w-4 h-4" /> 动态网格策略
+                        <Target className="w-4 h-4" /> {uiText('auto.pages.183')}
                     </div>
                 </button>
                 <button
@@ -95,7 +96,7 @@ export const GridStrategyPage: React.FC = () => {
                     onClick={() => setActiveTab('unwinding')}
                 >
                     <div className="flex items-center gap-2">
-                        <ShieldAlert className="w-4 h-4" /> 深套T0解套
+                        <ShieldAlert className="w-4 h-4" /> {uiText('auto.pages.184')}
                     </div>
                 </button>
             </div>
@@ -106,22 +107,22 @@ export const GridStrategyPage: React.FC = () => {
                     <div className="md:col-span-4 space-y-6">
                         <form onSubmit={handleGenerateGrid} className="bg-[hsl(var(--card))] p-4 rounded-2xl border border-[hsl(var(--border))]/50 shadow-sm space-y-4">
                             <h2 className="text-lg font-bold flex items-center gap-2 mb-4">
-                                <Calculator className="w-5 h-5 text-[hsl(var(--primary))]" /> 参数设置
+                                <Calculator className="w-5 h-5 text-[hsl(var(--primary))]" /> {uiText('auto.pages.185')}
                             </h2>
                             <div className="space-y-4">
                                 <div>
-                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">股票代码</label>
+                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">{uiText('auto.components.1225')}</label>
                                     <input 
                                         type="text" 
                                         className="input-base w-full"
-                                        placeholder="如: 600519 或 AAPL"
+                                        placeholder={uiText('auto.pages.186')}
                                         value={gridCode}
                                         onChange={e => setGridCode(e.target.value)}
                                         required
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">总投资额 (元)</label>
+                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">{uiText('auto.pages.187')}</label>
                                     <input 
                                         type="number" 
                                         className="input-base w-full"
@@ -139,16 +140,16 @@ export const GridStrategyPage: React.FC = () => {
                                 disabled={gridLoading}
                             >
                                 {gridLoading ? <Clock className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
-                                测算动态网格
+                                {uiText('auto.pages.188')}
                             </button>
                         </form>
 
                         <div className="bg-blue-500/10 border border-blue-500/20 p-5 rounded-2xl">
                             <h4 className="font-medium text-blue-400 flex items-center gap-2 mb-2">
-                                <Info className="w-4 h-4" /> 网格原理
+                                <Info className="w-4 h-4" /> {uiText('auto.pages.189')}
                             </h4>
                             <p className="text-sm text-blue-300/80 leading-relaxed">
-                                系统基于股票最近 60 日的真实波幅 (ATR) 自动测算适合的网格间距，波动越大的股票网格越宽，避免频繁触发无利可图的交易。
+                                {uiText('auto.pages.190')}
                             </p>
                         </div>
                     </div>
@@ -157,31 +158,31 @@ export const GridStrategyPage: React.FC = () => {
                         {gridResult ? (
                             <div className="bg-[hsl(var(--card))] p-6 lg:p-8 rounded-2xl border border-[hsl(var(--border))]/50 shadow-sm">
                                 <h3 className="text-xl font-bold mb-6 flex items-center gap-3">
-                                    <span className="text-[hsl(var(--primary))]">{gridResult.stock_code}</span> 网格部署计划
+                                    <span className="text-[hsl(var(--primary))]">{gridResult.stock_code}</span> {uiText('auto.pages.191')}
                                 </h3>
                                 
                                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
                                     <div className="p-4 bg-[hsl(var(--background))] rounded-xl border border-[hsl(var(--border))]/30">
-                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">当前基准价</div>
+                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">{uiText('auto.pages.192')}</div>
                                         <div className="text-lg font-bold">{gridResult.current_price.toFixed(2)}</div>
                                     </div>
                                     <div className="p-4 bg-[hsl(var(--background))] rounded-xl border border-[hsl(var(--border))]/30">
-                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">网格间距 (ATR)</div>
+                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">{uiText('auto.pages.193')}</div>
                                         {/* grid_step_pct 是字符串（如 "2.05%"），直接显示 */}
                                         <div className="text-lg font-bold text-amber-500">{gridResult.grid_step_pct}</div>
                                     </div>
                                     <div className="p-4 bg-[hsl(var(--background))] rounded-xl border border-[hsl(var(--border))]/30">
-                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">ATR 平均幅</div>
+                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">{uiText('auto.pages.194')}</div>
                                         <div className="text-lg font-bold">{gridResult.atr_value.toFixed(2)}</div>
                                     </div>
                                     <div className="p-4 bg-[hsl(var(--background))] rounded-xl border border-[hsl(var(--border))]/30">
-                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">网格档数</div>
-                                        <div className="text-lg font-bold">{gridResult.grid_levels.length} 档</div>
+                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">{uiText('auto.pages.195')}</div>
+                                        <div className="text-lg font-bold">{gridResult.grid_levels.length} {uiText('auto.components.715')}</div>
                                     </div>
                                 </div>
 
                                 <div className="space-y-4">
-                                    <h4 className="font-bold text-[hsl(var(--foreground))] mb-4 border-b border-[hsl(var(--border))]/50 pb-2">下跌分档买入计划</h4>
+                                    <h4 className="font-bold text-[hsl(var(--foreground))] mb-4 border-b border-[hsl(var(--border))]/50 pb-2">{uiText('auto.pages.196')}</h4>
                                     <div className="space-y-3">
                                         {/* 后端返回 grid_levels 数组，不是 levels */}
                                         {gridResult.grid_levels.map((lvl) => (
@@ -197,12 +198,12 @@ export const GridStrategyPage: React.FC = () => {
                                                 </div>
                                                 <div className="w-full md:w-auto flex items-center justify-between md:justify-end gap-6 text-sm">
                                                     <div>
-                                                        <span className="text-[hsl(var(--muted-foreground))] mr-2">买入</span>
+                                                        <span className="text-[hsl(var(--muted-foreground))] mr-2">{uiText('auto.components.721')}</span>
                                                         {/* 后端字段为 shares_to_buy，不是 buy_shares */}
-                                                        <span className="font-medium">{lvl.shares_to_buy} 股</span>
+                                                        <span className="font-medium">{lvl.shares_to_buy} {uiText('auto.components.40')}</span>
                                                     </div>
                                                     <div className="flex items-center gap-2 pl-4 border-l border-[hsl(var(--border))]/50">
-                                                        <span className="text-[hsl(var(--muted-foreground))]">反弹卖出价</span>
+                                                        <span className="text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.197')}</span>
                                                         <ArrowRight className="w-4 h-4 text-rose-500" />
                                                         {/* 后端字段为 sell_price，不是 sell_target */}
                                                         <span className="font-bold text-rose-500">¥{lvl.sell_price.toFixed(2)}</span>
@@ -223,8 +224,8 @@ export const GridStrategyPage: React.FC = () => {
                                 <div className="p-4 rounded-full bg-[hsl(var(--primary))]/5 mb-4">
                                     <Target className="w-12 h-12 text-[hsl(var(--muted-foreground))]/40" />
                                 </div>
-                                <h3 className="text-lg font-medium text-[hsl(var(--muted-foreground))]">在左侧输入代码开始测算</h3>
-                                <p className="text-sm text-[hsl(var(--muted-foreground))]/60 mt-2 max-w-sm">系统将读取历史波动率，为您量身定制网格交易的底仓和价位分布。</p>
+                                <h3 className="text-lg font-medium text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.198')}</h3>
+                                <p className="text-sm text-[hsl(var(--muted-foreground))]/60 mt-2 max-w-sm">{uiText('auto.pages.199')}</p>
                             </div>
                         )}
                     </div>
@@ -237,22 +238,22 @@ export const GridStrategyPage: React.FC = () => {
                     <div className="md:col-span-4 space-y-6">
                         <form onSubmit={handleGenerateUnwinding} className="bg-[hsl(var(--card))] p-4 rounded-2xl border border-[hsl(var(--border))]/50 shadow-sm space-y-4">
                             <h2 className="text-lg font-bold flex items-center gap-2 mb-4">
-                                <BadgeAlert className="w-5 h-5 text-rose-500" /> 持仓信息
+                                <BadgeAlert className="w-5 h-5 text-rose-500" /> {uiText('auto.pages.200')}
                             </h2>
                             <div className="space-y-4">
                                 <div>
-                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">股票代码</label>
+                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">{uiText('auto.components.1225')}</label>
                                     <input 
                                         type="text" 
                                         className="input-base w-full"
-                                        placeholder="如: 600519"
+                                        placeholder={uiText('auto.pages.201')}
                                         value={unwCode}
                                         onChange={e => setUnwCode(e.target.value)}
                                         required
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">当前均价 (成本)</label>
+                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">{uiText('auto.pages.202')}</label>
                                     <input 
                                         type="number" 
                                         className="input-base w-full"
@@ -263,7 +264,7 @@ export const GridStrategyPage: React.FC = () => {
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">最新现价</label>
+                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">{uiText('auto.components.1191')}</label>
                                     <input 
                                         type="number" 
                                         className="input-base w-full"
@@ -274,7 +275,7 @@ export const GridStrategyPage: React.FC = () => {
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">被套股数</label>
+                                    <label className="block text-sm font-medium mb-1.5 text-[hsl(var(--foreground))]">{uiText('auto.pages.203')}</label>
                                     <input 
                                         type="number" 
                                         className="input-base w-full"
@@ -292,7 +293,7 @@ export const GridStrategyPage: React.FC = () => {
                                 disabled={unwLoading}
                             >
                                 {unwLoading ? <Clock className="w-5 h-5 animate-spin" /> : <ShieldAlert className="w-5 h-5" />}
-                                生成解套预案
+                                {uiText('auto.pages.204')}
                             </button>
                         </form>
                     </div>
@@ -303,18 +304,18 @@ export const GridStrategyPage: React.FC = () => {
                                 <div className="flex items-start justify-between mb-8 pb-6 border-b border-[hsl(var(--border))]/50">
                                     <div>
                                         <h3 className="text-xl font-bold flex items-center gap-3 mb-2">
-                                            {unwResult.stock_code} 解套行动预案
+                                            {unwResult.stock_code} {uiText('auto.pages.205')}
                                         </h3>
                                         <div className="flex items-center gap-3">
                                             <span className={`px-2.5 py-1 rounded-md text-xs font-bold ${unwResult.status === 'UNDER_WATER' ? 'bg-rose-500/10 text-rose-500' : 'bg-emerald-500/10 text-emerald-500'}`}>
-                                                {unwResult.status === 'UNDER_WATER' ? '深水区' : '安全区'}
+                                                {unwResult.status === 'UNDER_WATER' ? uiText('auto.pages.206') : uiText('auto.pages.207')}
                                             </span>
-                                            <span className="text-[hsl(var(--muted-foreground))] text-sm">当前亏损幅度: <span className="font-bold text-rose-500">{unwResult.loss_pct}</span></span>
+                                            <span className="text-[hsl(var(--muted-foreground))] text-sm">{uiText('auto.pages.208')} <span className="font-bold text-rose-500">{unwResult.loss_pct}</span></span>
                                         </div>
                                     </div>
                                     {unwResult.t0_monitoring_added && (
                                         <div className="flex items-center gap-2 px-3 py-1.5 bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 rounded-lg text-sm">
-                                            <Activity className="w-4 h-4" /> 高频 T0 监控已开启
+                                            <Activity className="w-4 h-4" /> {uiText('auto.pages.209')}
                                         </div>
                                     )}
                                 </div>
@@ -330,21 +331,21 @@ export const GridStrategyPage: React.FC = () => {
                                     <div className="space-y-8">
                                         <div className="grid md:grid-cols-2 gap-4">
                                             <div className="p-4 bg-[hsl(var(--secondary))]/30 rounded-xl border border-[hsl(var(--border))]/30">
-                                                <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">建议单次 T+0 仓位</div>
-                                                <div className="text-xl font-bold">{unwResult.t0_shares_per_trade} 股</div>
-                                                <div className="text-xs text-[hsl(var(--muted-foreground))] mt-2">约底仓的 1/4</div>
+                                                <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">{uiText('auto.pages.210')}</div>
+                                                <div className="text-xl font-bold">{unwResult.t0_shares_per_trade} {uiText('auto.components.40')}</div>
+                                                <div className="text-xs text-[hsl(var(--muted-foreground))] mt-2">{uiText('auto.pages.211')}</div>
                                             </div>
                                             <div className="p-4 bg-[hsl(var(--secondary))]/30 rounded-xl border border-[hsl(var(--border))]/30">
-                                                <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">单次预期日内价差</div>
+                                                <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">{uiText('auto.pages.212')}</div>
                                                 <div className="text-xl font-bold text-emerald-500">¥{unwResult.expected_daily_spread}</div>
-                                                <div className="text-xs text-[hsl(var(--muted-foreground))] mt-2">基于 ATR 动态计算</div>
+                                                <div className="text-xs text-[hsl(var(--muted-foreground))] mt-2">{uiText('auto.pages.213')}</div>
                                             </div>
                                         </div>
 
                                         {unwResult.unwinding_stages && unwResult.unwinding_stages.length > 0 && (
                                             <div>
                                                 <h4 className="font-bold mb-4 flex items-center gap-2">
-                                                    <ArrowDownCircle className="w-5 h-5 text-indigo-500" /> 层阶做 T 支撑位计划
+                                                    <ArrowDownCircle className="w-5 h-5 text-indigo-500" /> {uiText('auto.pages.214')}
                                                 </h4>
                                                 <div className="space-y-3 relative before:absolute before:inset-0 before:ml-4 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-indigo-500/50 before:to-transparent">
                                                     {unwResult.unwinding_stages.map((stage) => (
@@ -354,12 +355,12 @@ export const GridStrategyPage: React.FC = () => {
                                                             </div>
                                                             <div className="w-[calc(100%-3rem)] md:w-[calc(50%-2rem)] p-4 rounded-xl border border-[hsl(var(--border))]/50 bg-[hsl(var(--background))] shadow-sm group-hover:border-indigo-500/50 transition-colors">
                                                                 <div className="flex justify-between items-start mb-2">
-                                                                    <div className="text-sm font-bold text-[hsl(var(--foreground))]">触发价: <span className="text-emerald-500">¥{stage.trigger_price}</span></div>
+                                                                    <div className="text-sm font-bold text-[hsl(var(--foreground))]">{uiText('auto.pages.215')} <span className="text-emerald-500">¥{stage.trigger_price}</span></div>
                                                                     <div className="text-xs px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-500">{stage.drop_from_current}</div>
                                                                 </div>
                                                                 <p className="text-sm text-[hsl(var(--muted-foreground))] mb-3">{stage.action}</p>
                                                                 <div className="flex items-center gap-2 text-xs font-medium pt-2 border-t border-[hsl(var(--border))]/50">
-                                                                    <span className="text-[hsl(var(--muted-foreground))]">日内反弹目标:</span>
+                                                                    <span className="text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.216')}</span>
                                                                     <span className="text-rose-500">¥{stage.target_exit}</span>
                                                                 </div>
                                                             </div>
@@ -371,7 +372,7 @@ export const GridStrategyPage: React.FC = () => {
 
                                         <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl space-y-2">
                                             <h4 className="font-bold text-rose-500 flex items-center gap-2 text-sm">
-                                                <ShieldAlert className="w-4 h-4" /> 纪律警告
+                                                <ShieldAlert className="w-4 h-4" /> {uiText('auto.pages.217')}
                                             </h4>
                                             <p className="text-sm text-rose-400/90 leading-relaxed">
                                                 {unwResult.risk_warning}
@@ -389,8 +390,8 @@ export const GridStrategyPage: React.FC = () => {
                                 <div className="p-4 rounded-full bg-rose-500/5 mb-4">
                                     <ShieldAlert className="w-12 h-12 text-rose-500/40" />
                                 </div>
-                                <h3 className="text-lg font-medium text-[hsl(var(--muted-foreground))]">输入持仓成本分析解套方案</h3>
-                                <p className="text-sm text-[hsl(var(--muted-foreground))]/60 mt-2 max-w-sm">融合 K 线支撑位分析，计算单笔做 T 最佳仓位，并自动接入实时异动高频监控。</p>
+                                <h3 className="text-lg font-medium text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.218')}</h3>
+                                <p className="text-sm text-[hsl(var(--muted-foreground))]/60 mt-2 max-w-sm">{uiText('auto.pages.219')}</p>
                             </div>
                         )}
                     </div>

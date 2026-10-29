@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { Tag } from '../common/Tag';
+import { uiText } from '../../i18n/translate';
 
 /** 主题一致的弹窗（ConfirmDialog 只接受字符串 message，表单类弹窗用这个）。 */
 export const SimDialog: React.FC<{
@@ -43,7 +44,7 @@ export const pnlClass = (value: number | null | undefined): string => {
 
 /** 委托 / 成交方向标签。 */
 export const SideTag: React.FC<{ side: string }> = ({ side }) => (
-  <Tag color={side === 'buy' ? 'red' : 'green'}>{side === 'buy' ? '买入' : '卖出'}</Tag>
+  <Tag color={side === 'buy' ? 'red' : 'green'}>{side === 'buy' ? uiText('auto.components.721') : uiText('auto.components.722')}</Tag>
 );
 
 const ORDER_STATUS_LABEL: Record<string, string> = {
@@ -69,7 +70,7 @@ export const OrderStatusTag: React.FC<{ status: string }> = ({ status }) => (
 );
 
 export const SourceTag: React.FC<{ source: string }> = ({ source }) => (
-  <Tag color={source === 'auto' ? 'purple' : 'blue'}>{source === 'auto' ? '自动' : '人工'}</Tag>
+  <Tag color={source === 'auto' ? 'purple' : 'blue'}>{source === 'auto' ? uiText('auto.components.511') : uiText('auto.components.2388')}</Tag>
 );
 
 const CASH_EVENT_LABEL: Record<string, string> = {

@@ -7,6 +7,7 @@ import type {
   MonitorAgentRun,
 } from '../../api/monitorAgents';
 import { Tooltip } from '../common';
+import { uiText } from '../../i18n/translate';
 
 export interface AgentSkillConsoleProps {
   run: MonitorAgentRun | null;
@@ -105,20 +106,20 @@ function DebugDetail({
     <div className="mt-2 rounded-lg border border-border/60 bg-background/70 p-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[11px] font-semibold text-foreground">
-          单 Agent 调试 · {agent.label}
+          {uiText('auto.components.1570')} {agent.label}
           <span className="ml-1 font-mono text-[10px] text-muted-foreground">{agent.key}</span>
         </span>
         <span className="text-[10px] text-muted-foreground">{describe(agent)}</span>
         <span className="text-[10px] text-muted-foreground">
-          置信度 {agent.confidence.toFixed(2)} · 耗时 {agent.elapsedMs.toFixed(0)}ms
+          {uiText('auto.components.270')} {agent.confidence.toFixed(2)} {uiText('auto.components.1571')} {agent.elapsedMs.toFixed(0)}ms
         </span>
-        {loading ? <span className="text-[10px] text-amber-500">执行中…</span> : null}
+        {loading ? <span className="text-[10px] text-amber-500">{uiText('auto.components.1572')}</span> : null}
         <button
           type="button"
           onClick={onClose}
           className="ml-auto rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
         >
-          关闭
+          {uiText('auto.components.207')}
         </button>
       </div>
 
@@ -131,17 +132,17 @@ function DebugDetail({
       ) : null}
 
       {agent.error ? (
-        <p className="mt-1.5 text-[10px] text-rose-500">执行异常：{agent.error}</p>
+        <p className="mt-1.5 text-[10px] text-rose-500">{uiText('auto.components.1573')}{agent.error}</p>
       ) : null}
 
       <div className="mt-2">
-        <p className="mb-1 text-[10px] font-semibold text-muted-foreground">特征输出</p>
+        <p className="mb-1 text-[10px] font-semibold text-muted-foreground">{uiText('auto.components.1574')}</p>
         <FeatureList features={agent.features} />
       </div>
 
       <details className="mt-2">
         <summary className="cursor-pointer text-[10px] font-semibold text-muted-foreground">
-          结构化 payload
+          {uiText('auto.components.1575')}
         </summary>
         <pre className="mt-1 max-h-52 overflow-auto rounded bg-muted/60 p-2 text-[10px] leading-snug text-foreground">
 {JSON.stringify(agent.payload, null, 2)}
@@ -149,7 +150,7 @@ function DebugDetail({
       </details>
 
       <p className="mt-2 text-[10px] text-muted-foreground">
-        执行轨迹：{debug.trace.map((item) => `${item.label}(${STATUS_LABEL[item.status]})`).join(' → ')}
+        {uiText('auto.components.1576')}{debug.trace.map((item) => `${item.label}(${STATUS_LABEL[item.status]})`).join(' → ')}
       </p>
     </div>
   );
@@ -195,7 +196,7 @@ export function AgentSkillConsole({
 
   return (
     <section
-      aria-label="Agent 单元控制台"
+      aria-label={uiText('auto.components.1577')}
       className="border-t border-border/50 bg-card/60 px-3 py-1.5 text-xs"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -206,7 +207,7 @@ export function AgentSkillConsole({
           className="inline-flex items-center gap-1.5 font-semibold text-foreground"
         >
           <span className={`h-1.5 w-1.5 rounded-full ${overallDot}`} />
-          Agent 控制台
+          {uiText('auto.components.1578')}
           <span className="font-normal text-muted-foreground">{headline}</span>
           <span aria-hidden className="text-[10px] text-muted-foreground">{open ? '▲' : '▼'}</span>
         </button>
@@ -234,7 +235,7 @@ export function AgentSkillConsole({
             onClick={() => onRefresh(true)}
             className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
           >
-            刷新
+            {uiText('auto.components.547')}
           </button>
         </span>
       </div>
@@ -266,7 +267,7 @@ export function AgentSkillConsole({
                   <button
                     type="button"
                     aria-pressed={enabled}
-                    aria-label={`${agent.label}${enabled ? '已启用，点击停用' : '已停用，点击启用'}`}
+                    aria-label={`${agent.label}${enabled ? uiText('auto.components.2569') : uiText('auto.components.2570')}`}
                     onClick={() => onToggle(agent.key, !enabled)}
                     disabled={disabled}
                     className={`shrink-0 rounded px-1 py-0.5 text-[10px] transition-colors disabled:opacity-40 ${
@@ -275,7 +276,7 @@ export function AgentSkillConsole({
                         : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {enabled ? '停用' : '启用'}
+                    {enabled ? uiText('auto.components.1579') : uiText('auto.components.1580')}
                   </button>
                 </div>
               );
@@ -284,7 +285,7 @@ export function AgentSkillConsole({
 
           {agents.length === 0 ? (
             <p className="mt-2 text-[10px] text-muted-foreground">
-              {disabled ? '后端总开关已关闭（DSA_MONITOR_AGENTS_ENABLED=false）。' : '尚未取到 Agent 结果，可点击「刷新」重试。'}
+              {disabled ? uiText('auto.components.1581') : uiText('auto.components.1582')}
             </p>
           ) : null}
 

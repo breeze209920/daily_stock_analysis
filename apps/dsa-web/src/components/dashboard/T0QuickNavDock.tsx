@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Crosshair } from 'lucide-react';
 import { Tooltip } from '../common';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
+import { uiText } from '../../i18n/translate';
 
 interface T0QuickNavDockProps {
   /** T+0 实时监控矩阵里的股票代码（按监控顺序） */
@@ -56,31 +57,31 @@ export const T0QuickNavDock: React.FC<T0QuickNavDockProps> = ({
     <div
       className={`fixed ${mobileDockRight} bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[95] flex flex-col items-center gap-px rounded-full border border-border/60 bg-background/90 p-0.5 shadow-lg backdrop-blur-md lg:right-6 lg:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]`}
     >
-      <Tooltip content="定位到 T+0 实时监控矩阵" side="left">
+      <Tooltip content={uiText('auto.components.1157')} side="left">
         <button
           type="button"
           onClick={onJumpToMatrix}
-          aria-label="定位到 T+0 实时监控矩阵"
+          aria-label={uiText('auto.components.1157')}
           className="flex h-6 w-6 items-center justify-center rounded-full text-muted-text transition-colors hover:bg-hover hover:text-foreground"
         >
           <Crosshair className="h-3 w-3" />
         </button>
       </Tooltip>
-      <Tooltip content="上一只监控个股" side="left">
+      <Tooltip content={uiText('auto.components.1158')} side="left">
         <button
           type="button"
           onClick={() => onSelectStock(prevCode)}
-          aria-label="上一只监控个股"
+          aria-label={uiText('auto.components.1158')}
           className={navButtonClass}
         >
           <ChevronLeft className="h-3 w-3" />
         </button>
       </Tooltip>
-      <Tooltip content="下一只监控个股" side="left">
+      <Tooltip content={uiText('auto.components.1159')} side="left">
         <button
           type="button"
           onClick={() => onSelectStock(nextCode)}
-          aria-label="下一只监控个股"
+          aria-label={uiText('auto.components.1159')}
           className={navButtonClass}
         >
           <ChevronRight className="h-3 w-3" />

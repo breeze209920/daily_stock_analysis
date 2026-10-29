@@ -12,6 +12,7 @@ import { formatMoney } from '../../utils/portfolioFormat';
 import { useT0Store } from '../../stores/t0Store';
 import { Modal, notification } from '../common';
 import { ChevronRight, ChevronDown } from 'lucide-react';
+import { uiText } from '../../i18n/translate';
 
 export const LockedStocksPanel: React.FC = () => {
   const [stocks, setStocks] = useState<LockedStock[]>([]);
@@ -313,23 +314,23 @@ export const LockedStocksPanel: React.FC = () => {
     <div className="flex flex-col h-full overflow-hidden">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h2 className="text-lg font-bold text-foreground">战术盯盘台账</h2>
+          <h2 className="text-lg font-bold text-foreground">{uiText('auto.components.1831')}</h2>
           <p className="text-sm text-secondary-text mt-1">
-            聚合持仓监控、做T信号、每日对账、盈亏结算与审计留痕。
+            {uiText('auto.components.1832')}
           </p>
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" onClick={handleGenerateSignals}>
-            🤖 智能识别做T机会
+            {uiText('auto.components.1833')}
           </Button>
           <Button variant="outline" onClick={() => setIsAdding(!isAdding)}>
-            {isAdding ? '取消' : '添加锁定'}
+            {isAdding ? uiText('auto.components.295') : uiText('auto.components.1834')}
           </Button>
           <Button variant="outline" onClick={handleRunRecon}>
-            触发今日对账
+            {uiText('auto.components.1835')}
           </Button>
           <Button variant="primary" onClick={() => window.open(lockedStocksApi.getExportUrl(), '_blank')}>
-            导出 CSV
+            {uiText('auto.components.314')}
           </Button>
         </div>
       </div>
@@ -337,16 +338,16 @@ export const LockedStocksPanel: React.FC = () => {
       {/* 顶部过滤标签栏 */}
       <div className="px-4 py-2 bg-muted/10 border-b border-border flex items-center gap-4">
         <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">分类:</span>
-          <Button variant={filterLevel === 'all' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('all')}>全部</Button>
-          <Button variant={filterLevel === 'high' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('high')}>高价值</Button>
-          <Button variant={filterLevel === 'medium' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('medium')}>中价值</Button>
-          <Button variant={filterLevel === 'low' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('low')}>低价值</Button>
+          <span className="text-sm text-muted-foreground">{uiText('auto.components.1836')}</span>
+          <Button variant={filterLevel === 'all' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('all')}>{uiText('auto.components.79')}</Button>
+          <Button variant={filterLevel === 'high' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('high')}>{uiText('auto.components.1837')}</Button>
+          <Button variant={filterLevel === 'medium' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('medium')}>{uiText('auto.components.1838')}</Button>
+          <Button variant={filterLevel === 'low' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('low')}>{uiText('auto.components.1839')}</Button>
         </div>
         <div className="h-4 w-px bg-border"></div>
         <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">时效:</span>
-          <Button variant={filterToday ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterToday(!filterToday)}>今日股票</Button>
+          <span className="text-sm text-muted-foreground">{uiText('auto.components.1840')}</span>
+          <Button variant={filterToday ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterToday(!filterToday)}>{uiText('auto.components.1841')}</Button>
         </div>
       </div>
 
@@ -366,7 +367,7 @@ export const LockedStocksPanel: React.FC = () => {
                       <div key={alert.stock.id} className="bg-background/50 rounded p-3 border border-border flex justify-between items-center cursor-pointer hover:bg-background transition-colors" onClick={() => handleSelectStock(alert.stock)}>
                         <div>
                           <div className="font-medium">{alert.stock.name} <span className="text-xs text-muted-foreground">{alert.stock.code}</span></div>
-                          <div className="text-xs text-muted-foreground mt-1">现价 {alert.currentPrice} / 成本 {alert.stock.buy_price}</div>
+                          <div className="text-xs text-muted-foreground mt-1">{uiText('auto.components.25')} {alert.currentPrice} {uiText('auto.components.1842')} {alert.stock.buy_price}</div>
                         </div>
                         <div className={`font-bold text-lg ${alert.pnlPct > 0 ? 'text-red-500' : 'text-green-500'}`}>
                           {alert.pnlPct > 0 ? '+' : ''}{alert.pnlPct.toFixed(2)}%
@@ -383,13 +384,13 @@ export const LockedStocksPanel: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <motion.div whileHover={{ scale: 1.02 }} transition={{ type: 'spring', stiffness: 300 }}>
               <Card className="p-4 bg-primary/10 border-primary/20 cursor-default transition-colors hover:bg-primary/15">
-                <div className="text-sm text-muted-foreground">锁定股票总数</div>
-                <div className="text-2xl font-bold mt-1 text-primary">{stocks.filter(s => s.status === 'active').length} 只</div>
+                <div className="text-sm text-muted-foreground">{uiText('auto.components.1843')}</div>
+                <div className="text-2xl font-bold mt-1 text-primary">{stocks.filter(s => s.status === 'active').length} {uiText('auto.components.292')}</div>
               </Card>
             </motion.div>
             <motion.div whileHover={{ scale: 1.02 }} transition={{ type: 'spring', stiffness: 300 }}>
               <Card className="p-4 bg-primary/5 border-primary/10 cursor-default transition-colors hover:bg-primary/10">
-                <div className="text-sm text-muted-foreground">估算总市值</div>
+                <div className="text-sm text-muted-foreground">{uiText('auto.components.1844')}</div>
                 <div className="text-2xl font-bold mt-1 text-primary">{formatMoney(totalMarketValue)}</div>
               </Card>
             </motion.div>
@@ -402,27 +403,27 @@ export const LockedStocksPanel: React.FC = () => {
                 <Card className="p-3 overflow-hidden shadow-sm border-primary/20 bg-muted/10">
                   <form onSubmit={handleAddSubmit} className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">代码</label>
-                      <Input className="h-8 text-sm" value={addForm.code} onChange={e => setAddForm(prev => ({...prev, code: e.target.value}))} required placeholder="如 600519" />
+                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1845')}</label>
+                      <Input className="h-8 text-sm" value={addForm.code} onChange={e => setAddForm(prev => ({...prev, code: e.target.value}))} required placeholder={uiText('auto.components.1846')} />
                     </div>
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">名称</label>
-                      <Input className="h-8 text-sm" value={addForm.name} onChange={e => setAddForm(prev => ({...prev, name: e.target.value}))} required placeholder="如 贵州茅台" />
+                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1847')}</label>
+                      <Input className="h-8 text-sm" value={addForm.name} onChange={e => setAddForm(prev => ({...prev, name: e.target.value}))} required placeholder={uiText('auto.components.1848')} />
                     </div>
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">买入价</label>
+                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1849')}</label>
                       <Input className="h-8 text-sm font-mono" type="number" step="0.01" value={addForm.buyPrice} onChange={e => setAddForm(prev => ({...prev, buyPrice: e.target.value}))} required />
                     </div>
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">锁定时价</label>
+                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1850')}</label>
                       <Input className="h-8 text-sm font-mono" type="number" step="0.01" value={addForm.lockPrice} onChange={e => setAddForm(prev => ({...prev, lockPrice: e.target.value}))} required />
                     </div>
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">数量 (股)</label>
+                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1851')}</label>
                       <Input className="h-8 text-sm font-mono" type="number" value={addForm.volume} onChange={e => setAddForm(prev => ({...prev, volume: e.target.value}))} required />
                     </div>
                     <div className="col-span-2 md:col-span-1">
-                      <Button type="submit" variant="primary" className="w-full h-8 text-xs">保存锁定</Button>
+                      <Button type="submit" variant="primary" className="w-full h-8 text-xs">{uiText('auto.components.1852')}</Button>
                     </div>
                   </form>
                 </Card>
@@ -437,16 +438,16 @@ export const LockedStocksPanel: React.FC = () => {
                 <thead>
                   <tr className="border-b border-border bg-muted/30">
                     <th className="p-3 w-10"></th>
-                    <th className="p-3">优先级</th>
-                    <th className="p-3">价值</th>
-                    <th className="p-3">状态</th>
-                    <th className="p-3">股票</th>
-                    <th className="p-3">锁定日期</th>
-                    <th className="p-3 text-right">买入价</th>
-                    <th className="p-3 text-right">最新价</th>
-                    <th className="p-3 text-right">数量</th>
-                    <th className="p-3 text-right">综合盈亏 / 浮动</th>
-                    <th className="p-3 text-center">操作</th>
+                    <th className="p-3">{uiText('auto.components.1853')}</th>
+                    <th className="p-3">{uiText('auto.components.557')}</th>
+                    <th className="p-3">{uiText('auto.components.15')}</th>
+                    <th className="p-3">{uiText('auto.components.1854')}</th>
+                    <th className="p-3">{uiText('auto.components.1855')}</th>
+                    <th className="p-3 text-right">{uiText('auto.components.1849')}</th>
+                    <th className="p-3 text-right">{uiText('auto.components.884')}</th>
+                    <th className="p-3 text-right">{uiText('auto.components.756')}</th>
+                    <th className="p-3 text-right">{uiText('auto.components.1856')}</th>
+                    <th className="p-3 text-center">{uiText('auto.components.748')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -477,25 +478,25 @@ export const LockedStocksPanel: React.FC = () => {
                           </select>
                         </td>
                         <td className="p-3">
-                          {stock.value_level === 'high' && <span className="text-red-500 text-xs border border-red-500/30 px-1 rounded bg-red-500/10">高价值</span>}
-                          {stock.value_level === 'medium' && <span className="text-orange-500 text-xs border border-orange-500/30 px-1 rounded bg-orange-500/10">中价值</span>}
-                          {stock.value_level === 'low' && <span className="text-gray-500 text-xs border border-gray-500/30 px-1 rounded bg-gray-500/10">低价值</span>}
+                          {stock.value_level === 'high' && <span className="text-red-500 text-xs border border-red-500/30 px-1 rounded bg-red-500/10">{uiText('auto.components.1837')}</span>}
+                          {stock.value_level === 'medium' && <span className="text-orange-500 text-xs border border-orange-500/30 px-1 rounded bg-orange-500/10">{uiText('auto.components.1838')}</span>}
+                          {stock.value_level === 'low' && <span className="text-gray-500 text-xs border border-gray-500/30 px-1 rounded bg-gray-500/10">{uiText('auto.components.1839')}</span>}
                         </td>
                         <td className="p-3">
                           <span className={`px-2 py-1 text-xs rounded-full ${stock.status === 'active' ? 'bg-green-500/20 text-green-600' : 'bg-gray-500/20 text-gray-500'}`}>
-                            {stock.status === 'active' ? '锁定中' : '已平仓'}
+                            {stock.status === 'active' ? uiText('auto.components.1857') : uiText('auto.components.1858')}
                           </span>
                         </td>
                         <td className="p-3 font-medium">
                           {stock.name} <span className="text-muted-foreground text-xs ml-1">{stock.code}</span>
-                          {stock.is_today && <span className="ml-2 text-[10px] bg-blue-500/10 text-blue-500 px-1 rounded border border-blue-500/30">今日</span>}
+                          {stock.is_today && <span className="ml-2 text-[10px] bg-blue-500/10 text-blue-500 px-1 rounded border border-blue-500/30">{uiText('auto.components.1859')}</span>}
                         </td>
                         <td className="p-3 text-muted-foreground">{formatLocalDateTime(stock.locked_at)}</td>
                         <td className="p-3 text-right font-mono">
                           {editingStockId === stock.id ? (
                             <div className="flex flex-col gap-1 items-end">
-                              <Input type="number" step="0.01" className="w-24 h-7 text-xs px-2" value={editForm.buyPrice} onChange={e => setEditForm(p => ({...p, buyPrice: e.target.value}))} onClick={e => e.stopPropagation()} placeholder="买入价" />
-                              <Input type="number" step="0.01" className="w-24 h-7 text-xs px-2" value={editForm.lockPrice} onChange={e => setEditForm(p => ({...p, lockPrice: e.target.value}))} onClick={e => e.stopPropagation()} placeholder="锁定时价" />
+                              <Input type="number" step="0.01" className="w-24 h-7 text-xs px-2" value={editForm.buyPrice} onChange={e => setEditForm(p => ({...p, buyPrice: e.target.value}))} onClick={e => e.stopPropagation()} placeholder={uiText('auto.components.1849')} />
+                              <Input type="number" step="0.01" className="w-24 h-7 text-xs px-2" value={editForm.lockPrice} onChange={e => setEditForm(p => ({...p, lockPrice: e.target.value}))} onClick={e => e.stopPropagation()} placeholder={uiText('auto.components.1850')} />
                             </div>
                           ) : (
                             formatMoney(stock.buy_price)
@@ -521,7 +522,7 @@ export const LockedStocksPanel: React.FC = () => {
                                   <div className={settledColor}>
                                     <span className="font-bold">{settledTotal > 0 ? '+' : ''}{formatMoney(settledTotal)}</span>
                                   </div>
-                                  <div className="text-xs opacity-80 text-gray-500">结算总盈亏</div>
+                                  <div className="text-xs opacity-80 text-gray-500">{uiText('auto.components.1860')}</div>
                                 </div>
                               );
                             })()
@@ -546,7 +547,7 @@ export const LockedStocksPanel: React.FC = () => {
                                     <span className="font-bold">{isPositiveTotal ? '+' : ''}{formatMoney(totalPnl)}</span>
                                   </div>
                                   <div className={`text-xs opacity-80 ${floatColorClass}`}>
-                                    浮: {isPositiveFloat ? '+' : ''}{formatMoney(floatingPnl)} ({isPositiveFloat ? '+' : ''}{floatingPnlPct.toFixed(2)}%)
+                                    {uiText('auto.components.1861')} {isPositiveFloat ? '+' : ''}{formatMoney(floatingPnl)} ({isPositiveFloat ? '+' : ''}{floatingPnlPct.toFixed(2)}%)
                                   </div>
                                 </div>
                               );
@@ -557,17 +558,17 @@ export const LockedStocksPanel: React.FC = () => {
                           <div className="flex items-center justify-center gap-2">
                             {editingStockId === stock.id ? (
                               <>
-                                <Button variant="primary" size="sm" onClick={(e) => { e.stopPropagation(); handleEditSubmit(stock.id); }}>保存</Button>
-                                <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setEditingStockId(null); }}>取消</Button>
+                                <Button variant="primary" size="sm" onClick={(e) => { e.stopPropagation(); handleEditSubmit(stock.id); }}>{uiText('auto.components.1862')}</Button>
+                                <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setEditingStockId(null); }}>{uiText('auto.components.295')}</Button>
                               </>
                             ) : (
                               <>
                                 {stock.status === 'active' && (
-                                  <Button variant="outline" size="sm" onClick={(e) => { e.stopPropagation(); handleUnlock(stock); }}>平仓解锁</Button>
+                                  <Button variant="outline" size="sm" onClick={(e) => { e.stopPropagation(); handleUnlock(stock); }}>{uiText('auto.components.1863')}</Button>
                                 )}
-                                <Button variant="outline" size="sm" onClick={(e) => { e.stopPropagation(); setLedgerStock(stock); setLedgerVisible(true); }}>T0对账</Button>
-                                <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); handleEditClick(stock); }}>编辑</Button>
-                                <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-600 hover:bg-red-500/10" onClick={(e) => { e.stopPropagation(); handleDelete(stock.id); }}>删除</Button>
+                                <Button variant="outline" size="sm" onClick={(e) => { e.stopPropagation(); setLedgerStock(stock); setLedgerVisible(true); }}>{uiText('auto.components.1864')}</Button>
+                                <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); handleEditClick(stock); }}>{uiText('auto.components.1865')}</Button>
+                                <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-600 hover:bg-red-500/10" onClick={(e) => { e.stopPropagation(); handleDelete(stock.id); }}>{uiText('auto.components.1284')}</Button>
                               </>
                             )}
                           </div>
@@ -583,19 +584,19 @@ export const LockedStocksPanel: React.FC = () => {
                             >
                               <div className="p-4 pl-12 border-l-4 border-l-primary/30">
                                 <h4 className="text-sm font-medium mb-3 flex items-center gap-2">
-                                  T0 交易流水明细
-                                  {loadingTx[stock.id] && <span className="text-xs text-muted-foreground animate-pulse">加载中...</span>}
+                                  {uiText('auto.components.1866')}
+                                  {loadingTx[stock.id] && <span className="text-xs text-muted-foreground animate-pulse">{uiText('auto.components.174')}</span>}
                                 </h4>
                                 {!loadingTx[stock.id] && transactionsMap[stock.id] && transactionsMap[stock.id].length > 0 ? (
                                   <table className="w-full text-xs text-left bg-background rounded border border-border/40">
                                     <thead className="bg-muted/30">
                                       <tr>
-                                        <th className="p-2 w-20">类型</th>
-                                        <th className="p-2 w-32">时间</th>
-                                        <th className="p-2 text-right">价格</th>
-                                        <th className="p-2 text-right">数量</th>
-                                        <th className="p-2 text-right">手续费</th>
-                                        <th className="p-2 text-right">实现盈亏</th>
+                                        <th className="p-2 w-20">{uiText('auto.components.737')}</th>
+                                        <th className="p-2 w-32">{uiText('auto.components.766')}</th>
+                                        <th className="p-2 text-right">{uiText('auto.components.1694')}</th>
+                                        <th className="p-2 text-right">{uiText('auto.components.756')}</th>
+                                        <th className="p-2 text-right">{uiText('auto.components.1698')}</th>
+                                        <th className="p-2 text-right">{uiText('auto.components.1867')}</th>
                                       </tr>
                                     </thead>
                                     <tbody>
@@ -603,7 +604,7 @@ export const LockedStocksPanel: React.FC = () => {
                                         <tr key={tx.id} className="border-t border-border/40 hover:bg-muted/20">
                                           <td className="p-2">
                                             <span className={`px-2 py-0.5 rounded-full ${tx.transaction_type === 'buy' ? 'bg-red-500/10 text-red-500' : 'bg-green-500/10 text-green-500'}`}>
-                                              {tx.transaction_type === 'buy' ? '吸筹 (买)' : '抛出 (卖)'}
+                                              {tx.transaction_type === 'buy' ? uiText('auto.components.1868') : uiText('auto.components.1869')}
                                             </span>
                                           </td>
                                           <td className="p-2 text-muted-foreground">{formatLocalDateTime(tx.trade_date)}</td>
@@ -622,7 +623,7 @@ export const LockedStocksPanel: React.FC = () => {
                                     </tbody>
                                   </table>
                                 ) : (
-                                  !loadingTx[stock.id] && <div className="text-xs text-muted-foreground py-2 italic">暂无 T0 交易记录。点击右侧“T0对账”可添加操作。</div>
+                                  !loadingTx[stock.id] && <div className="text-xs text-muted-foreground py-2 italic">{uiText('auto.components.1870')}</div>
                                 )}
                                 
                                 <div className="mt-4 pt-4 border-t border-border/40">
@@ -641,7 +642,7 @@ export const LockedStocksPanel: React.FC = () => {
                       <td colSpan={10} className="p-12 text-center">
                         <div className="flex flex-col items-center gap-3">
                           <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center text-primary text-xl">🔒</div>
-                          <p className="text-muted-foreground">暂无追踪的股票，点击“添加锁定”开始对账。</p>
+                          <p className="text-muted-foreground">{uiText('auto.components.1871')}</p>
                         </div>
                       </td>
                     </tr>
@@ -666,9 +667,9 @@ export const LockedStocksPanel: React.FC = () => {
                 <div className="flex justify-between items-center mb-4">
                   <div>
                     <h3 className="font-bold text-lg">{selectedStock.name}</h3>
-                    <div className="text-xs text-muted-foreground">买入价: {formatMoney(selectedStock.buy_price)}</div>
+                    <div className="text-xs text-muted-foreground">{uiText('auto.components.1872')} {formatMoney(selectedStock.buy_price)}</div>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => setSelectedStock(null)}>关闭</Button>
+                  <Button variant="ghost" size="sm" onClick={() => setSelectedStock(null)}>{uiText('auto.components.207')}</Button>
                 </div>
 
                 {/* Tabs */}
@@ -677,20 +678,20 @@ export const LockedStocksPanel: React.FC = () => {
                     className={`pb-2 text-sm font-medium transition-colors relative ${activeTab === 'trends' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
                     onClick={() => setActiveTab('trends')}
                   >
-                    趋势图与明细
+                    {uiText('auto.components.1873')}
                     {activeTab === 'trends' && <motion.div layoutId="activetab" className="absolute bottom-0 left-0 right-0 h-[2px] bg-primary" />}
                   </button>
                   <button 
                     className={`pb-2 text-sm font-medium transition-colors relative ${activeTab === 'logs' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
                     onClick={() => setActiveTab('logs')}
                   >
-                    审计日志
+                    {uiText('auto.components.1874')}
                     {activeTab === 'logs' && <motion.div layoutId="activetab" className="absolute bottom-0 left-0 right-0 h-[2px] bg-primary" />}
                   </button>
                 </div>
 
                 {loadingPanel ? (
-                  <div className="flex-1 flex items-center justify-center animate-pulse bg-muted/20 rounded">加载中...</div>
+                  <div className="flex-1 flex items-center justify-center animate-pulse bg-muted/20 rounded">{uiText('auto.components.174')}</div>
                 ) : activeTab === 'trends' ? (
                   reconciliations.length > 0 ? (
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex-1 flex flex-col h-full overflow-hidden">
@@ -718,7 +719,7 @@ export const LockedStocksPanel: React.FC = () => {
                         </ResponsiveContainer>
                       </div>
                       <div className="flex-1 overflow-auto pr-2">
-                        <h4 className="text-sm font-bold text-muted-foreground mb-2">每日对账明细</h4>
+                        <h4 className="text-sm font-bold text-muted-foreground mb-2">{uiText('auto.components.1875')}</h4>
                         <div className="space-y-2">
                           {reconciliations.slice().reverse().map((r, i) => (
                             <motion.div 
@@ -740,13 +741,13 @@ export const LockedStocksPanel: React.FC = () => {
                     </motion.div>
                   ) : (
                     <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground text-sm">
-                      <p>暂无对账记录</p>
-                      <p className="mt-2 opacity-60">盘中点击“触发今日对账”获取实时数据</p>
+                      <p>{uiText('auto.components.1876')}</p>
+                      <p className="mt-2 opacity-60">{uiText('auto.components.1877')}</p>
                     </div>
                   )
                 ) : (
                   <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex-1 overflow-auto pr-2">
-                    <h4 className="text-sm font-bold text-muted-foreground mb-2">操作留痕</h4>
+                    <h4 className="text-sm font-bold text-muted-foreground mb-2">{uiText('auto.components.1878')}</h4>
                     <div className="space-y-3 relative before:absolute before:inset-0 before:ml-[11px] before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-transparent before:via-border before:to-transparent">
                       {logs.map((log, i) => (
                         <motion.div 
@@ -768,7 +769,7 @@ export const LockedStocksPanel: React.FC = () => {
                           </div>
                         </motion.div>
                       ))}
-                      {logs.length === 0 && <p className="text-center text-muted-foreground mt-8 ml-0">暂无日志</p>}
+                      {logs.length === 0 && <p className="text-center text-muted-foreground mt-8 ml-0">{uiText('auto.components.1879')}</p>}
                     </div>
                   </motion.div>
                 )}

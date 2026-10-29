@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 
 import type { SectorRankings } from '../../types/analysis';
+import { uiText } from '../../i18n/translate';
 
 interface SectorHeatmapProps {
   sectors: SectorRankings;
@@ -34,7 +35,7 @@ export const SectorHeatmap: React.FC<SectorHeatmapProps> = ({
   if (!sortedSectors || sortedSectors.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center p-6 border shadow-lg backdrop-blur-xl bg-card/60 border-border/30 rounded-2xl h-32 mt-4">
-        <p className="text-muted-foreground text-sm">暂无板块轮动数据</p>
+        <p className="text-muted-foreground text-sm">{uiText('auto.components.1149')}</p>
       </div>
     );
   }
@@ -48,7 +49,7 @@ export const SectorHeatmap: React.FC<SectorHeatmapProps> = ({
     >
       <h3 className="mb-3 text-sm font-semibold text-foreground/80 flex items-center gap-2">
         <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
-        今日板块异动 (Sector Heatmap)
+        {uiText('auto.components.1150')}
       </h3>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
         {sortedSectors.map((sector, idx) => {

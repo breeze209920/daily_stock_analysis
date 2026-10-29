@@ -13,6 +13,7 @@ import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { cn } from '../../utils/cn';
 import { pnlClass } from './shared';
+import { uiText } from '../../i18n/translate';
 
 export interface SimOrderReceiptProps {
   order: SimOrder | null;
@@ -70,7 +71,7 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
   return (
     <Modal
       open
-      title="委托回报"
+      title={uiText('auto.components.2340')}
       width={620}
       onCancel={onClose}
       footer={
@@ -104,7 +105,7 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
                   isBuy ? 'bg-red-500/10 text-red-500' : 'bg-emerald-500/10 text-emerald-500',
                 )}
               >
-                {isBuy ? '买入' : '卖出'}
+                {isBuy ? uiText('auto.components.721') : uiText('auto.components.722')}
               </span>
               <span className="text-sm font-semibold text-foreground">
                 {order.name || order.symbol}
@@ -117,32 +118,32 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
                 : order.status === 'partially_filled'
                   ? `已成交 ${filledQuantity} / ${order.quantity} 股，剩余部分继续等待`
                   : order.status === 'pending'
-                    ? `${order.orderType === 'limit' ? '限价' : '市价'}委托已进入撮合队列`
-                    : order.errorMessage || order.reason || '请查看委托记录了解处理结果'}
+                    ? `${order.orderType === 'limit' ? uiText('auto.components.2341') : uiText('auto.components.2342')}委托已进入撮合队列`
+                    : order.errorMessage || order.reason || uiText('auto.components.2343')}
             </p>
           </div>
           <span className="shrink-0 font-mono text-[10px] text-muted-text">#{order.id}</span>
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          <Field label="委托价格" value={order.limitPrice > 0 ? money(order.limitPrice) : '市价'} />
+          <Field label={uiText('auto.components.2344')} value={order.limitPrice > 0 ? money(order.limitPrice) : '市价'} />
           <Field
-            label={isFilled ? '成交均价' : '参考价格'}
+            label={isFilled ? uiText('auto.components.2604') : uiText('auto.components.2605')}
             value={money(isFilled ? fillPrice : order.referencePrice)}
             tone={isFilled ? 'text-foreground' : 'text-secondary-text'}
           />
-          <Field label="成交 / 委托数量" value={`${filledQuantity} / ${order.quantity} 股`} />
-          <Field label={isFilled ? '成交金额' : '预计金额'} value={`${money(notional)} 元`} />
-          <Field label="手续费" value={`${money(order.fee)} 元`} />
+          <Field label={uiText('auto.components.2345')} value={`${filledQuantity} / ${order.quantity} 股`} />
+          <Field label={isFilled ? uiText('auto.components.2606') : uiText('auto.components.2371')} value={`${money(notional)} 元`} />
+          <Field label={uiText('auto.components.1698')} value={`${money(order.fee)} 元`} />
           <Field
-            label="已实现盈亏"
+            label={uiText('auto.components.697')}
             value={`${order.realizedPnl > 0 ? '+' : ''}${money(order.realizedPnl)} 元`}
             tone={pnlClass(order.realizedPnl)}
           />
         </div>
 
         <div className="mt-4">
-          <div className="mb-2 text-xs font-semibold text-foreground">执行进度</div>
+          <div className="mb-2 text-xs font-semibold text-foreground">{uiText('auto.components.2346')}</div>
           <div className="space-y-0">
             <div className="flex gap-2.5">
               <div className="flex flex-col items-center">
@@ -152,9 +153,9 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
                 <span className="my-0.5 h-6 w-px bg-border/70" />
               </div>
               <div className="pb-2">
-                <div className="text-xs font-medium text-foreground">委托已提交</div>
+                <div className="text-xs font-medium text-foreground">{uiText('auto.components.2347')}</div>
                 <div className="mt-0.5 font-mono text-[10px] text-muted-text">
-                  {formatDateTime(order.createdAt)} · 来源 {order.source === 'auto' ? '自动操盘' : order.source === 'follow' ? '跟随计划' : '人工下单'}
+                  {formatDateTime(order.createdAt)} {uiText('auto.components.2348')} {order.source === 'auto' ? uiText('auto.components.672') : order.source === 'follow' ? uiText('auto.components.2349') : uiText('auto.components.2350')}
                 </div>
               </div>
             </div>
@@ -187,10 +188,10 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
                     isFilled ? 'text-success' : order.status === 'rejected' ? 'text-danger' : 'text-warning',
                   )}
                 >
-                  {isFilled ? '撮合完成' : order.status === 'rejected' ? '撮合失败' : '等待撮合'}
+                  {isFilled ? uiText('auto.components.2351') : order.status === 'rejected' ? uiText('auto.components.2352') : uiText('auto.components.2353')}
                 </div>
                 <div className="mt-0.5 font-mono text-[10px] text-muted-text">
-                  {order.filledAt ? formatDateTime(order.filledAt) : order.errorMessage || '未达到成交条件时，限价单会继续挂起'}
+                  {order.filledAt ? formatDateTime(order.filledAt) : order.errorMessage || uiText('auto.components.2354')}
                 </div>
               </div>
             </div>
@@ -200,9 +201,9 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
                   <CheckCircle2 className="h-3.5 w-3.5" />
                 </span>
                 <div>
-                  <div className="text-xs font-medium text-foreground">账户已更新</div>
+                  <div className="text-xs font-medium text-foreground">{uiText('auto.components.2355')}</div>
                   <div className="mt-0.5 text-[10px] text-muted-text">
-                    可用资金、持仓和成交明细已同步刷新
+                    {uiText('auto.components.2356')}
                   </div>
                 </div>
               </div>

@@ -6,6 +6,7 @@ import type {
   AdvisoryUrgencyLevel,
   PositionAdvisoryResponse,
 } from '../../types/portfolio';
+import { uiText } from '../../i18n/translate';
 
 // ---------------------------------------------------------------------------
 // 样式常量
@@ -176,7 +177,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
           </span>
           {phase.quantityHint != null && phase.quantityHint > 0 && (
             <span style={{ fontSize: 12, color: '#94a3b8' }}>
-              约 {formatNumberGrouped(phase.quantityHint, { digits: 3 })} 股
+              {uiText('auto.components.1808')} {formatNumberGrouped(phase.quantityHint, { digits: 3 })} {uiText('auto.components.40')}
             </span>
           )}
           {phase.targetPrice != null && (
@@ -189,7 +190,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
                 borderRadius: 4,
               }}
             >
-              目标价 ¥{phase.targetPrice}
+              {uiText('auto.components.1809')}{phase.targetPrice}
             </span>
           )}
         </div>
@@ -205,7 +206,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
           }}
         >
           <span className="shrink-0 mt-0.5">⚡</span>
-          <span>触发条件：{phase.condition}</span>
+          <span>{uiText('auto.components.725')}{phase.condition}</span>
         </div>
 
         <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 }}>
@@ -278,7 +279,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
             animation: 'spin 0.8s linear infinite',
           }}
         />
-        正在生成操盘建议分析…
+        {uiText('auto.components.1810')}
       </div>
     );
   }
@@ -313,7 +314,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
             fontSize: 12,
           }}
         >
-          重试
+          {uiText('auto.components.206')}
         </button>
       </div>
     );
@@ -354,7 +355,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <span style={{ fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
-              {data.stockName || stockName || symbol} 操盘建议
+              {data.stockName || stockName || symbol} {uiText('auto.components.1811')}
             </span>
             <span
               style={{
@@ -382,7 +383,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                   flexShrink: 0,
                 }}
               >
-                ⚡ 信号冲突
+                {uiText('auto.components.1812')}
               </span>
             )}
           </div>
@@ -390,7 +391,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
             {plan.trackingFrequency}
             {data.generatedAt && (
               <span style={{ marginLeft: 8 }}>
-                · 更新于 {new Date(data.generatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+                {uiText('auto.components.1813')} {new Date(data.generatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
               </span>
             )}
           </div>
@@ -400,7 +401,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
           <button
             id={`advisory-refresh-${symbol}`}
             onClick={load}
-            aria-label="刷新信号冲突提醒"
+            aria-label={uiText('auto.components.1814')}
             style={{
               width: 30,
               height: 30,
@@ -420,7 +421,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
           <button
             id={`advisory-collapse-${symbol}`}
             onClick={() => setCollapsed(c => !c)}
-            aria-label={collapsed ? '展开提醒详情' : '收起提醒详情'}
+            aria-label={collapsed ? uiText('auto.components.2574') : uiText('auto.components.2575')}
             style={{
               width: 30,
               height: 30,
@@ -441,7 +442,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
             <button
               id={`advisory-close-${symbol}`}
               onClick={onClose}
-              aria-label="关闭提醒"
+              aria-label={uiText('auto.components.170')}
               style={{
                 width: 30,
                 height: 30,
@@ -496,7 +497,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               }}
             >
               <div style={{ fontSize: 12, color: '#64748b', fontWeight: 600, marginBottom: 10, letterSpacing: 1 }}>
-                📊 当前持仓
+                {uiText('auto.components.1815')}
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-2">
                 {[
@@ -512,7 +513,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 ))}
               </div>
               <div className="mt-2.5 flex items-center gap-2">
-                <span style={{ fontSize: 12, color: '#64748b' }}>浮动盈亏：</span>
+                <span style={{ fontSize: 12, color: '#64748b' }}>{uiText('auto.components.1654')}</span>
                 <PnlBadge pct={pos.unrealizedPnlPct} />
                 {pos.isFullPosition && (
                   <span
@@ -525,7 +526,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                       fontWeight: 600,
                     }}
                   >
-                    全仓
+                    {uiText('auto.components.1696')}
                   </span>
                 )}
               </div>
@@ -539,24 +540,24 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               }}
             >
               <div style={{ fontSize: 12, color: '#64748b', fontWeight: 600, marginBottom: 10, letterSpacing: 1 }}>
-                ⚡ 信号冲突分析
+                {uiText('auto.components.1816')}
               </div>
 
               {conflict.hasCrisis ? (
                 <>
                   <div className="flex flex-wrap gap-2 mb-2.5">
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 10, color: '#475569', marginBottom: 4 }}>中期信号</div>
+                      <div style={{ fontSize: 10, color: '#475569', marginBottom: 4 }}>{uiText('auto.components.1817')}</div>
                       <SignalTag
-                        label={`🟢 ${conflict.buySignalActionLabel ?? conflict.buySignalAction ?? '买入'}`}
+                        label={`🟢 ${conflict.buySignalActionLabel ?? conflict.buySignalAction ?? uiText('auto.components.721')}`}
                         color="#22c55e"
                         bg="rgba(34,197,94,0.1)"
                       />
                     </div>
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 10, color: '#475569', marginBottom: 4 }}>短期告警</div>
+                      <div style={{ fontSize: 10, color: '#475569', marginBottom: 4 }}>{uiText('auto.components.1818')}</div>
                       <SignalTag
-                        label="🔴 离场告警"
+                        label={uiText('auto.components.1819')}
                         color="#ef4444"
                         bg="rgba(239,68,68,0.1)"
                       />
@@ -568,7 +569,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 </>
               ) : (
                 <div style={{ fontSize: 13, color: '#94a3b8', lineHeight: 1.5, marginBottom: 8 }}>
-                  {conflict.timeframeGap || '无明显信号冲突'}
+                  {conflict.timeframeGap || uiText('auto.components.1820')}
                 </div>
               )}
 
@@ -589,7 +590,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               {/* 冲突评分条 */}
               <div className="mt-2.5">
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#475569', marginBottom: 4 }}>
-                  <span>冲突紧迫度</span>
+                  <span>{uiText('auto.components.1821')}</span>
                   <span style={{ color: cfg.dot }}>{conflict.conflictScore}/100</span>
                 </div>
                 <div style={{ height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
@@ -621,9 +622,9 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 gap: 8,
               }}
             >
-              📋 分阶段操盘方案
+              {uiText('auto.components.1822')}
               <span style={{ fontSize: 11, fontWeight: 400, color: '#475569' }}>
-                （共 {plan.phases.length} 个阶段）
+                {uiText('auto.components.1823')} {plan.phases.length} {uiText('auto.components.1824')}
               </span>
             </div>
 
@@ -646,7 +647,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
             <div className="flex flex-wrap gap-6 mb-3.5">
               {plan.stopLoss != null && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>🛑 止损价</div>
+                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.1825')}</div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: '#ef4444' }}>
                     ¥{plan.stopLoss.toFixed(3)}
                   </div>
@@ -654,7 +655,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               )}
               {plan.stopGain != null && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>🎯 止盈目标</div>
+                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.1826')}</div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: '#22c55e' }}>
                     ¥{plan.stopGain.toFixed(3)}
                   </div>
@@ -662,7 +663,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               )}
               {chart.avgCostLine != null && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>📌 成本线</div>
+                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.1827')}</div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: '#f59e0b' }}>
                     ¥{chart.avgCostLine.toFixed(3)}
                   </div>
@@ -670,7 +671,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               )}
               {chart.supportLevels.length > 0 && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>支撑位</div>
+                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.491')}</div>
                   <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>
                     {chart.supportLevels.map(v => `¥${v}`).join(' / ')}
                   </div>
@@ -678,14 +679,14 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               )}
               {chart.resistanceLevels.length > 0 && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>压力位</div>
+                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.492')}</div>
                   <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>
                     {chart.resistanceLevels.map(v => `¥${v}`).join(' / ')}
                   </div>
                 </div>
               )}
               <div className="ml-auto">
-                <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>T+0操作</div>
+                <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.1828')}</div>
                 <div
                   style={{
                     fontSize: 13,
@@ -693,7 +694,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                     color: plan.t0Feasible ? '#22c55e' : '#ef4444',
                   }}
                 >
-                  {plan.t0Feasible ? '✓ 可考虑' : '✕ 不建议'}
+                  {plan.t0Feasible ? uiText('auto.components.1829') : uiText('auto.components.1830')}
                 </div>
               </div>
             </div>

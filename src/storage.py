@@ -2020,6 +2020,58 @@ class NewStockAccuracySnapshot(Base):
     created_at = Column(DateTime, default=datetime.now)
 
 
+class UITextOverride(Base):
+    """界面文案覆盖值：默认文案仍在代码中，这里只保存后台改写的 override。"""
+
+    __tablename__ = 'ui_text_overrides'
+
+    key = Column(String(255), primary_key=True)
+    language = Column(String(16), primary_key=True)
+    text = Column(Text, nullable=False)
+    updated_at = Column(String(64))
+    updated_by = Column(String(128))
+
+
+class UITextVersion(Base):
+    """界面文案覆盖值的全量快照版本记录。"""
+
+    __tablename__ = 'ui_text_versions'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    created_at = Column(String(64))
+    operator = Column(String(128))
+    summary = Column(Text)
+    snapshot = Column(Text, nullable=False)
+
+
+class PromptOverride(Base):
+    """LLM prompt / 报告模板覆盖值：默认内容仍在代码 / 模板文件中，这里只保存后台改写的 override。"""
+
+    __tablename__ = 'prompt_overrides'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prompt_id = Column(String(128), nullable=False, unique=True, index=True)
+    content = Column(Text, nullable=False)
+    content_hash = Column(String(64))
+    updated_at = Column(String(64))
+    updated_by = Column(String(128))
+
+
+class PromptVersion(Base):
+    """单个 prompt / 模板覆盖值的版本快照，每个 prompt_id 独立保留最近若干条。"""
+
+    __tablename__ = 'prompt_versions'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prompt_id = Column(String(128), nullable=False, index=True)
+    content = Column(Text, nullable=False)
+    content_hash = Column(String(64))
+    created_at = Column(String(64))
+    operator = Column(String(128))
+    summary = Column(Text)
+    action = Column(String(32))
+
+
 class _DatabaseManagerMeta(type):
     """Serialize DatabaseManager construction across __new__ and __init__."""
 

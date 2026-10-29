@@ -25,6 +25,7 @@ import type { CallAuctionEvaluation } from '../../types/callAuction';
 import type { YouziOverviewItem } from '../../api/youzi';
 import { StockBarPeopleSignal } from './StockBarPeopleSignal';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
+import { uiText } from '../../i18n/translate';
 
 /** 五维评估因子说明：评分 = 五维加权（趋势25%/动量20%/位置20%/量能15%/市场20%） */
 const FACTOR_KEYS = ['trend', 'momentum', 'position', 'volume', 'market'] as const;
@@ -251,7 +252,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   const coherenceTooltip = ces?.coherenceNotes?.length
     ? (
       <div className="max-w-[260px] space-y-1 text-[11px] leading-snug">
-        <div className="font-bold text-primary">多维关联性分析</div>
+        <div className="font-bold text-primary">{uiText('auto.components.1513')}</div>
         {ces.coherenceNotes.map((note) => (
           <div key={note} className="text-secondary-text">• {note}</div>
         ))}
@@ -471,12 +472,12 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 {item.stockCode}
               </span>
               {item.poolOnly ? (
-                <Tooltip content="公共池报告：任何账户跑过的分析都能直接看（点「重新分析」可在本账户更新）">
+                <Tooltip content={uiText('auto.components.1514')}>
                   <span
                     data-testid="stock-bar-pool-badge"
                     className="shrink-0 rounded-sm border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-medium leading-none text-primary"
                   >
-                    公共池
+                    {uiText('auto.components.1515')}
                   </span>
                 </Tooltip>
               ) : null}
@@ -486,7 +487,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   className="inline-flex shrink-0 items-center gap-px rounded-sm border border-amber-400/30 bg-amber-400/10 px-px py-px"
                 >
                   {/* 两个动作，口径不同：照搬=秒回不烧模型；重跑=在本账户跑一份新的（烧模型） */}
-                  <Tooltip content="公共池里这份更新：把池里那份直接落成本账户报告（秒回、不重跑模型）">
+                  <Tooltip content={uiText('auto.components.1516')}>
                     <button
                       type="button"
                       data-testid="stock-bar-pool-import"
@@ -496,11 +497,11 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                       }}
                       className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
                     >
-                      照搬
+                      {uiText('auto.components.1517')}
                     </button>
                   </Tooltip>
                   <span className="text-[9px] leading-none text-amber-400/40">|</span>
-                  <Tooltip content="在本账户重新跑一份新的深度分析（要等 2~6 分钟）">
+                  <Tooltip content={uiText('auto.components.1518')}>
                     <button
                       type="button"
                       data-testid="stock-bar-pool-rerun"
@@ -510,13 +511,13 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                       }}
                       className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
                     >
-                      重跑
+                      {uiText('auto.components.1519')}
                     </button>
                   </Tooltip>
                 </span>
               ) : null}
               {assessment?.change_direction === 'upgrade' || assessment?.change_direction === 'downgrade' ? (
-                <Tooltip content={assessment.change_direction === 'upgrade' ? '价值评级上调' : '价值评级下调'}>
+                <Tooltip content={assessment.change_direction === 'upgrade' ? uiText('auto.components.2553') : uiText('auto.components.2554')}>
                   <span
                     className={`shrink-0 text-[10px] font-bold leading-none ${
                       assessment.change_direction === 'upgrade' ? 'text-emerald-400' : 'text-red-400'
@@ -528,7 +529,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               ) : null}
               {assessment?.stale && assessment.rating ? (
                 <span className="shrink-0 text-[9px] font-medium leading-none text-muted-text/50">
-                  已过期
+                  {uiText('auto.components.1520')}
                 </span>
               ) : null}
             </div>
@@ -547,7 +548,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 />
               </div>
               <span className="shrink-0 text-[9px] font-medium tabular-nums text-primary">
-                分析中 {Math.round(taskProgress)}%
+                {uiText('auto.components.1521')} {Math.round(taskProgress)}%
               </span>
             </div>
           ) : null}
@@ -556,7 +557,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           <div className="pointer-events-none absolute right-0 top-0 z-20 flex flex-row items-center justify-end gap-0.5 rounded-lg border border-white/10 bg-background/85 px-1 py-0.5 opacity-0 shadow-lg shadow-black/5 backdrop-blur-md transition-opacity hover:border-white/25 hover:bg-background group-hover/item:pointer-events-auto group-hover/item:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
 
               {onPin && !isMarketReview && (
-                <Tooltip content={isPinned ? '取消置顶' : '固定到前排'}>
+                <Tooltip content={isPinned ? uiText('auto.components.2064') : uiText('auto.components.2555')}>
                   <span className="inline-flex">
                     <Button
                       variant="ghost"
@@ -568,7 +569,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                       disabled={isDeleting}
                       className={`h-5 w-5 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isPinned ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
                       style={isPinned ? { color: '#60a5fa', filter: 'drop-shadow(0 0 6px rgba(59,130,246,0.8))' } : undefined}
-                      aria-label={isPinned ? '取消置顶' : '固定到前排'}
+                      aria-label={isPinned ? uiText('auto.components.2064') : uiText('auto.components.2555')}
                     >
                       <svg className="h-[13px] w-[13px]" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={isPinned ? 1 : 2} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
@@ -578,7 +579,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 </Tooltip>
               )}
               {onReanalyze && !isMarketReview && (
-                <Tooltip content="重新分析">
+                <Tooltip content={uiText('auto.components.1522')}>
                   <span className="inline-flex">
                     <Button
                       variant="ghost"
@@ -599,7 +600,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 </Tooltip>
               )}
               {onLock && !isMarketReview && (
-                <Tooltip content={isLocked ? '已标记买入，点击修改成本' : '标记已买入（持仓盯盘）'}>
+                <Tooltip content={isLocked ? uiText('auto.components.2556') : uiText('auto.components.2557')}>
                   <span className="inline-flex">
                     <Button
                       variant="ghost"
@@ -664,7 +665,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 <span className="inline-block font-mono text-[14px] font-medium tracking-tight text-muted-foreground">--</span>
               )}
               {engineSignal?.available && engineSignal.score != null && (
-                <Tooltip content={`K线引擎评分（日线多周期）· ${engineSignal.bias ?? '中性'}${engineSignal.weekly_trend === 'up' ? '·周线多头' : engineSignal.weekly_trend === 'down' ? '·周线空头' : ''}`}>
+                <Tooltip content={`K线引擎评分（日线多周期）· ${engineSignal.bias ?? uiText('auto.components.636')}${engineSignal.weekly_trend === 'up' ? uiText('auto.components.2558') : engineSignal.weekly_trend === 'down' ? uiText('auto.components.2559') : ''}`}>
                   <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[9px] font-bold leading-none ring-1 ${engineScoreClass}`}>
                     <span className="font-mono">{engineSignal.score.toFixed(0)}</span>
                     <span className="font-medium opacity-80">{engineSignal.action_label ?? '--'}</span>
@@ -698,7 +699,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 市场状态：开市状态 + 交易日（仅开市时突出开盘信息，非开市弱化） */}
           {isMarketReview && (item.operationAdvice || item.sentimentScore) && (
             <div className="mt-1 flex items-start gap-1.5 rounded-md bg-surface/40 border border-border/30 px-2 py-1 text-[11px] text-muted-text">
-              <span className="shrink-0 font-semibold text-amber-500/90">盘面</span>
+              <span className="shrink-0 font-semibold text-amber-500/90">{uiText('auto.components.1523')}</span>
               <span className="min-w-0 flex-1 leading-snug">{item.operationAdvice || `当前情绪得分：${item.sentimentScore}`}</span>
             </div>
           )}
@@ -708,12 +709,12 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               <span className="font-semibold">{marketPhaseLabel}</span>
               {isQuoteStale(quote) && (
                 <span className="px-1 py-0.5 rounded ring-1 shrink-0 bg-yellow-500/15 text-yellow-500 ring-yellow-500/30">
-                  ⚠ 数据延迟
+                  {uiText('auto.components.1273')}
                 </span>
               )}
               {quote.tradeDate && <span className="font-mono">{quote.tradeDate.slice(5)}</span>}
               {quote.isTrading && quote.open != null && (
-                <span className="font-mono">开盘 {quote.open.toFixed(2)}</span>
+                <span className="font-mono">{uiText('auto.components.1459')} {quote.open.toFixed(2)}</span>
               )}
               {quote.isTrading && t0Signal && t0Signal.action !== 'NO_TRADE' && (
                 <span className={`ml-auto font-semibold shrink-0 ${
@@ -735,19 +736,19 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md bg-primary/5 border border-primary/15 px-1.5 py-1 text-[9px] leading-snug text-secondary-text">
               {t0Signal.entryHint && (
                 <span className="flex items-center gap-0.5">
-                  <span className="font-semibold text-success shrink-0">买</span>
+                  <span className="font-semibold text-success shrink-0">{uiText('auto.components.1524')}</span>
                   <span className="font-mono">{t0Signal.entryHint}</span>
                 </span>
               )}
               {t0Signal.exitHint && (
                 <span className="flex items-center gap-0.5">
-                  <span className="font-semibold text-danger shrink-0">卖</span>
+                  <span className="font-semibold text-danger shrink-0">{uiText('auto.components.1525')}</span>
                   <span className="font-mono">{t0Signal.exitHint}</span>
                 </span>
               )}
               {t0Signal.stopHint && (
                 <span className="flex items-center gap-0.5">
-                  <span className="font-semibold text-amber-400 shrink-0">损</span>
+                  <span className="font-semibold text-amber-400 shrink-0">{uiText('auto.components.1264')}</span>
                   <span className="font-mono">{t0Signal.stopHint}</span>
                 </span>
               )}
@@ -757,7 +758,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 迷你分时图：仅开市时展示（非交易时段不拉取，控制请求量） */}
           {quote?.isTrading && (
             <div className="mt-1 flex items-center gap-1.5">
-              <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-muted-text/60 select-none">分时</span>
+              <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-muted-text/60 select-none">{uiText('auto.components.410')}</span>
               <div className="min-w-0 flex-1">
                 <IntradayMiniChart stockCode={item.stockCode} height={36} />
               </div>
@@ -792,14 +793,14 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               >
                 <Tooltip content={onManage ? `点击管理持仓：成本 ${lockedInfo.buyPrice.toFixed(2)} · ${lockedInfo.volume} 股` : `成本价 ${lockedInfo.buyPrice.toFixed(2)} · ${lockedInfo.volume} 股`}>
                   <span className="inline-flex items-center gap-0.5">
-                    💼 持仓{lockedInfo.volume > 0 ? ` ${lockedInfo.volume}股` : ''}
+                    {uiText('auto.components.1526')}{lockedInfo.volume > 0 ? ` ${lockedInfo.volume}股` : ''}
                     {lockedInfo.profitPct >= 0 ? '+' : ''}{lockedInfo.profitPct.toFixed(1)}%
                   </span>
                 </Tooltip>
               </span>
               {onManage && (
                 <span className="text-[10px] text-muted-text/80 font-mono leading-none">
-                  成本 {lockedInfo.buyPrice.toFixed(2)}
+                  {uiText('auto.components.706')} {lockedInfo.buyPrice.toFixed(2)}
                 </span>
               )}
               {stopPrice != null && (
@@ -812,10 +813,10 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                         : 'border-border/40 bg-background/40 text-muted-text/80'
                   }`}
                 >
-                  {stopTriggered ? '⚠ 已破止损' : '止损'} {stopPrice.toFixed(2)}
+                  {stopTriggered ? uiText('auto.components.1527') : uiText('auto.components.832')} {stopPrice.toFixed(2)}
                   {stopDistancePct != null && !stopTriggered && (
                     <span className={stopNear ? '' : 'text-muted-text/60'}>
-                      · 距 {stopDistancePct.toFixed(1)}%
+                      {uiText('auto.components.1528')} {stopDistancePct.toFixed(1)}%
                     </span>
                   )}
                 </span>
@@ -823,7 +824,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             </div>
             {stopTriggered && (
               <div className="mt-1 flex items-start gap-1 rounded-md border border-danger/30 bg-danger/5 px-1.5 py-1 text-[9px] leading-snug text-danger">
-                <span className="shrink-0 font-bold">⚠ 离场</span>
+                <span className="shrink-0 font-bold">{uiText('auto.components.1529')}</span>
                 <span className="min-w-0 flex-1">{stopCutAdvice}</span>
               </div>
             )}
@@ -834,15 +835,15 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {assessment?.rating && (assessment.hold_signal || assessment.sell_signal) && (
             <div className="mt-1 flex flex-col gap-0.5 rounded-md bg-surface/40 border border-border/30 px-1.5 py-1">
               <span className="flex items-start gap-1 text-[9px] leading-snug text-secondary-text">
-                <span className="shrink-0 font-semibold text-emerald-500/90">持</span>
+                <span className="shrink-0 font-semibold text-emerald-500/90">{uiText('auto.components.1530')}</span>
                 <Tooltip content={assessment.hold_signal} className="min-w-0 flex-1">
                   <span className="truncate block">{assessment.hold_signal}</span>
                 </Tooltip>
               </span>
               <span className="flex items-start gap-1 text-[9px] leading-snug text-secondary-text">
-                <span className="shrink-0 font-semibold text-red-500/80">卖</span>
-                <Tooltip content={assessment.sell_signal || '未触发卖出条件'} className="min-w-0 flex-1">
-                  <span className="truncate block">{assessment.sell_signal || '未触发卖出条件'}</span>
+                <span className="shrink-0 font-semibold text-red-500/80">{uiText('auto.components.1525')}</span>
+                <Tooltip content={assessment.sell_signal || uiText('auto.components.1531')} className="min-w-0 flex-1">
+                  <span className="truncate block">{assessment.sell_signal || uiText('auto.components.1531')}</span>
                 </Tooltip>
               </span>
             </div>
@@ -858,7 +859,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 content={`时效价值分 ${assessment.score.toFixed(1)}：≥62 高价值（值得入手）/ <62 低价值（完全远离）；每日开盘后/收盘后自动更新`}
               >
                 <span className="flex items-baseline gap-0.5 shrink-0">
-                  <span className="text-[9px] font-semibold text-secondary-text">时效</span>
+                  <span className="text-[9px] font-semibold text-secondary-text">{uiText('auto.components.1532')}</span>
                   <span className={`text-[11px] font-mono font-bold leading-none ${scoreColor}`}>
                     {Math.round(assessment.score)}
                   </span>
@@ -891,30 +892,30 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 content={
                   <div className="space-y-1 text-[11px] p-1 max-w-[260px]">
                     <div className="flex items-center justify-between font-semibold text-sky-400">
-                      <span>📈 3日全链路预测</span>
+                      <span>{uiText('auto.components.2560')}</span>
                       <span className={`text-[10px] px-1 py-0.5 rounded font-normal ${
                         forecast.trade_mode === 'right_trend' ? 'bg-emerald-500/20 text-emerald-300' :
                         forecast.trade_mode === 'left_reversal' ? 'bg-amber-500/20 text-amber-300' :
                         forecast.trade_mode === 'breakdown_bear' ? 'bg-rose-500/20 text-rose-300' :
                         'bg-slate-500/20 text-slate-300'
                       }`}>
-                        {forecast.trade_mode_cn || '区间震荡'}
+                        {forecast.trade_mode_cn || uiText('auto.components.2561')}
                       </span>
                     </div>
-                    <div>期望涨幅：<span className={forecast.predicted_change_pct_3d >= 0 ? 'text-danger font-bold font-mono' : 'text-success font-bold font-mono'}>{forecast.predicted_change_pct_3d > 0 ? '+' : ''}{forecast.predicted_change_pct_3d.toFixed(2)}%</span></div>
-                    <div>上涨胜率：<span className="font-bold text-amber-400 font-mono">{forecast.up_probability.toFixed(0)}%</span> ({forecast.forecast_trend})</div>
+                    <div>{uiText('auto.components.2562')}<span className={forecast.predicted_change_pct_3d >= 0 ? 'text-danger font-bold font-mono' : 'text-success font-bold font-mono'}>{forecast.predicted_change_pct_3d > 0 ? '+' : ''}{forecast.predicted_change_pct_3d.toFixed(2)}%</span></div>
+                    <div>{uiText('auto.components.2563')}<span className="font-bold text-amber-400 font-mono">{forecast.up_probability.toFixed(0)}%</span> ({forecast.forecast_trend})</div>
                     {forecast.price_range_3d && (
-                      <div>3日波动区间：<span className="font-mono text-foreground">{forecast.price_range_3d[0].toFixed(2)} ~ {forecast.price_range_3d[1].toFixed(2)}</span></div>
+                      <div>{uiText('auto.components.2564')}<span className="font-mono text-foreground">{forecast.price_range_3d[0].toFixed(2)} ~ {forecast.price_range_3d[1].toFixed(2)}</span></div>
                     )}
                     {forecast.risk_reward_ratio != null && forecast.risk_reward_ratio > 0 && (
-                      <div>预期盈亏比：<span className="font-mono font-semibold text-primary">{forecast.risk_reward_ratio.toFixed(1)} : 1</span></div>
+                      <div>{uiText('auto.components.2565')}<span className="font-mono font-semibold text-primary">{forecast.risk_reward_ratio.toFixed(1)} : 1</span></div>
                     )}
                     {forecast.stop_loss_price != null && (
-                      <div>防守止损价：<span className="font-mono text-emerald-400">{forecast.stop_loss_price.toFixed(2)}</span></div>
+                      <div>{uiText('auto.components.2566')}<span className="font-mono text-emerald-400">{forecast.stop_loss_price.toFixed(2)}</span></div>
                     )}
                     {forecast.reasons && forecast.reasons.length > 0 && (
                       <div className="pt-1 border-t border-border/40 text-muted-text text-[10px] leading-tight">
-                        依据：{forecast.reasons.join(' · ')}
+                        {uiText('auto.components.99')}{forecast.reasons.join(' · ')}
                       </div>
                     )}
                   </div>
@@ -922,19 +923,19 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               >
                 <span className="flex items-center gap-1 cursor-pointer">
                   {forecast.trade_mode === 'right_trend' && (
-                    <span className="text-[8px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 font-medium">右侧</span>
+                    <span className="text-[8px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 font-medium">{uiText('auto.components.1533')}</span>
                   )}
                   {forecast.trade_mode === 'left_reversal' && (
-                    <span className="text-[8px] px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 font-medium">左侧</span>
+                    <span className="text-[8px] px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 font-medium">{uiText('auto.components.1534')}</span>
                   )}
                   {forecast.trade_mode === 'breakdown_bear' && (
-                    <span className="text-[8px] px-1 py-0.2 rounded bg-rose-500/15 text-rose-400 font-medium">防守</span>
+                    <span className="text-[8px] px-1 py-0.2 rounded bg-rose-500/15 text-rose-400 font-medium">{uiText('auto.components.1535')}</span>
                   )}
                   <span className={`font-mono font-bold ${forecast.predicted_change_pct_3d >= 0 ? 'text-danger' : 'text-success'}`}>
                     {forecast.predicted_change_pct_3d > 0 ? '+' : ''}{forecast.predicted_change_pct_3d.toFixed(1)}%
                   </span>
                   <span className="text-[8px] px-1 py-0.2 rounded bg-sky-500/10 text-sky-300 font-mono">
-                    {forecast.up_probability.toFixed(0)}%胜率
+                    {forecast.up_probability.toFixed(0)}{uiText('auto.components.1536')}
                   </span>
                 </span>
               </Tooltip>
@@ -942,7 +943,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   「下一交易日 OHLC」区分开，否则会被误读成同一周期的矛盾结论。 */}
               <span className="flex items-center gap-1 text-[9px] text-muted-text font-medium truncate max-w-[130px]">
                 <span className="shrink-0 rounded bg-sky-500/10 px-1 py-0.2 text-[8px] font-bold text-sky-300">
-                  3日预测
+                  {uiText('auto.components.1368')}
                 </span>
                 <span className="truncate">
                   {reconcileForecastTrend(forecast.forecast_trend, forecast.predicted_change_pct_3d)}
@@ -969,7 +970,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               </div>
               {dividend.harvest_condition && (
                 <div className="text-[8px] text-muted-text truncate">
-                  条件: {dividend.harvest_condition}
+                  {uiText('auto.components.1537')} {dividend.harvest_condition}
                 </div>
               )}
             </div>

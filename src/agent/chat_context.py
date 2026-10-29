@@ -111,8 +111,15 @@ def build_summary_messages(
     sections.append("本次需要纳入摘要的新增对话：")
     sections.append(_render_visible_messages(messages))
     user_payload = "\n\n".join(sections).strip()
+    system_prompt = SUMMARY_SYSTEM_PROMPT
+    try:
+        from src.services.prompt_registry import resolve_prompt
+
+        system_prompt = resolve_prompt("prompt.chat.summary") or SUMMARY_SYSTEM_PROMPT
+    except Exception as exc:  # noqa: BLE001 - 覆盖值失效时回退代码默认
+        logger.debug("读取会话摘要提示词覆盖失败: %s", exc)
     return [
-        {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_payload},
     ]
 

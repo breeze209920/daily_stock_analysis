@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NextDayForecastHistory } from '../NextDayForecastHistory';
 
-const { ITEM, nextDayHistoryMock } = vi.hoisted(() => ({
+const { ITEM, nextDayHistoryMock, nextDayLiveMock } = vi.hoisted(() => ({
   ITEM: {
     stockCode: '002805',
     stockName: '丰元股份',
@@ -27,12 +27,14 @@ const { ITEM, nextDayHistoryMock } = vi.hoisted(() => ({
     grade: '错误',
   },
   nextDayHistoryMock: vi.fn(),
+  nextDayLiveMock: vi.fn(),
 }));
 
 vi.mock('../../../api/analysis', () => ({
   analysisApi: {
     nextDayHistory: nextDayHistoryMock,
     nextDayHistoryCsvUrl: () => '/api/v1/kronos/next-day-history.csv?days=7&code=002805',
+    nextDayLive: nextDayLiveMock,
   },
 }));
 
@@ -42,6 +44,15 @@ beforeEach(() => {
     count: 1,
     items: [ITEM],
     stats: { verified: 1, grades: { 错误: 1 } },
+  });
+  // 默认返回「已收盘」空视图：盘中用例会单独覆盖；收盘态不会再排定时器，测试结束后不留悬挂 timer。
+  nextDayLiveMock.mockResolvedValue({
+    targetDate: '2026-10-29',
+    session: 'closed',
+    isTrading: false,
+    latencyMs: 18,
+    summary: { monitored: 0, trading: 0, closed: 0, breachedHigh: 0, breachedLow: 0, alerting: 0, pending: 0 },
+    items: [],
   });
 });
 
@@ -122,5 +133,91 @@ describe('NextDayForecastHistory 停牌/无数据口径', () => {
     render(<NextDayForecastHistory />);
     await waitFor(() => expect(document.querySelectorAll('[data-testid="ohlc-cell"]').length).toBeGreaterThan(0));
     expect(screen.queryByTestId('unavailable-chip')).toBeNull();
+  });
+});
+
+describe('NextDayForecastHistory 入库后实时风控', () => {
+  it('盘中跌破预测下沿时给出醒目提醒，并展示运行高/低/最新', async () => {
+    nextDayLiveMock.mockResolvedValue({
+      targetDate: '2026-10-29',
+      session: 'trading',
+      isTrading: true,
+      updatedAt: '2026-10-29 10:31:02',
+      latencyMs: 42,
+      summary: { monitored: 1, trading: 1, closed: 0, breachedHigh: 0, breachedLow: 1, alerting: 1, pending: 0 },
+      items: [
+        {
+          stockCode: '600623',
+          stockName: '华谊集团',
+          targetDate: '2026-10-29',
+          phase: 'trading',
+          final: false,
+          riskLevel: 'danger',
+          alerts: [
+            { level: 'danger', code: 'broke_predicted_low', text: '实际最低 7.72 已跌破预测最低 7.97，预测下限失效，注意下行风险' },
+          ],
+          prediction: { open: 8.06, high: 8.19, low: 7.97, close: 8.06, prevClose: 8.05, targetDate: '2026-10-29' },
+          track: {
+            open: 8.05, high: 8.06, low: 7.72, last: 7.84, prevClose: 8.05,
+            changePct: -2.61, tradeDate: '2026-10-29', updatedAt: '2026-10-29 10:31:02',
+            staleSeconds: 8, dataSource: 'eastmoney',
+          },
+          breach: { position: 'below', highPct: -1.59, lowPct: -3.14, lastPct: -2.73, rangePositionPct: -100, bandCovered: false },
+          finalDeviation: null,
+        },
+      ],
+    });
+
+    render(<NextDayForecastHistory code="600623" />);
+
+    expect(await screen.findByTestId('next-day-live-risk')).toBeInTheDocument();
+    expect(await screen.findByTestId('next-day-live-alert')).toHaveTextContent('已跌破预测最低');
+    const track = screen.getByTestId('next-day-live-track');
+    expect(track.textContent).toContain('8.06');
+    expect(track.textContent).toContain('7.72');
+    expect(track.textContent).toContain('7.84');
+    expect(screen.getByTestId('next-day-live-latency').textContent).toContain('42ms');
+    expect(nextDayLiveMock).toHaveBeenCalledWith('600623');
+  });
+
+  it('已收盘显示当日最终值（不再刷新）并保留最终偏差', async () => {
+    nextDayLiveMock.mockResolvedValue({
+      targetDate: '2026-10-29',
+      session: 'closed',
+      isTrading: false,
+      updatedAt: '2026-10-29 15:00:03',
+      latencyMs: 51,
+      summary: { monitored: 1, trading: 0, closed: 1, breachedHigh: 0, breachedLow: 1, alerting: 0, pending: 0 },
+      items: [
+        {
+          stockCode: '688655',
+          stockName: '迅捷兴',
+          targetDate: '2026-10-29',
+          phase: 'closed',
+          final: true,
+          riskLevel: 'closed',
+          alerts: [],
+          prediction: { open: 49.57, high: 51.95, low: 44.94, close: 50.38, prevClose: 49.9, targetDate: '2026-10-29' },
+          track: {
+            open: 48.2, high: 51.03, low: 45.54, last: 45.57, prevClose: 49.9,
+            changePct: -8.68, tradeDate: '2026-10-29', updatedAt: '2026-10-29 15:00:03',
+            staleSeconds: 3, dataSource: 'eastmoney',
+          },
+          breach: { position: 'below', highPct: -1.77, lowPct: 1.22, lastPct: 10.56, rangePositionPct: -100, bandCovered: false },
+          finalDeviation: {
+            source: 'actual',
+            actual: { open: 48.2, high: 51.03, low: 45.54, close: 45.57 },
+            openPct: 2.84, highPct: 1.8, lowPct: -1.32, closePct: 10.56,
+          },
+        },
+      ],
+    });
+
+    render(<NextDayForecastHistory code="688655" />);
+
+    expect(await screen.findByTestId('next-day-live-closed')).toHaveTextContent('已收盘 · 当日最终值（不再刷新）');
+    expect(screen.getByTestId('next-day-live-risk')).toHaveTextContent('最终偏差（预测−实际）');
+    expect(screen.getByTestId('next-day-live-risk')).toHaveTextContent('+10.56%');
+    expect(screen.getByTestId('next-day-live-risk')).toHaveTextContent('台账实际值');
   });
 });

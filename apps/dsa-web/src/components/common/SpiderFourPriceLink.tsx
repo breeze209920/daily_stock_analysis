@@ -4,6 +4,7 @@ import {
   spiderTelemetryBus,
   type SpiderTelemetryState,
 } from './spiderTelemetry';
+import { uiText } from '../../i18n/translate';
 
 const ACTION_LABEL: Record<SpiderTelemetryState['action'], string> = {
   idle: '巡游',
@@ -58,22 +59,22 @@ export const SpiderFourPriceLink: React.FC<{ stockCode?: string }> = ({ stockCod
     >
       <span className="inline-flex items-center gap-1 font-sans font-semibold text-fuchsia-600 dark:text-fuchsia-400">
         <Activity className="h-3 w-3" />
-        蜘蛛联动
+        {uiText('auto.components.508')}
       </span>
       <span className="inline-flex items-center gap-1">
         <Crosshair className="h-2.5 w-2.5" />
         {current.position.x.toFixed(0)},{current.position.y.toFixed(0)}
       </span>
-      <span>张力 {(current.webTension * 100).toFixed(0)}%</span>
+      <span>{uiText('auto.components.509')} {(current.webTension * 100).toFixed(0)}%</span>
       <span>{ACTION_LABEL[current.action]}</span>
-      <span>抓取 {current.graspCount}/{current.triggerCount}</span>
+      <span>{uiText('auto.components.198')} {current.graspCount}/{current.triggerCount}</span>
       {current.lastCapture ? (
         <span
           data-testid="spider-captured-content"
           data-capture-id={current.lastCapture.id}
           className="max-w-full truncate text-cyan-700 dark:text-cyan-400"
         >
-          内容 {current.capturedCount} · {current.lastCapture.element?.text || current.lastCapture.reason || '--'}
+          {uiText('auto.components.510')} {current.capturedCount} · {current.lastCapture.element?.text || current.lastCapture.reason || '--'}
         </span>
       ) : null}
       {current.pageSnapshot ? (
@@ -82,11 +83,11 @@ export const SpiderFourPriceLink: React.FC<{ stockCode?: string }> = ({ stockCod
           data-snapshot-id={current.pageSnapshot.id}
           className="text-emerald-600 dark:text-emerald-400"
         >
-          自动 {Math.round(current.pageSnapshot.progress * 100)}% · 采集 {current.pageSnapshot.items.length} 项
+          {uiText('auto.components.511')} {Math.round(current.pageSnapshot.progress * 100)}{uiText('auto.components.512')} {current.pageSnapshot.items.length} {uiText('auto.components.192')}
         </span>
       ) : null}
       <span className={current.latencyMs <= 16 ? 'text-emerald-500' : 'text-amber-500'}>
-        链路 {current.latencyMs.toFixed(2)}ms
+        {uiText('auto.components.513')} {current.latencyMs.toFixed(2)}ms
       </span>
     </div>
   );

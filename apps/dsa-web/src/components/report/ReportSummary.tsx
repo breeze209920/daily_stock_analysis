@@ -13,6 +13,7 @@ import { getReportText, normalizeReportLanguage } from '../../utils/reportLangua
 import { FourPriceDecisionConsole } from './FourPriceDecisionConsole';
 import { buildFourPriceDecision } from '../../utils/fourPriceDecision';
 import { RelatedBoardsSection } from './RelatedBoardsSection';
+import { uiText } from '../../i18n/translate';
 
 const PredictionPanel = React.lazy(() =>
   import('../common/PredictionPanel').then((module) => ({
@@ -299,7 +300,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
 
       {/* 关联板块 */}
       <div className="flex items-center gap-3 pt-1">
-        <span className="shrink-0 text-[11px] font-semibold tracking-widest text-muted-text">明细</span>
+        <span className="shrink-0 text-[11px] font-semibold tracking-widest text-muted-text">{uiText('auto.components.315')}</span>
         <span className="h-px flex-1 bg-border/50" />
       </div>
       <RelatedBoardsSection details={details} language={reportLanguage} />

@@ -23,6 +23,7 @@ import {
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { motion } from 'framer-motion';
 import { playBeep } from '../../utils/beep';
+import { uiText } from '../../i18n/translate';
 
 const StockLockActionModal = lazy(() =>
   import('../lockedStocks/StockLockActionModal').then((module) => ({
@@ -281,10 +282,10 @@ const LedgerTrackCard = ({ track }: { track: T0LedgerTrack }) => {
       </div>
       {track.state === 'active' ? (
         <div className="mt-1 grid grid-cols-[42px_minmax(0,1fr)] gap-x-1 gap-y-0.5 text-[9px] leading-tight">
-          <span className="text-muted-text">{prefix}入</span><span className="min-w-0 text-foreground/90 break-words">{track.entry}</span>
-          <span className="text-muted-text">{prefix}防</span><span className="min-w-0 text-amber-400 break-words">{track.stop}</span>
-          <span className="text-muted-text">{prefix}标</span><span className="min-w-0 text-danger/90 break-words">{track.target}</span>
-          {track.risk ? <><span className="text-muted-text">{prefix}险</span><span className="min-w-0 text-muted-text break-words">{track.risk}</span></> : null}
+          <span className="text-muted-text">{prefix}{uiText('auto.components.1245')}</span><span className="min-w-0 text-foreground/90 break-words">{track.entry}</span>
+          <span className="text-muted-text">{prefix}{uiText('auto.components.1246')}</span><span className="min-w-0 text-amber-400 break-words">{track.stop}</span>
+          <span className="text-muted-text">{prefix}{uiText('auto.components.1247')}</span><span className="min-w-0 text-danger/90 break-words">{track.target}</span>
+          {track.risk ? <><span className="text-muted-text">{prefix}{uiText('auto.components.1248')}</span><span className="min-w-0 text-muted-text break-words">{track.risk}</span></> : null}
         </div>
       ) : null}
       <p className={`text-[9px] leading-tight text-muted-text ${track.state === 'active' ? 'mt-1 line-clamp-2' : 'mt-1.5'}`}>
@@ -651,12 +652,12 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         <span className="font-bold text-foreground text-[15px] leading-tight group-hover:text-primary transition-colors truncate min-w-0 flex-1">
           {quote?.stockName || code}
         </span>
-        <Tooltip content={locked ? '已标记买入持仓，点击查看/修改' : '快捷标记买入（持仓盯盘）'}>
+        <Tooltip content={locked ? uiText('auto.components.2533') : uiText('auto.components.2534')}>
           <span className="inline-flex shrink-0">
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onMarkLocked?.(code); }}
-              aria-label={`${locked ? '持仓' : '标记买入'} ${quote?.stockName || code}`}
+              aria-label={`${locked ? uiText('auto.components.1197') : uiText('auto.components.2535')} ${quote?.stockName || code}`}
               data-testid={`t0-lock-${code}`}
               className={`flex items-center justify-center w-5 h-5 rounded-md transition-all ${
                 locked
@@ -672,7 +673,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           type="button"
           onClick={(e) => { e.stopPropagation(); onToggleExpand?.(code); }}
           aria-label={expanded ? `${code} 收起详情` : `${code} 展开详情`}
-          title={expanded ? '收起详情' : '展开详情'}
+          title={expanded ? uiText('auto.components.2536') : uiText('auto.components.2537')}
           className="flex items-center justify-center w-5 h-5 rounded-md bg-black/10 dark:bg-white/10 text-muted-text hover:text-primary hover:bg-primary/15 transition-all shrink-0"
         >
           <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
@@ -706,8 +707,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       <Tooltip
         content={
           prediction
-            ? `固定预测四价 · 目标交易日 ${predictionDate ?? '下一交易日'}${prediction?.asOfDate ? `（基准日 ${prediction.asOfDate}）` : ''}（评分快照只读，不触发推理）`
-            : '暂无下一交易日固定预测（评分快照未收录该股）'
+            ? `固定预测四价 · 目标交易日 ${predictionDate ?? uiText('auto.components.260')}${prediction?.asOfDate ? `（基准日 ${prediction.asOfDate}）` : ''}（评分快照只读，不触发推理）`
+            : uiText('auto.components.2538')
         }
       >
         <div
@@ -715,7 +716,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           className="relative z-10 flex items-center gap-1.5"
         >
           {/* 卡片宽度不足时隐藏「预测」行标，优先保证 OHLC 四个价格完整显示（容器查询，非视口断点） */}
-          <span className="hidden w-6 shrink-0 text-[9px] font-semibold text-primary/80 @[210px]:inline">预测</span>
+          <span className="hidden w-6 shrink-0 text-[9px] font-semibold text-primary/80 @[210px]:inline">{uiText('auto.components.110')}</span>
           <div className="grid flex-1 grid-cols-4 gap-0.5 font-mono text-[9px] tabular-nums">
             {predOhlc.map((point) => {
               const pointTone = point.value == null || prediction?.prevClose == null
@@ -751,12 +752,12 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       </Tooltip>
 
       {/* 实时 OHLC：盘中「收」取最新价，收盘后即当日最终收盘价。 */}
-      <Tooltip content="实时 OHLC；盘中「收」为最新价，收盘后为当日最终收盘">
+      <Tooltip content={uiText('auto.components.1249')}>
         <div
           data-testid={`t0-day-ohlc-${code}`}
           className="relative z-10 flex items-center gap-1.5"
         >
-          <span className="hidden w-6 shrink-0 text-[9px] font-semibold text-muted-text @[210px]:inline">实时</span>
+          <span className="hidden w-6 shrink-0 text-[9px] font-semibold text-muted-text @[210px]:inline">{uiText('auto.components.407')}</span>
           <div className="grid flex-1 grid-cols-4 gap-0.5 font-mono text-[9px] tabular-nums">
             {dayOhlc.map((point) => {
               const pointTone = point.value == null || quote?.prevClose == null
@@ -792,13 +793,13 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           <T0PctBand label={viewOption.short} points={viewPoints} upOnly={viewMode === 'predLC'} />
           <div className="grid grid-cols-2 gap-1 px-0.5 font-mono text-[9px] text-muted-text">
             <div className="flex min-w-0 items-center justify-between gap-1">
-              <span className="truncate">振幅(做T H-L)</span>
+              <span className="truncate">{uiText('auto.components.1250')}</span>
               <span className="shrink-0 font-semibold text-foreground/80">
                 {dayAmplitudePct != null ? `${dayAmplitudePct.toFixed(2)}%` : '--'}
               </span>
             </div>
             <div className="flex min-w-0 items-center justify-between gap-1">
-              <span className="truncate">持股LC(成本→现)</span>
+              <span className="truncate">{uiText('auto.components.1251')}</span>
               <span
                 data-testid={`t0-cost-pct-${code}`}
                 className={`shrink-0 font-semibold ${
@@ -827,23 +828,23 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
                     : 'bg-surface text-muted-text ring-border/40'
             }`}
           >
-            {signal.action === 'BUY_T' && <><ArrowUpRight className="w-2.5 h-2.5" />可入场</>}
-            {signal.action === 'SELL_T' && <><ArrowDownRight className="w-2.5 h-2.5" />可离场</>}
-            {signal.action === 'HOLD' && <><Eye className="w-2.5 h-2.5" />观望</>}
-            {signal.action === 'WATCH_SPIKE' && <><Activity className="w-2.5 h-2.5" />急冲观察</>}
-            {signal.action === 'BACK_VWAP' && <><Settings2 className="w-2.5 h-2.5" />贴均操作</>}
+            {signal.action === 'BUY_T' && <><ArrowUpRight className="w-2.5 h-2.5" />{uiText('auto.components.1252')}</>}
+            {signal.action === 'SELL_T' && <><ArrowDownRight className="w-2.5 h-2.5" />{uiText('auto.components.1253')}</>}
+            {signal.action === 'HOLD' && <><Eye className="w-2.5 h-2.5" />{uiText('auto.components.161')}</>}
+            {signal.action === 'WATCH_SPIKE' && <><Activity className="w-2.5 h-2.5" />{uiText('auto.components.1254')}</>}
+            {signal.action === 'BACK_VWAP' && <><Settings2 className="w-2.5 h-2.5" />{uiText('auto.components.1255')}</>}
             {signal.action === 'NO_TRADE' && '⏸ 休市'}
           </span>
         ) : null}
 
         {isHot && (
           <span className="flex items-center gap-0.5 text-[9px] font-medium bg-danger/10 text-danger px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
-            <Activity className="w-2.5 h-2.5" /> 放量 {quote?.volumeRatio?.toFixed(1)}
+            <Activity className="w-2.5 h-2.5" /> {uiText('auto.components.1256')} {quote?.volumeRatio?.toFixed(1)}
           </span>
         )}
         {isDead && !isHot && (
           <span className="text-[9px] font-medium bg-surface text-muted-text px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
-            空间极小
+            {uiText('auto.components.1257')}
           </span>
         )}
       </div>
@@ -859,7 +860,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             <span className="font-bold font-mono text-xs shrink-0" style={{ color: engineScoreColor }}>
               {engineSignal.score.toFixed(0)}
             </span>
-            <span className="text-muted-text text-[9px] shrink-0">引擎</span>
+            <span className="text-muted-text text-[9px] shrink-0">{uiText('auto.components.426')}</span>
             <span className="text-foreground/90 font-medium text-[9px] truncate">
               {engineSignal.action_label ?? '--'}
               {engineSignal.bias ? ` · ${engineSignal.bias}` : ''}
@@ -873,11 +874,11 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
                 data-tooltip={`中期评分 ${engineSignal.medium_score.toFixed(0)}${engineSignal.medium_adjustments && Object.keys(engineSignal.medium_adjustments).length > 0 ? `（5日权重校准 ${Object.entries(engineSignal.medium_adjustments).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(' · ')}）` : ''}`}
                 aria-label={`中期评分 ${engineSignal.medium_score.toFixed(0)}${engineSignal.medium_adjustments && Object.keys(engineSignal.medium_adjustments).length > 0 ? `（5日权重校准 ${Object.entries(engineSignal.medium_adjustments).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(' · ')}）` : ''}`}
               >
-                中{engineSignal.medium_score.toFixed(0)}
+                {uiText('auto.components.978')}{engineSignal.medium_score.toFixed(0)}
               </span>
             )}
-            {engineSignal.weekly_trend === 'up' && <span className="text-danger font-medium">周多</span>}
-            {engineSignal.weekly_trend === 'down' && <span className="text-success font-medium">周空</span>}
+            {engineSignal.weekly_trend === 'up' && <span className="text-danger font-medium">{uiText('auto.components.1258')}</span>}
+            {engineSignal.weekly_trend === 'down' && <span className="text-success font-medium">{uiText('auto.components.1259')}</span>}
           </div>
         </div>
       )}
@@ -901,7 +902,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
               {signal.action === 'NO_TRADE' && '⏸ 休市'}
             </span>
             <span className="text-[10px] text-muted-text font-mono flex items-center gap-1">
-              做T评分
+              {uiText('auto.components.1260')}
               <span className={`font-bold ${signal.score >= 70 ? 'text-danger' : signal.score >= 50 ? 'text-amber-400' : 'text-muted-text'}`}>
                 {signal.score}
               </span>
@@ -915,20 +916,20 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           {signal.gridsFromVwap !== 0 && (
             <div className="flex flex-col gap-1 text-[9px] border-t border-border/20 pt-1.5 mt-0.5">
               <div className="flex items-center justify-between font-mono">
-                <span className="text-muted-text">黄白偏离</span>
+                <span className="text-muted-text">{uiText('auto.components.1261')}</span>
                 <span className="font-bold text-foreground bg-black/10 dark:bg-white/10 px-1.5 py-0.5 rounded text-[9px]">
-                  {signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}格
+                  {signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}{uiText('auto.components.1262')}
                 </span>
               </div>
               {(signal.entryHint || signal.exitHint) && (
                 <div className="flex items-start gap-1 text-[9px] leading-tight text-foreground/90 bg-danger/5 dark:bg-danger/10 p-1.5 rounded">
-                  <span className="text-danger font-bold shrink-0">瞄</span>
+                  <span className="text-danger font-bold shrink-0">{uiText('auto.components.1263')}</span>
                   <span className="break-all">{signal.entryHint || signal.exitHint}</span>
                 </div>
               )}
               {signal.stopHint && (
                 <div className="flex items-start gap-1 text-[9px] leading-tight text-muted-text bg-amber-500/5 dark:bg-amber-500/10 p-1.5 rounded">
-                  <span className="text-amber-400 font-bold shrink-0">损</span>
+                  <span className="text-amber-400 font-bold shrink-0">{uiText('auto.components.1264')}</span>
                   <span className="break-all">{signal.stopHint}</span>
                 </div>
               )}
@@ -936,9 +937,9 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           )}
           {signal.vwap != null && (
             <div className="grid grid-cols-3 gap-0.5 text-[9px] font-mono text-muted-text/80 mt-1 bg-black/5 dark:bg-white/5 p-1 rounded text-center">
-              <div className="truncate">黄线 <span className="text-foreground font-semibold">{signal.vwap.toFixed(2)}</span></div>
-              <div className="truncate">白线 <span className="text-foreground font-semibold">{signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}格</span></div>
-              <div className="truncate">振幅 <span className="text-foreground font-semibold">{signal.amplitudePct.toFixed(2)}%</span></div>
+              <div className="truncate">{uiText('auto.components.1265')} <span className="text-foreground font-semibold">{signal.vwap.toFixed(2)}</span></div>
+              <div className="truncate">{uiText('auto.components.1266')} <span className="text-foreground font-semibold">{signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}{uiText('auto.components.1262')}</span></div>
+              <div className="truncate">{uiText('auto.components.591')} <span className="text-foreground font-semibold">{signal.amplitudePct.toFixed(2)}%</span></div>
             </div>
           )}
         </div>
@@ -947,10 +948,10 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       {/* ── 换手率盘中趋势（轮询累积，随行情更新） ────────────────────── */}
       {turnoverHistory.length >= 2 && (
         <div className="relative z-10 flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 bg-black/5 dark:bg-white/5">
-          <span className="text-[9px] text-muted-text shrink-0">换手趋势</span>
+          <span className="text-[9px] text-muted-text shrink-0">{uiText('auto.components.1267')}</span>
           <SimpleSparkline data={turnoverHistory} color={turnoverStroke} width={44} height={20} />
           <span className="text-[9px] font-mono text-muted-text shrink-0 text-right truncate">
-            现 {turnoverRate.toFixed(2)}% · 峰 {Math.max(...turnoverHistory).toFixed(2)}%
+            {uiText('auto.components.1268')} {turnoverRate.toFixed(2)}{uiText('auto.components.1269')} {Math.max(...turnoverHistory).toFixed(2)}%
           </span>
         </div>
       )}
@@ -959,20 +960,20 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       <div className="relative z-10 flex items-center justify-between gap-2 text-[9px] bg-black/5 dark:bg-white/5 p-1.5 rounded-lg mt-auto">
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-medium truncate min-w-0 shrink-0">
-            话题 {engineSignal?.bias ? `${engineSignal.bias}` : engineSignal?.action_label ? `${engineSignal.action_label}` : tracked ? '跟踪股' : '日内T+0'}
+            {uiText('auto.components.1270')} {engineSignal?.bias ? `${engineSignal.bias}` : engineSignal?.action_label ? `${engineSignal.action_label}` : tracked ? uiText('auto.components.1271') : uiText('auto.components.1272')}
           </span>
           {isQuoteStale(quote) && (
             <span className="px-1.5 py-0.5 rounded ring-1 shrink-0 bg-yellow-500/15 text-yellow-500 ring-yellow-500/30">
-              ⚠ 数据延迟
+              {uiText('auto.components.1273')}
             </span>
           )}
         </div>
         {turnoverRate > 0 ? (
           <span className={`flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded-sm ring-1 shrink-0 ${turnoverBadgeClass}`}>
-            {turnoverAlert && <span className="animate-pulse">⚠</span>} 换手 {turnoverRate.toFixed(2)}%
+            {turnoverAlert && <span className="animate-pulse">⚠</span>} {uiText('auto.components.1274')} {turnoverRate.toFixed(2)}%
           </span>
         ) : (
-          <span className="text-muted-text/60 font-mono shrink-0">换手 --</span>
+          <span className="text-muted-text/60 font-mono shrink-0">{uiText('auto.components.1275')}</span>
         )}
       </div>
 
@@ -990,17 +991,17 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           }`}
         >
           <Settings2 className="w-3 h-3" />
-          功能设置
+          {uiText('auto.components.1276')}
           <ChevronDown className={`w-2.5 h-2.5 transition-transform ${settingsOpen ? 'rotate-180' : ''}`} />
         </button>
         {hasActiveAlert && (
           <span className="flex items-center gap-0.5 text-[9px] font-semibold bg-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded-sm ring-1 ring-amber-500/40 shrink-0">
-            <BellRing className="w-2.5 h-2.5 animate-pulse" /> 预警 {activeAlertRules.length}
+            <BellRing className="w-2.5 h-2.5 animate-pulse" /> {uiText('auto.components.127')} {activeAlertRules.length}
           </span>
         )}
         {isExitReached && (
           <span className="flex items-center gap-0.5 text-[9px] font-semibold bg-danger/20 text-danger px-1.5 py-0.5 rounded-sm ring-1 ring-danger/40 animate-pulse shrink-0">
-            <ShieldAlert className="w-2.5 h-2.5" /> 已触离场保护
+            <ShieldAlert className="w-2.5 h-2.5" /> {uiText('auto.components.1277')}
           </span>
         )}
       </div>
@@ -1010,7 +1011,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       <button
         onClick={(e) => { e.stopPropagation(); onToggle(code); }}
         className="absolute top-2 right-2 p-1.5 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-danger/20 text-muted-text hover:text-danger transition-all z-20 backdrop-blur-md"
-        aria-label="解除监控"
+        aria-label={uiText('auto.components.1278')}
       >
         <X className="w-3.5 h-3.5" />
       </button>
@@ -1027,22 +1028,22 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         <div className="flex items-center justify-between mb-1">
           <div className="text-[11px] font-bold text-foreground flex items-center gap-1">
             <BellRing className={`w-3.5 h-3.5 ${hasActiveAlert ? 'text-amber-400' : 'text-sky-400'}`} />
-            价格预警 · {quote?.stockName || code}
+            {uiText('auto.components.1279')} {quote?.stockName || code}
           </div>
           {hasActiveAlert && (
             <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 ring-1 ring-amber-500/30 font-semibold shrink-0">
-              🔔 预警已点亮
+              {uiText('auto.components.1280')}
             </span>
           )}
         </div>
         <div className="text-[10px] text-muted-text mb-2">
-          当前价 {quote?.price != null ? quote.price.toFixed(2) : '--'}，达到目标价自动提醒
+          {uiText('auto.components.1281')} {quote?.price != null ? quote.price.toFixed(2) : '--'}{uiText('auto.components.1282')}
         </div>
 
         {/* 已设置生效的预警规则列表 */}
         {activeAlertRules.length > 0 && (
           <div className="mb-2.5 max-h-28 overflow-y-auto flex flex-col gap-1 border-b border-border/40 pb-2">
-            <div className="text-[9px] font-semibold text-muted-text">已生效规则 ({activeAlertRules.length})</div>
+            <div className="text-[9px] font-semibold text-muted-text">{uiText('auto.components.1283')}{activeAlertRules.length})</div>
             {activeAlertRules.map((rule) => (
               <div key={rule.id} className="flex items-center justify-between text-[10px] bg-black/10 dark:bg-white/5 px-2 py-1 rounded gap-1">
                 <span className="truncate min-w-0 font-mono text-amber-400">{rule.name}</span>
@@ -1057,7 +1058,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
                   }}
                   className="text-danger hover:underline text-[9px] shrink-0 font-medium"
                 >
-                  删除
+                  {uiText('auto.components.1284')}
                 </button>
               </div>
             ))}
@@ -1070,8 +1071,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             onChange={(e) => setAlertDir(e.target.value as 'above' | 'below')}
             className="rounded-lg border border-border/50 bg-background px-1.5 py-1.5 text-xs outline-none focus:border-primary/60"
           >
-            <option value="above">涨到 ≥</option>
-            <option value="below">跌到 ≤</option>
+            <option value="above">{uiText('auto.components.1285')}</option>
+            <option value="below">{uiText('auto.components.1286')}</option>
           </select>
           <input
             type="number"
@@ -1079,10 +1080,10 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             step={0.01}
             value={alertPrice}
             onChange={(e) => setAlertPrice(e.target.value)}
-            placeholder="目标价"
+            placeholder={uiText('auto.components.1287')}
             className="w-full rounded-lg border border-border/50 bg-background px-2 py-1.5 text-xs font-mono focus:border-primary/60 focus:outline-none"
           />
-          <span className="text-[10px] text-muted-text shrink-0">元</span>
+          <span className="text-[10px] text-muted-text shrink-0">{uiText('auto.components.263')}</span>
         </div>
         {alertMsg && <div className="mt-2 text-[10px] text-foreground/90">{alertMsg}</div>}
         <div className="flex items-center justify-between gap-1.5 mt-2.5">
@@ -1091,7 +1092,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             onClick={() => setAlertOpen(false)}
             className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
           >
-            取消
+            {uiText('auto.components.295')}
           </button>
           <button
             type="button"
@@ -1099,7 +1100,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             disabled={alertBusy}
             className="px-3 py-1 rounded-md text-[10px] font-semibold bg-sky-500/20 text-sky-400 hover:bg-sky-500/30 disabled:opacity-50"
           >
-            {alertBusy ? '创建中…' : '创建规则'}
+            {alertBusy ? uiText('auto.components.1288') : uiText('auto.components.1289')}
           </button>
         </div>
       </div>,
@@ -1117,15 +1118,15 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         <div className="flex items-center justify-between mb-1">
           <div className="text-[11px] font-bold text-foreground flex items-center gap-1">
             <Settings2 className="w-3.5 h-3.5 text-danger" />
-            离场%个点 · {quote?.stockName || code}
+            {uiText('auto.components.1290')} {quote?.stockName || code}
           </div>
         </div>
         <div className="text-[10px] text-muted-text mb-2 leading-snug">
-          设定该股日内涨跌幅%个点离场（当前现价 {quote?.price ? quote.price.toFixed(2) : '--'}元）。
+          {uiText('auto.components.1291')} {quote?.price ? quote.price.toFixed(2) : '--'}{uiText('auto.components.1292')}
         </div>
 
         <div className="flex items-center gap-1.5 mb-2">
-          <span className="text-[10px] text-muted-text shrink-0">涨跌 ≥ ±</span>
+          <span className="text-[10px] text-muted-text shrink-0">{uiText('auto.components.1293')}</span>
           <input
             type="number"
             min={0.1}
@@ -1133,11 +1134,11 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             step={0.5}
             value={exitInput}
             onChange={(e) => setExitInput(e.target.value)}
-            placeholder="如 2.0"
+            placeholder={uiText('auto.components.1294')}
             autoFocus
             className="w-full rounded-lg border border-border/50 bg-background px-2 py-1 text-xs font-mono focus:border-primary/60 focus:outline-none"
           />
-          <span className="text-[10px] text-muted-text shrink-0">% 离场</span>
+          <span className="text-[10px] text-muted-text shrink-0">{uiText('auto.components.1295')}</span>
         </div>
 
         <div className="flex items-center gap-1 mb-2.5">
@@ -1163,7 +1164,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             onClick={() => setExitOpen(false)}
             className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
           >
-            取消
+            {uiText('auto.components.295')}
           </button>
           <button
             type="button"
@@ -1174,7 +1175,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             }}
             className="px-3 py-1 rounded-md text-[10px] font-semibold bg-danger/20 text-danger hover:bg-danger/30"
           >
-            保存设置
+            {uiText('auto.components.1296')}
           </button>
         </div>
       </div>,
@@ -1192,7 +1193,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-2 py-1 text-[9px] font-bold text-muted-text uppercase tracking-wider">
-                功能设置 · {quote?.stockName || code}
+                {uiText('auto.components.1297')} {quote?.stockName || code}
               </div>
               <button
                 type="button"
@@ -1200,7 +1201,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
                 className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-sky-500/10"
               >
                 <Bell className="w-3 h-3 text-sky-400" />
-                价格预警
+                {uiText('auto.components.1298')}
                 {hasActiveAlert ? <span className="ml-auto text-[9px] text-amber-400">({activeAlertRules.length})</span> : null}
               </button>
               <button
@@ -1209,7 +1210,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
                 className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-danger/10"
               >
                 <ShieldCheck className="w-3 h-3 text-danger" />
-                离场保护 <span className="font-mono text-muted-text">±{effectiveExitPct}%</span>
+                {uiText('auto.components.1299')} <span className="font-mono text-muted-text">±{effectiveExitPct}%</span>
               </button>
               <button
                 type="button"
@@ -1217,7 +1218,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
                 className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-amber-500/10"
               >
                 <Activity className="w-3 h-3 text-amber-400" />
-                换手率预警
+                {uiText('auto.components.1300')}
                 {turnoverAlertPct != null ? <span className="ml-auto font-mono text-[9px] text-muted-text">{turnoverAlertPct}%</span> : null}
               </button>
             </div>,
@@ -1674,14 +1675,13 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/15 text-sm ring-1 ring-primary/30">
             🎯
           </span>
-          <h2 className="text-sm font-bold tracking-wider text-primary">T+0 实时监控矩阵</h2>
+          <h2 className="text-sm font-bold tracking-wider text-primary">{uiText('auto.components.1301')}</h2>
           <span className="rounded-md bg-surface/80 px-2 py-0.5 text-[11px] font-semibold text-muted-text ring-1 ring-border/50">
-            盯盘池为空
+            {uiText('auto.components.839')}
           </span>
         </div>
         <p className="mt-2 text-xs leading-5 text-muted-text">
-          盯盘池来自左侧个股栏（对个股「加入 T+0 盯盘」），以及「选股成果 / 模拟-跟随交易」里的一键留存。
-          添加任意标的后，这里会出现实时监控矩阵、量比换手门控与做 T 提示。
+          {uiText('auto.components.1302')}
         </p>
       </div>
     );
@@ -1702,19 +1702,19 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             <span className="relative w-2 h-2 rounded-full bg-primary"></span>
           </div>
           <span className="min-w-0 truncate text-primary text-base tracking-widest font-bold drop-shadow-sm uppercase">
-            T+0 实时监控矩阵
+            {uiText('auto.components.1301')}
           </span>
           <span className="px-2 py-0.5 rounded-md bg-primary/15 text-primary text-xs font-bold ring-1 ring-primary/30">
-            {t0Watchlist.length} 支
+            {t0Watchlist.length} {uiText('auto.components.1303')}
           </span>
         </div>
         
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {/* 行情刷新状态：最后更新时刻 + 手动刷新 + 断流提示（旧写法失败时完全静默） */}
           {lastQuoteLabel && (
-            <Tooltip content="最近一次行情快照时间（上海时间）">
+            <Tooltip content={uiText('auto.components.1304')}>
               <span className="hidden sm:inline text-[10px] font-mono text-muted-text tabular-nums whitespace-nowrap">
-                更新 {lastQuoteLabel}
+                {uiText('auto.components.304')} {lastQuoteLabel}
               </span>
             </Tooltip>
           )}
@@ -1724,22 +1724,22 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 type="button"
                 onClick={handleManualRefresh}
                 className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 ring-1 ring-rose-500/30"
-                aria-label="行情刷新失败，点击重试"
+                aria-label={uiText('auto.components.1305')}
               >
                 <TriangleAlert className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">行情中断</span>
+                <span className="hidden md:inline">{uiText('auto.components.1306')}</span>
               </button>
             </Tooltip>
           )}
-          <Tooltip content="立即刷新行情">
+          <Tooltip content={uiText('auto.components.1307')}>
             <button
               type="button"
               onClick={handleManualRefresh}
               className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium bg-surface/60 text-muted-text hover:text-foreground border border-border/40 transition-all"
-              aria-label="立即刷新行情"
+              aria-label={uiText('auto.components.1307')}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${quotesRefreshing ? 'animate-spin' : ''}`} />
-              <span className="hidden md:inline">刷新</span>
+              <span className="hidden md:inline">{uiText('auto.components.547')}</span>
             </button>
           </Tooltip>
           {onToggleVisibility && (
@@ -1748,10 +1748,10 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
               onClick={onToggleVisibility}
               aria-label={
                 visibilityMode === 'auto'
-                  ? '随页面滚动浏览（点击改为收起并固定）'
+                  ? uiText('auto.components.2518')
                   : visibilityMode === 'pinned-closed'
-                    ? '已收起：滚动到页面顶部自动展开（点击改为固定显示）'
-                    : '已固定显示（点击恢复智能跟随）'
+                    ? uiText('auto.components.2519')
+                    : uiText('auto.components.2520')
               }
               className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
                 visibilityMode === 'auto'
@@ -1767,7 +1767,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                   ? <Pin className="w-3.5 h-3.5" />
                   : <PinOff className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">
-                {visibilityMode === 'auto' ? '智能' : visibilityMode === 'pinned-open' ? '固定显示' : '固定隐藏'}
+                {visibilityMode === 'auto' ? uiText('auto.components.859') : visibilityMode === 'pinned-open' ? uiText('auto.components.860') : uiText('auto.components.861')}
               </span>
             </button>
           )}
@@ -1794,9 +1794,9 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 className="fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-2"
                 style={{ top: viewAnchor.top, right: viewAnchor.right }}
               >
-                <div className="px-1 pb-1.5 text-[11px] font-bold text-foreground">卡片涨跌口径</div>
+                <div className="px-1 pb-1.5 text-[11px] font-bold text-foreground">{uiText('auto.components.1308')}</div>
                 <div className="px-1 pb-2 text-[10px] leading-snug text-muted-text">
-                  分栏、卡片红绿边框与同组内排序同步切换；锁定优先 / 预警优先的分组规则不变。
+                  {uiText('auto.components.1309')}
                 </div>
                 <div className="flex flex-col gap-0.5">
                   {T0_VIEW_MODE_ORDER.map((mode) => {
@@ -1834,8 +1834,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             onClick={() => setSortMode((m) => (m === 'locked' ? 'alert' : 'locked'))}
             aria-label={
               forceValueDesc
-                ? '预LC 口径固定按涨幅从高到低排列（切换其它口径可调整分组）'
-                : `卡片排序：${sortMode === 'locked' ? '锁定优先' : '预警优先'}（点击切换）`
+                ? uiText('auto.components.2539')
+                : `卡片排序：${sortMode === 'locked' ? uiText('auto.components.1310') : uiText('auto.components.1311')}（点击切换）`
             }
             className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
               forceValueDesc ? 'opacity-40 cursor-default' : ''
@@ -1846,14 +1846,14 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             }`}
           >
             {sortMode === 'locked' ? <ArrowDownAZ className="w-3.5 h-3.5" /> : <ArrowUpAZ className="w-3.5 h-3.5" />}
-            <span className="hidden md:inline">{sortMode === 'locked' ? '锁定优先' : '预警优先'}</span>
+            <span className="hidden md:inline">{sortMode === 'locked' ? uiText('auto.components.1310') : uiText('auto.components.1311')}</span>
           </button>
 
           {/* 卡片详情全部展开 / 收起（卡片默认缩小版，只到涨跌色条） */}
           <button
             type="button"
             onClick={toggleAllExpanded}
-            aria-label={allExpanded ? '全部收起卡片详情' : '全部展开卡片详情'}
+            aria-label={allExpanded ? uiText('auto.components.2540') : uiText('auto.components.2541')}
             className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
               allExpanded
                 ? 'bg-primary/15 text-primary hover:bg-primary/25 ring-1 ring-primary/30'
@@ -1861,7 +1861,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             }`}
           >
             {allExpanded ? <ChevronsDownUp className="w-3.5 h-3.5" /> : <ChevronsUpDown className="w-3.5 h-3.5" />}
-            <span className="hidden md:inline">{allExpanded ? '全部收起' : '全部展开'}</span>
+            <span className="hidden md:inline">{allExpanded ? uiText('auto.components.1312') : uiText('auto.components.1313')}</span>
           </button>
 
           {/* 换手率预警设置 */}
@@ -1874,10 +1874,10 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                   ? 'bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 ring-1 ring-amber-500/30'
                   : 'bg-surface/60 text-muted-text hover:text-foreground border border-border/40'
               }`}
-              aria-label={turnoverAlertPct != null ? `换手率预警 ${turnoverAlertPct}%（点击修改）` : '设置换手率预警阈值'}
+              aria-label={turnoverAlertPct != null ? `换手率预警 ${turnoverAlertPct}%（点击修改）` : uiText('auto.components.2542')}
             >
               <Settings2 className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">{turnoverAlertPct != null ? `换手预警 ${turnoverAlertPct}%` : '换手预警'}</span>
+              <span className="hidden md:inline">{turnoverAlertPct != null ? `换手预警 ${turnoverAlertPct}%` : uiText('auto.components.1314')}</span>
             </button>
             {turnoverSettingsOpen && turnoverAnchor && createPortal(
               <div
@@ -1885,9 +1885,9 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 className="fixed z-[9999] w-56 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
                 style={{ top: turnoverAnchor.top, right: turnoverAnchor.right }}
               >
-                <div className="text-[11px] font-bold text-foreground mb-2">换手率异常波动预警</div>
+                <div className="text-[11px] font-bold text-foreground mb-2">{uiText('auto.components.1315')}</div>
                 <div className="text-[10px] text-muted-text leading-snug mb-2.5">
-                  盯盘卡片换手率超过阈值时闪烁预警并提示音，回落后可重新触发。
+                  {uiText('auto.components.1316')}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -1897,7 +1897,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                     step={0.5}
                     value={turnoverInput}
                     onChange={(e) => setTurnoverInput(e.target.value)}
-                    placeholder="如 15"
+                    placeholder={uiText('auto.components.1317')}
                     autoFocus
                     className="w-full rounded-lg border border-border/50 bg-background px-2 py-1.5 text-xs font-mono focus:border-primary/60 focus:outline-none"
                   />
@@ -1909,7 +1909,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                     onClick={() => { setTurnoverAlertPct(null); setTurnoverSettingsOpen(false); }}
                     className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
                   >
-                    关闭
+                    {uiText('auto.components.207')}
                   </button>
                   <button
                     type="button"
@@ -1920,7 +1920,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                     }}
                     className="px-3 py-1 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-400 hover:bg-amber-500/30"
                   >
-                    应用
+                    {uiText('auto.components.1318')}
                   </button>
                 </div>
               </div>,
@@ -1930,7 +1930,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           <button
             onClick={() => setMuteAlerts(!muteAlerts)}
             className={`p-1.5 rounded-lg transition-all duration-300 ${muteAlerts ? 'text-muted-text hover:bg-surface' : 'text-primary bg-primary/10 hover:bg-primary/20 shadow-[0_0_10px_rgba(168,85,247,0.2)]'}`}
-            aria-label={muteAlerts ? "开启警报声音" : "关闭警报声音"}
+            aria-label={muteAlerts ? uiText('auto.components.2543') : uiText('auto.components.2544')}
           >
             <BellRing className={`w-4 h-4 ${muteAlerts ? 'opacity-50' : ''}`} />
             {muteAlerts && (
@@ -1940,7 +1940,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           <button
             onClick={() => setT0Collapsed(!collapsed)}
             className="p-1.5 rounded-lg text-primary bg-primary/10 hover:bg-primary/20 transition-all"
-            aria-label={collapsed ? "展开监控矩阵" : "收起监控矩阵"}
+            aria-label={collapsed ? uiText('auto.components.2545') : uiText('auto.components.2546')}
           >
             <ChevronDown className={`w-4 h-4 transition-transform duration-300 ${collapsed ? '' : 'rotate-180'}`} />
           </button>
@@ -1999,19 +1999,19 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
 
             {SHOW_T0_RULE_HINT && (
             <div className="flex items-center gap-3 text-xs text-muted-text/90 bg-black/20 dark:bg-black/40 px-3 py-2.5 rounded-lg border border-white/5 dark:border-white/5">
-              <span className="flex-shrink-0 text-primary font-medium">💡 实时做T信号：</span>
+              <span className="flex-shrink-0 text-primary font-medium">{uiText('auto.components.1319')}</span>
               <div className="flex flex-wrap gap-2 items-center">
-                <span>黄白 3格内管住双手；</span>
-                <span className="flex items-center gap-1">上偏 5格 (<span className="text-danger font-mono font-bold">+{T0_GRID_PCT * 5}%</span>) <span className="bg-danger/20 text-danger px-1 rounded-sm">高抛</span>；</span>
-                <span className="flex items-center gap-1">下偏 5格 (<span className="text-success font-mono font-bold">-{T0_GRID_PCT * 5}%</span>) <span className="bg-success/20 text-success px-1 rounded-sm">低吸</span>；</span>
-                <span>设定的涨跌%个点（如±2%）达到即示离场；</span>
-                <span>卡片右上「预警」已设规则点亮 🔔；</span>
+                <span>{uiText('auto.components.1320')}</span>
+                <span className="flex items-center gap-1">{uiText('auto.components.1321')}<span className="text-danger font-mono font-bold">+{T0_GRID_PCT * 5}%</span>) <span className="bg-danger/20 text-danger px-1 rounded-sm">{uiText('auto.components.150')}</span>；</span>
+                <span className="flex items-center gap-1">{uiText('auto.components.1322')}<span className="text-success font-mono font-bold">-{T0_GRID_PCT * 5}%</span>) <span className="bg-success/20 text-success px-1 rounded-sm">{uiText('auto.components.148')}</span>；</span>
+                <span>{uiText('auto.components.1323')}</span>
+                <span>{uiText('auto.components.1324')}</span>
                 <span>
                   {viewMode === 'predLC'
-                    ? '排序：预LC 口径固定按 L→C 涨幅由高到低（不插入锁定/预警分组）；'
-                    : '排序：锁定持仓优先 · 预警强弱次之 · 组内按所选涨跌口径（今LC/HC/OC）强弱；'}
+                    ? uiText('auto.components.1325')
+                    : uiText('auto.components.1326')}
                 </span>
-                <span className="opacity-60">卡片右上角「解除监控」可移出盯盘。</span>
+                <span className="opacity-60">{uiText('auto.components.1327')}</span>
               </div>
             </div>
             )}
@@ -2021,8 +2021,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
 
       {collapsed && (
         <div className="relative z-10 flex items-center gap-2 text-xs text-muted-text/80 px-1 pb-0.5">
-          <span>矩阵已收起（{t0Watchlist.length} 支监控中）</span>
-          <span className="opacity-50">点击箭头展开 · 随页面滚动浏览全部监控</span>
+          <span>{uiText('auto.components.1328')}{t0Watchlist.length} {uiText('auto.components.1329')}</span>
+          <span className="opacity-50">{uiText('auto.components.1330')}</span>
         </div>
       )}
 

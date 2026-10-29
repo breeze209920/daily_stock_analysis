@@ -4,6 +4,7 @@ import { Card } from '../common';
 import { backtestApi } from '../../api/backtest';
 import type { AsyncBacktestSubmitRequest, AsyncBacktestStatusResponse } from '../../types/backtest';
 import { EquityCurveChart } from './EquityCurveChart';
+import { uiText } from '../../i18n/translate';
 
 type StrategyType = 'macd' | 'boll' | 'kdj';
 
@@ -88,15 +89,15 @@ export const QuantBacktestPanel: React.FC = () => {
         <div>
           <h2 className="text-lg font-bold text-foreground mb-1 flex items-center gap-2">
             <Activity className="w-5 h-5 text-primary" />
-            量化因子引擎
+            {uiText('auto.components.47')}
           </h2>
-          <p className="text-xs text-muted-text">配置您的策略参数并提交异步回测</p>
+          <p className="text-xs text-muted-text">{uiText('auto.components.48')}</p>
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-5 flex-1">
           <div className="space-y-4">
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="backtest-code" className="text-xs font-semibold text-muted-foreground">测试标的 (股票代码)</label>
+              <label htmlFor="backtest-code" className="text-xs font-semibold text-muted-foreground">{uiText('auto.components.49')}</label>
               <input
                 id="backtest-code"
                 type="text"
@@ -109,7 +110,7 @@ export const QuantBacktestPanel: React.FC = () => {
             
             <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex min-w-0 flex-col gap-1.5">
-                <label htmlFor="backtest-start" className="text-xs font-semibold text-muted-foreground">开始日期</label>
+                <label htmlFor="backtest-start" className="text-xs font-semibold text-muted-foreground">{uiText('auto.components.50')}</label>
                 <input
                   id="backtest-start"
                   type="date"
@@ -120,7 +121,7 @@ export const QuantBacktestPanel: React.FC = () => {
                 />
               </div>
               <div className="flex min-w-0 flex-col gap-1.5">
-                <label htmlFor="backtest-end" className="text-xs font-semibold text-muted-foreground">结束日期</label>
+                <label htmlFor="backtest-end" className="text-xs font-semibold text-muted-foreground">{uiText('auto.components.51')}</label>
                 <input
                   id="backtest-end"
                   type="date"
@@ -133,33 +134,33 @@ export const QuantBacktestPanel: React.FC = () => {
             </div>
 
             <div className="flex flex-col gap-1.5 mt-4">
-              <label htmlFor="backtest-strategy" className="text-xs font-semibold text-muted-foreground">选择策略因子</label>
+              <label htmlFor="backtest-strategy" className="text-xs font-semibold text-muted-foreground">{uiText('auto.components.52')}</label>
               <select
                 id="backtest-strategy"
                 value={strategy}
                 onChange={e => setStrategy(e.target.value as StrategyType)}
                 className="input-surface input-focus-glow h-10 w-full rounded-lg border bg-transparent px-3 text-sm outline-none"
               >
-                <option value="macd">MACD 均线交叉策略</option>
-                <option value="boll">BOLL 布林带回归策略</option>
-                <option value="kdj">KDJ 超买超卖反转策略</option>
+                <option value="macd">{uiText('auto.components.53')}</option>
+                <option value="boll">{uiText('auto.components.54')}</option>
+                <option value="kdj">{uiText('auto.components.55')}</option>
               </select>
             </div>
 
             {/* 动态超参表单 (以 MACD 为例) */}
             {strategy === 'macd' && (
               <div className="p-4 bg-muted/30 rounded-lg border border-border/40 space-y-3 mt-2">
-                <h3 className="text-xs font-bold text-muted-text uppercase tracking-wider mb-2">MACD 参数</h3>
+                <h3 className="text-xs font-bold text-muted-text uppercase tracking-wider mb-2">{uiText('auto.components.56')}</h3>
                 <div className="flex items-center justify-between gap-4">
-                  <label htmlFor="backtest-fast" className="text-xs text-foreground font-medium">快线周期</label>
+                  <label htmlFor="backtest-fast" className="text-xs text-foreground font-medium">{uiText('auto.components.57')}</label>
                   <input id="backtest-fast" type="number" value={fastPeriod} onChange={e => setFastPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <label htmlFor="backtest-slow" className="text-xs text-foreground font-medium">慢线周期</label>
+                  <label htmlFor="backtest-slow" className="text-xs text-foreground font-medium">{uiText('auto.components.58')}</label>
                   <input id="backtest-slow" type="number" value={slowPeriod} onChange={e => setSlowPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <label htmlFor="backtest-signal" className="text-xs text-foreground font-medium">信号线周期</label>
+                  <label htmlFor="backtest-signal" className="text-xs text-foreground font-medium">{uiText('auto.components.59')}</label>
                   <input id="backtest-signal" type="number" value={signalPeriod} onChange={e => setSignalPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
               </div>
@@ -168,7 +169,7 @@ export const QuantBacktestPanel: React.FC = () => {
             {/* BOLL 和 KDJ 简略处理，真实场景下同理添加 */}
             {(strategy === 'boll' || strategy === 'kdj') && (
               <div className="p-4 bg-muted/30 rounded-lg border border-border/40 mt-2">
-                <p className="text-xs text-muted-text text-center py-2">使用默认系统超参数</p>
+                <p className="text-xs text-muted-text text-center py-2">{uiText('auto.components.60')}</p>
               </div>
             )}
           </div>
@@ -182,12 +183,12 @@ export const QuantBacktestPanel: React.FC = () => {
               {isRunning ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  引擎推演中...
+                  {uiText('auto.components.61')}
                 </>
               ) : (
                 <>
                   <Play className="w-4 h-4 fill-current" />
-                  启动向量化回测
+                  {uiText('auto.components.62')}
                 </>
               )}
             </button>
@@ -210,7 +211,7 @@ export const QuantBacktestPanel: React.FC = () => {
              <RefreshCw className="w-5 h-5 animate-spin" />}
             <div className="flex flex-col">
               <span className="font-semibold text-sm">
-                {status === 'success' ? '回测完成' : status === 'failure' ? '回测失败' : '分布式节点处理中...'}
+                {status === 'success' ? uiText('auto.components.63') : status === 'failure' ? uiText('auto.components.64') : uiText('auto.components.65')}
               </span>
               {(status === 'pending' || status === 'started') && (
                 <span className="text-xs opacity-80">Task ID: {taskId}</span>
@@ -226,25 +227,25 @@ export const QuantBacktestPanel: React.FC = () => {
             {/* 指标卡片 */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <Card className="p-4 flex flex-col gap-1 border-border/50">
-                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">总收益率</span>
+                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">{uiText('auto.components.66')}</span>
                 <span className={`text-2xl font-bold ${result.metrics.total_return_pct >= 0 ? 'text-red-500' : 'text-green-500'}`}>
                   {result.metrics.total_return_pct >= 0 ? '+' : ''}{result.metrics.total_return_pct.toFixed(2)}%
                 </span>
               </Card>
               <Card className="p-4 flex flex-col gap-1 border-border/50">
-                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">最大回撤</span>
+                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">{uiText('auto.components.67')}</span>
                 <span className="text-2xl font-bold text-green-500">
                   {result.metrics.max_drawdown_pct.toFixed(2)}%
                 </span>
               </Card>
               <Card className="p-4 flex flex-col gap-1 border-border/50">
-                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">胜率 (Win Rate)</span>
+                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">{uiText('auto.components.68')}</span>
                 <span className="text-2xl font-bold text-foreground">
                   {result.metrics.win_rate_pct.toFixed(2)}%
                 </span>
               </Card>
               <Card className="p-4 flex flex-col gap-1 border-border/50">
-                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">夏普比率 (Sharpe)</span>
+                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">{uiText('auto.components.69')}</span>
                 <span className="text-2xl font-bold text-foreground">
                   {result.metrics.sharpe_ratio.toFixed(2)}
                 </span>
@@ -255,7 +256,7 @@ export const QuantBacktestPanel: React.FC = () => {
             <Card className="p-5 flex flex-col gap-4 border-border/50 flex-1 min-h-[400px]">
               <div className="flex items-center gap-2">
                 <TrendingUp className="w-5 h-5 text-primary" />
-                <h3 className="font-bold text-foreground">策略资金曲线 (Equity Curve)</h3>
+                <h3 className="font-bold text-foreground">{uiText('auto.components.70')}</h3>
               </div>
               <div className="flex-1 w-full bg-background rounded-lg border border-border/40 p-2">
                 <EquityCurveChart data={result.equity_curve} height={380} />
@@ -269,7 +270,7 @@ export const QuantBacktestPanel: React.FC = () => {
           <div className="flex min-h-[260px] flex-1 items-center justify-center rounded-xl border-2 border-dashed border-border/50 bg-card/20 p-5">
             <div className="flex flex-col items-center text-muted-text/60 gap-3">
               <Activity className="w-12 h-12" />
-              <p className="text-sm font-medium tracking-wide">调整左侧参数并点击启动以查看资金曲线</p>
+              <p className="text-sm font-medium tracking-wide">{uiText('auto.components.71')}</p>
             </div>
           </div>
         )}

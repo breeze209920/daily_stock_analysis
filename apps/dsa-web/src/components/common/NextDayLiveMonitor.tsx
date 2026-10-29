@@ -23,6 +23,7 @@ import { Tooltip } from './Tooltip';
 import { CrawlerSpiderPanel } from './CrawlerSpiderPanel';
 import { SpiderFourPriceLink } from './SpiderFourPriceLink';
 import { useCrawlerStore } from '../../stores/crawlerStore';
+import { uiText } from '../../i18n/translate';
 
 interface NextDayLiveMonitorProps {
   stockCode?: string;
@@ -330,15 +331,15 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
           <Activity className={`h-3 w-3 ${monitor?.isTrading ? 'animate-pulse' : ''}`} />
-          实时动态
+          {uiText('auto.components.338')}
         </span>
-        <span className="text-[10px] font-medium text-foreground/80">当前交易日运行高 / 低 / 最新</span>
+        <span className="text-[10px] font-medium text-foreground/80">{uiText('auto.components.339')}</span>
         <span className="text-[10px] text-muted-text">
           {closedSession
-            ? '已收盘 · 当日最终值（不再刷新）'
+            ? uiText('auto.components.298')
             : monitor?.isTrading
-              ? '每 8 秒刷新'
-              : '休市暂停自动刷新，开市后恢复'}
+              ? uiText('auto.components.340')
+              : uiText('auto.components.341')}
         </span>
         <span
           data-testid="next-day-live-session"
@@ -352,12 +353,12 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
         </span>
         <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-text">
           <span className="font-mono">{timeOf(dynamic?.updatedAt)}</span>
-          <Tooltip content={closedSession ? '已收盘，当日最终值不再刷新' : '立即刷新实时行情'}>
+          <Tooltip content={closedSession ? uiText('auto.components.2491') : uiText('auto.components.2492')}>
             <button
               type="button"
               onClick={() => void mutate()}
               disabled={closedSession}
-              aria-label={closedSession ? '已收盘，停止刷新' : '立即刷新实时行情'}
+              aria-label={closedSession ? uiText('auto.components.2493') : uiText('auto.components.2492')}
               className="rounded-md border border-border/50 bg-background/60 p-0.5 text-muted-text transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-muted-text"
             >
               <RefreshCw className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`} />
@@ -367,10 +368,10 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
       </div>
 
       {error ? (
-        <div className="mt-1.5 text-[10px] text-muted-text">实时行情获取失败，稍后自动重试（固定预测不受影响）</div>
+        <div className="mt-1.5 text-[10px] text-muted-text">{uiText('auto.components.342')}</div>
       ) : !monitor || !monitor.liveAvailable ? (
         <div className="mt-1.5 text-[10px] text-muted-text">
-          {isLoading ? '正在获取实时行情…' : '实时行情暂不可用，动态值将在行情恢复后自动刷新'}
+          {isLoading ? uiText('auto.components.343') : uiText('auto.components.344')}
         </div>
       ) : (
         <>
@@ -396,10 +397,10 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               ) : null}
               {dynamic?.closeEstimate != null ? (
                 <span className="font-mono text-[11px] text-muted-text">
-                  {closedSession ? '收盘' : '预估收盘'}{' '}
+                  {closedSession ? uiText('auto.components.284') : uiText('auto.components.345')}{' '}
                   <span className="font-bold text-foreground">{formatPrice(dynamic.closeEstimate)}</span>
                   {dynamic.prevClose != null ? (
-                    <span className="ml-1">（昨收 {formatPrice(dynamic.prevClose)}）</span>
+                    <span className="ml-1">{uiText('auto.components.346')} {formatPrice(dynamic.prevClose)}）</span>
                   ) : null}
                 </span>
               ) : null}
@@ -411,13 +412,13 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                   className="font-mono text-[11px] text-muted-text"
                   data-tooltip={bias.uncertaintyNote ?? undefined}
                 >
-                  涨概率{' '}
+                  {uiText('auto.components.347')}{' '}
                   <span className={`font-bold tabular-nums ${biasStyle.text}`}>
                     {Math.round(bias.upProbability * 100)}%
                   </span>
                   {bias.closeBand ? (
                     <span className="ml-1 tabular-nums">
-                      · 预估区间 {formatPrice(bias.closeBand[0])}~{formatPrice(bias.closeBand[1])}
+                      {uiText('auto.components.348')} {formatPrice(bias.closeBand[0])}~{formatPrice(bias.closeBand[1])}
                     </span>
                   ) : null}
                   {bias.sigmaRemainingPct != null ? (
@@ -427,17 +428,17 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               ) : null}
               {bias.strength ? (
                 <span className={`rounded border px-1 py-px text-[9px] font-bold ${biasStyle.box} ${biasStyle.text}`}>
-                  {bias.strength === 'strong' ? '强' : '弱'}
+                  {bias.strength === 'strong' ? uiText('auto.components.349') : uiText('auto.components.350')}
                 </span>
               ) : null}
               <Tooltip
                 content={closedSession
-                  ? '已收盘：这里的收盘价与涨跌幅就是当日实际值（动态值即当日收盘价），不再随时间变化。'
-                  : (dynamic?.closeEstimateNote ?? '动态预估收盘：随时间推进在「当日均价」与「最新价」之间切换权重，属盘中评估值，不是收盘后生成的固定预测。')}
+                  ? uiText('auto.components.2494')
+                  : (dynamic?.closeEstimateNote ?? uiText('auto.components.2495'))}
                 className="ml-auto"
               >
                 <span className="cursor-help text-[9px] underline decoration-dotted underline-offset-2 text-muted-text">
-                  {closedSession ? '当日实际值' : '预估口径'}
+                  {closedSession ? uiText('auto.components.351') : uiText('auto.components.352')}
                 </span>
               </Tooltip>
             </div>
@@ -452,20 +453,20 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
           >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-[10px] font-bold tracking-wider text-foreground/85">
-                四价动态预测
+                {uiText('auto.components.353')}
               </span>
               <span
                 data-testid="next-day-live-four-date"
                 className="rounded border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-bold text-primary"
               >
-                {dynamic?.tradeDate ? `${dynamic.tradeDate.slice(5)} 当日` : '当日'}
+                {dynamic?.tradeDate ? `${dynamic.tradeDate.slice(5)} 当日` : uiText('auto.components.354')}
               </span>
               <span className="text-[9px] text-muted-text">
-                {closedSession ? '已收盘终值' : '随行情刷新'} · {timeOf(dynamic?.updatedAt)}
+                {closedSession ? uiText('auto.components.355') : uiText('auto.components.356')} · {timeOf(dynamic?.updatedAt)}
               </span>
               {dynForecast?.amplitude != null ? (
                 <span className="text-[9px] text-muted-text">
-                  · 当日振幅 {formatPrice(dynForecast.amplitude)}
+                  {uiText('auto.components.357')} {formatPrice(dynForecast.amplitude)}
                   （{amplitudeSourceText}）
                 </span>
               ) : null}
@@ -520,9 +521,9 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 data-testid="next-day-live-forecast-context"
                 className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 px-1.5 py-1 text-[9px] text-muted-text"
               >
-                <Tooltip content="固定四价仍由 Kronos/评分快照提供；实时层按大盘环境、行业联动、个股技术、模型先验与盘中路径分层加权，缺层时自动从权重分母剔除。">
+                <Tooltip content={uiText('auto.components.358')}>
                   <span className="cursor-help font-bold text-sky-400 underline decoration-dotted underline-offset-2">
-                    全景校准
+                    {uiText('auto.components.359')}
                   </span>
                 </Tooltip>
                 <span className="font-semibold text-foreground/85">{ensemble.label}</span>
@@ -541,7 +542,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                   );
                 })}
                 <span className="ml-auto font-mono">
-                  置信度 {Math.round(ensemble.confidence)}%
+                  {uiText('auto.components.270')} {Math.round(ensemble.confidence)}%
                 </span>
               </div>
             ) : technicalContext?.available ? (
@@ -549,9 +550,9 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 data-testid="next-day-live-technical-context"
                 className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 px-1.5 py-1 text-[9px] text-muted-text"
               >
-                <Tooltip content="固定四价仍由 Kronos/评分快照提供；实时层用 MA5/10/20、MACD、RSI、KDJ、BOLL、K线形态与量价情绪校准剩余波动和收盘预估。">
+                <Tooltip content={uiText('auto.components.360')}>
                   <span className="cursor-help font-bold text-sky-400 underline decoration-dotted underline-offset-2">
-                    技术校准
+                    {uiText('auto.components.361')}
                   </span>
                 </Tooltip>
                 <span className="text-foreground/75">{technicalContext.rangeRegime}</span>
@@ -562,7 +563,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 ))}
                 {technicalContext.confidence != null ? (
                   <span className="ml-auto font-mono">
-                    置信度 {Math.round(technicalContext.confidence)}%
+                    {uiText('auto.components.270')} {Math.round(technicalContext.confidence)}%
                   </span>
                 ) : null}
               </div>
@@ -574,12 +575,12 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded border border-emerald-500/20 bg-emerald-500/5 px-1.5 py-1 text-[8px] text-muted-text"
               >
                 <span className="font-sans font-semibold text-emerald-600 dark:text-emerald-400">
-                  全维自动研判
+                  {uiText('auto.components.362')}
                 </span>
-                <span>覆盖 {monitor.crawl4ai.unattended.coverage.pct ?? 0}%</span>
+                <span>{uiText('auto.components.194')} {monitor.crawl4ai.unattended.coverage.pct ?? 0}%</span>
                 {monitor.crawl4ai.unattended.analysis?.overall?.score != null ? (
                   <span className="font-mono">
-                    综合 {Number(monitor.crawl4ai.unattended.analysis.overall.score).toFixed(1)}
+                    {uiText('auto.components.363')} {Number(monitor.crawl4ai.unattended.analysis.overall.score).toFixed(1)}
                   </span>
                 ) : null}
                 {monitor.crawl4ai.unattended.analysis?.recommendation?.label ? (
@@ -589,7 +590,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                   {Object.values(monitor.crawl4ai.unattended.dimensions)
                     .filter((item) => item.available)
                     .length}
-                  /{Object.keys(monitor.crawl4ai.unattended.dimensions).length} 维
+                  /{Object.keys(monitor.crawl4ai.unattended.dimensions).length} {uiText('auto.components.364')}
                 </span>
               </div>
             ) : null}
@@ -600,20 +601,17 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/30 pt-1.5 font-mono text-[9px] tabular-nums text-muted-text"
             >
               <span className="font-sans font-bold">
-                固定预测{predictionTargetDateText ? `（${predictionTargetDateText.slice(5)}，仅对照）` : '（仅对照）'}：
+                {uiText('auto.components.365')}{predictionTargetDateText ? `（${predictionTargetDateText.slice(5)}，仅对照）` : uiText('auto.components.366')}：
               </span>
-              <span>开 {formatPrice(predictedOpen)}</span>
-              <span>高 {formatPrice(predictedHigh)}</span>
-              <span>低 {formatPrice(predictedLow)}</span>
-              <span>收 {formatPrice(predictedClose)}</span>
+              <span>{uiText('auto.components.111')} {formatPrice(predictedOpen)}</span>
+              <span>{uiText('auto.components.112')} {formatPrice(predictedHigh)}</span>
+              <span>{uiText('auto.components.113')} {formatPrice(predictedLow)}</span>
+              <span>{uiText('auto.components.114')} {formatPrice(predictedClose)}</span>
             </div>
             {compact ? null : <div className="mt-1 text-[9px] leading-snug text-muted-text">
-              口径：大号=**动态预测**（开=集合竞价结果；高/低=按盘中振幅把剩余时段波动空间从现价向两侧铺开，
-              进度 {((dynForecast?.progress ?? 0) * 100).toFixed(0)}%
+              {uiText('auto.components.367')} {((dynForecast?.progress ?? 0) * 100).toFixed(0)}%
               {dynForecast?.remainingExtent != null ? `、剩余空间 ±${formatPrice(dynForecast.remainingExtent)}` : ''}
-              ，收盘时收敛到实际值；收=按当日均价→最新价加权的预估）。
-              小字=现在走到哪{dynamic?.closeEstimateNote ? `；${dynamic.closeEstimateNote}` : ''}。
-              固定预测当天不再变，只作对照，不构成精度承诺。
+              {uiText('auto.components.368')}{dynamic?.closeEstimateNote ? `；${dynamic.closeEstimateNote}` : ''}{uiText('auto.components.369')}
             </div>}
           </div>
 
@@ -632,7 +630,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
       {!compact && comparable && compare?.rangePositionPct != null ? (
             <div data-testid="next-day-live-range-bar" className="mt-2">
               <div className="flex items-center justify-between text-[9px] text-muted-text">
-                <span>预测区间内位置</span>
+                <span>{uiText('auto.components.370')}</span>
                 <span className="font-mono">{compare.rangePositionPct.toFixed(0)}%</span>
               </div>
               <div className="relative mt-1 h-1.5 rounded-full bg-gradient-to-r from-success/35 via-border/50 to-danger/35">
@@ -651,8 +649,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
           data-testid="next-day-live-caliber-skew"
           className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-1 text-[10px] leading-snug text-amber-500"
         >
-          行情对照暂不可用：服务端返回的固定预测与卡片显示的不是同一组，
-          偏差与区间提示已隐藏（部署期间服务端可能尚未更新，重启后自动恢复）。
+          {uiText('auto.components.371')}
         </div>
       ) : null}
 
@@ -677,10 +674,10 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
 
       {compact ? null : <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[9px] text-muted-text">
         <span>
-          实时值＝当前交易日实际走势（含影线），非重新预测
+          {uiText('auto.components.372')}
         </span>
-        <Tooltip content="固定预测由收盘后评分快照生成、目标交易日为下一交易日，生成后不再变化；实时动态随当前交易日行情刷新。两者只有落在同一交易日时才给出偏差与区间对照。">
-          <span className="cursor-help underline decoration-dotted underline-offset-2">口径</span>
+        <Tooltip content={uiText('auto.components.373')}>
+          <span className="cursor-help underline decoration-dotted underline-offset-2">{uiText('auto.components.220')}</span>
         </Tooltip>
         {dynamic?.dataSource ? <span className="font-mono">{dynamic.dataSource}</span> : null}
       </div>}

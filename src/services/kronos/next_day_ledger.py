@@ -87,6 +87,14 @@ _GRADE_DEVIATED_PCT = _env_float(
     "KRONOS_NEXT_DAY_GRADE_DEVIATED_PCT", 5.0, minimum=0.0, maximum=100.0
 )
 
+# 方向判定的中性死区（%）：预测收盘与昨收差得比它还近，就不构成方向判断。
+# 为什么需要（2026-10-29 首次调优实验 D1b）：收盘改用「锚点优先」后预测值≈昨收，
+# 若仍按「预测涨/跌」判方向，会把所有真实上涨日误判成「方向反转·错误」；
+# 反过来，预测本身几乎持平却不判方向，也避免旧口径把噪声算成命中。
+_GRADE_FLAT_PCT = _env_float(
+    "KRONOS_NEXT_DAY_GRADE_FLAT_PCT", 0.05, minimum=0.0, maximum=5.0
+)
+
 # 自动回测窗口：仓库在 15:35 增量刷新、18:30 重试，故默认 18:40 之后跑。
 _BACKTEST_START_MINUTE = _env_int(
     "KRONOS_NEXT_DAY_BACKTEST_START_MINUTE", 1120, minimum=0, maximum=1439
@@ -472,11 +480,11 @@ def record_forecast(
         return round(anchor_close + (v - anchor_close) / fallback_k, 3)
 
     predicted_at = record_time.isoformat(timespec="seconds")
-    # 方向口径与 dev_* 同源（都用 anchor_close 作基准），0.05% 死区用来吸收四舍五入抖动，
-    # 避免把「几乎持平」写成 up/down 而误导下游按方向过滤。
-    if anchor_close > 0 and pred_close > anchor_close * 1.0005:
+    # 方向口径与 dev_* 同源（都用 anchor_close 作基准），死区与 grade_row 共用
+    # ``_GRADE_FLAT_PCT``（默认 0.05%），避免把「几乎持平」写成 up/down 而误导下游按方向过滤。
+    if anchor_close > 0 and pred_close > anchor_close * (1.0 + _GRADE_FLAT_PCT / 100.0):
         pred_direction = "up"
-    elif anchor_close > 0 and pred_close < anchor_close * 0.9995:
+    elif anchor_close > 0 and pred_close < anchor_close * (1.0 - _GRADE_FLAT_PCT / 100.0):
         pred_direction = "down"
     else:
         pred_direction = "flat"
@@ -1168,6 +1176,10 @@ def grade_row(row: Dict[str, Any]) -> Dict[str, Any]:
     - **错误**：|收盘偏离| > 5.0%，或方向反转（预测涨实际跌 / 预测跌实际涨）
 
     未核对（无实际值）返回 ``{"grade": None}``。
+
+    方向判定带中性死区（``KRONOS_NEXT_DAY_GRADE_FLAT_PCT``，默认 0.05%）：预测收盘与昨收
+    的差距小于它时不做方向判断，因此也不计「方向反转」——这是「锚点优先」收盘口径
+    落地前的必要配套，否则预测≈昨收会被大量真实单边日误判成错误。
     """
     dev = row.get("dev_close_pct")
     if dev is None:
@@ -1178,10 +1190,10 @@ def grade_row(row: Dict[str, Any]) -> Dict[str, Any]:
     pred = _baseline_price(row, "close")
     direction_ok = None
     if None not in (anchor, actual, pred) and anchor:
-        p_sign = (pred - anchor) > 0
-        a_sign = (actual - anchor) > 0
-        if abs(actual - anchor) / anchor * 100 >= 0.2:  # 忽略平盘噪声
-            direction_ok = (p_sign == a_sign)
+        actual_move = abs(actual - anchor) / anchor * 100
+        pred_move = abs(pred - anchor) / anchor * 100
+        if actual_move >= 0.2 and pred_move >= _GRADE_FLAT_PCT:  # 忽略平盘噪声 / 预测持平
+            direction_ok = ((pred - anchor) > 0) == ((actual - anchor) > 0)
     mag = abs(dev)
     if direction_ok is False:
         return {"grade": "错误", "direction_ok": False, "reason": "方向反转"}

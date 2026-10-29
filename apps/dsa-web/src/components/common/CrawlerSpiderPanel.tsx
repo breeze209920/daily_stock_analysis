@@ -33,6 +33,7 @@ import {
 } from './spiderTelemetry';
 import type { SpiderPageCapture } from './spiderPageCapture';
 import { Tooltip } from './Tooltip';
+import { uiText } from '../../i18n/translate';
 
 const price = (value?: number | null): string => (
   value == null || !Number.isFinite(value) ? '--' : value.toFixed(2)
@@ -214,7 +215,7 @@ export const CrawlerSpiderPanel: React.FC<{
     return (
       <div className="mt-1.5 flex items-center gap-1.5 rounded-md border border-border/40 bg-background/35 px-2 py-1 text-[9px] text-muted-text">
         <Bug className="h-3 w-3 opacity-50" />
-        Crawl4AI 蜘蛛已关闭
+        {uiText('auto.components.180')}
       </div>
     );
   }
@@ -244,7 +245,7 @@ export const CrawlerSpiderPanel: React.FC<{
           ) : (
             <Radio className="h-3 w-3" />
           )}
-          {active ? '蜘蛛抓取中' : phase === 'error' ? '等待重试' : payload ? '数据已同步' : '蜘蛛待命'}
+          {active ? uiText('auto.components.181') : phase === 'error' ? uiText('auto.components.182') : payload ? uiText('auto.components.183') : uiText('auto.components.184')}
         </span>
         {payload ? (
           <>
@@ -253,14 +254,14 @@ export const CrawlerSpiderPanel: React.FC<{
               L {price(liveSnapshot?.low ?? latest?.low)} C {price(liveSnapshot?.close ?? latest?.close)}
             </span>
             <span className="text-muted-text">
-              {payload.bars.length} 根 · {timeOf(payload.fetchedAt)}
+              {payload.bars.length} {uiText('auto.components.185')} {timeOf(payload.fetchedAt)}
             </span>
             <span className="rounded border border-emerald-500/20 bg-emerald-500/10 px-1 py-px text-emerald-500">
-              校验通过
+              {uiText('auto.components.186')}
             </span>
             {liveSnapshot?.renderedDom ? (
               <span className="rounded border border-sky-500/20 bg-sky-500/10 px-1 py-px text-sky-400">
-                全页动态渲染
+                {uiText('auto.components.187')}
               </span>
             ) : null}
           </>
@@ -269,13 +270,13 @@ export const CrawlerSpiderPanel: React.FC<{
             <span className="truncate text-amber-500">{state.error}</span>
           </Tooltip>
         ) : (
-          <span className="text-muted-text">打开个股后自动启用</span>
+          <span className="text-muted-text">{uiText('auto.components.188')}</span>
         )}
-        <Tooltip content="全页自动采集" className="ml-auto">
+        <Tooltip content={uiText('auto.components.189')} className="ml-auto">
           <button
             type="button"
             data-testid="spider-fullscreen-open"
-            aria-label="全页自动采集"
+            aria-label={uiText('auto.components.189')}
             onClick={() => setFullscreen(true)}
             className="inline-flex h-5 w-5 items-center justify-center rounded border border-sky-500/25 bg-background/60 text-sky-400 transition hover:border-sky-400/60 hover:text-sky-300"
           >
@@ -308,7 +309,7 @@ export const CrawlerSpiderPanel: React.FC<{
           <span>ATR {indicators?.atrPct?.toFixed(2) ?? '--'}%</span>
           <span>DOM {payload.dataQuality.domNodes ?? 0}</span>
           <span>XHR {payload.dataQuality.asyncRequests ?? 0}</span>
-          {payload.domArtifact ? <span>全量DOM已归档</span> : null}
+          {payload.domArtifact ? <span>{uiText('auto.components.190')}</span> : null}
           <span className="ml-auto opacity-70">{`#${payload.checksum.slice(0, 10)}`}</span>
         </div>
       ) : null}
@@ -318,18 +319,18 @@ export const CrawlerSpiderPanel: React.FC<{
           className="relative z-[1] mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[8px] text-muted-text"
         >
           <span>{traversalLabel}</span>
-          <span>发现 {latestPageProgress.itemCount} 项</span>
-          <span>已落库 {latestPageProgress.persistedItems} 项</span>
+          <span>{uiText('auto.components.191')} {latestPageProgress.itemCount} {uiText('auto.components.192')}</span>
+          <span>{uiText('auto.components.193')} {latestPageProgress.persistedItems} {uiText('auto.components.192')}</span>
           <span>
-            覆盖 {String(latestPageProgress.coverage.visitedSegments ?? 0)}/
-            {String(latestPageProgress.coverage.totalSegments ?? 0)} 段
+            {uiText('auto.components.194')} {String(latestPageProgress.coverage.visitedSegments ?? 0)}/
+            {String(latestPageProgress.coverage.totalSegments ?? 0)} {uiText('auto.components.195')}
           </span>
           {latestPageProgress.coverage.scrollContainers ? (
-            <span>容器 {String(latestPageProgress.coverage.scrollContainers)}</span>
+            <span>{uiText('auto.components.196')} {String(latestPageProgress.coverage.scrollContainers)}</span>
           ) : null}
           {latestPageProgress.storageState === 'error' ? (
-            <Tooltip content={latestPageProgress.storageError || '页面数据落库失败'}>
-              <span className="text-amber-500">落库异常</span>
+            <Tooltip content={latestPageProgress.storageError || uiText('auto.components.2476')}>
+              <span className="text-amber-500">{uiText('auto.components.197')}</span>
             </Tooltip>
           ) : null}
         </div>
@@ -342,7 +343,7 @@ export const CrawlerSpiderPanel: React.FC<{
         >
           <Target className="h-2.5 w-2.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
           <span className="shrink-0 font-semibold text-cyan-700 dark:text-cyan-400">
-            抓取 {latestCapturedItem.element?.tag ?? '--'}
+            {uiText('auto.components.198')} {latestCapturedItem.element?.tag ?? '--'}
           </span>
           <span className="min-w-0 truncate">
             {latestCapturedItem.element?.text || latestCapturedItem.element?.ariaLabel || latestCapturedItem.reason || '--'}
@@ -357,7 +358,7 @@ export const CrawlerSpiderPanel: React.FC<{
           data-testid="spider-fullscreen"
           role="dialog"
           aria-modal="true"
-          aria-label="Crawl4AI 全系统页面蜘蛛交互"
+          aria-label={uiText('auto.components.199')}
           data-theme={visualTheme}
           data-overlay="entire-page"
           className={cn(
@@ -385,14 +386,14 @@ export const CrawlerSpiderPanel: React.FC<{
               <ScanLine className="h-3.5 w-3.5" />
               {traversalLabel}{' '}
               {Math.round((latestPageProgress?.progress ?? 0) * 100)}% ·{' '}
-              {latestPageProgress?.itemCount ?? 0} 项 · 已落库{' '}
-              {latestPageProgress?.persistedItems ?? 0} 项
+              {latestPageProgress?.itemCount ?? 0} {uiText('auto.components.200')}{' '}
+              {latestPageProgress?.persistedItems ?? 0} {uiText('auto.components.192')}
             </span>
-            <Tooltip content="导出已落库的全页采集数据">
+            <Tooltip content={uiText('auto.components.201')}>
               <button
                 type="button"
                 data-testid="spider-page-export"
-                aria-label="导出全页采集数据"
+                aria-label={uiText('auto.components.202')}
                 disabled={exporting || !latestPageProgress?.persistedItems}
                 onClick={() => void exportPageSnapshot()}
                 className="inline-flex h-8 w-8 items-center justify-center rounded border border-border/60 text-muted-text hover:border-cyan-400/50 hover:text-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
@@ -402,22 +403,22 @@ export const CrawlerSpiderPanel: React.FC<{
                   : <Download className="h-4 w-4" />}
               </button>
             </Tooltip>
-            <Tooltip content={visualTheme === 'light' ? '切换暗色主题' : '切换亮色主题'}>
+            <Tooltip content={visualTheme === 'light' ? uiText('auto.components.2477') : uiText('auto.components.2478')}>
               <button
                 type="button"
                 data-testid="spider-fullscreen-theme"
-                aria-label={visualTheme === 'light' ? '切换暗色主题' : '切换亮色主题'}
+                aria-label={visualTheme === 'light' ? uiText('auto.components.2477') : uiText('auto.components.2478')}
                 onClick={() => setTheme(visualTheme === 'light' ? 'dark' : 'light')}
                 className="ml-auto inline-flex h-8 w-8 items-center justify-center rounded border border-border/60 text-muted-text hover:border-sky-400/50 hover:text-foreground"
               >
                 {visualTheme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
             </Tooltip>
-            <Tooltip content="退出全屏蜘蛛交互">
+            <Tooltip content={uiText('auto.components.203')}>
               <button
                 type="button"
                 data-testid="spider-fullscreen-close"
-                aria-label="退出全屏蜘蛛交互"
+                aria-label={uiText('auto.components.203')}
                 onClick={() => setFullscreen(false)}
                 className="inline-flex h-8 w-8 items-center justify-center rounded border border-border/60 text-muted-text hover:border-fuchsia-400/50 hover:text-fuchsia-300"
               >

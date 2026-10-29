@@ -6,6 +6,7 @@ const net = require('net');
 const http = require('http');
 const https = require('https');
 const { TextDecoder } = require('util');
+const { copy, configure } = require('./copy');
 
 let mainWindow = null;
 let tray = null;
@@ -241,7 +242,7 @@ function evaluateReleaseUpdate({ currentVersion, release, checkedAt = new Date()
       status: UPDATE_STATUS.ERROR,
       currentVersion: normalizedCurrentVersion,
       checkedAt,
-      message: '当前桌面端版本不是有效的语义化版本，无法检查更新。',
+      message: copy('desktop.update.error.invalidVersion'),
     });
   }
 
@@ -251,7 +252,7 @@ function evaluateReleaseUpdate({ currentVersion, release, checkedAt = new Date()
       status: UPDATE_STATUS.ERROR,
       currentVersion: normalizedCurrentVersion,
       checkedAt,
-      message: 'GitHub Release 未返回可识别的语义化版本标签。',
+      message: copy('desktop.update.error.missingTag'),
     });
   }
 
@@ -265,7 +266,7 @@ function evaluateReleaseUpdate({ currentVersion, release, checkedAt = new Date()
       checkedAt,
       releaseName: releaseMetadata.releaseName,
       tagName: releaseMetadata.tagName,
-      message: '版本比较失败，无法判断是否存在可用更新。',
+      message: copy('desktop.update.error.compareFailed'),
     });
   }
 
@@ -279,7 +280,7 @@ function evaluateReleaseUpdate({ currentVersion, release, checkedAt = new Date()
       publishedAt: releaseMetadata.publishedAt,
       releaseName: releaseMetadata.releaseName,
       tagName: releaseMetadata.tagName,
-      message: `发现新版本 ${releaseMetadata.version}，可前往 GitHub Releases 下载更新。`,
+      message: copy('desktop.update.available', { version: releaseMetadata.version }),
     });
   }
 
@@ -292,7 +293,7 @@ function evaluateReleaseUpdate({ currentVersion, release, checkedAt = new Date()
     publishedAt: releaseMetadata.publishedAt,
     releaseName: releaseMetadata.releaseName,
     tagName: releaseMetadata.tagName,
-    message: '当前桌面端已是最新版本。',
+    message: copy('desktop.update.upToDate'),
   });
 }
 
@@ -1469,15 +1470,15 @@ async function maybePromptDesktopUpdate(state) {
   }
 
   lastNotifiedUpdateVersion = state.latestVersion;
-  const currentVersion = state.currentVersion || resolveDesktopVersion() || '当前版本';
+  const currentVersion = state.currentVersion || resolveDesktopVersion() || copy('desktop.update.currentVersionFallback');
   const result = await dialog.showMessageBox(mainWindow, {
     type: 'info',
-    buttons: ['稍后', '前往下载'],
+    buttons: [copy('desktop.dialog.updateAvailable.buttons.later'), copy('desktop.dialog.updateAvailable.buttons.download')],
     defaultId: 1,
     cancelId: 0,
-    title: '发现新版本',
-    message: `检测到桌面端新版本 ${state.latestVersion}`,
-    detail: `当前版本 ${currentVersion}。新版本将跳转到 GitHub Releases 下载页，不会静默下载或自动安装。`,
+    title: copy('desktop.dialog.updateAvailable.title'),
+    message: copy('desktop.dialog.updateAvailable.message', { version: state.latestVersion }),
+    detail: copy('desktop.dialog.updateAvailable.detail', { currentVersion }),
     noLink: true,
   });
 
@@ -1489,10 +1490,10 @@ async function maybePromptDesktopUpdate(state) {
 async function installDownloadedUpdate() {
   const updater = getElectronAutoUpdater();
   if (!updater) {
-    throw new Error('当前运行模式不支持自动安装更新。');
+    throw new Error(copy('desktop.update.error.installModeUnsupported'));
   }
   if (desktopUpdateState?.status !== UPDATE_STATUS.UPDATE_DOWNLOADED) {
-    throw new Error('更新尚未下载完成，无法自动安装。');
+    throw new Error(copy('desktop.update.error.notDownloaded'));
   }
 
   setDesktopUpdateState({
@@ -1500,7 +1501,7 @@ async function installDownloadedUpdate() {
     updateMode: UPDATE_MODE.AUTO,
     latestVersion: desktopUpdateState?.latestVersion || '',
     releaseUrl: desktopUpdateState?.releaseUrl || RELEASES_PAGE_URL,
-    message: '正在重启并安装更新...',
+    message: copy('desktop.update.installing'),
   });
   let backupRoot = null;
   try {
@@ -1522,7 +1523,9 @@ async function installDownloadedUpdate() {
             latestVersion: desktopUpdateState?.latestVersion || '',
             releaseUrl: desktopUpdateState?.releaseUrl || RELEASES_PAGE_URL,
             checkedAt: new Date().toISOString(),
-            message: `更新安装准备失败：${error instanceof Error ? error.message : String(error)}`,
+            message: copy('desktop.update.error.prepareFailed', {
+              reason: error instanceof Error ? error.message : String(error),
+            }),
           });
           throw error;
         }
@@ -1557,12 +1560,12 @@ async function maybePromptInstallDownloadedUpdate(state) {
   lastPromptedInstallVersion = state.latestVersion;
   const result = await dialog.showMessageBox(mainWindow, {
     type: 'info',
-    buttons: ['稍后', '立即重启安装'],
+    buttons: [copy('desktop.dialog.updateDownloaded.buttons.later'), copy('desktop.dialog.updateDownloaded.buttons.install')],
     defaultId: 1,
     cancelId: 0,
-    title: '更新已下载',
-    message: `桌面端新版本 ${state.latestVersion} 已下载`,
-    detail: '重启应用后会自动完成安装。未保存的设置草稿请先保存。',
+    title: copy('desktop.dialog.updateDownloaded.title'),
+    message: copy('desktop.dialog.updateDownloaded.message', { version: state.latestVersion }),
+    detail: copy('desktop.dialog.updateDownloaded.detail'),
     noLink: true,
   });
 
@@ -1579,7 +1582,7 @@ async function maybePromptInstallDownloadedUpdate(state) {
         latestVersion: state.latestVersion || desktopUpdateState?.latestVersion || '',
         releaseUrl: state.releaseUrl || desktopUpdateState?.releaseUrl || RELEASES_PAGE_URL,
         checkedAt: new Date().toISOString(),
-        message: `更新安装失败：${message}。可先保存草稿并前往下载页，或稍后重试。`,
+        message: copy('desktop.update.error.installFailed', { reason: message }),
       });
     }
   }
@@ -1606,14 +1609,14 @@ function configureElectronAutoUpdater() {
       status: UPDATE_STATUS.CHECKING,
       updateMode: UPDATE_MODE.AUTO,
       currentVersion: resolveDesktopVersion(),
-      message: '正在检查桌面端更新...',
+      message: copy('desktop.update.checking'),
     });
   });
 
   updater.on('update-available', (info = {}) => {
-    const latestVersion = resolveUpdaterLatestVersion(info) || '最新版本';
+    const latestVersion = resolveUpdaterLatestVersion(info) || copy('desktop.update.latestVersionFallback');
     const nextState = buildElectronUpdaterState(UPDATE_STATUS.UPDATE_AVAILABLE, info, {
-      message: `发现新版本 ${latestVersion}，正在后台下载更新...`,
+      message: copy('desktop.update.availableDownloading', { version: latestVersion }),
     });
     setDesktopUpdateState(nextState);
     logLine(`[update] auto update available latest=${nextState.latestVersion || 'unknown'}`);
@@ -1621,7 +1624,7 @@ function configureElectronAutoUpdater() {
 
   updater.on('update-not-available', (info = {}) => {
     const nextState = buildElectronUpdaterState(UPDATE_STATUS.UP_TO_DATE, info, {
-      message: '当前桌面端已是最新版本。',
+      message: copy('desktop.update.upToDate'),
     });
     setDesktopUpdateState(nextState);
     logLine(`[update] auto update not available current=${nextState.currentVersion || 'unknown'}`);
@@ -1639,8 +1642,8 @@ function configureElectronAutoUpdater() {
       totalBytes: progress.total,
       message:
         percent === null
-          ? '正在下载桌面端更新...'
-          : `正在下载桌面端更新（${percent.toFixed(percent % 1 === 0 ? 0 : 1)}%）...`,
+          ? copy('desktop.update.downloading')
+          : copy('desktop.update.downloading.percent', { percent: percent.toFixed(percent % 1 === 0 ? 0 : 1) }),
     });
     logLine(`[update] download progress percent=${nextState.downloadPercent ?? 'unknown'}`);
   });
@@ -1651,8 +1654,8 @@ function configureElectronAutoUpdater() {
       latestVersion,
       downloadPercent: 100,
       message: latestVersion
-        ? `新版本 ${latestVersion} 已下载，可重启应用完成安装。`
-        : '新版本已下载，可重启应用完成安装。',
+        ? copy('desktop.update.downloaded', { version: latestVersion })
+        : copy('desktop.update.downloaded.noVersion'),
     });
     setDesktopUpdateState(nextState);
     logLine(`[update] downloaded latest=${nextState.latestVersion || 'unknown'}`);
@@ -1669,7 +1672,7 @@ function configureElectronAutoUpdater() {
       latestVersion: desktopUpdateState?.latestVersion || '',
       releaseUrl: desktopUpdateState?.releaseUrl || RELEASES_PAGE_URL,
       checkedAt: new Date().toISOString(),
-      message: `自动更新失败：${message}`,
+      message: copy('desktop.update.error.autoFailed', { reason: message }),
     });
   });
 
@@ -1680,7 +1683,7 @@ function configureElectronAutoUpdater() {
 async function performElectronUpdaterCheck({ manual = false } = {}) {
   const updater = configureElectronAutoUpdater();
   if (!updater) {
-    throw new Error('当前平台不支持自动安装更新。');
+    throw new Error(copy('desktop.update.error.installPlatformUnsupported'));
   }
   if (electronUpdateCheckInFlight) {
     return desktopUpdateState;
@@ -1691,7 +1694,7 @@ async function performElectronUpdaterCheck({ manual = false } = {}) {
     status: UPDATE_STATUS.CHECKING,
     updateMode: UPDATE_MODE.AUTO,
     currentVersion: resolveDesktopVersion(),
-    message: manual ? '正在检查桌面端更新...' : '正在后台检查桌面端更新...',
+    message: manual ? copy('desktop.update.checking') : copy('desktop.update.checking.background'),
   });
 
   try {
@@ -1705,7 +1708,7 @@ async function performElectronUpdaterCheck({ manual = false } = {}) {
       updateMode: UPDATE_MODE.AUTO,
       currentVersion: resolveDesktopVersion(),
       checkedAt: new Date().toISOString(),
-      message: manual ? `检查更新失败：${message}` : '',
+      message: manual ? copy('desktop.update.error.checkFailed', { reason: message }) : '',
     });
     return nextState;
   } finally {
@@ -1722,7 +1725,7 @@ async function performDesktopUpdateCheck({ manual = false, notify = false } = {}
   setDesktopUpdateState({
     status: UPDATE_STATUS.CHECKING,
     currentVersion,
-    message: manual ? '正在检查桌面端更新...' : '正在后台检查桌面端更新...',
+    message: manual ? copy('desktop.update.checking') : copy('desktop.update.checking.background'),
   });
 
   try {
@@ -1744,7 +1747,7 @@ async function performDesktopUpdateCheck({ manual = false, notify = false } = {}
         status: UPDATE_STATUS.ERROR,
         currentVersion,
         checkedAt: new Date().toISOString(),
-        message: `检查更新失败：${message}`,
+        message: copy('desktop.update.error.checkFailed', { reason: message }),
       });
     }
 
@@ -1766,6 +1769,8 @@ ipcMain.handle('desktop:open-release-page', async (_event, releaseUrl) => {
 });
 
 async function createWindow() {
+  // 桌面端壳层文案覆盖文件：改这个 JSON 后下一次弹窗 / 托盘重建即生效，无需重新打包。
+  configure({ overrideFile: path.join(app.getPath('userData'), 'desktop-copy.json') });
   const restoreResult = isWindowsNsisInstalledApp() ? restorePackagedRuntimeStateFromBackup() : null;
   const macMigrationResult = migrateMacPackagedRuntimeState();
   initLogging();
@@ -1783,7 +1788,7 @@ async function createWindow() {
     ? restoreResult.failed.join('；')
     : '';
   const restoreErrorMessage = restoreFailed
-    ? `上次更新安装未完成或恢复运行时文件失败，已保留备份目录 ${restoreResult.backupRoot}，请确认后手动恢复并重启应用。明细：${restoreIssueDetails}`
+    ? copy('desktop.update.error.restoreFailed', { backupRoot: restoreResult.backupRoot, details: restoreIssueDetails })
     : '';
   setDesktopUpdateState({
     status: restoreFailed ? UPDATE_STATUS.ERROR : UPDATE_STATUS.IDLE,
@@ -1820,8 +1825,8 @@ async function createWindow() {
       // Optional: show a notification the first time it's minimized to tray
       if (!app.hasShownTrayNotification && Notification.isSupported()) {
         new Notification({
-          title: 'Daily Stock Analysis',
-          body: 'App is still running in the background. You can access it from the system tray.'
+          title: copy('desktop.notification.title'),
+          body: copy('desktop.notification.trayBody'),
         }).show();
         app.hasShownTrayNotification = true;
       }
@@ -1832,7 +1837,14 @@ async function createWindow() {
 
   const loadingPath = path.join(__dirname, 'renderer', 'loading.html');
   const loadingPageStartedAt = Date.now();
-  await mainWindow.loadFile(loadingPath);
+  await mainWindow.loadFile(loadingPath, {
+    query: {
+      title: copy('desktop.loading.title'),
+      subtitle: copy('desktop.loading.subtitle'),
+      status: copy('desktop.loading.status'),
+      tips: copy('desktop.loading.tips'),
+    },
+  });
   logStartup(`Loading page rendered in ${Date.now() - loadingPageStartedAt}ms`);
 
   const applyThemeBackground = () => {
@@ -2047,29 +2059,29 @@ app.whenReady().then(() => {
     }
 
     const contextMenu = Menu.buildFromTemplate([
-      { label: 'Open DSA Workspace', click: () => { 
+      { label: copy('desktop.tray.menu.openWorkspace'), click: () => { 
         if (mainWindow) mainWindow.show(); 
         else createWindow(); 
       } },
-      { label: '资讯速记 (Ctrl+Shift+S)', click: () => openNewsCapture() },
+      { label: copy('desktop.tray.menu.newsCapture'), click: () => openNewsCapture() },
       { type: 'separator' },
-      { label: 'Force Run Analysis', click: () => {
+      { label: copy('desktop.tray.menu.forceRunAnalysis'), click: () => {
         // We can trigger an analysis via native notification to show it works
         if (Notification.isSupported()) {
           new Notification({
-            title: 'Daily Stock Analysis',
-            body: 'Manual analysis triggered in background.'
+            title: copy('desktop.notification.title'),
+            body: copy('desktop.notification.manualRunBody'),
           }).show();
         }
       } },
       { type: 'separator' },
-      { label: 'Quit', click: () => { 
+      { label: copy('desktop.tray.menu.quit'), click: () => { 
         app.isQuitting = true; 
         app.quit(); 
       } }
     ]);
     
-    tray.setToolTip('Daily Stock Analysis (Running in background)');
+    tray.setToolTip(copy('desktop.tray.tooltip'));
     tray.setContextMenu(contextMenu);
     
     tray.on('click', () => {

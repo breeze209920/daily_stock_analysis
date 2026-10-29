@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AlertLogItem, AlertLogType } from '../../stores/alertLogStore';
+import { uiText } from '../../i18n/translate';
 
 // 类型定义已提升到全局 store（供资金管理等模块共写同一份日志）；
 // 这里继续对外导出，保持既有 `import { type AlertLogItem } from './StockBarAlertLogs'` 可用。
@@ -63,13 +64,13 @@ export const StockBarAlertLogs: React.FC<StockBarAlertLogsProps> = ({ logs, onCl
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
             <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
           </span>
-          🛡️ 今日风控预警日志 ({logs.length})
+          {uiText('auto.components.1509')}{logs.length})
         </div>
         <button
           onClick={onClear}
           className="text-[10px] text-muted-text hover:text-foreground transition-colors"
         >
-          清空
+          {uiText('auto.components.1510')}
         </button>
       </div>
       <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 scrollbar-thin">
@@ -95,7 +96,7 @@ export const StockBarAlertLogs: React.FC<StockBarAlertLogsProps> = ({ logs, onCl
               tabIndex={onSelectLog ? 0 : undefined}
               onClick={onSelectLog ? () => onSelectLog(log) : undefined}
               onKeyDown={onSelectLog ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectLog(log); } } : undefined}
-              title={onSelectLog ? '点击打开该股控制台详情' : undefined}
+              title={onSelectLog ? uiText('auto.components.2552') : undefined}
               className={`flex flex-col gap-1 rounded bg-card/40 border border-border/40 p-2 text-[10px] transition-colors ${
                 onSelectLog ? 'cursor-pointer hover:bg-primary/10 hover:border-primary/40' : 'hover:bg-card/70'
               }`}
@@ -111,14 +112,14 @@ export const StockBarAlertLogs: React.FC<StockBarAlertLogsProps> = ({ logs, onCl
               {hasTradeDetail && (
                 <div className="flex items-center gap-2 text-[9px] font-mono">
                   {typeof log.price === 'number' && (
-                    <span className="text-secondary-text">价 {log.price.toFixed(2)}</span>
+                    <span className="text-secondary-text">{uiText('auto.components.1511')} {log.price.toFixed(2)}</span>
                   )}
                   {typeof log.quantity === 'number' && (
-                    <span className="text-secondary-text">量 {log.quantity}</span>
+                    <span className="text-secondary-text">{uiText('auto.components.115')} {log.quantity}</span>
                   )}
                   {typeof log.pnl === 'number' && (
                     <span className={pnlColor}>
-                      盈亏 {fmtMoney(log.pnl)} ({fmtPct(log.pnlPct)})
+                      {uiText('auto.components.1512')} {fmtMoney(log.pnl)} ({fmtPct(log.pnlPct)})
                     </span>
                   )}
                 </div>

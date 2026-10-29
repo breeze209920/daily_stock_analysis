@@ -29,6 +29,7 @@ import { resolveStockCategoryTag } from '../../utils/stockCategoryHelper';
 import { CallAuctionBadge } from '../auction/CallAuctionBadge';
 import { callAuctionApi } from '../../api/callAuction';
 import type { CallAuctionEvaluation } from '../../types/callAuction';
+import { uiText } from '../../i18n/translate';
 
 // K 线图表懒加载，避免影响首屏渲染
 const MultiPeriodKLineChart = lazy(() =>
@@ -361,7 +362,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
           <Card variant="bordered" padding="md" className="home-panel-card">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-semibold text-foreground">K 线走势</h3>
+                <h3 className="text-base font-semibold text-foreground">{uiText('auto.components.1547')}</h3>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -374,14 +375,14 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                     }`}
                   >
                     <Target className="h-3 w-3" />
-                    {isT0Enabled ? '已盯盘' : '做T盯盘'}
+                    {isT0Enabled ? uiText('auto.components.1548') : uiText('auto.components.1549')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setLockModalVisible(true)}
                     className="flex items-center gap-1 rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/40 px-2 py-1 text-[11px] font-medium transition-all hover:bg-amber-500/25"
                   >
-                    💼 标记买入
+                    {uiText('auto.components.173')}
                   </button>
                 </div>
               </div>
@@ -405,7 +406,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                     </svg>
-                    加载中
+                    {uiText('auto.components.1550')}
                   </span>
                 )}
               </div>
@@ -416,11 +417,11 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                 </svg>
-                正在加载 K 线数据...
+                {uiText('auto.components.175')}
               </div>
             ) : klineError ? (
               <div className="flex h-24 items-center justify-center text-sm text-secondary-text">
-                <span className="text-red-400">K 线加载失败：{klineError}</span>
+                <span className="text-red-400">{uiText('auto.components.1551')}{klineError}</span>
               </div>
             ) : klinePeriods.length > 0 ? (
               <Suspense fallback={<div className="h-40 animate-pulse rounded-lg bg-border/20" />}>
@@ -442,7 +443,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
               </Suspense>
             ) : (
               <div className="flex h-24 items-center justify-center text-sm text-secondary-text">
-                暂无 K 线数据
+                {uiText('auto.components.177')}
               </div>
             )}
           </Card>
@@ -458,10 +459,10 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
               >
                 <span className="flex items-center gap-2 text-sm font-semibold text-primary">
                   <Sparkles className="h-4 w-4" />
-                  未来预测 · 做T计划
+                  {uiText('auto.components.178')}
                 </span>
                 <span className="flex items-center gap-2 text-xs text-secondary-text">
-                  <span className="hidden sm:inline">预测未来走势、关键价位与当日做T建议</span>
+                  <span className="hidden sm:inline">{uiText('auto.components.179')}</span>
                   {showForecast ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                 </span>
               </button>

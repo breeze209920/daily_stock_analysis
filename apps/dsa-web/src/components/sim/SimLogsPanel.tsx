@@ -29,6 +29,7 @@ import { Select } from '../common/Select';
 import { Tag } from '../common/Tag';
 import { Cell, DataTable, Row, SimMetricStrip, SimSection } from './shared';
 import { SymbolLink } from './SymbolLink';
+import { uiText } from '../../i18n/translate';
 
 interface SimLogsPanelProps {
   accountId: number | null;
@@ -223,8 +224,8 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
       />
 
       <SimSection
-        title="自动量化操盘日志"
-        subtitle="逐轮保存量化快照、候选池、策略信号、自动委托、成交、错误和权益；后续可回填真实走势评估跟用价值"
+        title={uiText('auto.components.2315')}
+        subtitle={uiText('auto.components.2316')}
         icon={ScrollText}
         actions={
           <Button size="sm" variant="ghost" onClick={() => exportLogs(logs)} disabled={!logs.length}>
@@ -235,22 +236,22 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
       >
         <div className="mb-3 flex flex-wrap items-end gap-2">
           <Select
-            label="触发来源"
+            label={uiText('auto.components.2317')}
             value={trigger}
             onChange={setTrigger}
             options={TRIGGER_OPTIONS}
           />
           <Select
-            label="轮次状态"
+            label={uiText('auto.components.2318')}
             value={status}
             onChange={setStatus}
             options={STATUS_OPTIONS}
           />
           <Button size="sm" variant="secondary" onClick={() => void load()} isLoading={busy}>
             <RefreshCw className="h-4 w-4" />
-            刷新
+            {uiText('auto.components.547')}
           </Button>
-          <span className="ml-auto self-center text-xs text-muted-text">最多展示最近 200 轮</span>
+          <span className="ml-auto self-center text-xs text-muted-text">{uiText('auto.components.2319')}</span>
         </div>
 
         {chartData.length ? (
@@ -280,9 +281,9 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
           </div>
         ) : (
           <div className="rounded-lg border border-dashed border-border/60 bg-background/20 px-4 py-10 text-center">
-            <p className="text-sm font-medium text-foreground">暂无自动操盘日志</p>
+            <p className="text-sm font-medium text-foreground">{uiText('auto.components.2320')}</p>
             <p className="mt-1 text-xs text-secondary-text">
-              启动自动量化操盘并完成首轮盯盘后，候选、信号、委托和成交会按轮次保存。
+              {uiText('auto.components.2321')}
             </p>
           </div>
         )}
@@ -311,7 +312,7 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                     <Cell>{log.candidateCount}</Cell>
                     <Cell>{log.signalCount}</Cell>
                     <Cell className="text-secondary-text">
-                      通过 {decisions.entryPassed} · 拦截 {decisions.entryBlocked}
+                      {uiText('auto.components.576')} {decisions.entryPassed} {uiText('auto.components.2322')} {decisions.entryBlocked}
                       {decisions.exitTriggered ? ` · 卖出 ${decisions.exitTriggered}` : ''}
                     </Cell>
                     <Cell>{log.executedCount}</Cell>
@@ -327,7 +328,7 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                         className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-xs text-secondary-text hover:text-foreground"
                         aria-expanded={expanded}
                       >
-                        {expanded ? '收起' : '回放'}
+                        {expanded ? uiText('auto.components.102') : uiText('auto.components.2323')}
                         {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                       </button>
                     </Cell>
@@ -339,7 +340,7 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                           <section className="rounded-lg border border-border/50 p-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                               <BarChart3 className="h-4 w-4 text-cyan" />
-                              候选池与入选方向
+                              {uiText('auto.components.2324')}
                             </div>
                             {log.candidates.length ? (
                               <div className="mt-3 flex flex-wrap gap-2">
@@ -352,26 +353,26 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                                       <SymbolLink code={candidate.code} name={candidate.name} />
                                       <span className="text-secondary-text">{candidate.name}</span>
                                       <Tag color={(candidate.entryScore ?? 0) >= 75 ? 'success' : (candidate.entryScore ?? 0) >= 55 ? 'processing' : 'default'}>
-                                        买点 {(candidate.entryScore ?? 0).toFixed(1)}
+                                        {uiText('auto.components.2325')} {(candidate.entryScore ?? 0).toFixed(1)}
                                       </Tag>
                                     </div>
                                     <div className="mt-1 text-caption text-muted-text">
-                                      概率 {formatNumber(candidate.probabilityPct, 1)}% · 盈亏比{' '}
-                                      {formatNumber(candidate.riskRewardRatio, 2)} · 趋势{' '}
+                                      {uiText('auto.components.556')} {formatNumber(candidate.probabilityPct, 1)}{uiText('auto.components.2326')}{' '}
+                                      {formatNumber(candidate.riskRewardRatio, 2)} {uiText('auto.components.2327')}{' '}
                                       {formatNumber(candidate.trendScore, 1)}
                                     </div>
                                   </div>
                                 ))}
                               </div>
                             ) : (
-                              <p className="mt-2 text-xs text-secondary-text">本轮未产生自动选股候选。</p>
+                              <p className="mt-2 text-xs text-secondary-text">{uiText('auto.components.2328')}</p>
                             )}
                           </section>
 
                           <section className="rounded-lg border border-border/50 p-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                               <Activity className="h-4 w-4 text-amber-500" />
-                              策略信号与自动委托
+                              {uiText('auto.components.2329')}
                             </div>
                             {log.signals.length ? (
                               <ul className="mt-2 divide-y divide-border/40">
@@ -394,17 +395,17 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                                           </Tag>
                                           {entry.entry_score !== undefined ? (
                                             <Tag color={entry.passed === true ? 'success' : 'default'}>
-                                              买点 {Number(entry.entry_score).toFixed(1)}
+                                              {uiText('auto.components.2325')} {Number(entry.entry_score).toFixed(1)}
                                             </Tag>
                                           ) : null}
                                           {exit.triggered === true ? (
-                                            <Tag color="warning">{String(exit.condition || '风控卖出')}</Tag>
+                                            <Tag color="warning">{String(exit.condition || uiText('auto.components.2213'))}</Tag>
                                           ) : null}
                                         </span>
                                         <span className="mt-1 block text-secondary-text">{signal.reason}</span>
                                         {blockers ? (
                                           <span className="mt-1 block text-caption text-muted-text">
-                                            拦截：{blockers}
+                                            {uiText('auto.components.2330')}{blockers}
                                           </span>
                                         ) : null}
                                       </span>
@@ -416,23 +417,23 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                                 })}
                               </ul>
                             ) : (
-                              <p className="mt-2 text-xs text-secondary-text">本轮未产生交易信号。</p>
+                              <p className="mt-2 text-xs text-secondary-text">{uiText('auto.components.2331')}</p>
                             )}
                           </section>
 
                           <section className="rounded-lg border border-border/50 p-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                               <ShieldCheck className="h-4 w-4 text-success" />
-                              执行结果
+                              {uiText('auto.components.2332')}
                             </div>
                             <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-secondary-text">
-                              <span>委托 {log.executedCount} 笔</span>
-                              <span>成交 {log.filledCount} 笔</span>
-                              <span>买点通过 {decisions.entryPassed} 条</span>
-                              <span>买点拦截 {decisions.entryBlocked} 条</span>
-                              <span>风控卖出 {decisions.exitTriggered} 条</span>
-                              <span>做T开仓 {log.t0Opened} 次</span>
-                              <span>做T闭环 {log.t0Closed} 次</span>
+                              <span>{uiText('auto.components.2333')} {log.executedCount} {uiText('auto.components.684')}</span>
+                              <span>{uiText('auto.components.695')} {log.filledCount} {uiText('auto.components.684')}</span>
+                              <span>{uiText('auto.components.2215')} {decisions.entryPassed} {uiText('auto.components.566')}</span>
+                              <span>{uiText('auto.components.2334')} {decisions.entryBlocked} {uiText('auto.components.566')}</span>
+                              <span>{uiText('auto.components.2213')} {decisions.exitTriggered} {uiText('auto.components.566')}</span>
+                              <span>{uiText('auto.components.2335')} {log.t0Opened} {uiText('auto.components.444')}</span>
+                              <span>{uiText('auto.components.2336')} {log.t0Closed} {uiText('auto.components.444')}</span>
                             </div>
                             {log.t0Summary ? (
                               <p className="mt-2 text-xs leading-5 text-secondary-text">{log.t0Summary}</p>
@@ -442,7 +443,7 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                           <section className="rounded-lg border border-border/50 p-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                               <Activity className="h-4 w-4 text-warning" />
-                              失败与待优化点
+                              {uiText('auto.components.2337')}
                             </div>
                             {log.errors.length ? (
                               <ul className="mt-2 space-y-1.5 text-xs text-secondary-text">
@@ -453,13 +454,12 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                                 ))}
                               </ul>
                             ) : (
-                              <p className="mt-2 text-xs text-success">本轮无执行错误。</p>
+                              <p className="mt-2 text-xs text-success">{uiText('auto.components.2338')}</p>
                             )}
                           </section>
                         </div>
                         <p className="mt-3 text-labelToken leading-5 text-muted-text">
-                          日志已保留候选当时价格、概率、盈亏比、趋势分和最终执行结果；后续接入 T+1 / T+3 / T+5
-                          行情后，可直接回填真实收益，评估“系统选股是否值得用户跟用”。
+                          {uiText('auto.components.2339')}
                         </p>
                       </td>
                     </tr>

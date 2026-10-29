@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import subprocess
 import sys
@@ -629,22 +630,47 @@ def _cached_universe_name(code: str, ttl_seconds: float = 600.0) -> str:
     return str(names.get(str(code).strip()) or "")
 
 
-#: 振幅分档加宽的 k 值（2026-10-16 台账实测；见 _finalize_display_prices 的注释）
+#: 振幅分档加宽的 k 值表（按「预测区间宽度占昨收的百分比」分桶）。
+#: legacy = 2026-10-16 台账实测（<3% → ×2.0，3–6% → ×1.5，>6% → ×1.5，线上默认）；
+#: v2 = 2026-10-29 首次调优实验的 D4 建议（<3% ×1.20、3~5% ×1.15、5~7% ×1.10、>7% ×1.00），
+#: 目的是先修低振幅日的宽度冗余（实测 <2% 振幅时带宽比 2.58x），同时不再给高振幅日加宽。
 _AMPLITUDE_BUCKET_K = ((3.0, 2.0), (6.0, 1.5), (float("inf"), 1.5))
+_BAND_K_TABLES = {
+    "legacy": _AMPLITUDE_BUCKET_K,
+    "v2": ((3.0, 1.20), (5.0, 1.15), (7.0, 1.10), (float("inf"), 1.00)),
+}
 
 
-def _amplitude_bucket_k(width_pct: float) -> float:
-    """按「预测区间宽度占昨收的百分比」给加宽倍数：<3% → 2.0，3–6% → 1.5，>6% → 1.5。"""
+def _band_mode() -> str:
+    """分档加宽口径：``legacy``（默认，现状）/ ``v2``（D4 建议，A/B 用）。"""
+    mode = (os.getenv("KRONOS_NEXT_DAY_BAND_MODE", "legacy") or "legacy").strip().lower()
+    return mode if mode in _BAND_K_TABLES else "legacy"
+
+
+def _amplitude_bucket_k(width_pct: float, mode: Optional[str] = None) -> float:
+    """按预测区间宽度给加宽倍数；``mode`` 缺省读 ``KRONOS_NEXT_DAY_BAND_MODE``。"""
     try:
         value = float(width_pct)
     except (TypeError, ValueError):
         return 1.0
     if value <= 0:
         return 1.0
-    for upper, k in _AMPLITUDE_BUCKET_K:
+    table = _BAND_K_TABLES.get((mode or _band_mode()).strip().lower(), _AMPLITUDE_BUCKET_K)
+    for upper, k in table:
         if value < upper:
             return k
     return 1.0
+
+
+def _close_mode() -> str:
+    """收盘口径：``model``（默认，现状）/ ``anchor``（直接取昨收）/ ``blend``（两者各半）。
+
+    2026-10-29 台账实测（n=1355）：收盘逐层 MAPE 锚点 2.197% / 展示 2.700% / 模型原始 2.701%，
+    收缩系数 k 从 0 到 1 单调变差，方向命中仅 49.2%——模型对次日收盘没有可用的方向信息，
+    最优后处理就是退回昨收。默认仍保持 ``model``，A/B 通过后再切 ``anchor``。
+    """
+    mode = (os.getenv("KRONOS_NEXT_DAY_CLOSE_MODE", "model") or "model").strip().lower()
+    return mode if mode in ("model", "anchor", "blend") else "model"
 
 
 def _finalize_display_prices(
@@ -696,10 +722,15 @@ def _finalize_display_prices(
     tick = _tick_size_for(code)
     snapped = [_snap_to_tick(v, tick) for v in floats]
 
+    anchor = (
+        float(prev_close)
+        if isinstance(prev_close, (int, float)) and float(prev_close) > 0
+        else None
+    )
+
     # 幅度校准：高/低向昨收收缩（k=1.0 即完全不收缩，可回滚）。
     # 只在支持的来源上做（见上方分层证据）：面板档传 band_calibration=False 跳过。
-    if band_calibration and isinstance(prev_close, (int, float)) and float(prev_close) > 0:
-        anchor = float(prev_close)
+    if band_calibration and anchor is not None:
         k_high = _band_shrink("KRONOS_NEXT_DAY_HIGH_SHRINK", NEXT_DAY_HIGH_SHRINK)
         k_low = _band_shrink("KRONOS_NEXT_DAY_LOW_SHRINK", NEXT_DAY_LOW_SHRINK)
         if k_high != 1.0:
@@ -720,7 +751,8 @@ def _finalize_display_prices(
         #   3–6% → ×1.5（34/39% → 46/55%，半宽 2.34% → 3.52%）
         #   >6%  → ×1.5（37/43% → 55/61%，半宽 4.02% → 6.03%）
         # 不追 80% 覆盖：>6% 档按 k80 要到半宽 12%，那已接近整条涨跌停带、区间失去信息量。
-        # `KRONOS_NEXT_DAY_BAND_K=1.0` 即逐位回到旧口径（可回滚）。
+        # `KRONOS_NEXT_DAY_BAND_K=1.0` 即逐位回到旧口径（可回滚）；
+        # `KRONOS_NEXT_DAY_BAND_MODE=v2` 切到 2026-10-29 的分档建议表（D4，A/B 用）。
         band_k_override = _env_float(
             "KRONOS_NEXT_DAY_BAND_K", 0.0, minimum=0.0, maximum=10.0
         )
@@ -729,6 +761,34 @@ def _finalize_display_prices(
         if band_k != 1.0:
             snapped[1] = _snap_to_tick(anchor + band_k * (snapped[1] - anchor), tick)
             snapped[2] = _snap_to_tick(anchor + band_k * (snapped[2] - anchor), tick)
+        # 高低「振幅地板」（2026-10-29 首次调优实验，D2）：最终高/低至少撑开到
+        # 昨收 ± floor%。实测预测最高系统性偏低约 1.25pp（预测 +1.07% vs 实际 +2.32%），
+        # high floor +2.0% 可把 high 包住率 37.5% → 60.2%、高低全包 26.0% → 49.4%，
+        # 代价是带宽比 1.53x → 1.88x；+3.5% 则 64.1% / 2.28x，宽度代价大于收益，不采用。
+        # 默认 0 = 关闭，A/B 通过后再开；向上取整 / 向下取整保证地板真的站在 floor 外侧。
+        high_floor_pct = _env_float(
+            "KRONOS_NEXT_DAY_HIGH_FLOOR_PCT", 0.0, minimum=0.0, maximum=20.0
+        )
+        low_floor_pct = _env_float(
+            "KRONOS_NEXT_DAY_LOW_FLOOR_PCT", 0.0, minimum=0.0, maximum=20.0
+        )
+        if high_floor_pct > 0:
+            floor_high = anchor * (1.0 + high_floor_pct / 100.0) / tick
+            snapped[1] = max(snapped[1], math.ceil(floor_high - 1e-9) * tick)
+        if low_floor_pct > 0:
+            floor_low = anchor * (1.0 - low_floor_pct / 100.0) / tick
+            snapped[2] = min(snapped[2], math.floor(floor_low + 1e-9) * tick)
+
+    # 收盘口径（2026-10-29 首次调优实验，D1）：默认沿用模型收盘（model）；
+    # `anchor` = 直接取昨收、`blend` = 模型与昨收各半，供 A/B 与快速回滚。
+    # 证据：收盘逐层 MAPE 锚点 2.197% / 展示 2.700% / 模型原始 2.701%，收缩系数 k 从 0 到 1
+    # 单调变差、方向命中 49.2% —— 最优后处理就是退回昨收（预期 2.760% → 2.271%）。
+    if anchor is not None:
+        close_mode = _close_mode()
+        if close_mode == "anchor":
+            snapped[3] = _snap_to_tick(anchor, tick)
+        elif close_mode == "blend":
+            snapped[3] = _snap_to_tick(anchor + 0.5 * (snapped[3] - anchor), tick)
 
     resolved_name = name or _cached_universe_name(code)
     rate: Optional[float] = None

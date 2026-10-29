@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ParsedApiError } from '../../api/error';
 import { Badge, ConfirmDialog, Drawer, InlineAlert } from '../common';
 import type { NewStockItem, NewStockReviewDecision } from '../../types/newStocks';
+import { uiText } from '../../i18n/translate';
 
 interface NewStockReviewDrawerProps {
   item: NewStockItem;
@@ -60,23 +61,23 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
         {/* 基础信息 */}
         <div className="rounded-xl border border-border/50 bg-surface/40 p-3 text-xs text-secondary-text">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span>上市日 {item.listingDate ?? '--'}</span>
-            <span>首个交易日 {item.firstTradingDate ?? '--'}</span>
-            <span>已交易 {item.tradingDaysElapsed} 个交易日</span>
-            <span>板块：{item.boardLabel}</span>
-            <span>日常涨跌幅 ±{item.afterLimitPct}%</span>
+            <span>{uiText('auto.components.1585')} {item.listingDate ?? '--'}</span>
+            <span>{uiText('auto.components.1586')} {item.firstTradingDate ?? '--'}</span>
+            <span>{uiText('auto.components.1587')} {item.tradingDaysElapsed} {uiText('auto.components.1588')}</span>
+            <span>{uiText('auto.components.1589')}{item.boardLabel}</span>
+            <span>{uiText('auto.components.1590')}{item.afterLimitPct}%</span>
             {item.state === 'in_window' && item.noLimitTradingDays > 1 ? (
-              <span>无涨跌幅期剩余 {item.remainingWindowDays} 个交易日</span>
+              <span>{uiText('auto.components.1591')} {item.remainingWindowDays} {uiText('auto.components.1588')}</span>
             ) : null}
             <Badge variant={item.state === 'in_window' ? 'info' : 'default'}>{item.stateLabel}</Badge>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-text">
-            <span>复核状态：{REVIEW_STATUS_LABEL[item.reviewStatus]}</span>
-            <span>最近计算：{item.lastComputedAt}</span>
-            {item.reviewedAt ? <span>复核时间：{item.reviewedAt}</span> : null}
+            <span>{uiText('auto.components.1592')}{REVIEW_STATUS_LABEL[item.reviewStatus]}</span>
+            <span>{uiText('auto.components.1593')}{item.lastComputedAt}</span>
+            {item.reviewedAt ? <span>{uiText('auto.components.1594')}{item.reviewedAt}</span> : null}
           </div>
           {item.reviewNote ? (
-            <div className="mt-2 text-muted-text">上次备注：{item.reviewNote}</div>
+            <div className="mt-2 text-muted-text">{uiText('auto.components.1595')}{item.reviewNote}</div>
           ) : null}
         </div>
 
@@ -84,27 +85,27 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
         {item.conflict ? (
           <InlineAlert
             variant="danger"
-            title="多源数据冲突"
+            title={uiText('auto.components.1596')}
             message={item.conflictDetail ?? '各数据源返回的上市日不一致，请人工确认。'}
           />
         ) : null}
 
         {/* 各数据源取值明细 */}
         <div>
-          <h3 className="mb-2 text-sm font-semibold text-foreground">数据源取值</h3>
+          <h3 className="mb-2 text-sm font-semibold text-foreground">{uiText('auto.components.1597')}</h3>
           <div className="overflow-x-auto rounded-xl border border-border/50">
             <table className="w-full min-w-[360px] text-left text-xs">
               <thead className="border-b border-border/60 text-muted-text">
                 <tr>
-                  <th className="px-3 py-2 font-medium">数据源</th>
-                  <th className="px-3 py-2 font-medium">取值</th>
-                  <th className="px-3 py-2 font-medium">状态</th>
+                  <th className="px-3 py-2 font-medium">{uiText('auto.components.20')}</th>
+                  <th className="px-3 py-2 font-medium">{uiText('auto.components.1598')}</th>
+                  <th className="px-3 py-2 font-medium">{uiText('auto.components.15')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/40">
                 {item.sources.length === 0 ? (
                   <tr>
-                    <td className="px-3 py-2 text-muted-text" colSpan={3}>暂无数据源明细</td>
+                    <td className="px-3 py-2 text-muted-text" colSpan={3}>{uiText('auto.components.1599')}</td>
                   </tr>
                 ) : item.sources.map((source) => (
                   <tr key={source.key}>
@@ -112,7 +113,7 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
                     <td className="px-3 py-2 font-mono text-secondary-text">{source.value ?? '--'}</td>
                     <td className="px-3 py-2">
                       <Badge variant={source.ok ? 'success' : 'danger'}>
-                        {source.ok ? '有效' : '缺失'}
+                        {source.ok ? uiText('auto.components.1600') : uiText('auto.components.1061')}
                       </Badge>
                     </td>
                   </tr>
@@ -124,17 +125,17 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
 
         {/* K 线证据 */}
         <div className="rounded-xl border border-border/50 bg-surface/40 p-3 text-xs text-secondary-text">
-          <div className="mb-1 font-semibold text-foreground">K 线校验证据</div>
+          <div className="mb-1 font-semibold text-foreground">{uiText('auto.components.1601')}</div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
-            <span>首个有效 K 线：{item.evidence.firstBar ?? '--'}</span>
-            <span>K 线数量：{item.evidence.barsCount ?? '--'}</span>
-            <span>IPO 日期：{item.evidence.ipoDate ?? '--'}</span>
+            <span>{uiText('auto.components.1602')}{item.evidence.firstBar ?? '--'}</span>
+            <span>{uiText('auto.components.1603')}{item.evidence.barsCount ?? '--'}</span>
+            <span>{uiText('auto.components.1604')}{item.evidence.ipoDate ?? '--'}</span>
           </div>
         </div>
 
         {/* 复核表单 */}
         <div className="space-y-3">
-          <h3 className="text-sm font-semibold text-foreground">复核处理</h3>
+          <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.1605')}</h3>
           <div className="flex flex-wrap gap-2">
             {(Object.keys(DECISION_LABEL) as NewStockReviewDecision[]).map((key) => (
               <button
@@ -154,25 +155,25 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
 
           {decision === 'correct' ? (
             <label className="flex min-w-0 w-full flex-col gap-1 text-xs text-secondary-text">
-              <span>修正后的上市日</span>
+              <span>{uiText('auto.components.1606')}</span>
               <input
                 type="date"
                 value={listingDate}
                 onChange={(event) => setListingDate(event.target.value)}
-                aria-label="修正后的上市日"
+                aria-label={uiText('auto.components.1606')}
                 className="h-10 min-w-0 w-full max-w-full rounded-xl border border-border/60 bg-transparent px-3 text-sm text-foreground focus:outline-none"
               />
             </label>
           ) : null}
 
           <label className="flex flex-col gap-1 text-xs text-secondary-text">
-            <span>复核备注</span>
+            <span>{uiText('auto.components.1607')}</span>
             <textarea
               value={note}
               onChange={(event) => setNote(event.target.value)}
-              aria-label="复核备注"
+              aria-label={uiText('auto.components.1607')}
               rows={3}
-              placeholder="补充说明（可选）"
+              placeholder={uiText('auto.components.1608')}
               className="rounded-xl border border-border/60 bg-transparent px-3 py-2 text-sm text-foreground focus:outline-none"
             />
           </label>
@@ -185,7 +186,7 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
               onClick={onClose}
               className="rounded-lg border border-border/70 px-4 py-2 text-sm text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
             >
-              取消
+              {uiText('auto.components.295')}
             </button>
             <button
               type="button"
@@ -193,7 +194,7 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
               disabled={submitDisabled}
               className="rounded-lg border border-cyan/30 bg-primary-gradient px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {submitting ? '提交中…' : '提交复核'}
+              {submitting ? uiText('auto.components.758') : uiText('auto.components.1609')}
             </button>
           </div>
         </div>
@@ -202,10 +203,10 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
       <ConfirmDialog
         isOpen={confirmOpen}
         isDanger={decision === 'reject'}
-        title="确认提交复核结果"
+        title={uiText('auto.components.1610')}
         message={`确定对 ${item.name}（${item.code}）执行「${DECISION_LABEL[decision]}」吗？`}
-        confirmText="提交"
-        cancelText="取消"
+        confirmText={uiText('auto.components.1611')}
+        cancelText={uiText('auto.components.295')}
         onConfirm={handleConfirm}
         onCancel={() => setConfirmOpen(false)}
       />

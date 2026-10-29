@@ -10,6 +10,7 @@ import { formatDateTime, formatNumber } from '../../utils/format';
 import type { SimFollowPayload, SimFollowPlanItem, SimFollowPreset } from '../../types/sim';
 import { Cell, DataTable, pnlClass, Row, SimMetricStrip, SimSection } from './shared';
 import { SymbolLink } from './SymbolLink';
+import { uiText } from '../../i18n/translate';
 
 interface SimFollowPanelProps {
   accountId: number | null;
@@ -87,42 +88,42 @@ const PlanDetail: React.FC<{
         <span className="font-mono text-lg font-bold text-foreground">{preset.symbol}</span>
         <span className="text-base font-semibold text-foreground">{preset.name || '--'}</span>
         <span className="rounded border border-border/60 bg-background/50 px-1.5 py-0.5 text-caption text-muted-text">
-          预测口径 {preset.predSourceLabel || '--'}
+          {uiText('auto.components.2286')} {preset.predSourceLabel || '--'}
         </span>
         {preset.grade ? (
           <span className="rounded border border-cyan/40 bg-cyan/10 px-1.5 py-0.5 text-caption text-cyan">
-            机会等级 {preset.grade}
+            {uiText('auto.components.2287')} {preset.grade}
           </span>
         ) : null}
       </div>
 
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <Field label="计划买入价（低位）" value={`${fmtPrice(buyPrice)} 元`} hint={`预测最低 ${fmtPrice(preset.predLow)} × (1+容差)`} />
-        <Field label="计划卖出价（次日抛出）" value={`${fmtPrice(sellPrice)} 元`} hint={`预测最高 ${fmtPrice(preset.predHigh)} × (1−容差)`} />
+        <Field label={uiText('auto.components.2288')} value={`${fmtPrice(buyPrice)} 元`} hint={`预测最低 ${fmtPrice(preset.predLow)} × (1+容差)`} />
+        <Field label={uiText('auto.components.2289')} value={`${fmtPrice(sellPrice)} 元`} hint={`预测最高 ${fmtPrice(preset.predHigh)} × (1−容差)`} />
         <Field
-          label="计划买入数量"
+          label={uiText('auto.components.2290')}
           value={`${formatNumber(quantity, 0)} 股`}
           hint={`${lots} 手 · 每手 ${lotSize} 股`}
         />
-        <Field label="预计买入金额" value={`${formatNumber(buyAmount, 2)} 元`} hint={`单笔预算 ${formatNumber(budget, 0)} 元`} />
+        <Field label={uiText('auto.components.2291')} value={`${formatNumber(buyAmount, 2)} 元`} hint={`单笔预算 ${formatNumber(budget, 0)} 元`} />
         <Field
-          label="预计卖出金额"
+          label={uiText('auto.components.2292')}
           value={`${formatNumber(sellPrice * quantity, 2)} 元`}
           tone="text-danger"
         />
         <Field
-          label="预期收益"
+          label={uiText('auto.components.1953')}
           value={`${fmtPct(profitPct)} · ${formatNumber(profit, 2)} 元`}
-          hint="按计划卖出价成交的理论空间，不构成收益承诺"
+          hint={uiText('auto.components.2293')}
           tone={pnlClass(profit)}
         />
-        <Field label="参考防守位" value={`${fmtPrice(preset.stopPrice)} 元`} hint="跌破视为计划失效，需人工处置" />
-        <Field label="现价 / 当日涨跌" value={`${fmtPrice(preset.close)} · ${fmtPct(preset.changePct)}`} tone={pnlClass(preset.changePct)} />
-        <Field label="买点时机" value={preset.entryLabel || '--'} hint={`时机分 ${formatNumber(preset.entryScore, 1)}`} />
-        <Field label="量化评分 / 盈亏比" value={`${formatNumber(preset.score, 1)} · ${formatNumber(preset.riskRewardRatio, 2)}`} />
-        <Field label="上涨概率" value={`${formatNumber(preset.probabilityPct, 1)}%`} hint="历史相关性弱，仅作参考" />
+        <Field label={uiText('auto.components.2294')} value={`${fmtPrice(preset.stopPrice)} 元`} hint={uiText('auto.components.2295')} />
+        <Field label={uiText('auto.components.2296')} value={`${fmtPrice(preset.close)} · ${fmtPct(preset.changePct)}`} tone={pnlClass(preset.changePct)} />
+        <Field label={uiText('auto.components.2297')} value={preset.entryLabel || '--'} hint={`时机分 ${formatNumber(preset.entryScore, 1)}`} />
+        <Field label={uiText('auto.components.2298')} value={`${formatNumber(preset.score, 1)} · ${formatNumber(preset.riskRewardRatio, 2)}`} />
+        <Field label={uiText('auto.components.1103')} value={`${formatNumber(preset.probabilityPct, 1)}%`} hint={uiText('auto.components.2299')} />
         <Field
-          label="振幅 / 换手"
+          label={uiText('auto.components.2300')}
           value={`${formatNumber(preset.amplitudePct, 1)}% · ${formatNumber(preset.turnoverRate, 1)}%`}
           hint={`趋势分 ${formatNumber(preset.trendScore, 1)}`}
         />
@@ -144,31 +145,30 @@ const PlanDetail: React.FC<{
             />
           </div>
           <p className="pb-2 text-caption leading-5 text-muted-text">
-            默认为按单笔预算算出的手数；调大时以可用资金为上限（服务端会再校验一次）。
+            {uiText('auto.components.2301')}
           </p>
         </div>
       ) : null}
 
       <div className="rounded-md border border-border/50 bg-background/35 px-3 py-2">
         <div className="flex items-center gap-1.5 text-labelToken font-semibold text-secondary-text">
-          <Target className="h-3.5 w-3.5" /> 交易逻辑
+          <Target className="h-3.5 w-3.5" /> {uiText('auto.components.2302')}
         </div>
         <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-secondary-text">{preset.logic || '--'}</p>
         {(preset.entryReasons || []).length ? (
-          <p className="mt-1 text-caption leading-5 text-muted-text">时机依据：{(preset.entryReasons || []).join('；')}</p>
+          <p className="mt-1 text-caption leading-5 text-muted-text">{uiText('auto.components.2303')}{(preset.entryReasons || []).join('；')}</p>
         ) : null}
       </div>
 
       <div className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
         <div className="flex items-center gap-1.5 text-labelToken font-semibold text-warning">
-          <AlertTriangle className="h-3.5 w-3.5" /> 风险提示
+          <AlertTriangle className="h-3.5 w-3.5" /> {uiText('auto.components.1136')}
         </div>
         <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-secondary-text">{preset.risk || '--'}</p>
       </div>
 
       <p className="text-caption leading-5 text-muted-text">
-        计划生成于 {preset.generatedAt ? formatDateTime(preset.generatedAt) : '--'}；模拟盘按限价撮合（价格未触及不成交），
-        买卖受涨跌停 / 停牌 / T+1 规则约束，实际成交价可能与计划略有差异。
+        {uiText('auto.components.2304')} {preset.generatedAt ? formatDateTime(preset.generatedAt) : '--'}{uiText('auto.components.2305')}
       </p>
     </div>
   );
@@ -255,8 +255,8 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
 
   if (!accountId) {
     return (
-      <SimSection title="跟随交易清单" subtitle="账户就绪后可用" icon={ListChecks}>
-        <p className="text-xs text-muted-text">模拟账户尚未就绪，请稍后重试。</p>
+      <SimSection title={uiText('auto.components.2306')} subtitle={uiText('auto.components.2307')} icon={ListChecks}>
+        <p className="text-xs text-muted-text">{uiText('auto.components.2308')}</p>
       </SimSection>
     );
   }
@@ -285,8 +285,8 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
       {notice ? <InlineAlert variant="success" message={notice} /> : null}
 
       <SimSection
-        title="可跟随清单（预设参数）"
-        subtitle="候选来自每日量化快照 + 隔日预测；买入价=预测最低×(1+容差)，卖出价=预测最高×(1−容差)"
+        title={uiText('auto.components.2309')}
+        subtitle={uiText('auto.components.2310')}
         icon={ListChecks}
         actions={
           <div className="flex items-center gap-2">
@@ -342,17 +342,17 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
                       {tracked.statusLabel}
                     </span>
                   ) : (
-                    <span className="text-caption text-muted-text">未跟随</span>
+                    <span className="text-caption text-muted-text">{uiText('auto.components.2311')}</span>
                   )}
                 </Cell>
                 <Cell>
                   {canFollow ? (
                     <Button size="xsm" variant="primary" onClick={() => openConfirm(plan)}>
-                      跟随
+                      {uiText('auto.components.2154')}
                     </Button>
                   ) : (
                     <Button size="xsm" variant="ghost" onClick={() => tracked && setDetail(tracked)}>
-                      查看
+                      {uiText('auto.components.2240')}
                     </Button>
                   )}
                 </Cell>
@@ -363,8 +363,8 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
       </SimSection>
 
       <SimSection
-        title="我的跟随"
-        subtitle="买入成交后由后台在次一交易日自动挂卖出限价单；买卖都按限价撮合"
+        title={uiText('auto.components.2312')}
+        subtitle={uiText('auto.components.2313')}
         icon={TrendingUp}
         bodyClassName="pt-2"
       >
@@ -402,7 +402,7 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
                   </Button>
                   {['following', 'holding', 'selling'].includes(item.status) ? (
                     <Button size="xsm" variant="secondary" disabled={busy} onClick={() => void cancelPlan(item)}>
-                      取消
+                      {uiText('auto.components.295')}
                     </Button>
                   ) : null}
                 </div>
@@ -458,7 +458,7 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
               <span className={`rounded border px-1.5 py-0.5 ${STATUS_TONE[detail.status] || ''}`}>
                 {detail.statusLabel}
               </span>
-              <span>跟随于 {detail.createdAt ? formatDateTime(detail.createdAt) : '--'}</span>
+              <span>{uiText('auto.components.2314')} {detail.createdAt ? formatDateTime(detail.createdAt) : '--'}</span>
               {detail.note ? <span>· {detail.note}</span> : null}
             </div>
             <PlanDetail

@@ -5,6 +5,7 @@ import { DashboardPanelHeader } from '../dashboard';
 import type { TaskInfo } from '../../types/analysis';
 import { getRequestedPhaseLabel } from '../../utils/marketPhase';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { uiText } from '../../i18n/translate';
 
 /**
  * 任务项组件属性
@@ -85,7 +86,7 @@ const TaskItem: React.FC<TaskItemProps> = ({ task, onOpenRunFlow, onCancelTask }
             </Tooltip>
           ) : null}
           {onCancelTask && !isCancelled && !isCancelRequested ? (
-            <Tooltip content="终止任务">
+            <Tooltip content={uiText('auto.components.2469')}>
               <span className="inline-flex">
                 <Button
                   type="button"
@@ -96,7 +97,7 @@ const TaskItem: React.FC<TaskItemProps> = ({ task, onOpenRunFlow, onCancelTask }
                     event.stopPropagation();
                     onCancelTask(task.taskId);
                   }}
-                  aria-label="终止任务"
+                  aria-label={uiText('auto.components.2469')}
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </Button>

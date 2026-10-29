@@ -74,6 +74,18 @@ OCR_PROMPT = (
     "5) 画面里没有文字时返回空字符串。"
 )
 
+
+def _resolve_ocr_prompt() -> str:
+    """Return the admin override for the OCR prompt, or the code default."""
+    try:
+        from src.services.prompt_registry import resolve_prompt
+
+        return resolve_prompt("prompt.news.ocr") or OCR_PROMPT
+    except Exception as exc:  # noqa: BLE001 - 覆盖值失效时回退代码默认
+        logger.debug("[NewsCapture] 读取 OCR 提示词覆盖失败: %s", exc)
+        return OCR_PROMPT
+
+
 #: 从任意文本里挑股票代码：A 股/北交所 6 位、港股 5 位（前面补 0 后 5 位）、美股 1~5 字母。
 #: 只做「像代码」的初筛，真正的合法性交给 ``_normalize_code``。
 _CN_CODE_RE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
@@ -270,7 +282,7 @@ def _ocr_with_vision(raw: bytes) -> Tuple[str, str]:
         return "", "unavailable"
     try:
         payload = prepare_ocr_image(raw)
-        text = call_vision_prompt(payload, "image/webp", OCR_PROMPT)
+        text = call_vision_prompt(payload, "image/webp", _resolve_ocr_prompt())
     except ValueError as exc:
         logger.info("[NewsCapture] OCR 输入不可用: %s", exc)
         return "", "unavailable"

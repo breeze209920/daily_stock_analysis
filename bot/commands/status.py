@@ -14,6 +14,7 @@ from typing import List
 
 from bot.commands.base import BotCommand
 from bot.models import BotMessage, BotResponse
+from src.services.backend_copy import backend_copy
 
 
 class StatusCommand(BotCommand):
@@ -149,7 +150,7 @@ class StatusCommand(BotCommand):
             return "✅" if enabled else "❌"
 
         lines = [
-            "📊 **股票分析助手 - 系统状态**",
+            backend_copy("backend.bot.status.title"),
             "",
             f"🕐 时间: {status['timestamp']}",
             f"🐍 Python: {status['python_version']}",
@@ -204,14 +205,14 @@ class StatusCommand(BotCommand):
             lines.extend([
                 "",
                 "---",
-                "✅ **系统就绪，可以开始分析！**",
+                backend_copy("backend.bot.status.ready"),
             ])
         else:
             lines.extend([
                 "",
                 "---",
-                "⚠️ **AI 服务未配置，分析功能不可用**",
-                "请配置 LITELLM_MODEL、LLM_CHANNELS、LITELLM_CONFIG 或任一 provider API Key",
+                backend_copy("backend.bot.status.aiUnavailable"),
+                backend_copy("backend.bot.status.aiUnavailableHint"),
             ])
 
         return "\n".join(lines)

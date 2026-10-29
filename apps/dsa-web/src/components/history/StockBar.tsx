@@ -121,6 +121,7 @@ function isSameBarEntry(
 import { StockBarAlertLogs, type AlertLogItem } from './StockBarAlertLogs';
 import { StockBarLiveFilters } from './StockBarLiveFilters';
 import { StockBarEmptyGuide } from './StockBarEmptyGuide';
+import { uiText } from '../../i18n/translate';
 
 interface StockBarProps {
   items: StockBarItemType[];
@@ -438,9 +439,9 @@ export const StockBar: React.FC<StockBarProps> = ({
               message: `🚨 大盘系统性暴跌警报`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
-                  <div className="font-bold text-foreground">A股大盘指数 (MARKET)</div>
+                  <div className="font-bold text-foreground">{uiText('auto.components.1428')}</div>
                   <div className="text-xs text-red-400 font-bold mt-1">
-                    当前大盘跌幅已达 {quote.changePct}%！触及大盘风控红色预警线，建议降低总仓位，防范系统性个股普跌风险。
+                    {uiText('auto.components.1429')} {quote.changePct}{uiText('auto.components.1430')}
                   </div>
                 </div>
               ),
@@ -485,9 +486,9 @@ export const StockBar: React.FC<StockBarProps> = ({
             description: (
               <div className="space-y-1 mt-1 text-sm">
                 <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                <div className="text-secondary-text">关键分析依据：<span className="text-red-400 font-bold">{ces.signals.map(s => s.label).join(' | ')}</span></div>
-                <div className="text-xs text-muted-text mt-1.5">当前价：{quote.price} 元，当日涨幅：{quote.changePct ? `${quote.changePct > 0 ? '+' : ''}${quote.changePct}%` : '—'}</div>
-                <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                <div className="text-secondary-text">{uiText('auto.components.1431')}<span className="text-red-400 font-bold">{ces.signals.map(s => s.label).join(' | ')}</span></div>
+                <div className="text-xs text-muted-text mt-1.5">{uiText('auto.components.1432')}{quote.price} {uiText('auto.components.1433')}{quote.changePct ? `${quote.changePct > 0 ? '+' : ''}${quote.changePct}%` : '—'}</div>
+                <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
               </div>
             ),
             duration: 15,
@@ -515,9 +516,9 @@ export const StockBar: React.FC<StockBarProps> = ({
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                  <div className="text-secondary-text">当前价：<span className="text-red-400 font-bold">{quote.price}</span> 元，成本价：{buyPrice} 元</div>
-                  <div className="text-xs text-red-400 font-bold mt-1">分析依据：累计浮盈已达 +{profitPct.toFixed(2)}%！赶紧可离场，锁定丰厚收益。</div>
-                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                  <div className="text-secondary-text">{uiText('auto.components.1432')}<span className="text-red-400 font-bold">{quote.price}</span> {uiText('auto.components.1434')}{buyPrice} {uiText('auto.components.263')}</div>
+                  <div className="text-xs text-red-400 font-bold mt-1">{uiText('auto.components.1435')}{profitPct.toFixed(2)}{uiText('auto.components.1436')}</div>
+                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
                 </div>
               ),
               duration: 15,
@@ -537,9 +538,9 @@ export const StockBar: React.FC<StockBarProps> = ({
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                  <div className="text-secondary-text">当前价：<span className="text-red-400 font-medium">{quote.price}</span> 元，成本价：{buyPrice} 元</div>
-                  <div className="text-xs text-red-400 font-semibold mt-1">分析依据：浮盈达到 +{profitPct.toFixed(2)}%。关注量价配合，赶紧可离场。</div>
-                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                  <div className="text-secondary-text">{uiText('auto.components.1432')}<span className="text-red-400 font-medium">{quote.price}</span> {uiText('auto.components.1434')}{buyPrice} {uiText('auto.components.263')}</div>
+                  <div className="text-xs text-red-400 font-semibold mt-1">{uiText('auto.components.1437')}{profitPct.toFixed(2)}{uiText('auto.components.1438')}</div>
+                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
                 </div>
               ),
               duration: 15,
@@ -562,9 +563,9 @@ export const StockBar: React.FC<StockBarProps> = ({
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                  <div className="text-secondary-text">当前价：<span className="text-emerald-400 font-bold">{quote.price}</span> 元，成本价：{buyPrice} 元</div>
-                  <div className="text-xs text-emerald-400 font-bold mt-1">分析依据：亏损已达 {profitPct.toFixed(2)}%！触及终极防线，赶紧可离场。</div>
-                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                  <div className="text-secondary-text">{uiText('auto.components.1432')}<span className="text-emerald-400 font-bold">{quote.price}</span> {uiText('auto.components.1434')}{buyPrice} {uiText('auto.components.263')}</div>
+                  <div className="text-xs text-emerald-400 font-bold mt-1">{uiText('auto.components.1439')} {profitPct.toFixed(2)}{uiText('auto.components.1440')}</div>
+                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
                 </div>
               ),
               duration: 15,
@@ -584,10 +585,10 @@ export const StockBar: React.FC<StockBarProps> = ({
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                  <div className="text-secondary-text">当前价：<span className="text-emerald-400 font-semibold">{quote.price}</span> 元，成本价：{buyPrice} 元，止损位：{(buyPrice * 0.92).toFixed(2)} 元</div>
-                  <div className="text-xs text-emerald-400 font-medium mt-1">分析依据：亏损达到 {profitPct.toFixed(2)}%，逼近 -8% 铁律止损线。</div>
-                  <div className="text-xs text-muted-text mt-1 border-t border-border/30 pt-1">预案：跌破止损位即减仓 50%，反抽无力再清仓；不破位则继续持有观察。</div>
-                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                  <div className="text-secondary-text">{uiText('auto.components.1432')}<span className="text-emerald-400 font-semibold">{quote.price}</span> {uiText('auto.components.1434')}{buyPrice} {uiText('auto.components.1441')}{(buyPrice * 0.92).toFixed(2)} {uiText('auto.components.263')}</div>
+                  <div className="text-xs text-emerald-400 font-medium mt-1">{uiText('auto.components.1442')} {profitPct.toFixed(2)}{uiText('auto.components.1443')}</div>
+                  <div className="text-xs text-muted-text mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1444')}</div>
+                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
                 </div>
               ),
               duration: 15,
@@ -614,9 +615,9 @@ export const StockBar: React.FC<StockBarProps> = ({
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                  <div className="text-secondary-text">当前价：<span className="text-red-400 font-bold">{quote.price}</span> 元，当日涨幅 +{chgPct.toFixed(2)}%，量比 {volRatio.toFixed(1)}</div>
-                  <div className="text-xs text-red-400 font-bold mt-1">分析依据：持仓股放量急拉，注意冲高回落风险，可考虑高抛做T或分批止盈。</div>
-                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                  <div className="text-secondary-text">{uiText('auto.components.1432')}<span className="text-red-400 font-bold">{quote.price}</span> {uiText('auto.components.1445')}{chgPct.toFixed(2)}{uiText('auto.components.1446')} {volRatio.toFixed(1)}</div>
+                  <div className="text-xs text-red-400 font-bold mt-1">{uiText('auto.components.1447')}</div>
+                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
                 </div>
               ),
               duration: 15,
@@ -636,9 +637,9 @@ export const StockBar: React.FC<StockBarProps> = ({
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                  <div className="text-secondary-text">当前价：<span className="text-emerald-400 font-bold">{quote.price}</span> 元，当日跌幅 {chgPct.toFixed(2)}%，量比 {volRatio.toFixed(1)}</div>
-                  <div className="text-xs text-emerald-400 font-bold mt-1">分析依据：持仓股放量急杀，抛压沉重，谨防快速破位，建议按止损纪律执行。</div>
-                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                  <div className="text-secondary-text">{uiText('auto.components.1432')}<span className="text-emerald-400 font-bold">{quote.price}</span> {uiText('auto.components.1448')} {chgPct.toFixed(2)}{uiText('auto.components.1446')} {volRatio.toFixed(1)}</div>
+                  <div className="text-xs text-emerald-400 font-bold mt-1">{uiText('auto.components.1449')}</div>
+                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
                 </div>
               ),
               duration: 15,
@@ -662,8 +663,8 @@ export const StockBar: React.FC<StockBarProps> = ({
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                  <div className="text-xs text-emerald-400 font-bold mt-1">分析依据：当日跌幅已达 {quote.changePct}%！盘中出现剧烈抛压，存在快速破位风险，赶紧可离场。</div>
-                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                  <div className="text-xs text-emerald-400 font-bold mt-1">{uiText('auto.components.1450')} {quote.changePct}{uiText('auto.components.1451')}</div>
+                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
                 </div>
               ),
               duration: 15,
@@ -697,9 +698,9 @@ export const StockBar: React.FC<StockBarProps> = ({
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
-                  <div className="text-secondary-text">当前价：<span className="text-red-400 font-bold">{quote.price.toFixed(2)}</span> 元，已{dirStr}目标价 <span className="font-mono font-bold">{ta.targetPrice.toFixed(2)}</span> 元</div>
-                  {ta.note ? <div className="text-xs text-muted-text">备注：{ta.note}</div> : null}
-                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">👆 点击浮窗直达「{item.stockName}」控制台详情</div>
+                  <div className="text-secondary-text">{uiText('auto.components.1432')}<span className="text-red-400 font-bold">{quote.price.toFixed(2)}</span> {uiText('auto.components.1452')}{dirStr}{uiText('auto.components.1287')} <span className="font-mono font-bold">{ta.targetPrice.toFixed(2)}</span> {uiText('auto.components.263')}</div>
+                  {ta.note ? <div className="text-xs text-muted-text">{uiText('auto.components.1453')}{ta.note}</div> : null}
+                  <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{item.stockName}{uiText('auto.components.1403')}</div>
                 </div>
               ),
               duration: 15,
@@ -1215,14 +1216,14 @@ export const StockBar: React.FC<StockBarProps> = ({
       >
         {isSelected && (
           <Tooltip
-            content={isMarket ? '当前在右侧控制台查看：大盘复盘' : `当前在右侧控制台查看：${item.stockName || code}`}
+            content={isMarket ? uiText('auto.components.2550') : `当前在右侧控制台查看：${item.stockName || code}`}
             side="right"
             className="pointer-events-none absolute -right-1.5 top-1/2 z-20 -translate-y-1/2"
           >
             <span
               data-testid="stock-bar-active-arrow"
               role="img"
-              aria-label="当前在右侧控制台查看"
+              aria-label={uiText('auto.components.1454')}
               className="stock-bar-active-arrow inline-flex h-6 w-4 items-center justify-center rounded-r-md bg-primary text-primary-foreground ring-1 ring-primary/40"
             >
               <ChevronRight className="h-3.5 w-3.5" strokeWidth={3} />
@@ -1554,7 +1555,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         >
           <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-secondary-text select-none">
             <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
-            当前查看
+            {uiText('auto.components.1455')}
           </div>
           <div className="stock-bar-pinned-card p-0.5">
             {renderBarCard(viewedBarItem, { pinnedSlot: true })}
@@ -1585,7 +1586,7 @@ export const StockBar: React.FC<StockBarProps> = ({
             <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
             </svg>
-            {addOpen ? '收起' : '添加'}
+            {addOpen ? uiText('auto.components.102') : uiText('auto.components.106')}
           </button>
         </div>
 
@@ -1596,11 +1597,11 @@ export const StockBar: React.FC<StockBarProps> = ({
               value={addQuery}
               onChange={setAddQuery}
               onSubmit={handleAddStock}
-              placeholder="输入代码 / 名称 / 拼音搜索"
+              placeholder={uiText('auto.components.1456')}
               className="!h-9 !px-2.5 !text-xs"
             />
             <div className="mt-1.5 px-0.5 text-[9px] leading-snug text-muted-text">
-              添加后将自动发起深度分析，分析完成后该股进入个股栏并开始实时盯盘。
+              {uiText('auto.components.1457')}
             </div>
           </div>
         )}
@@ -1629,21 +1630,21 @@ export const StockBar: React.FC<StockBarProps> = ({
                     )}
                     <span className="truncate">
                       {assessProgress
-                        ? `${assessProgress.stage || '智能评估'} ${assessProgress.done}/${assessProgress.total}`
+                        ? `${assessProgress.stage || uiText('auto.components.1458')} ${assessProgress.done}/${assessProgress.total}`
                         : assessmentData?.last_updated_at
-                          ? `智能评估 · 已更新 ${formatAssessmentTime(assessmentData.last_updated_at)}${assessmentData.session ? ` (${assessmentData.session === 'open' ? '开盘' : '收盘后'})` : ''}`
-                          : '智能评估 · 就绪'}
+                          ? `智能评估 · 已更新 ${formatAssessmentTime(assessmentData.last_updated_at)}${assessmentData.session ? ` (${assessmentData.session === 'open' ? uiText('auto.components.1459') : uiText('auto.components.254')})` : ''}`
+                          : uiText('auto.components.1460')}
                     </span>
                   </span>
                   <button
                     type="button"
                     onClick={handleRefreshAssessments}
                     disabled={refreshingAssessments || isAssessing}
-                    aria-label="启动全方位个股智能评估"
+                    aria-label={uiText('auto.components.1461')}
                     className="flex shrink-0 items-center gap-1 rounded-md bg-primary/15 px-2 py-0.5 text-[10px] font-bold text-primary ring-1 ring-primary/25 transition-colors hover:bg-primary/25 disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3 w-3 ${refreshingAssessments ? 'animate-spin' : ''}`} />
-                    {refreshingAssessments ? '评估中' : '开始评估'}
+                    {refreshingAssessments ? uiText('auto.components.1462') : uiText('auto.components.1463')}
                   </button>
                 </div>
                 {assessProgress && (
@@ -1660,7 +1661,7 @@ export const StockBar: React.FC<StockBarProps> = ({
               <div className="rounded-xl border border-border/40 bg-surface/25 px-1.5 pb-1.5 pt-2">
                 <div
                   role="tablist"
-                  aria-label="个股栏视图切换"
+                  aria-label={uiText('auto.components.1464')}
                   data-testid="stock-bar-tabs"
                   className="grid grid-cols-5 gap-x-1 gap-y-2"
                 >
@@ -1712,16 +1713,16 @@ export const StockBar: React.FC<StockBarProps> = ({
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/30 pt-1.5">
                   <span className="flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-muted-text/70 select-none">
                     <ArrowUpDown className="h-3 w-3" />
-                    排序
+                    {uiText('auto.components.1465')}
                   </span>
-                  <div role="group" aria-label="个股排序方式" className="flex gap-1">
+                  <div role="group" aria-label={uiText('auto.components.1466')} className="flex gap-1">
                     {STOCK_BAR_SORTS.map((sm) => {
                       const active = sortMode === sm.key;
                       return (
                         <button
                           key={sm.key}
                           type="button"
-                          aria-label={sm.key === 'engine' ? '按引擎评分降序' : sm.title}
+                          aria-label={sm.key === 'engine' ? uiText('auto.components.2551') : sm.title}
                           aria-pressed={active}
                           onClick={() => {
                             setSortMode(sm.key);
@@ -1781,13 +1782,13 @@ export const StockBar: React.FC<StockBarProps> = ({
                       {(groupSignalSummary.all.buyWindows > 0 || groupSignalSummary.all.t0Signals > 0 || groupSignalSummary.all.stopWarnings > 0) && (
                         <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-primary/20 bg-primary/[0.04] px-2.5 py-1.5 text-[10px] leading-none">
                           {groupSignalSummary.all.buyWindows > 0 && (
-                            <span className="flex items-center gap-1 font-bold text-danger"><span className="h-1.5 w-1.5 rounded-full bg-danger animate-pulse" />⚡ {groupSignalSummary.all.buyWindows} 入场机会</span>
+                            <span className="flex items-center gap-1 font-bold text-danger"><span className="h-1.5 w-1.5 rounded-full bg-danger animate-pulse" />⚡ {groupSignalSummary.all.buyWindows} {uiText('auto.components.1467')}</span>
                           )}
                           {groupSignalSummary.all.t0Signals > 0 && (
-                            <span className="flex items-center gap-1 font-bold text-amber-400"><span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />🔄 {groupSignalSummary.all.t0Signals} 做T信号</span>
+                            <span className="flex items-center gap-1 font-bold text-amber-400"><span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />🔄 {groupSignalSummary.all.t0Signals} {uiText('auto.components.1468')}</span>
                           )}
                           {groupSignalSummary.all.stopWarnings > 0 && (
-                            <span className="flex items-center gap-1 font-bold text-success">⚠ {groupSignalSummary.all.stopWarnings} 触及止损</span>
+                            <span className="flex items-center gap-1 font-bold text-success">⚠ {groupSignalSummary.all.stopWarnings} {uiText('auto.components.1469')}</span>
                           )}
                         </div>
                       )}
@@ -1796,10 +1797,10 @@ export const StockBar: React.FC<StockBarProps> = ({
                         <>
                           <div className="flex items-center justify-between px-1 text-[10px] font-bold text-sky-400">
                             <span className="flex items-center gap-1.5">
-                              <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />📈 未来 3 天涨幅预测视图（按期望涨幅与胜率降序）
+                              <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />{uiText('auto.components.1470')}
                             </span>
                             {forecastsByCode.size === 0 && (
-                              <span className="font-normal text-muted-text/60">· 预测计算中</span>
+                              <span className="font-normal text-muted-text/60">{uiText('auto.components.1471')}</span>
                             )}
                           </div>
                           {listViews.all.map(renderBarItem)}
@@ -1809,10 +1810,10 @@ export const StockBar: React.FC<StockBarProps> = ({
                         <>
                           <div className="flex items-center justify-between px-1 text-[10px] font-bold text-violet-400">
                             <span className="flex items-center gap-1.5">
-                              <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />⚙ 智能引擎评分视图（评分高者在前）
+                              <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />{uiText('auto.components.1472')}
                             </span>
                             {engineSignalsByCode.size === 0 && (
-                              <span className="font-normal text-muted-text/60">· 信号加载中，缺失评分沉底</span>
+                              <span className="font-normal text-muted-text/60">{uiText('auto.components.1473')}</span>
                             )}
                           </div>
                           {listViews.all.map(renderBarItem)}
@@ -1823,8 +1824,8 @@ export const StockBar: React.FC<StockBarProps> = ({
                           {listViews.holdingsTab.length > 0 && (
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-amber-400">
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />💼 持仓 ({listViews.holdingsTab.length})
-                                {groupSignalSummary.holdings.stopWarnings > 0 && <span className="text-danger ml-1">· ⚠ {groupSignalSummary.holdings.stopWarnings} 触止损</span>}
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />{uiText('auto.components.1474')}{listViews.holdingsTab.length})
+                                {groupSignalSummary.holdings.stopWarnings > 0 && <span className="text-danger ml-1">· ⚠ {groupSignalSummary.holdings.stopWarnings} {uiText('auto.components.1475')}</span>}
                               </div>
                               {listViews.holdingsTab.map(renderBarItem)}
                             </div>
@@ -1833,9 +1834,9 @@ export const StockBar: React.FC<StockBarProps> = ({
                           {listViews.high.length > 0 && (
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-emerald-400">
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />高价值 ({listViews.high.length})
-                                {groupSignalSummary.high.buyWindows > 0 && <span className="text-danger ml-1">· ⚡ {groupSignalSummary.high.buyWindows} 入场</span>}
-                                {groupSignalSummary.high.t0Signals > 0 && <span className="text-amber-400 ml-1">· 🔄 {groupSignalSummary.high.t0Signals} 做T</span>}
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />{uiText('auto.components.1476')}{listViews.high.length})
+                                {groupSignalSummary.high.buyWindows > 0 && <span className="text-danger ml-1">· ⚡ {groupSignalSummary.high.buyWindows} {uiText('auto.components.845')}</span>}
+                                {groupSignalSummary.high.t0Signals > 0 && <span className="text-amber-400 ml-1">· 🔄 {groupSignalSummary.high.t0Signals} {uiText('auto.components.130')}</span>}
                               </div>
                               {listViews.high.map(renderBarItem)}
                             </div>
@@ -1844,7 +1845,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                           {listViews.medium.length > 0 && (
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-amber-400/80">
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400/60" />中等价值 ({listViews.medium.length})
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400/60" />{uiText('auto.components.1477')}{listViews.medium.length})
                               </div>
                               {listViews.medium.map(renderBarItem)}
                             </div>
@@ -1853,7 +1854,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                           {listViews.low.length > 0 && (
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-red-400/80">
-                                <span className="h-1.5 w-1.5 rounded-full bg-red-400/60" />低价值 ({listViews.low.length})
+                                <span className="h-1.5 w-1.5 rounded-full bg-red-400/60" />{uiText('auto.components.1478')}{listViews.low.length})
                               </div>
                               {listViews.low.map(renderBarItem)}
                             </div>
@@ -1862,7 +1863,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                           {listViews.pending.length > 0 && (
                             <div className="space-y-1.5 opacity-70">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-muted-text">
-                                <span className="h-1.5 w-1.5 rounded-full bg-muted-text/50" />待评估 ({listViews.pending.length})
+                                <span className="h-1.5 w-1.5 rounded-full bg-muted-text/50" />{uiText('auto.components.1479')}{listViews.pending.length})
                               </div>
                               {listViews.pending.map(renderBarItem)}
                             </div>
@@ -1871,7 +1872,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                       )}
                       {/* 空态 */}
                       {listViews.all.length === 0 && (
-                        <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">暂无监控个股，请在上方搜索添加。</div>
+                        <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">{uiText('auto.components.1480')}</div>
                       )}
                     </div>
                   )}
@@ -1886,7 +1887,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 text-[11px] font-bold text-purple-400 uppercase tracking-wider select-none">
                           <Filter className="w-3.5 h-3.5" />
-                          指定筛选 ({customScreenStocks.length})
+                          {uiText('auto.components.1481')}{customScreenStocks.length})
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 w-full">
@@ -1897,7 +1898,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                           className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 px-2 py-1.5 text-[11px] font-medium text-blue-400 hover:bg-blue-500/20 hover:border-blue-500/30 transition-all disabled:opacity-50 whitespace-nowrap"
                         >
                           <Activity className="w-3.5 h-3.5" />
-                          一键全分析
+                          {uiText('auto.components.1482')}
                         </button>
                         <button
                           type="button"
@@ -1906,7 +1907,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                           className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-purple-500/10 border border-purple-500/20 px-2 py-1.5 text-[11px] font-medium text-purple-400 hover:bg-purple-500/20 hover:border-purple-500/30 transition-all disabled:opacity-50 whitespace-nowrap"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${isScreening ? 'animate-spin' : ''}`} />
-                          {isScreening ? '筛选中...' : '重新执行'}
+                          {isScreening ? uiText('auto.components.1483') : uiText('auto.components.1484')}
                         </button>
                       </div>
                     </div>
@@ -1915,7 +1916,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                         type="text"
                         value={customQuery}
                         onChange={(e) => setCustomQuery(e.target.value)}
-                        placeholder="请输入问财选股条件"
+                        placeholder={uiText('auto.components.1485')}
                         className="w-full bg-surface/50 border border-border/50 rounded-lg px-2.5 py-1.5 text-[11px] text-foreground focus:outline-none focus:border-purple-400 focus:ring-1 focus:ring-purple-400/30 transition-all"
                       />
                     </div>
@@ -1946,7 +1947,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                         })}
                       </div>
                     ) : (
-                      <div className="text-[10px] text-muted-text mt-2 text-center py-2 bg-surface/30 rounded-lg border border-border/20">暂无数据。请检查选股脚本是否成功执行。</div>
+                      <div className="text-[10px] text-muted-text mt-2 text-center py-2 bg-surface/30 rounded-lg border border-border/20">{uiText('auto.components.1486')}</div>
                     )}
                   </div>
                 </div>
@@ -1963,11 +1964,11 @@ export const StockBar: React.FC<StockBarProps> = ({
                     <>
                       <div className="flex flex-wrap items-center gap-1.5 px-1 text-[10px] font-bold text-amber-400">
                         <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
-                        🎯 今日精选（{todayRecommendStocks.length} 只）
+                        {uiText('auto.components.1487')}{todayRecommendStocks.length} {uiText('auto.components.1488')}
                         {todayRecommendTime && (
                           <span className="font-normal text-muted-text">· {todayRecommendTime}</span>
                         )}
-                        <span className="font-normal text-muted-text/70">点击查看 / 提交分析</span>
+                        <span className="font-normal text-muted-text/70">{uiText('auto.components.1489')}</span>
                       </div>
                       {todayRecommendStocks.map((stock) => {
                         const quote = quotes.get(stock.code);
@@ -1990,7 +1991,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                                   ? 'bg-danger/10 text-danger'
                                   : 'bg-amber-500/15 text-amber-400'
                               }`}>
-                                {stock.ui_climax ? '🔥' : '⭐'} {stock.score ?? '-'}分
+                                {stock.ui_climax ? '🔥' : '⭐'} {stock.score ?? '-'}{uiText('auto.components.35')}
                               </span>
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px]">
@@ -2002,7 +2003,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                                   {changePct >= 0 ? '+' : ''}{changePct.toFixed(2)}%
                                 </span>
                               )}
-                              <span className="text-muted-text">短期 {stock.short_term || '观察'}</span>
+                              <span className="text-muted-text">{uiText('auto.components.1490')} {stock.short_term || uiText('auto.components.1491')}</span>
                             </div>
                             {stock.reason ? (
                               <p className="mt-1 line-clamp-2 text-[10px] leading-relaxed text-muted-text">{stock.reason}</p>
@@ -2013,7 +2014,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                     </>
                   ) : (
                     <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
-                      暂无今日推荐。前往「选股」页提交筛选任务后，精选池将自动展示在这里。
+                      {uiText('auto.components.1492')}
                     </div>
                   )}
                 </div>
@@ -2030,13 +2031,13 @@ export const StockBar: React.FC<StockBarProps> = ({
                             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
                             <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
                           </span>
-                          💼 持仓盯盘（{holdingItems.length} 只）
+                          {uiText('auto.components.1493')}{holdingItems.length} {uiText('auto.components.1488')}
                         </span>
                         <span
                           className={`text-[11px] font-mono font-bold ${totalPnlValue >= 0 ? 'text-danger' : 'text-success'}`}
-                          title="按持仓成本与当前价估算"
+                          title={uiText('auto.components.1494')}
                         >
-                          浮盈亏 {totalPnlValue >= 0 ? '+' : ''}{totalPnlValue.toFixed(0)} 元（{totalPnlPct >= 0 ? '+' : ''}{totalPnlPct.toFixed(1)}%）
+                          {uiText('auto.components.1495')} {totalPnlValue >= 0 ? '+' : ''}{totalPnlValue.toFixed(0)} {uiText('auto.components.1496')}{totalPnlPct >= 0 ? '+' : ''}{totalPnlPct.toFixed(1)}%）
                         </span>
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1">
@@ -2058,7 +2059,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                       {/* 止损预警列表 */}
                       {groupSignalSummary.holdings.stopWarnings > 0 && (
                         <div className="mt-2 space-y-1">
-                          <div className="text-[9px] font-bold text-danger mb-1">⚠ 以下持仓已触及止损预警：</div>
+                          <div className="text-[9px] font-bold text-danger mb-1">{uiText('auto.components.1497')}</div>
                           {holdingBarItems.filter((item) => {
                             const locked = lockedDetails.get(item.stockCode);
                             const q = quotes.get(item.stockCode);
@@ -2072,7 +2073,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                               <div key={item.stockCode} className="flex items-center gap-2 rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[9px]">
                                 <span className="font-bold text-danger">{item.stockName || item.stockCode}</span>
                                 <span className="font-mono text-danger">{pnl.toFixed(1)}%</span>
-                                <span className="text-muted-text ml-auto font-mono">止损位 {(locked.buy_price * 0.92).toFixed(2)}</span>
+                                <span className="text-muted-text ml-auto font-mono">{uiText('auto.components.1498')} {(locked.buy_price * 0.92).toFixed(2)}</span>
                               </div>
                             );
                           })}
@@ -2087,13 +2088,13 @@ export const StockBar: React.FC<StockBarProps> = ({
                   ) : (
                     <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
                       {holdingItems.length > 0
-                        ? '持仓未加入个股栏：点击上方「添加」搜索股票，加入后可查看完整盯盘卡片。'
-                        : '暂无持仓个股。点击个股卡片上的「标记买入」后，将在这里展示成本与浮盈亏。'}
+                        ? uiText('auto.components.1499')
+                        : uiText('auto.components.1500')}
                     </div>
                   )}
                   {listViews.holdingsPanel.length > 0 && holdingItems.length > holdingBarItems.length && (
                     <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-1 text-center text-[9px] leading-snug text-muted-text">
-                      另有 {holdingItems.length - holdingBarItems.length} 只持仓未加入个股栏，可在上方「添加」中搜索加入。
+                      {uiText('auto.components.1501')} {holdingItems.length - holdingBarItems.length} {uiText('auto.components.1502')}
                     </div>
                   )}
                 </div>
@@ -2111,17 +2112,17 @@ export const StockBar: React.FC<StockBarProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-[11px] font-bold text-violet-400">
                         <UsersRound className="h-3.5 w-3.5" />
-                        大佬持仓与入场线索
+                        {uiText('auto.components.1503')}
                         <span className="font-mono text-foreground">{youziBarItems.length}</span>
                       </span>
                       {youziOverview?.updateTime || youziOverview?.updateDate ? (
                         <span className="text-[9px] text-muted-text">
-                          数据 {youziOverview.updateTime || youziOverview.updateDate}
+                          {uiText('auto.components.811')} {youziOverview.updateTime || youziOverview.updateDate}
                         </span>
                       ) : null}
                     </div>
                     <p className="mt-1 text-[9px] leading-snug text-muted-text">
-                      聚合龙虎榜席位、牛散与私募披露，展示增减持、保有量与首次/最近入场线索；未披露不代表未持有。
+                      {uiText('auto.components.1504')}
                     </p>
                   </div>
                   {listViews.people.length > 0 ? (
@@ -2130,7 +2131,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                     </div>
                   ) : (
                     <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
-                      暂无公开大佬持仓线索。公开披露主要覆盖龙虎榜与定期持仓数据，未披露不代表没有机构或大户参与。
+                      {uiText('auto.components.1505')}
                     </div>
                   )}
                 </div>
@@ -2155,13 +2156,13 @@ export const StockBar: React.FC<StockBarProps> = ({
                   {(groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].buyWindows > 0 || groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].t0Signals > 0 || groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].stopWarnings > 0) && (
                     <div className="flex flex-wrap items-center gap-2 rounded-md border border-primary/15 bg-primary/[0.03] px-2 py-1 mt-1 text-[9px] leading-none">
                       {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].buyWindows > 0 && (
-                        <span className="flex items-center gap-1 font-bold text-danger"><span className="h-1.5 w-1.5 rounded-full bg-danger animate-pulse" />⚡ {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].buyWindows} 入场机会</span>
+                        <span className="flex items-center gap-1 font-bold text-danger"><span className="h-1.5 w-1.5 rounded-full bg-danger animate-pulse" />⚡ {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].buyWindows} {uiText('auto.components.1467')}</span>
                       )}
                       {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].t0Signals > 0 && (
-                        <span className="flex items-center gap-1 font-bold text-amber-400"><span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />🔄 {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].t0Signals} 做T信号</span>
+                        <span className="flex items-center gap-1 font-bold text-amber-400"><span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />🔄 {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].t0Signals} {uiText('auto.components.1468')}</span>
                       )}
                       {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].stopWarnings > 0 && (
-                        <span className="flex items-center gap-1 font-bold text-success">⚠ {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].stopWarnings} 触及止损</span>
+                        <span className="flex items-center gap-1 font-bold text-success">⚠ {groupSignalSummary[effectiveTab as 'high'|'medium'|'low'].stopWarnings} {uiText('auto.components.1469')}</span>
                       )}
                     </div>
                   )}
@@ -2170,7 +2171,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                       listViews[effectiveTab].map(renderBarItem)
                     ) : (
                       <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
-                        暂无{TIER_SEGMENT_META[effectiveTab].label}个股。点击上方「评估」或等待每日评估窗口后自动归入。
+                        {uiText('auto.components.668')}{TIER_SEGMENT_META[effectiveTab].label}{uiText('auto.components.1506')}
                       </div>
                     )}
                   </div>
@@ -2187,7 +2188,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                 >
                   <div className="flex items-center gap-1.5 px-1 py-0.5 text-[10px] font-bold text-muted-text select-none">
                     <span className="h-1.5 w-1.5 rounded-full bg-muted-text/50" />
-                    待评估标的
+                    {uiText('auto.components.1507')}
                     <span className="font-normal text-muted-text">({listViews.pending.length})</span>
                   </div>
                   <div className="mt-1 space-y-1.5 opacity-70">
@@ -2195,7 +2196,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                       listViews.pending.map(renderBarItem)
                     ) : (
                       <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
-                        暂无待评估标的，所有个股均已获得最新评级。
+                        {uiText('auto.components.1508')}
                       </div>
                     )}
                   </div>

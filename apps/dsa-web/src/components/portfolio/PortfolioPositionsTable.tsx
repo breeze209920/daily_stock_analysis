@@ -15,6 +15,7 @@ import {
   hasPositionPrice,
   getPositionPriceLabel,
 } from '../../utils/portfolioFormat';
+import { uiText } from '../../i18n/translate';
 
 interface PortfolioPositionsTableProps {
   positionRows: FlatPosition[];
@@ -62,7 +63,7 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
             <th className="text-right py-2 pr-3">{text.unrealizedPnl}</th>
             <th className="text-right py-2 pr-3">{text.returnPct}</th>
             <th className="min-w-[9rem] text-right py-2 pr-3">{t('decisionSignals.portfolioColumn')}</th>
-            <th className="w-24 text-center py-2 pr-2">关注</th>
+            <th className="w-24 text-center py-2 pr-2">{uiText('auto.components.1895')}</th>
             <th className="w-20 text-right py-2">{text.action}</th>
           </tr>
         </thead>
@@ -132,9 +133,9 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                           void handleToggleWatch(row.symbol, row.market);
                         }}
                         className="watch-btn watch-btn--special"
-                        title="特别关注（点击取消关注）"
+                        title={uiText('auto.components.1896')}
                       >
-                        ★ 特别关注
+                        {uiText('auto.components.1897')}
                       </button>
                     );
                   }
@@ -147,9 +148,9 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                           void handleToggleWatch(row.symbol, row.market);
                         }}
                         className="watch-btn watch-btn--watch"
-                        title="已关注（点击升级为特别关注）"
+                        title={uiText('auto.components.1898')}
                       >
-                        👁 已关注
+                        {uiText('auto.components.1899')}
                       </button>
                     );
                   }
@@ -161,9 +162,9 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                         void handleToggleWatch(row.symbol, row.market);
                       }}
                       className="watch-btn watch-btn--none"
-                      title="点击添加关注"
+                      title={uiText('auto.components.1900')}
                     >
-                      ＋ 关注
+                      {uiText('auto.components.1901')}
                     </button>
                   );
                 })()}
@@ -207,9 +208,9 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                     cursor: 'pointer',
                     fontWeight: 600,
                   }}
-                  title="查看矛盾信号操盘建议"
+                  title={uiText('auto.components.1902')}
                 >
-                  {advisorySymbol === row.symbol ? '▲ 建议' : '⚡ 建议'}
+                  {advisorySymbol === row.symbol ? uiText('auto.components.1903') : uiText('auto.components.1904')}
                 </button>
               </td>
             </tr>

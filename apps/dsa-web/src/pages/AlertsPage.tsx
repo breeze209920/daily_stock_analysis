@@ -23,6 +23,7 @@ import type {
   AlertType,
 } from '../types/alerts';
 import { formatDateTime } from '../utils/format';
+import { uiText } from '../i18n/translate';
 
 const PAGE_SIZE = 20;
 
@@ -47,16 +48,16 @@ function renderTestResultMessage(result: AlertRuleTestResponse): React.ReactNode
     <div className="space-y-2">
       <div>
         {result.message}
-        {' · 状态：'}
+        {' ' + uiText('auto.pages.122')}
         {result.status}
-        {' · 触发：'}
-        {result.triggered ? '是' : '否'}
-        {' · 观察值：'}
+        {' ' + uiText('auto.pages.123')}
+        {result.triggered ? uiText('auto.pages.124') : uiText('auto.pages.125')}
+        {' ' + uiText('auto.pages.126')}
         {result.observedValue == null ? '--' : String(result.observedValue)}
       </div>
       {result.evaluatedCount != null && result.evaluatedCount > 1 ? (
         <div className="text-xs">
-          评估 {result.evaluatedCount} · 触发 {result.triggeredCount ?? 0} · 降级 {result.degradedCount ?? 0} · 跳过 {result.skippedCount ?? 0}
+          {uiText('auto.components.2220')} {result.evaluatedCount} {uiText('auto.pages.127')} {result.triggeredCount ?? 0} {uiText('auto.pages.128')} {result.degradedCount ?? 0} {uiText('auto.pages.129')} {result.skippedCount ?? 0}
         </div>
       ) : null}
       {targetResults.length > 1 ? (
@@ -115,12 +116,12 @@ function NotificationRows({ items, dense = false }: NotificationRowsProps) {
       <table className={`w-full min-w-[680px] text-left text-sm ${dense ? 'text-xs' : ''}`}>
         <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
           <tr>
-            <th className="px-3 py-2 font-medium">渠道</th>
-            <th className="px-3 py-2 font-medium">状态</th>
-            <th className="px-3 py-2 font-medium">错误码</th>
-            <th className="px-3 py-2 font-medium">耗时</th>
-            <th className="px-3 py-2 font-medium">时间</th>
-            <th className="px-3 py-2 font-medium">诊断</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.pages.130')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.15')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.pages.131')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.pages.132')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.766')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.pages.133')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border/40">
@@ -329,14 +330,14 @@ const AlertsPage: React.FC = () => {
     <AppPage className="space-y-3">
       <PageHeader
         eyebrow="Alert Center"
-        title="告警中心"
-        description="管理事件告警、日线技术指标、自选股、持仓/账户联动和大盘红绿灯规则，执行一次性测试，并查看后台评估任务记录的触发历史。"
+        title={uiText('auto.pages.134')}
+        description={uiText('auto.pages.135')}
       />
 
       {createError ? <ApiErrorAlert error={createError} onDismiss={() => setCreateError(null)} /> : null}
       {createSuccess ? (
         <InlineAlert
-          title="创建成功"
+          title={uiText('auto.pages.136')}
           message={createSuccess}
           variant="success"
           action={(
@@ -380,7 +381,7 @@ const AlertsPage: React.FC = () => {
           />
           {testResult ? (
             <InlineAlert
-              title="测试结果"
+              title={uiText('auto.pages.137')}
               variant={testVariant(testResult)}
               message={renderTestResultMessage(testResult)}
             />
@@ -396,13 +397,13 @@ const AlertsPage: React.FC = () => {
       />
 
       {notificationsError ? <ApiErrorAlert error={notificationsError} onDismiss={() => setNotificationsError(null)} /> : null}
-      <Card title="通知尝试记录" subtitle="通知结果" variant="bordered" padding="md">
-        {notificationsLoading ? <Loading label="正在加载通知尝试记录" /> : null}
+      <Card title={uiText('auto.pages.138')} subtitle={uiText('auto.pages.139')} variant="bordered" padding="md">
+        {notificationsLoading ? <Loading label={uiText('auto.pages.140')} /> : null}
         {!notificationsLoading && notifications.length === 0 ? (
           <EmptyState
             icon={<BellRing className="h-6 w-6" />}
-            title="暂无通知尝试记录"
-            description="当前没有可展示的通知尝试明细；告警触发仍会按已配置通知渠道发送。"
+            title={uiText('auto.pages.141')}
+            description={uiText('auto.pages.142')}
           />
         ) : null}
         {!notificationsLoading && notifications.length > 0 ? (
@@ -417,7 +418,7 @@ const AlertsPage: React.FC = () => {
         title={
           notificationDrawer
             ? `通知明细 · ${notificationDrawer.trigger.target}（触发 #${notificationDrawer.trigger.id}）`
-            : '通知明细'
+            : uiText('auto.pages.681')
         }
       >
         {notificationDrawer ? (
@@ -425,8 +426,8 @@ const AlertsPage: React.FC = () => {
             <div className="rounded-xl border border-border/50 bg-surface/40 p-3 text-xs text-secondary-text">
               <div className="flex items-center justify-between gap-2">
                 <span>
-                  触发时间 {formatDateTime(notificationDrawer.trigger.triggeredAt)} · 状态{' '}
-                  {notificationDrawer.trigger.status} · 观察值{' '}
+                  {uiText('auto.pages.143')} {formatDateTime(notificationDrawer.trigger.triggeredAt)} {uiText('auto.pages.144')}{' '}
+                  {notificationDrawer.trigger.status} {uiText('auto.pages.145')}{' '}
                   {formatNullable(notificationDrawer.trigger.observedValue)}
                 </span>
                 <KLineViewButton code={notificationDrawer.trigger.target} showName />
@@ -436,14 +437,14 @@ const AlertsPage: React.FC = () => {
               ) : null}
             </div>
             {notificationDrawer.loading ? (
-              <Loading label="正在加载通知明细" />
+              <Loading label={uiText('auto.pages.146')} />
             ) : notificationDrawer.error ? (
               <div className="text-sm text-red-500">{notificationDrawer.error}</div>
             ) : notificationDrawer.items.length === 0 ? (
               <EmptyState
                 icon={<BellRing className="h-6 w-6" />}
-                title="暂无通知尝试"
-                description="该次触发没有产生通知尝试记录（可能被冷却/降噪抑制或未配置渠道）。"
+                title={uiText('auto.pages.147')}
+                description={uiText('auto.pages.148')}
               />
             ) : (
               <NotificationRows items={notificationDrawer.items} dense />

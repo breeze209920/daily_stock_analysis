@@ -24,6 +24,7 @@ import { Button } from '../common/Button';
 import { EmptyState } from '../common/EmptyState';
 import { InlineAlert } from '../common/InlineAlert';
 import { DataTable, Row, Cell, SimSection, SimSegmentedControl } from './shared';
+import { uiText } from '../../i18n/translate';
 
 type WindowKey = '7' | '30' | '0';
 
@@ -217,8 +218,8 @@ export const SimExecutionPanel: React.FC<{
 
   return (
     <SimSection
-      title="人机执行对比"
-      subtitle="人工点单与自动操盘：成交效率 / 滑点 / 成功率逐维对比（同标的口径可比）"
+      title={uiText('auto.components.2279')}
+      subtitle={uiText('auto.components.2280')}
       icon={Activity}
       tone="primary"
       actions={
@@ -246,8 +247,8 @@ export const SimExecutionPanel: React.FC<{
 
         {data && data.totalOrders === 0 && (
           <EmptyState
-            title="暂无可对比的委托"
-            description="人工下单或开启自动操盘后，这里会按执行质量对比两类委托的成交效率、滑点与成功率。"
+            title={uiText('auto.components.2281')}
+            description={uiText('auto.components.2282')}
           />
         )}
 
@@ -255,7 +256,7 @@ export const SimExecutionPanel: React.FC<{
           <>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-md border border-border/60 bg-card/72 px-2 py-1 font-medium text-foreground">
-                样本 {data.sampledOrders} 单
+                {uiText('auto.components.657')} {data.sampledOrders} {uiText('auto.components.2283')}
               </span>
               <span className="rounded-md border border-cyan/30 bg-cyan/10 px-2 py-1 font-medium text-cyan">
                 {data.verdict.overallLabel}
@@ -310,7 +311,7 @@ export const SimExecutionPanel: React.FC<{
 
             {dailySeries.length > 1 && (
               <div className="rounded-lg border border-border/60 bg-card/72 p-3">
-                <div className="mb-2 text-caption text-muted-text">逐日中位滑点（|bp|，越低越好）</div>
+                <div className="mb-2 text-caption text-muted-text">{uiText('auto.components.2284')}</div>
                 <div className="h-56 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={dailySeries} margin={{ top: 4, right: 12, bottom: 0, left: 0 }}>
@@ -329,7 +330,7 @@ export const SimExecutionPanel: React.FC<{
 
             {(data.sharedSymbols ?? []).length > 0 && onOpenPerformance && (
               <p className="text-caption text-muted-text">
-                点击标的可跳到「台帐与绩效」并按该标的过滤持仓 / 做T / 人工记录
+                {uiText('auto.components.2285')}
               </p>
             )}
 

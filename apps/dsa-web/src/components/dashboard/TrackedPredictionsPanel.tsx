@@ -4,6 +4,7 @@ import { Trash2, ScanLine, Activity } from 'lucide-react';
 import { klineApi } from '../../api/kline';
 import { Modal } from '../common';
 import { InlineAlert } from '../common/InlineAlert';
+import { uiText } from '../../i18n/translate';
 
 export const TrackedPredictionsPanel: React.FC = () => {
   const [predictions, setPredictions] = useState<any[]>([]);
@@ -162,8 +163,8 @@ export const TrackedPredictionsPanel: React.FC = () => {
             <Activity className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-foreground">AI 历史预测胜率榜 (God's Eye) - 自动复盘</h2>
-            <p className="text-xs text-muted-text mt-0.5">系统自动校验历史留存的预测是否命中</p>
+            <h2 className="text-lg font-bold text-foreground">{uiText('auto.components.1354')}</h2>
+            <p className="text-xs text-muted-text mt-0.5">{uiText('auto.components.1355')}</p>
           </div>
         </div>
         
@@ -176,7 +177,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
               checked={isSortLocked}
               onChange={(e) => setIsSortLocked(e.target.checked)}
             />
-            <span>锁定行位置 (防抖)</span>
+            <span>{uiText('auto.components.1356')}</span>
           </label>
         </div>
       </div>
@@ -204,11 +205,11 @@ export const TrackedPredictionsPanel: React.FC = () => {
         {/* Stats row */}
         <div className="grid grid-cols-3 gap-4">
           <div className="bg-surface/50 rounded-xl p-5 border border-border/50 text-center">
-            <div className="text-sm text-muted-text mb-1">总跟踪标的</div>
+            <div className="text-sm text-muted-text mb-1">{uiText('auto.components.1357')}</div>
             <div className="text-3xl font-bold font-mono text-foreground">{predictions.length}</div>
           </div>
           <div className="bg-surface/50 rounded-xl p-5 border border-border/50 text-center">
-            <div className="text-sm text-muted-text mb-1">已验证标的</div>
+            <div className="text-sm text-muted-text mb-1">{uiText('auto.components.1358')}</div>
             <div className="text-3xl font-bold font-mono text-blue-400">
               {predictions.filter(p => p.hit_status !== 'pending' && p.hit_status != null).length}
             </div>
@@ -216,7 +217,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
           <div className="bg-surface/50 rounded-xl p-5 border border-border/50 text-center flex flex-col justify-center relative overflow-hidden">
             <div className="absolute inset-0 bg-gradient-to-br from-red-500/10 to-transparent"></div>
             <div className="relative z-10">
-              <div className="text-sm text-muted-text mb-1">AI 历史胜率</div>
+              <div className="text-sm text-muted-text mb-1">{uiText('auto.components.1359')}</div>
               <div className="text-3xl font-bold font-mono text-red-400">{winRate}%</div>
             </div>
           </div>
@@ -236,12 +237,12 @@ export const TrackedPredictionsPanel: React.FC = () => {
               <>
                 <div className="absolute inset-0 bg-gradient-to-r from-transparent via-blue-400/20 to-transparent -translate-x-full animate-[shimmer_1.5s_infinite]" />
                 <ScanLine className="w-4 h-4 animate-pulse text-blue-300" />
-                正在验算历史时空...
+                {uiText('auto.components.1360')}
               </>
             ) : (
               <>
                 <ScanLine className="w-4 h-4" />
-                一键自动对账
+                {uiText('auto.components.1361')}
               </>
             )}
           </button>
@@ -252,19 +253,19 @@ export const TrackedPredictionsPanel: React.FC = () => {
           <table className="w-full text-left text-sm whitespace-nowrap">
             <thead className="bg-surface/50 text-muted-text">
               <tr>
-                <th className="px-4 py-3 font-medium w-32">代码/名称</th>
-                <th className="px-2 py-3 font-medium w-24">预测时间</th>
-                <th className="px-2 py-3 font-medium w-32">预测内容/时价</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-muted-text uppercase tracking-wider">验证时价 / 涨跌</th>
-                <th className="px-3 py-3 font-medium w-48">对账结果 (首次/后期)</th>
-                <th className="px-3 py-3 font-medium text-right w-20">操作</th>
+                <th className="px-4 py-3 font-medium w-32">{uiText('auto.components.1362')}</th>
+                <th className="px-2 py-3 font-medium w-24">{uiText('auto.components.1363')}</th>
+                <th className="px-2 py-3 font-medium w-32">{uiText('auto.components.1364')}</th>
+                <th className="px-3 py-3 text-left text-xs font-medium text-muted-text uppercase tracking-wider">{uiText('auto.components.1365')}</th>
+                <th className="px-3 py-3 font-medium w-48">{uiText('auto.components.1366')}</th>
+                <th className="px-3 py-3 font-medium text-right w-20">{uiText('auto.components.748')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
               {sortedPredictions.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-muted-text">
-                    暂无留存记录，请在选股结果中打勾留存
+                    {uiText('auto.components.1367')}
                   </td>
                 </tr>
               ) : (
@@ -304,16 +305,16 @@ export const TrackedPredictionsPanel: React.FC = () => {
                             className="mt-1 text-[9px] text-muted-text"
                             data-testid={`tracked-horizon-${p.id}`}
                           >
-                            3日预测 <span className="font-mono">{Number(p.payload.horizon_forecasts['3d'].pred_close).toFixed(2)}</span>
+                            {uiText('auto.components.1368')} <span className="font-mono">{Number(p.payload.horizon_forecasts['3d'].pred_close).toFixed(2)}</span>
                             {p.payload.horizon_forecasts['3d'].confidence != null ? (
-                              <span className="ml-1">· 置信 {Number(p.payload.horizon_forecasts['3d'].confidence).toFixed(0)}%</span>
+                              <span className="ml-1">{uiText('auto.components.1369')} {Number(p.payload.horizon_forecasts['3d'].confidence).toFixed(0)}%</span>
                             ) : null}
                             {p.payload?.verification?.horizons?.['3'] ? (
                               <div className={p.payload.verification.horizons['3'].direction_hit ? 'text-red-400' : 'text-green-400'}>
-                                实 {Number(p.payload.verification.horizons['3'].actual_close).toFixed(2)}
+                                {uiText('auto.components.1370')} {Number(p.payload.verification.horizons['3'].actual_close).toFixed(2)}
                                 {' · '}
-                                {p.payload.verification.horizons['3'].direction_hit ? '方向命中' : '方向偏离'}
-                                {p.payload.verification.horizons['3'].covered_86 === false ? ' · 出区间' : ''}
+                                {p.payload.verification.horizons['3'].direction_hit ? uiText('auto.components.607') : uiText('auto.components.1371')}
+                                {p.payload.verification.horizons['3'].covered_86 === false ? ' ' + uiText('auto.components.1372') : ''}
                               </div>
                             ) : null}
                           </div>
@@ -330,7 +331,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
                               {isRise ? `+${changePct}%` : isFall ? `${changePct}%` : '0.00%'}
                             </div>
                             <span className="text-[9px] text-muted-text/70 select-none">
-                              {isVerified ? '结转实益' : '实时浮动'}
+                              {isVerified ? uiText('auto.components.1373') : uiText('auto.components.1374')}
                             </span>
                           </div>
                         )}
@@ -339,11 +340,11 @@ export const TrackedPredictionsPanel: React.FC = () => {
                         <div className="flex flex-col gap-1.5">
                           {p.hit_status === 'hit' ? (
                             <span className="inline-flex items-center justify-center w-fit gap-1 px-2.5 py-1 rounded border bg-red-500/10 border-red-500/30 text-red-500 font-medium text-xs shadow-[0_0_8px_rgba(239,68,68,0.2)]">
-                              命中
+                              {uiText('auto.components.1375')}
                             </span>
                           ) : p.hit_status === 'miss' ? (
                             <span className="inline-flex items-center justify-center w-fit gap-1 px-2.5 py-1 rounded border bg-green-500/10 border-green-500/30 text-green-500 font-medium text-xs">
-                              偏离
+                              {uiText('auto.components.1376')}
                             </span>
                           ) : (
                             <button 
@@ -358,10 +359,10 @@ export const TrackedPredictionsPanel: React.FC = () => {
                               {verifyingId === p.id ? (
                                 <>
                                   <ScanLine className="w-3 h-3 animate-spin" />
-                                  结算中
+                                  {uiText('auto.components.1377')}
                                 </>
                               ) : (
-                                '首验待定'
+                                uiText('auto.components.1378')
                               )}
                             </button>
                           )}
@@ -369,20 +370,20 @@ export const TrackedPredictionsPanel: React.FC = () => {
                           {/* 后期对账结果展示 */}
                           {p.secondary_status === 'tradable' && (
                             <span className="inline-flex items-center w-fit text-[10px] text-amber-500 font-medium px-1.5 py-0.5 rounded bg-amber-500/10">
-                              可入手范围内
+                              {uiText('auto.components.1379')}
                             </span>
                           )}
                           {p.secondary_status === 'abandon' && (
                             <div className="flex items-center gap-1 mt-0.5">
                               <span className="inline-flex items-center w-fit text-[10px] text-muted-text/80 line-through decoration-muted-text/50">
-                                建议放弃收藏
+                                {uiText('auto.components.1380')}
                               </span>
                               {!isVerifying && p.hit_status !== 'pending' && (
                                 <button
                                   onClick={() => handleVerifySingle(p.id)}
                                   className="text-[10px] text-blue-400 hover:text-blue-300 underline underline-offset-2"
                                 >
-                                  重验
+                                  {uiText('auto.components.1381')}
                                 </button>
                               )}
                             </div>
@@ -392,7 +393,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
                                onClick={() => handleVerifySingle(p.id)}
                                className="text-[10px] text-blue-400 hover:text-blue-300 underline underline-offset-2"
                             >
-                              补充后期对账
+                              {uiText('auto.components.1382')}
                             </button>
                           )}
                         </div>
@@ -410,7 +411,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
                                 onOk: () => handleDelete(p.id),
                               });
                             }}
-                            title="删除"
+                            title={uiText('auto.components.1284')}
                             className="p-1.5 hover:bg-surface text-muted-text hover:text-red-400 rounded transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />

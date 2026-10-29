@@ -30,6 +30,7 @@ import { MultiStockMonitorPanel } from '../components/sim/MultiStockMonitorPanel
 import { SimPerformancePanel } from '../components/sim/SimPerformancePanel';
 import { SimTradingDesk } from '../components/sim/SimTradingDesk';
 import type { SimAccount } from '../types/sim';
+import { uiText } from '../i18n/translate';
 
 type PrimaryTab = 'desk' | 'follow' | 'monitor' | 'auto' | 'research' | 'performance' | 'capital';
 type ResearchTab = 'analysis' | 'backtest';
@@ -208,8 +209,8 @@ export const SimTradingPage: React.FC = () => {
       <SimCapitalPanel account={account} onRefresh={refreshAccount} />
     ) : (
       <EmptyState
-        title="模拟账户暂不可用"
-        description="账户会跟随登录账号自动开通，请稍后重试或重新登录。"
+        title={uiText('auto.pages.372')}
+        description={uiText('auto.pages.373')}
         action={<Button onClick={() => void loadAccount()}>重新加载</Button>}
       />
     );
@@ -225,15 +226,15 @@ export const SimTradingPage: React.FC = () => {
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg font-semibold text-foreground sm:text-xl">模拟交易台</h1>
+                <h1 className="text-lg font-semibold text-foreground sm:text-xl">{uiText('auto.pages.374')}</h1>
                 <Tag color="processing">
                   <ShieldCheck className="mr-1 h-3.5 w-3.5" />
-                  模拟资金
+                  {uiText('auto.pages.375')}
                 </Tag>
                 {account ? <Badge variant="success">{account.name}</Badge> : null}
               </div>
               <p className="mt-0.5 text-[11px] text-muted-text">
-                人工交易、跟随计划、自动策略与绩效复盘使用同一账户和撮合口径。
+                {uiText('auto.pages.376')}
               </p>
             </div>
           </div>
@@ -242,10 +243,10 @@ export const SimTradingPage: React.FC = () => {
               size="sm"
               variant="secondary"
               isLoading={loading}
-              loadingText="加载中"
+              loadingText={uiText('auto.components.1550')}
               onClick={() => void refreshAccount()}
             >
-              刷新账户
+              {uiText('auto.pages.377')}
             </Button>
           </div>
         </div>
@@ -265,7 +266,7 @@ export const SimTradingPage: React.FC = () => {
 
         <nav
           className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-lg border border-border/60 bg-card/92 p-1.5 backdrop-blur [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          aria-label="模拟交易主功能"
+          aria-label={uiText('auto.pages.378')}
         >
           {tabs.map((item) => {
             const Icon = item.icon;

@@ -67,6 +67,7 @@ from api.v1.endpoints import (
     portfolio,
     portfolio_exposure,
     pre_market,
+    prompts,
     recommendation,
     reconciliation,
     risk,
@@ -84,6 +85,7 @@ from api.v1.endpoints import (
     system_version,
     tracked_prediction,
     trend_eval,
+    ui_text,
     usage,
     value_assessment,
     watchlist,
@@ -529,4 +531,16 @@ router.include_router(
     new_stocks.router,
     prefix="/new-stocks",
     tags=["New Stocks"],
+)
+
+router.include_router(
+    ui_text.router,
+    prefix="/ui-text",
+    tags=["UI Text"],
+)
+
+router.include_router(
+    prompts.router,
+    prefix="/prompts",
+    tags=["Prompts"],
 )

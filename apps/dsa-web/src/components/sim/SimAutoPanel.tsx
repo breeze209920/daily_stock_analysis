@@ -44,6 +44,7 @@ import {
 } from './shared';
 import { SymbolLink } from './SymbolLink';
 import { SIM_STRATEGY_PRESETS, type SimStrategyPreset } from './referencePresets';
+import { uiText } from '../../i18n/translate';
 
 interface SimAutoPanelProps {
   accountId: number | null;
@@ -421,8 +422,8 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
       {notice ? <InlineAlert variant="success" message={notice} /> : null}
 
       <SimSection
-        title="全自动量化操盘"
-        subtitle="只需给定资金并点「启动」，其余交给系统：自动盯盘 · 自动选股 · 自动下单（T+1 由撮合层强制）"
+        title={uiText('auto.components.2138')}
+        subtitle={uiText('auto.components.2139')}
         icon={Bot}
         tone={running ? 'primary' : 'default'}
         actions={
@@ -450,15 +451,15 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-3">
             <Tag color={running ? 'success' : 'default'}>
-              {running ? '● 运行中' : '已停止'}
+              {running ? uiText('auto.components.2140') : uiText('auto.components.674')}
             </Tag>
             <span className="text-xs text-secondary-text">
-              盯盘间隔 {Math.round((status?.tickSeconds ?? 0) / 60) || '-'} 分钟 ·{' '}
-              {status?.universeMode === 'manual' ? '指定标的' : '自动选股'} {status?.universeSize ?? '-'} 只
+              {uiText('auto.components.2141')} {Math.round((status?.tickSeconds ?? 0) / 60) || '-'} {uiText('auto.components.2142')}{' '}
+              {status?.universeMode === 'manual' ? uiText('auto.components.2143') : uiText('auto.components.2144')} {status?.universeSize ?? '-'} {uiText('auto.components.292')}
             </span>
             <span className="text-xs text-secondary-text">
-              量化快照：{snapshot.tradeDate || '未就绪'}
-              {snapshot.available ? `（全市场 ${snapshot.universeSize ?? 0} 只）` : '，暂不可用'}
+              {uiText('auto.components.2145')}{snapshot.tradeDate || uiText('auto.components.2146')}
+              {snapshot.available ? `（全市场 ${snapshot.universeSize ?? 0} 只）` : uiText('auto.components.2147')}
             </span>
           </div>
         </div>
@@ -515,19 +516,16 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
         />
 
         <details className="mt-3 rounded-lg border border-border/50 bg-background/25 px-3 py-2">
-          <summary className="cursor-pointer text-xs font-medium text-secondary-text">运行规则</summary>
+          <summary className="cursor-pointer text-xs font-medium text-secondary-text">{uiText('auto.components.2148')}</summary>
           <p className="mt-2 text-xs leading-5 text-muted-text">
-            仅交易时段实际撮合；自动选股先过滤 ST、停牌、成交额、振幅、换手与涨跌停异动，再按综合分优选。
-            买入先经过低位时机评分与追高闸门，再按单票和总仓位上限分配资金并以 100 股整手执行。
-            当日买入次日才可卖；固定止损、固定止盈、盈利回撤止盈与策略防守线触发后自动卖出。
-            开启自动做T 后，系统在交易时段按高低位分位对底仓高抛低吸，到尾盘纪律时间强制平掉未闭环。
+            {uiText('auto.components.2149')}
           </p>
         </details>
       </SimSection>
 
       <SimSection
-        title="操盘配置"
-        subtitle="保存后对后续盯盘轮次生效；策略类型改变会重建配置"
+        title={uiText('auto.components.2150')}
+        subtitle={uiText('auto.components.2151')}
         icon={Settings2}
         actions={
           <>
@@ -562,8 +560,8 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
         <div id="sim-auto-config-panel">
         <div className="mb-3">
           <div className="mb-2 flex items-center justify-between gap-3">
-            <span className="text-xs font-medium text-secondary-text">参考方案</span>
-            <span className="text-caption text-muted-text">一键带入后可继续逐项调整</span>
+            <span className="text-xs font-medium text-secondary-text">{uiText('auto.components.2152')}</span>
+            <span className="text-caption text-muted-text">{uiText('auto.components.2153')}</span>
           </div>
           <div className="grid gap-2 md:grid-cols-3">
             {SIM_STRATEGY_PRESETS.map((preset) => {
@@ -586,13 +584,13 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
                 >
                   <span className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-foreground">{preset.label}</span>
-                    <Tag color={preset.tone}>{preset.strategyType === 'momentum_follow' ? '跟随' : '反转'}</Tag>
+                    <Tag color={preset.tone}>{preset.strategyType === 'momentum_follow' ? uiText('auto.components.2154') : uiText('auto.components.2155')}</Tag>
                   </span>
                   <span className="mt-1 block text-caption leading-4 text-secondary-text">
                     {preset.description}
                   </span>
                   <span className="mt-2 block font-mono text-caption text-muted-text">
-                    单票 {Math.round(preset.maxPositionPct * 100)}% · 总仓 {Math.round(preset.maxTotalPositionPct * 100)}% · 止盈 {Math.round(preset.takeProfitPct * 100)}%
+                    {uiText('auto.components.2156')} {Math.round(preset.maxPositionPct * 100)}{uiText('auto.components.2157')} {Math.round(preset.maxTotalPositionPct * 100)}{uiText('auto.components.2158')} {Math.round(preset.takeProfitPct * 100)}%
                   </span>
                 </button>
               );
@@ -601,13 +599,13 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
         </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Select
-            label="策略类型"
+            label={uiText('auto.components.2159')}
             value={strategyType}
             onChange={pickType}
             options={catalog.map((item) => ({ value: item.type, label: item.label }))}
           />
           <Input
-            label="候选数量（自动选股）"
+            label={uiText('auto.components.2160')}
             type="number"
             min="1"
             max="50"
@@ -615,7 +613,7 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             onChange={(event) => setUniverseSize(event.target.value)}
           />
           <Input
-            label="单标的仓位上限(%)"
+            label={uiText('auto.components.2161')}
             type="number"
             min="1"
             max="100"
@@ -623,57 +621,57 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             onChange={(event) => setMaxPositionPct(event.target.value)}
           />
           <Input
-            label="止损(%)"
+            label={uiText('auto.components.2162')}
             type="number"
             min="0"
             value={stopLossPct}
             onChange={(event) => setStopLossPct(event.target.value)}
           />
           <Input
-            label="止盈(%)"
+            label={uiText('auto.components.2163')}
             type="number"
             min="0"
             value={takeProfitPct}
             onChange={(event) => setTakeProfitPct(event.target.value)}
           />
           <Input
-            label="振幅上限(%)"
+            label={uiText('auto.components.2164')}
             type="number"
             min="1"
             step="0.5"
             value={maxAmplitudePct}
             onChange={(event) => setMaxAmplitudePct(event.target.value)}
-            hint="超过即剔除，用于排除高波动票"
+            hint={uiText('auto.components.2165')}
           />
           <Input
-            label="换手率上限(%)"
+            label={uiText('auto.components.2166')}
             type="number"
             min="1"
             step="0.5"
             value={maxTurnoverRate}
             onChange={(event) => setMaxTurnoverRate(event.target.value)}
-            hint="排除过度炒作/高换手"
+            hint={uiText('auto.components.2167')}
           />
           <Input
-            label="涨跌幅异动上限(%)"
+            label={uiText('auto.components.2168')}
             type="number"
             min="1"
             step="0.5"
             value={maxChangePct}
             onChange={(event) => setMaxChangePct(event.target.value)}
-            hint="拦掉接近涨跌停的异动票"
+            hint={uiText('auto.components.2169')}
           />
           <Input
-            label="总仓位上限(%)"
+            label={uiText('auto.components.2170')}
             type="number"
             min="5"
             max="100"
             value={maxTotalPositionPct}
             onChange={(event) => setMaxTotalPositionPct(event.target.value)}
-            hint="全部自动持仓市值占账户权益的上限"
+            hint={uiText('auto.components.2171')}
           />
           <Select
-            label="低位买点闸门"
+            label={uiText('auto.components.2172')}
             value={entryTimingEnabled ? 'on' : 'off'}
             onChange={(value) => setEntryTimingEnabled(value === 'on')}
             options={[
@@ -682,35 +680,35 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             ]}
           />
           <Input
-            label="买点最低分"
+            label={uiText('auto.components.2173')}
             type="number"
             min="0"
             max="100"
             value={entryMinScore}
             onChange={(event) => setEntryMinScore(event.target.value)}
-            hint="低于该时机分只观察，不追买"
+            hint={uiText('auto.components.2174')}
           />
           <Input
-            label="追高上限(%)"
+            label={uiText('auto.components.2175')}
             type="number"
             min="0"
             max="20"
             step="0.5"
             value={entryMaxDayGainPct}
             onChange={(event) => setEntryMaxDayGainPct(event.target.value)}
-            hint="实时涨幅超过该值时不买"
+            hint={uiText('auto.components.2176')}
           />
           <Input
-            label="日内分位上限(%)"
+            label={uiText('auto.components.2177')}
             type="number"
             min="10"
             max="100"
             value={entryMaxPercentile}
             onChange={(event) => setEntryMaxPercentile(event.target.value)}
-            hint="实时价高于当日区间该分位时不追"
+            hint={uiText('auto.components.2178')}
           />
           <Select
-            label="回撤止盈"
+            label={uiText('auto.components.2179')}
             value={trailingEnabled ? 'on' : 'off'}
             onChange={(value) => setTrailingEnabled(value === 'on')}
             options={[
@@ -719,25 +717,25 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             ]}
           />
           <Input
-            label="回撤止盈触发(%)"
+            label={uiText('auto.components.2180')}
             type="number"
             min="0"
             step="0.5"
             value={trailingTriggerPct}
             onChange={(event) => setTrailingTriggerPct(event.target.value)}
-            hint="浮盈达到该水平后才启用回撤保护"
+            hint={uiText('auto.components.2181')}
           />
           <Input
-            label="回撤止盈阈值(%)"
+            label={uiText('auto.components.2182')}
             type="number"
             min="0.1"
             step="0.5"
             value={trailingDrawdownPct}
             onChange={(event) => setTrailingDrawdownPct(event.target.value)}
-            hint="从近 20 日高点回撤达到该幅度即卖出"
+            hint={uiText('auto.components.2183')}
           />
           <Select
-            label="自动做T（T+0 高抛低吸）"
+            label={uiText('auto.components.2184')}
             value={t0Enabled ? 'on' : 'off'}
             onChange={(value) => setT0Enabled(value === 'on')}
             options={[
@@ -746,49 +744,49 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             ]}
           />
           <Input
-            label="做T高位分位(%)"
+            label={uiText('auto.components.2185')}
             type="number"
             min="51"
             max="100"
             value={t0HighPct}
             onChange={(event) => setT0HighPct(event.target.value)}
-            hint="实时价处于当日区间上分位时高抛"
+            hint={uiText('auto.components.2186')}
           />
           <Input
-            label="做T低位分位(%)"
+            label={uiText('auto.components.2187')}
             type="number"
             min="0"
             max="49"
             value={t0LowPct}
             onChange={(event) => setT0LowPct(event.target.value)}
-            hint="回落到下分位时低吸回补"
+            hint={uiText('auto.components.2188')}
           />
           <Input
-            label="做T仓位比例(%)"
+            label={uiText('auto.components.2189')}
             type="number"
             min="1"
             max="100"
             value={t0Ratio}
             onChange={(event) => setT0Ratio(event.target.value)}
-            hint="每次动用底仓的比例（100 股整手）"
+            hint={uiText('auto.components.2190')}
           />
           <Input
-            label="做T最小价差(%)"
+            label={uiText('auto.components.2191')}
             type="number"
             min="0.1"
             step="0.1"
             value={t0MinSpreadPct}
             onChange={(event) => setT0MinSpreadPct(event.target.value)}
-            hint="价差空间需覆盖双边费用"
+            hint={uiText('auto.components.2192')}
           />
           <Input
-            label="尾盘纪律时间"
+            label={uiText('auto.components.2193')}
             value={t0SettlementHhmm}
             onChange={(event) => setT0SettlementHhmm(event.target.value)}
-            hint="此后不再新开，并强制平掉未闭环"
+            hint={uiText('auto.components.2194')}
           />
           <Input
-            label="每日最多做T次数"
+            label={uiText('auto.components.2195')}
             type="number"
             min="1"
             max="10"
@@ -797,14 +795,14 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
           />
           <div className="col-span-2 lg:col-span-4">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-secondary-text">甲乙综合评分门禁</span>
+              <span className="text-xs font-medium text-secondary-text">{uiText('auto.components.2196')}</span>
               <span className="text-caption text-muted-text">
-                默认关闭，不影响现有交易；开启后按综合评分/预测置信度拦截开新仓，判定依据会写入信号留痕
+                {uiText('auto.components.2197')}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Select
-                label="启用综合评分门禁"
+                label={uiText('auto.components.2198')}
                 value={compositeGateEnabled ? 'on' : 'off'}
                 onChange={(value) => setCompositeGateEnabled(value === 'on')}
                 options={[
@@ -813,27 +811,27 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
                 ]}
               />
               <Input
-                label="最小综合评分"
+                label={uiText('auto.components.2199')}
                 type="number"
                 min="0"
                 max="100"
                 value={compositeMinScore}
                 disabled={!compositeGateEnabled}
                 onChange={(event) => setCompositeMinScore(event.target.value)}
-                hint="综合评分低于该值不开新仓"
+                hint={uiText('auto.components.2200')}
               />
               <Input
-                label="最小预测置信度"
+                label={uiText('auto.components.2201')}
                 type="number"
                 min="0"
                 max="100"
                 value={compositeMinPredictionConfidence}
                 disabled={!compositeGateEnabled}
                 onChange={(event) => setCompositeMinPredictionConfidence(event.target.value)}
-                hint="预测置信度低于该值不开新仓，0 表示不限制"
+                hint={uiText('auto.components.2202')}
               />
               <Select
-                label="必须存在预测四价"
+                label={uiText('auto.components.2203')}
                 value={compositeRequirePrediction ? 'on' : 'off'}
                 onChange={(value) => setCompositeRequirePrediction(value === 'on')}
                 disabled={!compositeGateEnabled}
@@ -855,11 +853,11 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             />
           ))}
           <Input
-            label="指定标的（留空=自动选股）"
+            label={uiText('auto.components.2204')}
             className="col-span-2"
             value={symbols}
             onChange={(event) => setSymbols(event.target.value)}
-            hint="例如：600519,000001；留空则由系统按量化快照自动选股"
+            hint={uiText('auto.components.2205')}
           />
         </div>
         {selectedMeta ? (
@@ -867,7 +865,7 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
         ) : null}
         <div className="mt-3 flex justify-end">
           <Button variant="secondary" onClick={() => void saveConfig()} isLoading={busy}>
-            保存配置
+            {uiText('auto.components.2206')}
           </Button>
         </div>
         </div>
@@ -875,13 +873,13 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
       </SimSection>
 
       <SimSection
-        title="策略运行明细"
+        title={uiText('auto.components.2207')}
         subtitle={`候选按振幅≤${maxAmplitudePct}% · 换手≤${maxTurnoverRate}% · |涨跌幅|≤${maxChangePct}% 过滤后综合排序`}
         icon={detailTab === 'tuning' ? Gauge : detailTab === 'signals' ? ScrollText : BarChart3}
       >
         <div className="mb-3">
           <SimSegmentedControl<AutoDetailTab>
-            label="策略运行明细分类"
+            label={uiText('auto.components.2208')}
             value={detailTab}
             onChange={setDetailTab}
             items={[
@@ -904,7 +902,7 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             <>
               {status?.compositeMeta?.generatedAt ? (
                 <div className="mb-2 text-[10px] text-muted-text">
-                  甲乙综合评分数据时间{' '}
+                  {uiText('auto.components.2209')}{' '}
                   <span className="font-mono font-semibold text-foreground/90">
                     {formatDateTimeIntl(status.compositeMeta.generatedAt, {
                       locale: 'zh-CN',
@@ -919,7 +917,7 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
                       empty: '',
                     })}
                   </span>
-                  {' '}（每 5 分钟随评分快照刷新）
+                  {' '}{uiText('auto.components.2210')}
                 </div>
               ) : null}
               <DataTable
@@ -937,7 +935,7 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
                     <Cell>{(item.entryScore ?? 0).toFixed(1)}</Cell>
                     <Cell>
                       <Tag color={(item.entryScore ?? 0) >= 75 ? 'success' : (item.entryScore ?? 0) >= 55 ? 'processing' : 'default'}>
-                        {item.entryLabel || '时机未到'}
+                        {item.entryLabel || uiText('auto.components.2211')}
                       </Tag>
                     </Cell>
                     <Cell>{item.riskRewardRatio.toFixed(2)}</Cell>
@@ -982,7 +980,7 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
                   <Cell><SymbolLink code={item.symbol} /></Cell>
                   <Cell>
                     {item.action === 'hold' ? (
-                      <Tag color="default">持有</Tag>
+                      <Tag color="default">{uiText('auto.components.2212')}</Tag>
                     ) : (
                       <SideTag side={item.action} />
                     )}
@@ -996,20 +994,20 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
                   </Cell>
                   <Cell>
                     {exitTriggered ? (
-                      <Tag color="warning">{String(exit.condition || '风控卖出')}</Tag>
+                      <Tag color="warning">{String(exit.condition || uiText('auto.components.2213'))}</Tag>
                     ) : entry.entry_score === undefined ? (
-                      <Tag color="default">策略信号</Tag>
+                      <Tag color="default">{uiText('auto.components.2214')}</Tag>
                     ) : entryPassed ? (
-                      <Tag color="success">买点通过</Tag>
+                      <Tag color="success">{uiText('auto.components.2215')}</Tag>
                     ) : (
-                      <Tag color="default">等待买点</Tag>
+                      <Tag color="default">{uiText('auto.components.2216')}</Tag>
                     )}
                   </Cell>
                   <Cell>{item.quantity || '-'}</Cell>
                   <Cell>{formatNumber(item.price)}</Cell>
                   <Cell className="max-w-[380px] truncate text-secondary-text">{item.reason}</Cell>
                   <Cell className="text-secondary-text">
-                    {item.executedOrderId ? `#${item.executedOrderId}` : item.action === 'hold' ? '未下单' : '-'}
+                    {item.executedOrderId ? `#${item.executedOrderId}` : item.action === 'hold' ? uiText('auto.components.2217') : '-'}
                   </Cell>
                 </Row>
               );
@@ -1021,16 +1019,16 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
           <>
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="secondary" onClick={() => void runTune(false)} isLoading={tuneBusy}>
-                试算寻优
+                {uiText('auto.components.2218')}
               </Button>
               {tuneResult?.recommended && !tuneResult.applied ? (
                 <Button size="sm" onClick={() => void runTune(true)} isLoading={tuneBusy}>
-                  采用推荐参数
+                  {uiText('auto.components.2219')}
                 </Button>
               ) : null}
               {tuneResult ? (
                 <span className="text-xs text-secondary-text">
-                  评估 {tuneResult.evaluated} 组 · 样本 {tuneResult.symbols.length} 只 · 区间 {tuneResult.inSampleBars} 根日线
+                  {uiText('auto.components.2220')} {tuneResult.evaluated} {uiText('auto.components.2221')} {tuneResult.symbols.length} {uiText('auto.components.2222')} {tuneResult.inSampleBars} {uiText('auto.components.2223')}
                 </span>
               ) : null}
               <Button
@@ -1039,14 +1037,13 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
                 className="ml-auto"
                 onClick={() => setTuneExpanded((value) => !value)}
               >
-                {tuneExpanded ? '收起说明' : '展开说明'}
+                {tuneExpanded ? uiText('auto.components.2224') : uiText('auto.components.2225')}
                 {tuneExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
               </Button>
             </div>
             {tuneExpanded ? (
               <p className="mt-3 text-xs leading-5 text-secondary-text">
-                使用历史日线进行有界网格搜索，前 70% 样本内寻优、后 30% 样本外校验。
-                只有样本外收益较当前提升达到阈值才会给出推荐，且需显式采用后才写回。
+                {uiText('auto.components.2226')}
               </p>
             ) : null}
             {tuneResult ? (
@@ -1107,7 +1104,7 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
               </>
             ) : (
               <p className="mt-3 text-xs leading-5 text-secondary-text">
-                点「试算寻优」后，这里会显示当前参数、最佳候选和样本外收益对比。
+                {uiText('auto.components.2227')}
               </p>
             )}
           </>
@@ -1116,20 +1113,20 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
 
       <ConfirmDialog
         isOpen={confirmStart}
-        title="启动全自动操盘"
+        title={uiText('auto.components.2228')}
         message={`系统将在交易时段自动盯盘：按量化快照自动选股、按策略与风控自动下单（单标的仓位上限 ${maxPositionPct}%，止损 ${stopLossPct}%，止盈 ${takeProfitPct}%）。确认启动？`}
-        confirmText={busy ? '启动中...' : '确认启动'}
-        cancelText="取消"
+        confirmText={busy ? uiText('auto.components.2599') : uiText('auto.components.2600')}
+        cancelText={uiText('auto.components.295')}
         onCancel={() => setConfirmStart(false)}
         onConfirm={() => void start()}
       />
 
       <ConfirmDialog
         isOpen={confirmStop}
-        title="停止自动操盘"
+        title={uiText('auto.components.2229')}
         message="停止后系统不再自动下单，已成交的持仓与记录都会保留。确认停止？"
-        confirmText={busy ? '处理中...' : '确认停止'}
-        cancelText="取消"
+        confirmText={busy ? uiText('auto.components.296') : uiText('auto.components.2601')}
+        cancelText={uiText('auto.components.295')}
         isDanger
         onCancel={() => setConfirmStop(false)}
         onConfirm={() => void stop()}

@@ -6,6 +6,7 @@ import {
   type MarketForceIndustry,
   type MarketForceStockMetrics,
 } from '../../api/marketForceMap';
+import { uiText } from '../../i18n/translate';
 
 interface MarketForceContextHeaderProps {
   stockCode?: string | null;
@@ -224,7 +225,7 @@ const MarketForceContextDetails: React.FC<{
         data-testid="market-force-panel-heading"
         className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/35 px-2.5 py-2"
       >
-        <span className="text-xs font-bold text-foreground">接口模拟 · 资金画像</span>
+        <span className="text-xs font-bold text-foreground">{uiText('auto.components.867')}</span>
         <span className="text-sm font-extrabold text-foreground">{stockName || stock?.name || stockCode}</span>
         <span data-testid="market-force-stock-code" className="font-mono text-xs font-semibold text-muted-text">
           {stockCode}
@@ -267,12 +268,12 @@ const MarketForceContextDetails: React.FC<{
           </div>
           <div className="flex items-center gap-1.5 border-t border-border/35 px-2.5 py-1 text-[9px] text-muted-text">
             <Loader2 className="h-3 w-3 animate-spin" />
-            正在补齐资金画像明细，当前价格已同步
+            {uiText('auto.components.868')}
           </div>
         </>
       ) : error || !snapshot ? (
         <div className="border-t border-border/35 px-2.5 py-2 text-[10px] text-muted-text">
-          接口模拟 · 资金画像暂不可用，稍后再试。
+          {uiText('auto.components.869')}
         </div>
       ) : (
         <>
@@ -291,18 +292,18 @@ const MarketForceContextDetails: React.FC<{
             data-testid="market-force-context-meta"
             className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/35 px-2.5 py-1 text-[9px] leading-4"
           >
-            <span className="shrink-0 font-semibold text-foreground">连动</span>
-            <span className="shrink-0">{relativeStrength != null && relativeStrength < 0 ? '下跌资金流出' : '上涨资金流入'}</span>
+            <span className="shrink-0 font-semibold text-foreground">{uiText('auto.components.870')}</span>
+            <span className="shrink-0">{relativeStrength != null && relativeStrength < 0 ? uiText('auto.components.871') : uiText('auto.components.872')}</span>
             {industry ? (
               <span className="shrink-0 text-muted-text">
-                行业 {industry.name} · <span className={toneClass(industryChange)}>{fmtPct(industryChange)}</span>
+                {uiText('auto.components.738')} {industry.name} · <span className={toneClass(industryChange)}>{fmtPct(industryChange)}</span>
               </span>
             ) : null}
             <span className="shrink-0 text-muted-text">
-              相对强弱 <span className={`font-mono ${toneClass(relativeStrength)}`}>{fmtPct(relativeStrength)}</span>
+              {uiText('auto.components.873')} <span className={`font-mono ${toneClass(relativeStrength)}`}>{fmtPct(relativeStrength)}</span>
             </span>
             <span className="min-w-0 text-muted-text/80">
-              接口模拟 · 与中控台当前标的同步；行业代理项来自所属申万一级行业，个股直连项优先。
+              {uiText('auto.components.874')}
             </span>
           </div>
         </>

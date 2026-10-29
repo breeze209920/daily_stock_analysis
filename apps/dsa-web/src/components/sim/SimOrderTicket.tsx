@@ -15,6 +15,7 @@ import { simApi, type SimOrderAdvice } from '../../api/sim';
 import type { SimPosition } from '../../types/sim';
 import { cn } from '../../utils/cn';
 import { StockAutocomplete } from '../StockAutocomplete/StockAutocomplete';
+import { uiText } from '../../i18n/translate';
 
 const LOT_SIZE = 100;
 const ADVICE_DEBOUNCE_MS = 320;
@@ -266,15 +267,15 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
     <section
       data-testid="sim-order-ticket"
       className="rounded-lg border border-border/70 bg-card/90"
-      aria-label="快捷下单"
+      aria-label={uiText('auto.components.2357')}
     >
       <header className="flex items-center justify-between border-b border-border/60 px-3 py-2.5">
         <div>
-          <h3 className="text-sm font-semibold text-foreground">快捷下单</h3>
-          <p className="mt-0.5 text-[10px] text-muted-text">模拟撮合 · 人工委托</p>
+          <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.2357')}</h3>
+          <p className="mt-0.5 text-[10px] text-muted-text">{uiText('auto.components.2358')}</p>
         </div>
         <span className="rounded bg-background/70 px-2 py-1 font-mono text-[10px] text-muted-text">
-          每手 {LOT_SIZE} 股
+          {uiText('auto.components.2359')} {LOT_SIZE} {uiText('auto.components.40')}
         </span>
       </header>
 
@@ -292,7 +293,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
             )}
           >
             <ArrowUp className="h-4 w-4" />
-            买入
+            {uiText('auto.components.721')}
           </button>
           <button
             type="button"
@@ -306,18 +307,18 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
             )}
           >
             <ArrowDown className="h-4 w-4" />
-            卖出
+            {uiText('auto.components.722')}
           </button>
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-secondary-text">股票</label>
+          <label className="mb-1 block text-[11px] font-medium text-secondary-text">{uiText('auto.components.1854')}</label>
           <StockAutocomplete
             value={symbol}
             onChange={handleSymbolChange}
             onSubmit={handleSymbolSubmit}
             disabled={disabled || busy}
-            placeholder="代码 / 名称"
+            placeholder={uiText('auto.components.1620')}
             className="h-10 rounded-lg text-sm"
           />
         </div>
@@ -335,10 +336,10 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-text">
-                  <span>今开 {fmtMoney(quote?.open)}</span>
-                  <span>最高 {fmtMoney(quote?.high)}</span>
-                  <span>最低 {fmtMoney(quote?.low)}</span>
-                  <span>昨收 {fmtMoney(quote?.prevClose)}</span>
+                  <span>{uiText('auto.components.1730')} {fmtMoney(quote?.open)}</span>
+                  <span>{uiText('auto.components.268')} {fmtMoney(quote?.high)}</span>
+                  <span>{uiText('auto.components.269')} {fmtMoney(quote?.low)}</span>
+                  <span>{uiText('auto.components.590')} {fmtMoney(quote?.prevClose)}</span>
                 </div>
               </div>
               <div className="text-right">
@@ -379,13 +380,13 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
           </div>
         ) : (
           <div className="rounded-lg border border-dashed border-border/60 px-3 py-5 text-center text-xs text-muted-text">
-            选择股票后显示实时价格与可交易数量
+            {uiText('auto.components.2360')}
           </div>
         )}
 
         <div className="grid grid-cols-[1fr_1fr] gap-2">
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-secondary-text">委托方式</label>
+            <label className="mb-1 block text-[11px] font-medium text-secondary-text">{uiText('auto.components.2361')}</label>
             <div className="grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-background/45 p-1">
               {(['market', 'limit'] as const).map((value) => (
                 <button
@@ -405,27 +406,27 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
                       : 'text-muted-text hover:text-foreground',
                   )}
                 >
-                  {value === 'market' ? '市价' : '限价'}
+                  {value === 'market' ? uiText('auto.components.2342') : uiText('auto.components.2341')}
                 </button>
               ))}
             </div>
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-secondary-text">
-              {orderType === 'limit' ? '委托价' : '参考价'}
+              {orderType === 'limit' ? uiText('auto.components.2362') : uiText('auto.components.2363')}
             </label>
             {orderType === 'limit' ? (
               <div className="flex h-10 overflow-hidden rounded-lg border border-border/60 bg-background/45">
                 <button
                   type="button"
-                  aria-label="委托价下调 0.01"
+                  aria-label={uiText('auto.components.2364')}
                   onClick={() => nudgeLimitPrice(-0.01)}
                   className="flex w-9 shrink-0 items-center justify-center text-muted-text hover:bg-hover hover:text-foreground"
                 >
                   <Minus className="h-3.5 w-3.5" />
                 </button>
                 <input
-                  aria-label="限价"
+                  aria-label={uiText('auto.components.2341')}
                   type="number"
                   min="0.01"
                   step="0.01"
@@ -438,7 +439,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
                 />
                 <button
                   type="button"
-                  aria-label="委托价上调 0.01"
+                  aria-label={uiText('auto.components.2365')}
                   onClick={() => nudgeLimitPrice(0.01)}
                   className="flex w-9 shrink-0 items-center justify-center text-muted-text hover:bg-hover hover:text-foreground"
                 >
@@ -456,14 +457,14 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
         <div>
           <div className="mb-1 flex items-center justify-between">
             <label htmlFor="sim-order-quantity" className="text-[11px] font-medium text-secondary-text">
-              委托数量
+              {uiText('auto.components.2366')}
             </label>
-            <span className="font-mono text-[10px] text-muted-text">可交易 {maxQuantity} 股</span>
+            <span className="font-mono text-[10px] text-muted-text">{uiText('auto.components.2367')} {maxQuantity} {uiText('auto.components.40')}</span>
           </div>
           <div className="flex h-10 overflow-hidden rounded-lg border border-border/60 bg-background/45">
             <button
               type="button"
-              aria-label="减少 100 股"
+              aria-label={uiText('auto.components.2368')}
               onClick={() => adjustQuantity(-LOT_SIZE)}
               className="flex w-10 shrink-0 items-center justify-center text-muted-text hover:bg-hover hover:text-foreground"
             >
@@ -483,7 +484,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
             />
             <button
               type="button"
-              aria-label="增加 100 股"
+              aria-label={uiText('auto.components.2369')}
               onClick={() => adjustQuantity(LOT_SIZE)}
               className="flex w-10 shrink-0 items-center justify-center text-muted-text hover:bg-hover hover:text-foreground"
             >
@@ -511,25 +512,25 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
 
         <div>
           <label htmlFor="sim-order-reason" className="mb-1 block text-[11px] font-medium text-secondary-text">
-            交易备注
+            {uiText('auto.components.1699')}
           </label>
           <input
             id="sim-order-reason"
             type="text"
             value={reason}
             onChange={(event) => onReasonChange(event.target.value)}
-            placeholder="可选，例如：回踩均线低吸"
+            placeholder={uiText('auto.components.2370')}
             className="h-9 w-full rounded-lg border border-border/60 bg-background/45 px-2.5 text-xs text-foreground outline-none placeholder:text-muted-text focus:border-primary/50"
           />
         </div>
 
         <div className="rounded-lg border border-border/50 bg-background/35 px-3 py-2 text-[11px]">
           <div className="flex items-center justify-between">
-            <span className="text-muted-text">预计金额</span>
+            <span className="text-muted-text">{uiText('auto.components.2371')}</span>
             <span className="font-mono font-semibold text-foreground">{fmtMoney(estimatedAmount)}</span>
           </div>
           <div className="mt-1 flex items-center justify-between">
-            <span className="text-muted-text">预估费用</span>
+            <span className="text-muted-text">{uiText('auto.components.2372')}</span>
             <span className="font-mono text-secondary-text">{fmtMoney(estimatedFee)}</span>
           </div>
           {strategyHint ? (
@@ -540,7 +541,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
               title={advice?.reasons.join('；')}
             >
               <Sparkles className="h-3 w-3" />
-              建议改用{strategyHint === 'limit' ? '限价' : '市价'}
+              {uiText('auto.components.2373')}{strategyHint === 'limit' ? uiText('auto.components.2341') : uiText('auto.components.2342')}
             </button>
           ) : null}
         </div>
@@ -556,7 +557,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
         ) : advice?.ok ? (
           <div className="flex items-center gap-1 text-[10px] text-success">
             <Check className="h-3 w-3" />
-            参数校验通过
+            {uiText('auto.components.2374')}
             {adviceLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           </div>
         ) : null}
@@ -585,7 +586,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
           )}
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-          {busy ? '提交中...' : `${isBuy ? '买入' : '卖出'} ${normalizedSymbol || ''}`.trim()}
+          {busy ? uiText('auto.components.1892') : `${isBuy ? uiText('auto.components.721') : uiText('auto.components.722')} ${normalizedSymbol || ''}`.trim()}
         </button>
       </div>
     </section>

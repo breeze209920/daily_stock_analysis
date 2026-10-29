@@ -118,18 +118,31 @@
   </head>
   <body>
     <div class="panel">
-      <h1 class="title">Daily Stock Analysis</h1>
-      <p class="subtitle">Launching local analysis service</p>
+      <h1 class="title" id="loadingTitle">Daily Stock Analysis</h1>
+      <p class="subtitle" id="loadingSubtitle">Launching local analysis service</p>
       <div class="status">
         <span class="dot"></span>
-        <span>Preparing backend and loading UI...</span>
+        <span id="loadingStatus">Preparing backend and loading UI...</span>
       </div>
-      <p class="tips">If this takes long, check your API keys and network connectivity.</p>
+      <p class="tips" id="loadingTips">If this takes long, check your API keys and network connectivity.</p>
       <div class="error" id="errorBox"></div>
     </div>
     <script>
       (function () {
         const params = new URLSearchParams(window.location.search);
+        // 壳层文案由主进程按「桌面端文案覆盖文件」注入，缺省时保留本页内置英文兜底。
+        const bindings = [
+          ['title', 'loadingTitle'],
+          ['subtitle', 'loadingSubtitle'],
+          ['status', 'loadingStatus'],
+          ['tips', 'loadingTips'],
+        ];
+        for (const [param, id] of bindings) {
+          const value = params.get(param);
+          if (!value) continue;
+          const node = document.getElementById(id);
+          if (node) node.textContent = value;
+        }
         const error = params.get('error');
         if (!error) return;
         const box = document.getElementById('errorBox');

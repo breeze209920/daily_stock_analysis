@@ -8,6 +8,7 @@ import { useCrawlerStore } from '../../stores/crawlerStore';
 import { DashboardCrawlerConsole } from './DashboardCrawlerConsole';
 import { DashboardOhlcForecastPanel } from './DashboardOhlcForecastPanel';
 import { DashboardWeeklyReportPanel } from './DashboardWeeklyReportPanel';
+import { uiText } from '../../i18n/translate';
 
 const DEFAULT_CODE = 'SH000001';
 
@@ -105,7 +106,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
           页签不再单独占一整行，中枢卡首屏高度少一行。窄屏时按 gap 自然换行。 */}
       <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
         <Radar className="h-4 w-4 text-primary" />
-        <h2 className="text-sm font-semibold text-foreground">实时推理中枢</h2>
+        <h2 className="text-sm font-semibold text-foreground">{uiText('auto.components.532')}</h2>
         <form
           className="flex items-center gap-1.5"
           onSubmit={(event) => {
@@ -118,19 +119,19 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
             data-testid="agent-dashboard-code-input"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            aria-label="研判标的代码"
-            placeholder="如 600519 / hk00700 / AAPL"
+            aria-label={uiText('auto.components.533')}
+            placeholder={uiText('auto.components.534')}
             className="w-36 rounded-md border border-border/50 bg-background/40 px-2 py-1 font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
           />
           <button
             type="submit"
             className="rounded-md border border-border/50 px-2 py-1 text-[10px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
           >
-            切换
+            {uiText('auto.components.535')}
           </button>
         </form>
         {capsError ? (
-          <span className="text-[10px] text-muted-foreground">能力清单读取失败，按默认启用</span>
+          <span className="text-[10px] text-muted-foreground">{uiText('auto.components.536')}</span>
         ) : null}
         {!capabilities && !capsError ? (
           <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
@@ -138,7 +139,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
 
         <div
           role="tablist"
-          aria-label="实时推理中枢模块"
+          aria-label={uiText('auto.components.537')}
           className="ml-auto flex flex-wrap items-center gap-1"
         >
           {HUB_TABS.map((tab) => {
@@ -168,7 +169,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
         <div role="tabpanel" data-testid="agent-hub-tabpanel">
           {activeTab === 'weather' ? (
             weatherSlot ?? (
-              <p className="text-[10px] text-muted-foreground">天气预测面板未注入，请检查首页挂载。</p>
+              <p className="text-[10px] text-muted-foreground">{uiText('auto.components.538')}</p>
             )
           ) : null}
           {activeTab === 'premarket' ? (
@@ -209,7 +210,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
 
       {!weatherEnabled ? (
         <p className="mt-1 text-[10px] text-muted-foreground">
-          天气预测已按配置停用（DSA_WEATHER_ENABLED=false），不影响 K 线与四价数据链路。
+          {uiText('auto.components.539')}
         </p>
       ) : null}
     </div>

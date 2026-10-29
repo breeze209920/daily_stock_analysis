@@ -30,6 +30,7 @@ import {
 } from '../../locales/featureText';
 import { validateStockCode } from '../../utils/validation';
 import { Button, Card, Checkbox, Input, Select } from '../common';
+import { uiText } from '../../i18n/translate';
 
 const SYMBOL_ALERT_TYPE_OPTIONS = [
   { value: 'follow_value', label: '跟随价值（买点临近 / 卖出区间 / 破位）' },
@@ -581,7 +582,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
         {alertType === 'price_level' ? (
           <div className="space-y-4">
             <Select
-              label="提醒口径"
+              label={uiText('auto.components.1')}
               value={levelMode}
               options={PRICE_LEVEL_MODE_OPTIONS}
               disabled={isSubmitting}
@@ -590,7 +591,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
             {levelMode === 'low_zone' || levelMode === 'high_zone' ? (
               <div className="grid gap-4 md:grid-cols-2">
                 <Input
-                  label="区间下沿"
+                  label={uiText('auto.components.2')}
                   type="number"
                   min="0"
                   step="0.01"
@@ -599,7 +600,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
                   disabled={isSubmitting}
                 />
                 <Input
-                  label="区间上沿"
+                  label={uiText('auto.components.3')}
                   type="number"
                   min="0"
                   step="0.01"
@@ -611,7 +612,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 <Input
-                  label={levelMode === 'near_resistance' ? '压力位价格' : '支撑位价格'}
+                  label={levelMode === 'near_resistance' ? uiText('auto.components.2470') : uiText('auto.components.2471')}
                   type="number"
                   min="0"
                   step="0.01"
@@ -620,7 +621,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
                   disabled={isSubmitting}
                 />
                 <Input
-                  label="容差（%）"
+                  label={uiText('auto.components.4')}
                   type="number"
                   min="0.05"
                   max="10"
@@ -633,8 +634,8 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
             )}
             <p className="text-xs leading-5 text-muted-text">
               {levelMode === 'low_zone' || levelMode === 'high_zone'
-                ? '价格进入该区间即提醒（实时价判定，盘中到达即刻触发）。'
-                : '价格进入关键位容差带即提醒：接近支撑 = 支撑位上方 0~容差；接近压力 = 压力位下方 0~容差。'}
+                ? uiText('auto.components.5')
+                : uiText('auto.components.6')}
             </p>
           </div>
         ) : null}

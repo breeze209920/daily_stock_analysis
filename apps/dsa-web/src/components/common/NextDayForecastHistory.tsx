@@ -1,12 +1,15 @@
 import React from 'react';
-import { ChevronDown, ChevronUp, Download, History } from 'lucide-react';
+import { Activity, AlertTriangle, ChevronDown, ChevronUp, Download, History } from 'lucide-react';
 
 import { Tooltip } from './Tooltip';
 import {
   analysisApi,
   type NextDayHistoryItem,
   type NextDayHistoryPayload,
+  type NextDayLiveItem,
+  type NextDayLivePayload,
 } from '../../api/analysis';
+import { uiText } from '../../i18n/translate';
 
 /**
  * 「下一交易日预测」历史留存台账：近一月「预测 vs 实际」偏离对照。
@@ -78,6 +81,32 @@ const FIELD_ORDER = [
   { key: 'close', label: '收盘' },
 ] as const;
 
+/** 实时风控轮询节奏：盘中 8s（后端行情缓存 10s，再快只是空转）；盘前/非交易 60s。 */
+const LIVE_TRADING_REFRESH_MS = 8000;
+const LIVE_IDLE_REFRESH_MS = 60000;
+
+/**
+ * 实时风险级别 → 徽标文案与配色（与后端 `risk_level` 一一对应）。
+ *
+ * danger = 实际最低跌破预测最低（区间下限失效，下行风险）；
+ * warn = 实际最高突破预测最高（上限失效，勿按原区间追高）；
+ * normal = 仍在预测区间内；pending = 盘前/行情缺失；closed = 已收盘终值。
+ */
+const RISK_META: Record<string, { label: string; chip: string }> = {
+  danger: { label: '跌破下沿', chip: 'border-danger/45 bg-danger/15 text-danger' },
+  warn: { label: '突破上沿', chip: 'border-amber-500/45 bg-amber-500/15 text-amber-500' },
+  normal: { label: '区间内', chip: 'border-sky-500/30 bg-sky-500/10 text-sky-500' },
+  pending: { label: '待行情', chip: 'border-border/50 bg-background/60 text-muted-text' },
+  closed: { label: '已收盘', chip: 'border-border/50 bg-background/60 text-muted-text' },
+};
+
+/** 行情时间只取时分秒（后端给的是 `2026-10-29 15:00:02` 形式）。 */
+const fmtClock = (v?: string | null): string => {
+  if (!v) return '--';
+  const matched = String(v).match(/(\d{2}:\d{2}:\d{2})/);
+  return matched ? matched[1] : String(v).slice(0, 19);
+};
+
 const fmt = (v?: number | null, digits = 2): string =>
   typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : '--';
 
@@ -120,6 +149,9 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
   const [error, setError] = React.useState<string | null>(null);
   // 默认展开「明细」：这张卡的价值就在逐条对照，默认收起会让用户以为没有数据。
   const [open, setOpen] = React.useState(true);
+  /** 入库后实时风控：固定预测 × 当前交易日运行高/低/最新（独立于台账，按目标日聚合）。 */
+  const [live, setLive] = React.useState<NextDayLivePayload | null>(null);
+  const [liveError, setLiveError] = React.useState<string | null>(null);
 
   // 台账按 6 位代码存储（如 000002）；调用方可能带交易所后缀（000002.SZ），这里统一归一。
   const stockCode = code.trim().toUpperCase().split('.')[0];
@@ -146,6 +178,57 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
     };
   }, [days, stockCode]);
 
+  /**
+   * 实时风控轮询：盘中有行情就 8s 刷一次，盘前/非交易 60s；**全部已收盘即停止**
+   * （当日最终值不再刷新），历史偏差仍留在下方台账里。页面不可见时降频，避免后台空转。
+   */
+  React.useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const stop = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    function schedule(delay: number) {
+      stop();
+      if (alive) timer = setTimeout(run, delay);
+    }
+
+    function run() {
+      if (!alive) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        schedule(LIVE_IDLE_REFRESH_MS);
+        return;
+      }
+      analysisApi
+        .nextDayLive(stockCode)
+        .then((data) => {
+          if (!alive) return;
+          setLive(data);
+          setLiveError(null);
+          const items = data.items ?? [];
+          // 无留存（今天还没有预测入库）或全部已收盘 → 没有可刷新项，停止轮询
+          if (items.length === 0 || items.every((it) => it.final)) return;
+          schedule(data.isTrading ? LIVE_TRADING_REFRESH_MS : LIVE_IDLE_REFRESH_MS);
+        })
+        .catch((err: unknown) => {
+          if (!alive) return;
+          setLiveError(err instanceof Error ? err.message : '实时风控加载失败');
+          schedule(LIVE_IDLE_REFRESH_MS);
+        });
+    }
+
+    run();
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [stockCode]);
+
   const items: NextDayHistoryItem[] = payload?.items ?? [];
   const stats = payload?.stats;
   const grades = stats?.grades ?? {};
@@ -153,6 +236,121 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
   // 停牌/退市标的：当日根本没有行情，永远不会有实际四价，单独计数（不计入待核对）
   const unavailable = items.filter((it) => it.unavailableReason).length;
   const stockName = items[0]?.stockName || '';
+
+  const liveItems = live?.items ?? [];
+  const liveSummary = live?.summary;
+  // 有风险的行排在最前：跌破下沿（danger）> 突破上沿（warn）> 其余，避免被无关行淹没
+  const liveOrder = (it: NextDayLiveItem): number => {
+    if (it.riskLevel === 'danger') return 0;
+    if (it.riskLevel === 'warn') return 1;
+    if (it.riskLevel === 'pending') return 3;
+    return 2;
+  };
+  const liveRows = [...liveItems].sort((a, b) => liveOrder(a) - liveOrder(b));
+
+  const renderLiveItem = (it: NextDayLiveItem) => {
+    const risk = RISK_META[it.riskLevel] ?? RISK_META.pending;
+    const danger = it.riskLevel === 'danger';
+    const warn = it.riskLevel === 'warn';
+    const track = it.track ?? {};
+    const breach = it.breach ?? {};
+    const pred = it.prediction ?? {};
+    const hotAlerts = (it.alerts ?? []).filter((a) => a.level === 'danger' || a.level === 'warn');
+    const infoAlerts = (it.alerts ?? []).filter((a) => a.level === 'info');
+    const dev = it.finalDeviation;
+    return (
+      <div
+        key={`${it.stockCode}-${it.targetDate ?? ''}`}
+        data-testid="next-day-live-row"
+        className={`rounded-md border px-2 py-1 ${
+          danger
+            ? 'border-danger/50 bg-danger/10'
+            : warn
+              ? 'border-amber-500/45 bg-amber-500/10'
+              : 'border-border/40 bg-background/40'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-mono text-[11px] font-bold text-foreground/90">{it.stockCode}</span>
+          {it.stockName ? <span className="text-[10px] text-muted-text">{it.stockName}</span> : null}
+          <span className={`inline-flex whitespace-nowrap rounded border px-1 py-0.5 text-[9px] font-bold ${risk.chip}`}>
+            {risk.label}
+          </span>
+          {it.final ? (
+            <span
+              data-testid="next-day-live-closed"
+              className="rounded border border-border/50 bg-background/70 px-1 py-0.5 text-[9px] font-semibold text-muted-text"
+            >
+               {uiText('auto.components.298')}</span>
+          ) : null}
+          <span data-testid="next-day-live-track" className="ml-auto font-mono text-[10px] text-foreground/85">
+            {uiText('auto.components.268')} <span className="font-semibold">{fmt(track.high)}</span>
+            {' · '}{uiText('auto.components.269')} <span className="font-semibold">{fmt(track.low)}</span>
+            {' · '}{uiText('auto.components.299')} <span className="font-semibold">{fmt(track.last)}</span>
+            {typeof track.changePct === 'number' ? (
+              <span className={`ml-0.5 font-semibold ${toneOf(track.changePct)}`}>{fmtPct(track.changePct)}</span>
+            ) : null}
+          </span>
+        </div>
+
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+          <span>
+            {uiText('auto.components.300')}{' '}
+            <span className="font-mono text-foreground/90">{fmt(pred.low)}</span> ~{' '}
+            <span className="font-mono text-foreground/90">{fmt(pred.high)}</span>
+          </span>
+          <span>
+            {uiText('auto.components.301')} <span className="font-mono text-foreground/90">{fmt(pred.close)}</span>
+          </span>
+          {typeof breach.rangePositionPct === 'number' ? (
+            <span>
+               {uiText('auto.components.302')} <span className="font-mono text-foreground/90">{breach.rangePositionPct.toFixed(0)}%</span>
+            </span>
+          ) : null}
+          {track.tradeDate ? <span>{uiText('auto.components.303')} {track.tradeDate}</span> : null}
+          {it.phase !== 'closed' && track.updatedAt ? <span>{uiText('auto.components.304')} {fmtClock(track.updatedAt)}</span> : null}
+          {typeof track.staleSeconds === 'number' && track.staleSeconds > 0 ? (
+            <span>{uiText('auto.components.305')} {Math.round(track.staleSeconds)}s</span>
+          ) : null}
+        </div>
+
+        {hotAlerts.length > 0 && (
+          <div
+            data-testid="next-day-live-alert"
+            className={`mt-1 flex items-start gap-1 rounded border px-1.5 py-1 text-[10px] font-semibold ${
+              danger
+                ? 'animate-pulse border-danger/50 bg-danger/15 text-danger'
+                : 'border-amber-500/50 bg-amber-500/15 text-amber-500'
+            }`}
+          >
+            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+            <span>{hotAlerts.map((a) => a.text).join('；')}</span>
+          </div>
+        )}
+        {infoAlerts.length > 0 && it.phase !== 'closed' && (
+          <div className="mt-1 text-[9px] leading-snug text-muted-text">
+            {infoAlerts.map((a) => a.text).join('；')}
+          </div>
+        )}
+
+        {it.final && dev ? (
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+            <span>
+               {uiText('auto.components.306')}{' '}
+              <span className={`font-mono font-semibold ${toneOf(dev.openPct)}`}>{fmtPct(dev.openPct)}</span>
+              {' · '}{uiText('auto.components.268')}{' '}
+              <span className={`font-mono font-semibold ${toneOf(dev.highPct)}`}>{fmtPct(dev.highPct)}</span>
+              {' · '}{uiText('auto.components.269')}{' '}
+              <span className={`font-mono font-semibold ${toneOf(dev.lowPct)}`}>{fmtPct(dev.lowPct)}</span>
+              {' · '}{uiText('auto.components.284')}{' '}
+              <span className={`font-mono font-semibold ${toneOf(dev.closePct)}`}>{fmtPct(dev.closePct)}</span>
+            </span>
+            <span>{uiText('auto.components.307')}{dev.source === 'actual' ? uiText('auto.components.308') : uiText('auto.components.309')}</span>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -165,21 +363,20 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/40 bg-background/95 px-3 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <History className="h-4 w-4 shrink-0 text-primary" />
-          <span className="text-sm font-extrabold tracking-wide text-foreground">近一月预测 vs 实际</span>
+          <span className="text-sm font-extrabold tracking-wide text-foreground">{uiText('auto.components.310')}</span>
           {stockCode ? (
             <Tooltip content={stockName ? `${stockCode} ${stockName}` : stockCode}>
               <span
                 data-testid="next-day-history-scope"
                 className="max-w-[12rem] truncate rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary"
               >
-                本股 {stockCode}{stockName ? ` ${stockName}` : ''}
+                 {uiText('auto.components.311')} {stockCode}{stockName ? ` ${stockName}` : ''}
               </span>
             </Tooltip>
           ) : null}
-          <Tooltip content="台账在盘后首次留存、不再覆盖；四价已对齐卡片的展示口径（融合后、按涨跌停裁剪）。同一目标日重复重算会因采样（sample_count=5）产生细微差别，故仍可能与「最新一轮重算」略有出入。">
+          <Tooltip content={uiText('auto.components.2486')}>
             <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text">
-              首次盘后留存 · 不可修改 · 保留 {days} 天
-            </span>
+              {uiText('auto.components.312')}{days} {uiText('auto.components.313')}</span>
           </Tooltip>
         </div>
         <div className="flex items-center gap-1.5">
@@ -190,8 +387,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
             className="inline-flex items-center gap-1 rounded-md border border-border/50 bg-background/60 px-2 py-0.5 text-[10px] font-bold text-muted-text transition-colors hover:border-border hover:text-foreground"
           >
             <Download className="h-3 w-3" />
-            导出 CSV
-          </a>
+            {uiText('auto.components.314')}</a>
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
@@ -204,8 +400,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
             }`}
           >
             {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-            明细
-          </button>
+            {uiText('auto.components.315')}</button>
         </div>
       </div>
 
@@ -215,6 +410,74 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
       ) : null}
 
       <div className="px-3 py-3">
+      {/* 入库后实时风控：固定预测区间 × 当前交易日运行高/低/最新。
+          盘中随行情刷新，跌破下沿红色脉冲提醒；收盘后自动转为「当日最终值（不再刷新）」，
+          历史偏差仍保留在下方台账表里。 */}
+      <div
+        data-testid="next-day-live-risk"
+        className="mb-2 rounded-lg border border-border/45 bg-background/40"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/40 px-2 py-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <Activity className={`h-3.5 w-3.5 ${live?.isTrading ? 'text-danger' : 'text-muted-text'}`} />
+            <span className="text-[11px] font-extrabold tracking-wide text-foreground">{uiText('auto.components.316')}</span>
+            <span className="text-[9px] text-muted-text">{uiText('auto.components.317')}</span>
+            {live ? (
+              <span
+                className={`rounded border px-1 py-0.5 text-[9px] font-bold ${
+                  live.isTrading
+                    ? 'border-danger/40 bg-danger/10 text-danger'
+                    : 'border-border/50 bg-background/60 text-muted-text'
+                }`}
+              >
+                {live.isTrading ? uiText('auto.components.318') : uiText('auto.components.319')}
+              </span>
+            ) : null}
+            {live?.targetDate ? (
+              <span className="text-[9px] text-muted-text">{uiText('auto.components.289')} {live.targetDate}</span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2 text-[9px] text-muted-text">
+            {live?.updatedAt ? <span>{uiText('auto.components.304')} {fmtClock(live.updatedAt)}</span> : null}
+            {typeof live?.latencyMs === 'number' ? (
+              <Tooltip content={uiText('auto.components.2487')}>
+                <span data-testid="next-day-live-latency">{uiText('auto.components.305')} {Math.round(live.latencyMs)}ms</span>
+              </Tooltip>
+            ) : null}
+          </div>
+        </div>
+
+        {liveSummary ? (
+          <div className="flex flex-wrap items-center gap-1.5 px-2 py-1 text-[9px] text-muted-text">
+            <span>{uiText('auto.components.320')} <span className="font-mono font-semibold text-foreground/90">{liveSummary.monitored}</span></span>
+            <span>{uiText('auto.components.318')} <span className="font-mono font-semibold text-foreground/90">{liveSummary.trading}</span></span>
+            <span>{uiText('auto.components.319')} <span className="font-mono font-semibold text-foreground/90">{liveSummary.closed}</span></span>
+            {liveSummary.breachedLow > 0 ? (
+              <span className="rounded border border-danger/40 bg-danger/10 px-1 font-semibold text-danger">
+                 {uiText('auto.components.321')} {liveSummary.breachedLow}
+              </span>
+            ) : null}
+            {liveSummary.breachedHigh > 0 ? (
+              <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 font-semibold text-amber-500">
+                 {uiText('auto.components.322')} {liveSummary.breachedHigh}
+              </span>
+            ) : null}
+            {liveSummary.pending > 0 ? <span>{uiText('auto.components.323')} {liveSummary.pending}</span> : null}
+          </div>
+        ) : null}
+
+        {liveError ? <div className="px-2 pb-1.5 text-[9px] text-danger">{uiText('auto.components.324')}{liveError}</div> : null}
+
+        {live && liveRows.length > 0 ? (
+          <div className="max-h-[18rem] space-y-1 overflow-auto overscroll-contain px-2 pb-2">
+            {liveRows.map(renderLiveItem)}
+          </div>
+        ) : live && !liveError ? (
+          <div className="px-2 pb-1.5 text-[9px] text-muted-text">
+             {uiText('auto.components.289')} {live.targetDate}  {uiText('auto.components.325')}</div>
+        ) : null}
+      </div>
+
       {/* 定级分布 */}
       <div className="flex flex-wrap items-center gap-1.5">
         {GRADE_ORDER.map((g) => (
@@ -228,27 +491,27 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         ))}
         {pending > 0 && (
           <span className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text">
-            待核对 {pending}
+             {uiText('auto.components.326')} {pending}
           </span>
         )}
         {unavailable > 0 && (
-          <Tooltip content="标的当日停牌/无行情，不会有实际四价，不计入待核对">
+          <Tooltip content={uiText('auto.components.2488')}>
             <span
               data-testid="unavailable-chip"
               className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text"
             >
-              停牌/无数据 {unavailable}
+               {uiText('auto.components.327')} {unavailable}
             </span>
           </Tooltip>
         )}
         {stats?.mapeMeanPct != null && (
           <span className="ml-1 text-[10px] text-muted-text">
-            收盘 MAPE <span className="font-mono font-semibold text-foreground/90">{fmt(stats.mapeMeanPct)}%</span>
+             {uiText('auto.components.328')} <span className="font-mono font-semibold text-foreground/90">{fmt(stats.mapeMeanPct)}%</span>
             {' · '}≤1%{' '}
             <span className="font-mono font-semibold text-foreground/90">{fmt(stats.hitRatePct, 1)}%</span>
             {stats.rangeCoveragePct != null && (
               <>
-                {' · '}区间覆盖{' '}
+                {' · '}{uiText('auto.components.329')}{' '}
                 <span className="font-mono font-semibold text-foreground/90">{fmt(stats.rangeCoveragePct, 1)}%</span>
               </>
             )}
@@ -268,7 +531,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     <span className="font-bold text-foreground/90">{label}</span>
                     <span className="text-muted-text">n=0</span>
                   </div>
-                  <div className="mt-0.5 text-[10px] text-muted-text">待核对</div>
+                  <div className="mt-0.5 text-[10px] text-muted-text">{uiText('auto.components.326')}</div>
                 </div>
               );
             }
@@ -295,7 +558,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                 </div>
                 {f.containmentPct != null ? (
                   <div className="flex items-center justify-between text-[10px]">
-                    <span className="text-muted-text">包住</span>
+                    <span className="text-muted-text">{uiText('auto.components.330')}</span>
                     <span className="font-mono font-semibold text-foreground/90">{fmt(f.containmentPct, 1)}%</span>
                   </div>
                 ) : (
@@ -311,20 +574,20 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
       )}
       {stats?.fields?.band?.n ? (
         <div className="mt-1 text-[10px] text-muted-text">
-          预测带宽/实际带宽{' '}
+           {uiText('auto.components.331')}{' '}
           <span className="font-mono font-semibold text-foreground/90">{fmt(stats.fields.band.widthRatio, 2)}x</span>
-          {' · '}高低全包{' '}
+          {' · '}{uiText('auto.components.332')}{' '}
           <span className="font-mono font-semibold text-foreground/90">{fmt(stats.fields.band.bothContainedPct, 1)}%</span>
         </div>
       ) : null}
 
-      {loading && <div className="mt-2 text-[10px] text-muted-text">加载中…</div>}
-      {!loading && error && <div className="mt-2 text-[10px] text-danger">台账加载失败：{error}</div>}
+      {loading && <div className="mt-2 text-[10px] text-muted-text">{uiText('auto.components.333')}</div>}
+      {!loading && error && <div className="mt-2 text-[10px] text-danger">{uiText('auto.components.334')}{error}</div>}
       {!loading && !error && items.length === 0 && (
         <div className="mt-2 text-[10px] text-muted-text">
           {stockCode
             ? `近 ${days} 天暂无 ${stockCode}${stockName ? ` ${stockName}` : ''} 的预测留存记录；生成一次预测后开始记录。`
-            : '暂无留存记录；生成一次预测后开始记录，目标交易日收盘后自动回填实际值与偏离。'}
+            : uiText('auto.components.335')}
         </div>
       )}
 
@@ -335,22 +598,22 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
             <thead>
               {/* 与上方「下一交易日 预测 OHLC」卡对齐：预测与实际都完整给到 开/高/低/收 */}
               <tr className="text-muted-text">
-                <th className="px-1 py-0.5 text-left align-bottom font-semibold">标的</th>
-                <th className="px-1 py-0.5 text-left align-bottom font-semibold">目标日</th>
+                <th className="px-1 py-0.5 text-left align-bottom font-semibold">{uiText('auto.components.336')}</th>
+                <th className="px-1 py-0.5 text-left align-bottom font-semibold">{uiText('auto.components.289')}</th>
                 <th className="px-1 py-0.5 text-left align-bottom font-semibold">
                   <Tooltip content={BASE_SOURCE_HEADER_TIP}>
-                    <span>口径</span>
+                    <span>{uiText('auto.components.220')}</span>
                   </Tooltip>
                 </th>
                 <th
                   colSpan={8}
                   className="px-1 py-0.5 text-center font-semibold"
-                  title="框内底色：按「预测 vs 实际」自算的逐价位偏离（≤1% 绿 / ≤2.5% 浅琥珀 / ≤5% 琥珀 / >5% 红），仅作对照。右侧「偏离 / 偏离最大 / 定级」为后台口径（面板优先），两套口径不会互相改写。"
+                  title={uiText('auto.components.2489')}
                 >
                   <div className="grid grid-cols-4 gap-0 text-center">
-                    <span>{"开"}</span><span>{"高"}</span><span>{"低"}</span><span>{"收"}</span>
+                    <span>{uiText('auto.components.111')}</span><span>{uiText('auto.components.112')}</span><span>{uiText('auto.components.269')}</span><span>{uiText('auto.components.114')}</span>
                   </div>
-                  <div className="mt-0.5 text-[10px] font-normal text-muted-text">上=预测 下=实际</div>
+                  <div className="mt-0.5 text-[10px] font-normal text-muted-text">{uiText('auto.components.337')}</div>
                 </th>
               </tr>
             </thead>
@@ -414,13 +677,13 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       </span>
                     ) : it.unavailableReason ? (
                       // 停牌/无数据：不是「还没核对」，而是这条永远核不了，别混在待核对里
-                      <Tooltip content="标的当日停牌/无行情">
+                      <Tooltip content={uiText('auto.components.2490')}>
                         <span className="text-muted-text">
                           {it.unavailableReason}
                         </span>
                       </Tooltip>
                     ) : (
-                      <span className="text-muted-text">待核对</span>
+                      <span className="text-muted-text">{uiText('auto.components.326')}</span>
                     )}
                   </td>
                 </tr>

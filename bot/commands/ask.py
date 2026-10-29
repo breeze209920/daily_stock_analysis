@@ -19,6 +19,7 @@ from bot.commands.base import BotCommand
 from bot.models import BotMessage, BotResponse
 from data_provider.base import canonical_stock_code
 from src.config import get_config
+from src.services.backend_copy import backend_copy
 from src.storage import get_db
 
 logger = logging.getLogger(__name__)
@@ -98,13 +99,13 @@ class AskCommand(BotCommand):
         is_us_stock = re.match(r"^[A-Z]{1,5}(\.[A-Z]{1,2})?$", normalized)
 
         if not (is_a_stock or is_hk_stock or is_us_stock):
-            return f"无效的股票代码: {normalized}（A股6位数字 / 港股HK+5位数字 / 美股1-5个字母）"
+            return backend_copy("backend.bot.ask.invalidCode", code=normalized)
         return None
 
     def validate_args(self, args: List[str]) -> Optional[str]:
         """Validate arguments."""
         if not args:
-            return "请输入股票代码。用法: /ask <股票代码[,代码2,...]> [技能名称]"
+            return backend_copy("backend.bot.ask.missingCode")
 
         raw_code_str, _ = self._merge_code_args(args)
         codes = self._parse_stock_codes(raw_code_str)
@@ -117,7 +118,7 @@ class AskCommand(BotCommand):
                 return error
 
         if len(codes) > 5:
-            return "一次最多分析 5 只股票"
+            return backend_copy("backend.bot.ask.tooManyCodes")
 
         return None
 
@@ -209,7 +210,7 @@ class AskCommand(BotCommand):
 
         if not config.agent_mode:
             return BotResponse.text_response(
-                "⚠️ Agent 模式未开启，无法使用问股功能。\n请在配置中设置 `AGENT_MODE=true`。"
+                backend_copy("backend.bot.ask.agentModeDisabled")
             )
 
         raw_code_str, remaining_args = self._merge_code_args(args)
@@ -249,12 +250,16 @@ class AskCommand(BotCommand):
                 skill_name = self._resolve_skill_name(skill_id)
                 header = f"📊 {code} | 技能: {skill_name}\n{'─' * 30}\n"
                 return BotResponse.text_response(header + result.content)
-            return BotResponse.text_response(f"⚠️ 分析失败: {result.error}")
+            return BotResponse.text_response(
+                backend_copy("backend.bot.ask.analysisFailed", error=result.error)
+            )
 
         except Exception as exc:
             logger.error("Ask command failed: %s", exc)
             logger.exception("Ask error details:")
-            return BotResponse.text_response(f"⚠️ 问股执行出错: {str(exc)}")
+            return BotResponse.text_response(
+                backend_copy("backend.bot.ask.error", error=str(exc))
+            )
 
     def _analyze_multi(
         self,
@@ -310,7 +315,9 @@ class AskCommand(BotCommand):
                         None,
                     )
 
-                error_note = f"[分析失败] {result.error or '未知错误'}"
+                error_note = backend_copy(
+                    "backend.bot.ask.failureNote", error=result.error or "未知错误"
+                )
                 conversation_manager.add_message(session_id, "assistant", error_note)
                 return (stock_code, None, result.error or "未知错误")
             except Exception as exc:
@@ -352,9 +359,13 @@ class AskCommand(BotCommand):
 
         for code in codes:
             if code not in results and code not in errors:
-                errors[code] = "分析超时"
+                errors[code] = backend_copy("backend.bot.ask.timeout")
 
-        parts = [f"📊 **多股对比分析** | 技能: {skill_name}", f"{'─' * 30}", ""]
+        parts = [
+            backend_copy("backend.bot.ask.multiTitle", skill_name=skill_name),
+            f"{'─' * 30}",
+            "",
+        ]
 
         remaining_timeout_s = max(0.0, overall_timeout_s - (time.monotonic() - started_at))
         portfolio_section = self._build_portfolio_section(
@@ -389,7 +400,7 @@ class AskCommand(BotCommand):
                 parts.append("")
             elif code in errors:
                 parts.append(f"### {code}")
-                parts.append(f"⚠️ 分析失败: {errors[code]}")
+                parts.append(backend_copy("backend.bot.ask.analysisFailed", error=errors[code]))
                 parts.append("")
 
         return BotResponse.markdown_response("\n".join(parts))

@@ -29,6 +29,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { uiText } from '../../i18n/translate';
 
 interface T0TradingPredictionDockProps {
   onSelectStock?: (code: string) => void;
@@ -220,61 +221,61 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-bold text-foreground tracking-tight">
-                T+0 个股交易分析与预测 DOCK
+                {uiText('auto.components.1160')}
               </h3>
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full ring-1 ring-emerald-500/30">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                实时监控 (≤5s)
+                {uiText('auto.components.1161')}
               </span>
             </div>
             <p className="text-[11px] text-muted-text mt-0.5">
-              盘中个股动态识别 • 短期趋势概率预测 • 次日自动结算与多维度复盘
+              {uiText('auto.components.1162')}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           <span className="text-[10px] text-muted-text font-mono hidden sm:inline">
-            更新时间: {lastUpdated || '--:--:--'}
+            {uiText('auto.components.1163')} {lastUpdated || '--:--:--'}
           </span>
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-all active:scale-95"
-            aria-label="添加持仓或预测个股"
+            aria-label={uiText('auto.components.1164')}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>管理持仓/添加个股</span>
+            <span>{uiText('auto.components.1165')}</span>
           </button>
           <button
             type="button"
             onClick={handleClearAll}
             disabled={isClearingAll}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-danger/10 text-danger border border-danger/30 hover:bg-danger/20 transition-all active:scale-95 disabled:opacity-50"
-            aria-label="一键清空 DOCK 全部卡片"
+            aria-label={uiText('auto.components.1166')}
           >
             <Trash2 className={`w-3.5 h-3.5 ${isClearingAll ? 'animate-pulse' : ''}`} />
-            <span>{isClearingAll ? '清空中...' : '清空全部'}</span>
+            <span>{isClearingAll ? uiText('auto.components.1167') : uiText('auto.components.1168')}</span>
           </button>
           <button
             type="button"
             onClick={handleRefresh}
             disabled={isPredLoading}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-surface hover:bg-surface/80 border border-border/50 text-foreground transition-all active:scale-95"
-            aria-label="刷新预测与结算数据"
+            aria-label={uiText('auto.components.1169')}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isPredLoading ? 'animate-spin text-primary' : ''}`} />
-            <span>刷新</span>
+            <span>{uiText('auto.components.547')}</span>
           </button>
           <button
             type="button"
             onClick={handleTriggerSettle}
             disabled={isSettling}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-primary-gradient text-white shadow-md hover:brightness-110 transition-all active:scale-95 disabled:opacity-50"
-            aria-label="触发次日/盘后自动结算"
+            aria-label={uiText('auto.components.1170')}
           >
             <Sparkles className={`w-3.5 h-3.5 ${isSettling ? 'animate-spin' : ''}`} />
-            <span>{isSettling ? '结算中...' : '次日自动结算'}</span>
+            <span>{isSettling ? uiText('auto.components.1171') : uiText('auto.components.1172')}</span>
           </button>
         </div>
       </div>
@@ -282,7 +283,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
       {/* ── KPI 盈亏汇总看板 (包含累计结算、当日持仓、当月持仓与预测胜率) ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div className="flex flex-col p-2.5 rounded-xl bg-surface/50 border border-border/40">
-          <span className="text-[10px] text-muted-text font-medium">累计结算盈亏</span>
+          <span className="text-[10px] text-muted-text font-medium">{uiText('auto.components.1173')}</span>
           <div className="flex items-baseline gap-1.5 mt-1">
             <span
               className={`text-base font-bold font-mono ${
@@ -302,7 +303,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
         </div>
 
         <div className="flex flex-col p-2.5 rounded-xl bg-surface/50 border border-border/40">
-          <span className="text-[10px] text-muted-text font-medium">当日持仓总盈亏</span>
+          <span className="text-[10px] text-muted-text font-medium">{uiText('auto.components.1174')}</span>
           <div className="flex items-baseline gap-1.5 mt-1">
             <span
               className={`text-base font-bold font-mono ${
@@ -311,12 +312,12 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
             >
               {todayTotalPnl >= 0 ? `+¥${formatNumberGrouped(todayTotalPnl, { digits: 3 })}` : `-¥${formatNumberGrouped(Math.abs(todayTotalPnl), { digits: 3 })}`}
             </span>
-            <span className="text-[10px] text-muted-text">当日浮动</span>
+            <span className="text-[10px] text-muted-text">{uiText('auto.components.1175')}</span>
           </div>
         </div>
 
         <div className="flex flex-col p-2.5 rounded-xl bg-surface/50 border border-border/40">
-          <span className="text-[10px] text-muted-text font-medium">当月持仓总盈亏</span>
+          <span className="text-[10px] text-muted-text font-medium">{uiText('auto.components.1176')}</span>
           <div className="flex items-baseline gap-1.5 mt-1">
             <span
               className={`text-base font-bold font-mono ${
@@ -325,12 +326,12 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
             >
               {monthTotalPnl >= 0 ? `+¥${formatNumberGrouped(monthTotalPnl, { digits: 3 })}` : `-¥${formatNumberGrouped(Math.abs(monthTotalPnl), { digits: 3 })}`}
             </span>
-            <span className="text-[10px] text-muted-text">当月累计</span>
+            <span className="text-[10px] text-muted-text">{uiText('auto.components.1177')}</span>
           </div>
         </div>
 
         <div className="flex flex-col p-2.5 rounded-xl bg-surface/50 border border-border/40">
-          <span className="text-[10px] text-muted-text font-medium">预测胜率与盈亏比</span>
+          <span className="text-[10px] text-muted-text font-medium">{uiText('auto.components.1178')}</span>
           <div className="flex items-baseline justify-between mt-1 text-xs font-mono font-bold">
             <span className="text-amber-400">{summary.win_rate}%</span>
             <span className="text-sky-400">{summary.win_loss_ratio} : 1</span>
@@ -350,7 +351,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
           }`}
         >
           <Activity className="w-3.5 h-3.5" />
-          <span>🎯 盘中实时预测与标记 ({predictions.length})</span>
+          <span>{uiText('auto.components.1179')}{predictions.length})</span>
         </button>
 
         <button
@@ -363,7 +364,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
           }`}
         >
           <BarChart3 className="w-3.5 h-3.5" />
-          <span>📊 多维度盈亏统计</span>
+          <span>{uiText('auto.components.1180')}</span>
         </button>
 
         <button
@@ -376,7 +377,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
           }`}
         >
           <Calendar className="w-3.5 h-3.5" />
-          <span>📜 历史复盘与结算明细 ({filteredTrades.length})</span>
+          <span>{uiText('auto.components.1181')}{filteredTrades.length})</span>
         </button>
       </div>
 
@@ -412,8 +413,8 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                     <div className="flex items-center gap-1 shrink-0">
                       {/* 信号标牌：低吸买入 (B) / 高抛卖出 (S) */}
                       {(() => {
-                        const isBuy = pred.entry_signal.includes('买入') || pred.entry_signal.includes('突破') || pred.entry_signal.includes('低吸') || pred.entry_signal.includes('B');
-                        const isSell = pred.entry_signal.includes('卖出') || pred.entry_signal.includes('高抛') || pred.entry_signal.includes('离场') || pred.entry_signal.includes('S');
+                        const isBuy = pred.entry_signal.includes(uiText('auto.components.721')) || pred.entry_signal.includes(uiText('auto.components.1182')) || pred.entry_signal.includes(uiText('auto.components.148')) || pred.entry_signal.includes('B');
+                        const isSell = pred.entry_signal.includes(uiText('auto.components.722')) || pred.entry_signal.includes(uiText('auto.components.150')) || pred.entry_signal.includes(uiText('auto.components.164')) || pred.entry_signal.includes('S');
                         const badgeText = isCompact ? (isBuy ? 'B' : isSell ? 'S' : pred.entry_signal) : pred.entry_signal;
                         const tooltipText = isBuy ? `低吸买入 (${pred.entry_signal})` : isSell ? `高抛卖出 (${pred.entry_signal})` : pred.entry_signal;
                         const colorClass = isBuy
@@ -448,7 +449,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                         aria-label={`补仓 ${pred.name}`}
                       >
                         <PlusCircle className={isCompact ? 'hidden' : 'w-3 h-3'} />
-                        <span>{isCompact ? '+' : '补仓+'}</span>
+                        <span>{isCompact ? '+' : uiText('auto.components.1183')}</span>
                       </button>
 
                       {/* 出货 - 按钮 */}
@@ -467,7 +468,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                         aria-label={`出货 ${pred.name}`}
                       >
                         <MinusCircle className={isCompact ? 'hidden' : 'w-3 h-3'} />
-                        <span>{isCompact ? '-' : '出货-'}</span>
+                        <span>{isCompact ? '-' : uiText('auto.components.1184')}</span>
                       </button>
 
                       {/* 移除持仓按钮 */}
@@ -530,7 +531,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
 
                   <div className="flex items-center justify-between text-xs my-2">
                     <div>
-                      <span className="text-[10px] text-muted-text block">趋势预测</span>
+                      <span className="text-[10px] text-muted-text block">{uiText('auto.components.1185')}</span>
                       <span
                         className={`font-bold flex items-center gap-0.5 ${
                           pred.predicted_trend === 'UP' ? 'text-danger' : pred.predicted_trend === 'DOWN' ? 'text-success' : 'text-muted-text'
@@ -538,20 +539,20 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                       >
                         {pred.predicted_trend === 'UP' ? (
                           <>
-                            <TrendingUp className="w-3.5 h-3.5" /> 看多 UP
+                            <TrendingUp className="w-3.5 h-3.5" /> {uiText('auto.components.1186')}
                           </>
                         ) : pred.predicted_trend === 'DOWN' ? (
                           <>
-                            <TrendingDown className="w-3.5 h-3.5" /> 看空 DOWN
+                            <TrendingDown className="w-3.5 h-3.5" /> {uiText('auto.components.1187')}
                           </>
                         ) : (
-                          '震荡 NEUTRAL'
+                          uiText('auto.components.1188')
                         )}
                       </span>
                     </div>
 
                     <div className="text-right">
-                      <span className="text-[10px] text-muted-text block">胜率预判</span>
+                      <span className="text-[10px] text-muted-text block">{uiText('auto.components.1189')}</span>
                       <span className="font-bold font-mono text-amber-400 text-sm">
                         {pred.win_probability}%
                       </span>
@@ -561,16 +562,16 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                   {/* 盘中最新现价、目标止盈、止损控制 */}
                   <div className="flex items-center justify-between bg-black/10 dark:bg-white/5 p-1.5 rounded-lg text-[10px] font-mono mb-2">
                     <div className="grid grid-cols-3 gap-1 flex-1">
-                      <div aria-label="盘中动态实时最新成交价">
-                        <span className="text-muted-text block text-[9px]">最新现价</span>
+                      <div aria-label={uiText('auto.components.1190')}>
+                        <span className="text-muted-text block text-[9px]">{uiText('auto.components.1191')}</span>
                         <span className="font-bold text-foreground">{pred.price.toFixed(2)}</span>
                       </div>
-                      <div aria-label="自定义目标止盈价">
-                        <span className="text-muted-text block text-[9px]">目标止盈</span>
+                      <div aria-label={uiText('auto.components.1192')}>
+                        <span className="text-muted-text block text-[9px]">{uiText('auto.components.1193')}</span>
                         <span className="font-bold text-danger">{pred.target_price.toFixed(2)}</span>
                       </div>
-                      <div aria-label="自定义止损控制价">
-                        <span className="text-muted-text block text-[9px]">止损控制</span>
+                      <div aria-label={uiText('auto.components.1194')}>
+                        <span className="text-muted-text block text-[9px]">{uiText('auto.components.1195')}</span>
                         <span className="font-bold text-success">{pred.stop_loss_price.toFixed(2)}</span>
                       </div>
                     </div>
@@ -593,7 +594,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                   {/* 买入成本价 (带快捷修改买入价 ✏️) 与 持仓股数 */}
                   <div className="flex items-center justify-between p-1.5 rounded-lg bg-surface/50 border border-border/30 text-[11px] font-mono mb-2">
                     <div className="flex items-center gap-1">
-                      <span className="text-muted-text">买入成本:</span>
+                      <span className="text-muted-text">{uiText('auto.components.1196')}</span>
                       <span className="font-bold text-foreground">¥{buyPriceFormatted}</span>
                       <button
                         type="button"
@@ -611,20 +612,20 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                       </button>
                     </div>
                     <div className="text-muted-text text-[10px]">
-                      持仓 <span className="font-semibold text-foreground">{volumeFormatted}</span> 股
+                      {uiText('auto.components.1197')} <span className="font-semibold text-foreground">{volumeFormatted}</span> {uiText('auto.components.40')}
                     </div>
                   </div>
 
                   {/* 当日持仓盈亏 & 当月持仓盈亏 */}
                   <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-lg bg-black/15 dark:bg-white/5 text-[10px] font-mono mb-2">
                     <div>
-                      <span className="text-muted-text block text-[9px]">当日持仓盈亏</span>
+                      <span className="text-muted-text block text-[9px]">{uiText('auto.components.1198')}</span>
                       <span className={`font-bold ${todayPnl >= 0 ? 'text-danger' : 'text-success'}`}>
                         {todayPnl >= 0 ? '+' : ''}¥{todayPnl.toFixed(2)} ({todayPnlPct >= 0 ? '+' : ''}{todayPnlPct.toFixed(2)}%)
                       </span>
                     </div>
                     <div className="text-right">
-                      <span className="text-muted-text block text-[9px]">当月持仓盈亏</span>
+                      <span className="text-muted-text block text-[9px]">{uiText('auto.components.1199')}</span>
                       <span className={`font-bold ${monthPnl >= 0 ? 'text-danger' : 'text-success'}`}>
                         {monthPnl >= 0 ? '+' : ''}¥{monthPnl.toFixed(2)} ({monthPnlPct >= 0 ? '+' : ''}{monthPnlPct.toFixed(2)}%)
                       </span>
@@ -637,9 +638,9 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 </div>
 
                 <div className="flex items-center justify-between text-[9px] text-muted-text mt-2.5 pt-2 border-t border-border/30">
-                  <span>盘中实时标记</span>
+                  <span>{uiText('auto.components.1200')}</span>
                   <span className="flex items-center gap-0.5 text-primary group-hover:underline">
-                    查看趋势复盘 <ChevronRight className="w-3 h-3" />
+                    {uiText('auto.components.1201')} <ChevronRight className="w-3 h-3" />
                   </span>
                 </div>
               </div>
@@ -653,16 +654,16 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="flex flex-col p-3 rounded-xl bg-surface/50 border border-border/40">
-              <span className="text-xs font-bold text-foreground mb-2">胜率分布统计</span>
+              <span className="text-xs font-bold text-foreground mb-2">{uiText('auto.components.1202')}</span>
               <div className="flex items-center justify-around my-2">
                 <div className="text-center">
                   <span className="text-2xl font-bold font-mono text-danger">{summary.winning_trades}</span>
-                  <span className="text-[10px] text-muted-text block mt-0.5">盈利交易(胜)</span>
+                  <span className="text-[10px] text-muted-text block mt-0.5">{uiText('auto.components.1203')}</span>
                 </div>
                 <div className="w-[1px] h-8 bg-border/40"></div>
                 <div className="text-center">
                   <span className="text-2xl font-bold font-mono text-success">{summary.losing_trades}</span>
-                  <span className="text-[10px] text-muted-text block mt-0.5">亏损交易(负)</span>
+                  <span className="text-[10px] text-muted-text block mt-0.5">{uiText('auto.components.1204')}</span>
                 </div>
               </div>
               <div className="w-full bg-surface rounded-full h-2 mt-1 overflow-hidden flex">
@@ -672,36 +673,36 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
             </div>
 
             <div className="flex flex-col p-3 rounded-xl bg-surface/50 border border-border/40">
-              <span className="text-xs font-bold text-foreground mb-2">期望值与盈亏比</span>
+              <span className="text-xs font-bold text-foreground mb-2">{uiText('auto.components.1205')}</span>
               <div className="flex items-center justify-between text-xs my-1 font-mono">
-                <span className="text-muted-text">单笔平均盈利:</span>
+                <span className="text-muted-text">{uiText('auto.components.1206')}</span>
                 <span className="font-bold text-danger">+¥{summary.avg_win}</span>
               </div>
               <div className="flex items-center justify-between text-xs my-1 font-mono">
-                <span className="text-muted-text">单笔平均亏损:</span>
+                <span className="text-muted-text">{uiText('auto.components.1207')}</span>
                 <span className="font-bold text-success">-¥{summary.avg_loss}</span>
               </div>
               <div className="flex items-center justify-between text-xs my-1 font-mono pt-1 border-t border-border/30">
-                <span className="text-muted-text">真实盈亏比 (b):</span>
+                <span className="text-muted-text">{uiText('auto.components.1208')}</span>
                 <span className="font-bold text-sky-400">{summary.win_loss_ratio} : 1</span>
               </div>
             </div>
 
             <div className="flex flex-col p-3 rounded-xl bg-surface/50 border border-border/40">
-              <span className="text-xs font-bold text-foreground mb-2">风险控制指标</span>
+              <span className="text-xs font-bold text-foreground mb-2">{uiText('auto.components.1209')}</span>
               <div className="flex items-center justify-between text-xs my-1 font-mono">
-                <span className="text-muted-text">最大回撤 (Drawdown):</span>
+                <span className="text-muted-text">{uiText('auto.components.1210')}</span>
                 <span className="font-bold text-amber-400">-{summary.max_drawdown}%</span>
               </div>
               <div className="flex items-center justify-between text-xs my-1 font-mono">
-                <span className="text-muted-text">凯利最优仓位建议:</span>
+                <span className="text-muted-text">{uiText('auto.components.1211')}</span>
                 <span className="font-bold text-emerald-400">
                   {kellyFractionPct(summary.win_rate, summary.win_loss_ratio)}%
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs my-1 font-mono pt-1 border-t border-border/30">
-                <span className="text-muted-text">交易总笔数:</span>
-                <span className="font-bold text-foreground">{summary.total_trades} 笔</span>
+                <span className="text-muted-text">{uiText('auto.components.1212')}</span>
+                <span className="font-bold text-foreground">{summary.total_trades} {uiText('auto.components.684')}</span>
               </div>
             </div>
           </div>
@@ -718,7 +719,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索个股代码 / 名称..."
+                placeholder={uiText('auto.components.1213')}
                 className="w-full bg-surface/60 border border-border/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-text focus:outline-none focus:border-primary"
               />
             </div>
@@ -729,7 +730,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
               okText: '清空',
               okType: 'danger',
               onOk: async () => { await t0PredictionDockApi.clearSettlements(); mutateSettle(); },
-            }); }} className="px-2 py-1 text-[11px] font-medium rounded text-muted-text hover:text-danger hover:bg-danger/10 transition-colors mr-2">清空全部</button><div className="flex items-center gap-1 bg-surface/60 p-1 rounded-lg border border-border/40 text-xs">
+            }); }} className="px-2 py-1 text-[11px] font-medium rounded text-muted-text hover:text-danger hover:bg-danger/10 transition-colors mr-2">{uiText('auto.components.1168')}</button><div className="flex items-center gap-1 bg-surface/60 p-1 rounded-lg border border-border/40 text-xs">
               <Filter className="w-3 h-3 text-muted-text ml-1" />
               <button
                 type="button"
@@ -738,7 +739,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                   statusFilter === 'ALL' ? 'bg-primary text-white font-bold' : 'text-muted-text hover:text-foreground'
                 }`}
               >
-                全部 ({settleData?.trades.length || 0})
+                {uiText('auto.components.1214')}{settleData?.trades.length || 0})
               </button>
               <button
                 type="button"
@@ -747,7 +748,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                   statusFilter === 'WIN' ? 'bg-danger text-white font-bold' : 'text-muted-text hover:text-foreground'
                 }`}
               >
-                盈利 WIN
+                {uiText('auto.components.1215')}
               </button>
               <button
                 type="button"
@@ -756,7 +757,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                   statusFilter === 'LOSS' ? 'bg-success text-white font-bold' : 'text-muted-text hover:text-foreground'
                 }`}
               >
-                亏损 LOSS
+                {uiText('auto.components.1216')}
               </button>
             </div>
           </div>
@@ -765,12 +766,12 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
             <table className="w-full text-left text-xs">
               <thead className="bg-surface/80 text-muted-text font-medium border-b border-border/40">
                 <tr>
-                  <th className="px-3 py-2">个股信息</th>
-                  <th className="px-3.5 py-2">建仓识别</th>
-                  <th className="px-3.5 py-2">平仓结算</th>
-                  <th className="px-3 py-2 text-right">实际盈亏明细</th>
-                  <th className="px-3 py-2 text-center">状态</th>
-                  <th className="px-3 py-2 text-center">操作</th>
+                  <th className="px-3 py-2">{uiText('auto.components.1217')}</th>
+                  <th className="px-3.5 py-2">{uiText('auto.components.1218')}</th>
+                  <th className="px-3.5 py-2">{uiText('auto.components.1219')}</th>
+                  <th className="px-3 py-2 text-right">{uiText('auto.components.1220')}</th>
+                  <th className="px-3 py-2 text-center">{uiText('auto.components.15')}</th>
+                  <th className="px-3 py-2 text-center">{uiText('auto.components.748')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/30 font-mono text-[11px]">
@@ -810,7 +811,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                             : 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
                         }`}
                       >
-                        {t.status === 'WIN' ? '盈利 WIN' : t.status === 'LOSS' ? '亏损 LOSS' : '持仓中'}
+                        {t.status === 'WIN' ? uiText('auto.components.1215') : t.status === 'LOSS' ? uiText('auto.components.1216') : uiText('auto.components.1221')}
                       </span>
                     </td>
                   </tr>
@@ -818,7 +819,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 {filteredTrades.length === 0 && (
                   <tr>
                     <td colSpan={8} className="px-3 py-6 text-center text-muted-text font-sans text-xs">
-                      未找到符合筛选条件的结算交易记录
+                      {uiText('auto.components.1222')}
                     </td>
                   </tr>
                 )}
@@ -835,13 +836,13 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
             <div className="flex items-center justify-between border-b border-border/40 pb-3">
               <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
                 <Plus className="w-4 h-4 text-emerald-400" />
-                管理持仓个股 • 写入数据库留存
+                {uiText('auto.components.1223')}
               </h4>
               <button
                 type="button"
                 onClick={() => setAddModalOpen(false)}
                 className="p-1 text-muted-text hover:text-foreground rounded-lg hover:bg-surface"
-                aria-label="关闭添加个股弹窗"
+                aria-label={uiText('auto.components.1224')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -850,53 +851,53 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
             <div className="space-y-3 text-xs">
               <div>
                 <label className="block text-muted-text mb-1 font-medium">
-                  股票代码 <span className="text-danger">*</span>
+                  {uiText('auto.components.1225')} <span className="text-danger">*</span>
                 </label>
                 <input
                   type="text"
                   value={inputCode}
                   onChange={(e) => setInputCode(e.target.value.toUpperCase())}
-                  placeholder="如 600519, 000001, AAPL, hk00700"
+                  placeholder={uiText('auto.components.1226')}
                   autoFocus
                   className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-xs font-mono focus:border-primary/60 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-muted-text mb-1 font-medium">股票名称 (可选)</label>
+                <label className="block text-muted-text mb-1 font-medium">{uiText('auto.components.1227')}</label>
                 <input
                   type="text"
                   value={inputName}
                   onChange={(e) => setInputName(e.target.value)}
-                  placeholder="如 贵州茅台 (留空自动使用代码)"
+                  placeholder={uiText('auto.components.1228')}
                   className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-xs focus:border-primary/60 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-muted-text mb-1 font-medium">成本买入价 (¥/美元)</label>
+                  <label className="block text-muted-text mb-1 font-medium">{uiText('auto.components.1229')}</label>
                   <input
                     type="number"
                     step="0.01"
                     value={inputPrice}
                     onChange={(e) => setInputPrice(e.target.value)}
-                    placeholder="如 1800.50"
+                    placeholder={uiText('auto.components.1230')}
                     className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-xs font-mono focus:border-primary/60 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-muted-text mb-1 font-medium">持仓股数 (股)</label>
+                  <label className="block text-muted-text mb-1 font-medium">{uiText('auto.components.1231')}</label>
                   <input
                     type="number"
                     step="100"
                     value={inputVolume}
                     onChange={(e) => setInputVolume(e.target.value)}
-                    placeholder="默认 100"
+                    placeholder={uiText('auto.components.1232')}
                     className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-xs font-mono focus:border-primary/60 focus:outline-none"
                   />
                 </div>
               </div>
               <div className="p-2.5 rounded-lg bg-surface/50 border border-border/30 text-[11px] text-muted-text leading-snug">
-                💡 提示：提交后将调用数据库接口把持仓记录写入 <code className="text-primary font-mono">locked_stocks</code> 数据表，并同步加入做T监控矩阵，刷新或离线后依旧保存。
+                {uiText('auto.components.1233')} <code className="text-primary font-mono">locked_stocks</code> {uiText('auto.components.1234')}
               </div>
             </div>
 
@@ -906,7 +907,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 onClick={() => setAddModalOpen(false)}
                 className="px-3 py-1.5 rounded-lg text-xs text-muted-text hover:bg-surface"
               >
-                取消
+                {uiText('auto.components.295')}
               </button>
               <button
                 type="button"
@@ -948,7 +949,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 }}
                 className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/40 disabled:opacity-50"
               >
-                {isAdding ? '提交保存中...' : '提交留存数据库'}
+                {isAdding ? uiText('auto.components.1235') : uiText('auto.components.1236')}
               </button>
             </div>
           </div>
@@ -974,7 +975,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 type="button"
                 onClick={() => setTradeModalState({ open: false, stock: null, type: 'buy' })}
                 className="p-1 text-muted-text hover:text-foreground rounded-lg hover:bg-surface"
-                aria-label="关闭弹窗"
+                aria-label={uiText('auto.components.1237')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -984,25 +985,25 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
               {tradeModalState.type === 'edit_target_stop' ? (
                 <>
                   <div>
-                    <label className="block text-muted-text mb-1 font-medium">目标止盈价格 (¥)</label>
+                    <label className="block text-muted-text mb-1 font-medium">{uiText('auto.components.1238')}</label>
                     <input
                       type="number"
                       step="0.01"
                       value={targetPriceInput}
                       onChange={(e) => setTargetPriceInput(e.target.value)}
-                      placeholder="请输入目标价格"
+                      placeholder={uiText('auto.components.1239')}
                       autoFocus
                       className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-xs font-mono focus:border-danger/60 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-muted-text mb-1 font-medium">止损控制价格 (¥)</label>
+                    <label className="block text-muted-text mb-1 font-medium">{uiText('auto.components.1240')}</label>
                     <input
                       type="number"
                       step="0.01"
                       value={stopLossInput}
                       onChange={(e) => setStopLossInput(e.target.value)}
-                      placeholder="请输入止损价格"
+                      placeholder={uiText('auto.components.1241')}
                       className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-xs font-mono focus:border-success/60 focus:outline-none"
                     />
                   </div>
@@ -1020,7 +1021,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                       step="0.01"
                       value={tradePrice}
                       onChange={(e) => setTradePrice(e.target.value)}
-                      placeholder="请输入价格"
+                      placeholder={uiText('auto.components.1242')}
                       autoFocus
                       className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-xs font-mono focus:border-primary/60 focus:outline-none"
                     />
@@ -1037,7 +1038,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                         step="100"
                         value={tradeVolume}
                         onChange={(e) => setTradeVolume(e.target.value)}
-                        placeholder="请输入股数"
+                        placeholder={uiText('auto.components.1243')}
                         className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-xs font-mono focus:border-primary/60 focus:outline-none"
                       />
                     </div>
@@ -1059,7 +1060,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 onClick={() => setTradeModalState({ open: false, stock: null, type: 'buy' })}
                 className="px-3 py-1.5 rounded-lg text-xs text-muted-text hover:bg-surface"
               >
-                取消
+                {uiText('auto.components.295')}
               </button>
               <button
                 type="button"
@@ -1144,7 +1145,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                     : 'bg-primary/20 text-primary hover:bg-primary/30 border-primary/40'
                 }`}
               >
-                {isSubmittingTrade ? '处理中...' : '确认提交'}
+                {isSubmittingTrade ? uiText('auto.components.296') : uiText('auto.components.1244')}
               </button>
             </div>
           </div>

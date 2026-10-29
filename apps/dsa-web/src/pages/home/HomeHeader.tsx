@@ -13,6 +13,7 @@ import { Tooltip } from '../../components/common/Tooltip';
 import { ThemeToggle } from '../../components/theme/ThemeToggle';
 import { StockAutocomplete } from '../../components/StockAutocomplete';
 import type { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { uiText } from '../../i18n/translate';
 
 type Translate = ReturnType<typeof useUiLanguage>['t'];
 
@@ -122,7 +123,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
             type="button"
             onClick={onToggleStockBar}
             className="hidden lg:flex -ml-1 flex-shrink-0 rounded-lg p-1.5 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
-            aria-label={stockBarVisible ? '隐藏个股栏' : '显示个股栏'}
+            aria-label={stockBarVisible ? uiText('auto.pages.694') : uiText('auto.pages.695')}
           >
             {stockBarVisible ? (
               <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -207,7 +208,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                 ? 'border-blue-500/40 bg-blue-500/10 text-blue-500 hover:bg-blue-500/20'
                 : 'border-subtle bg-surface/60 text-secondary-text hover:border-subtle-hover hover:text-foreground'
             }`}
-            aria-label={notificationsEnabled ? '关闭推送通知' : '开启推送通知'}
+            aria-label={notificationsEnabled ? uiText('auto.pages.696') : uiText('auto.pages.697')}
           >
             {notificationsEnabled ? (
               <BellRing className="h-4 w-4" />
@@ -256,12 +257,12 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
             <button
               type="button"
               onClick={onOpenTaskDrawer}
-              aria-label="点击查看运行中任务"
+              aria-label={uiText('auto.pages.673')}
               data-tooltip={`${activeTaskCount} 个任务运行中，点击查看`}
               className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-cyan/30 bg-cyan/15 px-2.5 text-[11px] font-bold text-cyan transition-all hover:bg-cyan/25 sm:gap-1.5 sm:px-3"
             >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan" aria-hidden="true" />
-              <span className="hidden whitespace-nowrap sm:inline">{activeTaskCount} 任务运行</span>
+              <span className="hidden whitespace-nowrap sm:inline">{activeTaskCount} {uiText('auto.pages.674')}</span>
               <span className="whitespace-nowrap sm:hidden">{activeTaskCount}</span>
             </button>
           ) : null}

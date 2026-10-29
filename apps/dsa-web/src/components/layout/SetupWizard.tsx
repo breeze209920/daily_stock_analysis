@@ -4,6 +4,7 @@ import { Settings, Key, BarChart2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../common';
 import type { SetupStatusResponse } from '../../types/systemConfig';
+import { uiText } from '../../i18n/translate';
 
 interface SetupWizardProps {
   status: SetupStatusResponse | null;
@@ -102,7 +103,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ status, onClose }) => 
                 {steps[step].action}
               </Button>
               <Button variant="ghost" onClick={handleSkip} className="w-full text-muted-text hover:text-foreground">
-                跳过向导，先去逛逛
+                {uiText('auto.components.1631')}
               </Button>
             </div>
           </div>

@@ -3,6 +3,7 @@ import { Activity, ChevronDown, ChevronUp } from 'lucide-react';
 
 import type { NextDayForecast } from '../../api/weather';
 import { Tooltip } from '../common';
+import { uiText } from '../../i18n/translate';
 
 interface NextDayMarketForecastProps {
   forecast: NextDayForecast | null;
@@ -52,7 +53,7 @@ const ProbabilityBar: React.FC<{
       aria-label={
         available
           ? `上涨 ${pct(up)} / 横盘 ${pct(flat)} / 下跌 ${pct(down)}`
-          : '概率数据不足'
+          : uiText('auto.components.2530')
       }
     >
       {available &&
@@ -109,7 +110,7 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
     return (
       <div className="mt-2 flex items-center gap-2 text-[10px] text-muted-text/70" data-testid="next-day-forecast">
         <Activity className="w-3 h-3" />
-        <span>次日预报暂不可用</span>
+        <span>{uiText('auto.components.1040')}</span>
       </div>
     );
   }
@@ -141,7 +142,7 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
 
         {degraded ? (
           <span className="px-1.5 py-[2px] rounded-md border border-amber-500/25 bg-amber-500/10 text-amber-400 text-[10px] font-medium">
-            {`数据不足：缺少 ${support.missing_dimensions.slice(0, 3).join('、') || '关键输入'}`}
+            {`数据不足：缺少 ${support.missing_dimensions.slice(0, 3).join('、') || uiText('auto.components.1041')}`}
           </span>
         ) : (
           <>
@@ -153,7 +154,7 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
             {/* 综合分直接显示：原先只写在 hover 的 title 里，不展开就看不到；格式与依据区分项分值一致 */}
             <span className="text-[10px] font-mono text-muted-text" data-testid="composite-score">
               {direction.composite_score === null || direction.composite_score === undefined
-                ? '综合分 --'
+                ? uiText('auto.components.1042')
                 : `综合分 ${direction.composite_score > 0 ? '+' : ''}${direction.composite_score.toFixed(2)}`}
             </span>
           </>
@@ -169,7 +170,7 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            aria-label={expanded ? '收起预报依据' : '展开预报依据'}
+            aria-label={expanded ? uiText('auto.components.2531') : uiText('auto.components.2532')}
             aria-expanded={expanded}
             className="p-0.5 rounded hover:bg-surface/50 text-muted-text transition-colors"
           >
@@ -182,7 +183,7 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
       {!degraded && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/15 pt-1.5 text-[10px]">
           <span className="flex items-center gap-1.5">
-            <span className="text-muted-text/60">概率</span>
+            <span className="text-muted-text/60">{uiText('auto.components.556')}</span>
             <ProbabilityBar
               up={direction.probabilities.up}
               flat={direction.probabilities.flat}
@@ -197,7 +198,7 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
 
           {points && (
             <span className="flex items-center gap-1">
-              <span className="text-muted-text/60">区间</span>
+              <span className="text-muted-text/60">{uiText('auto.components.452')}</span>
               <span className="font-mono text-foreground">
                 {`${num(points.pred_low)} ~ ${num(points.pred_high)}`}
               </span>
@@ -230,7 +231,7 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
         </div>
       )}
 
-      {loading && <span className="mt-1 block text-[10px] text-muted-text/60">更新中…</span>}
+      {loading && <span className="mt-1 block text-[10px] text-muted-text/60">{uiText('auto.components.1043')}</span>}
 
       {expanded && (
         <div
@@ -248,12 +249,12 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
                 <span className="w-[4.5rem] shrink-0 text-muted-text/70">
                   {line.label}
                   {line.status === 'partial' && (
-                    <Tooltip content="部分数据源可用，权重已按可用子源归一并相应降低">
-                      <span className="text-amber-400/70">·部分</span>
+                    <Tooltip content={uiText('auto.components.1044')}>
+                      <span className="text-amber-400/70">{uiText('auto.components.1045')}</span>
                     </Tooltip>
                   )}
                 </span>
-                <Tooltip content="权重 × 对综合分的贡献">
+                <Tooltip content={uiText('auto.components.1046')}>
                   <span className="shrink-0 font-mono text-muted-text/45">
                     {`${line.weight.toFixed(2)}×${line.contribution >= 0 ? '+' : ''}${line.contribution.toFixed(3)}`}
                   </span>

@@ -13,6 +13,7 @@ import { cn } from '../../utils/cn';
 import { formatDateTimeIntl } from '../../utils/format';
 import { Info } from 'lucide-react';
 import { Tooltip } from './Tooltip';
+import { uiText } from '../../i18n/translate';
 
 export interface JiayiScoreCardProps {
   /** 综合评分条目；为空时渲染「暂无综合评分」空态 */
@@ -160,7 +161,7 @@ export const JiayiPredictionLine: React.FC<{
   className?: string;
 }> = ({ prediction, compact = false, showUpside = false, boardMode = false, className = '' }) => {
   if (!prediction) {
-    return <span className={cn('text-[10px] text-muted-text', className)}>预测四价缺失</span>;
+    return <span className={cn('text-[10px] text-muted-text', className)}>{uiText('auto.components.214')}</span>;
   }
   const cells: Array<[string, number | null]> = boardMode
     ? [['高', prediction.high], ['低', prediction.low]]
@@ -185,7 +186,7 @@ export const JiayiPredictionLine: React.FC<{
           content={`幅度参考：开盘 ${fmtPrice(prediction.open)} · 收盘 ${fmtPrice(prediction.close)}（连续价格口径，不作封板依据）。${prediction.note}`}
         >
           <span className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
-            幅度参考
+            {uiText('auto.components.215')}
           </span>
         </Tooltip>
       ) : null}
@@ -194,8 +195,8 @@ export const JiayiPredictionLine: React.FC<{
           content={`上行空间 = 预测最高 ${fmtPrice(prediction.high)} / 昨收 ${fmtPrice(prediction.prevClose)} − 1；四价为融合口径（Kronos 基准 + 多维市场/新闻修正），已按该股板块涨跌停裁剪到 [跌停, 涨停]，故不会出现物理上不可能的价位。模型对次日幅度信息量有限，不构成精度承诺。`}
         >
           <span className="whitespace-nowrap rounded border border-danger/40 bg-danger/10 px-1 py-px text-[9px] font-medium text-danger">
-            上行空间 {upside >= 0 ? '+' : ''}{upside.toFixed(2)}%
-            <span className="ml-1 font-normal text-muted-text">预测最高</span>
+            {uiText('auto.components.216')} {upside >= 0 ? '+' : ''}{upside.toFixed(2)}%
+            <span className="ml-1 font-normal text-muted-text">{uiText('auto.components.217')}</span>
           </span>
         </Tooltip>
       ) : null}
@@ -277,18 +278,18 @@ export const JiayiFourPriceCompare: React.FC<{
       className={cn('mt-1 overflow-hidden rounded-md border border-border/40', className)}
     >
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border/40 bg-background/50 px-2 py-1 text-[10px] text-muted-text">
-        <span className="font-medium text-foreground/80">四价口径对照</span>
+        <span className="font-medium text-foreground/80">{uiText('auto.components.218')}</span>
         <Tooltip content={FOUR_PRICE_CALIBER_TOOLTIP} className="min-w-0">
           <span className="inline-flex items-center gap-1">
             <Info className="h-3 w-3 shrink-0" />
-            两套独立模型 · 口径不同，四价不必相同
+            {uiText('auto.components.219')}
           </span>
         </Tooltip>
       </div>
       <table className="w-full border-collapse text-[11px] tabular-nums">
         <thead>
           <tr className="text-[10px] text-muted-text">
-            <th scope="col" className="px-2 py-1 text-left font-medium">口径</th>
+            <th scope="col" className="px-2 py-1 text-left font-medium">{uiText('auto.components.220')}</th>
             {FOUR_PRICE_COLUMNS.map((label) => (
               <th key={label} scope="col" className="px-2 py-1 text-right font-medium">{label}</th>
             ))}
@@ -350,7 +351,7 @@ export const JiayiFourPriceCompare: React.FC<{
             : `两档背离 ${fmtNum(fused.divergencePct)}% · 以面板为基准向引擎回拉 ${Math.round(
                 fused.pullLambda * 100,
               )}%`}
-          {fused.clipped ? ' · 已按涨跌停裁剪' : ''}
+          {fused.clipped ? ' ' + uiText('auto.components.221') : ''}
         </div>
       ) : null}
     </div>
@@ -370,7 +371,7 @@ export const JiayiRoeCell: React.FC<{
     // 缺失态也给悬停提示，避免用户以为该列没有说明
     return (
       <Tooltip
-        content="暂无 ROE 数据：该标的未命中评分快照，或基本面为代理口径（仅由成交额÷换手率推导市值，不含真实财报）"
+        content={uiText('auto.components.222')}
         className={cn('justify-end', className)}
       >
         <span className="font-mono text-muted-text">--</span>
@@ -423,7 +424,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
 
   if (!item) {
     if (compact) {
-      return <span className={cn('text-[10px] text-muted-text', className)}>暂无综合评分</span>;
+      return <span className={cn('text-[10px] text-muted-text', className)}>{uiText('auto.components.223')}</span>;
     }
     return (
       <div
@@ -434,7 +435,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
         )}
       >
         {overviewContent}
-        <div className="flex items-center justify-center py-1 text-[11px] text-muted-text">暂无综合评分</div>
+        <div className="flex items-center justify-center py-1 text-[11px] text-muted-text">{uiText('auto.components.223')}</div>
         {predictionContent}
         {auxiliaryContent}
       </div>
@@ -482,14 +483,14 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
                 data-testid="jiayi-score-supplement"
                 className="rounded border border-sky-500/35 bg-sky-500/10 px-1 py-px text-[9px] font-semibold text-sky-500"
               >
-                补评
+                {uiText('auto.components.224')}
               </span>
             </Tooltip>
           ) : null}
           {predictionNote ? (
             <Tooltip content={predictionNote} className="shrink-0">
               <span className="rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
-                口径
+                {uiText('auto.components.220')}
               </span>
             </Tooltip>
           ) : null}
@@ -508,7 +509,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
       {overviewContent}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-bold text-muted-text">
-          {item.compositeScore == null ? '四价口径' : '甲乙综合评分'}
+          {item.compositeScore == null ? uiText('auto.components.225') : uiText('auto.components.226')}
         </span>
         {item.rating ? (
           <span className={cn('rounded-md border px-2 py-0.5 text-[10px] font-bold', ratingTone)}>
@@ -521,13 +522,13 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
               data-testid="jiayi-score-supplement"
               className="rounded-md border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-500"
             >
-              四价补评
+              {uiText('auto.components.227')}
             </span>
           </Tooltip>
         ) : null}
         {generatedText ? (
           <span className="text-[10px] text-muted-text">
-            数据时间 <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
+            {uiText('auto.components.21')} <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
           </span>
         ) : null}
       </div>
@@ -537,14 +538,14 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           <span className="font-mono text-2xl font-extrabold leading-none tabular-nums text-foreground">
             {item.compositeScore.toFixed(1)}
           </span>
-          <span className="pb-0.5 text-[10px] text-muted-text">/ 100 综合分</span>
+          <span className="pb-0.5 text-[10px] text-muted-text">{uiText('auto.components.228')}</span>
         </div>
       ) : (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded border border-border/35 bg-background/40 px-2 py-1 text-[10px] text-muted-text">
           <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-semibold text-sky-500">
-            未评分
+            {uiText('auto.components.229')}
           </span>
-          <span>未入选评分池，仅保留全量四价参考</span>
+          <span>{uiText('auto.components.230')}</span>
         </div>
       )}
 
@@ -568,15 +569,15 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
         {predictionNote ? (
           <div className="mt-1 flex items-start gap-1 text-[10px] leading-snug text-muted-text">
             <span className="shrink-0 rounded border border-border/50 bg-background/60 px-1 py-px font-medium">
-              口径
+              {uiText('auto.components.220')}
             </span>
             <span>{predictionNote}</span>
           </div>
         ) : null}
         {rawCloseDiffers ? (
           <div className="mt-1 text-[10px] leading-snug text-muted-text">
-            收盘「展示 / 原始」对照：{fmtPrice(shownClose)} / {fmtPrice(rawClose)}
-            （原始为模型未收缩输出，仅供对照）
+            {uiText('auto.components.231')}{fmtPrice(shownClose)} / {fmtPrice(rawClose)}
+            {uiText('auto.components.232')}
           </div>
         ) : null}
       </div>
@@ -584,7 +585,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
       {fundamentals ? (
         <div className="mt-2 rounded-md border border-border/40 bg-background/40 px-2 py-1.5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-secondary-text">
-            <span className="font-semibold text-muted-text">基本面（真实口径）</span>
+            <span className="font-semibold text-muted-text">{uiText('auto.components.233')}</span>
             {fundamentals.roe != null ? (
               // 与列表页 ROE 列同源：悬停展示具体数值 + 报告期 + 数据来源 + 其它基本面指标
               <Tooltip content={fundamentalsTooltip(fundamentals)}>
@@ -606,23 +607,23 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
               // 与 ROE 同款悬停口径：具体数值 + 口径说明 + 数据来源
               <Tooltip
                 content={quoteMetricTooltip(
-                  '动态市盈率（PE）',
+                  uiText('auto.components.2479'),
                   fmtNum(fundamentals.pe),
-                  '腾讯行情「动态市盈率」字段',
+                  uiText('auto.components.2480'),
                   fundamentals,
                 )}
               >
                 <span className="whitespace-nowrap">
-                  动态PE<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.pe)}</b>
+                  {uiText('auto.components.234')}<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.pe)}</b>
                 </span>
               </Tooltip>
             ) : null}
             {fundamentals.pb != null ? (
               <Tooltip
                 content={quoteMetricTooltip(
-                  '市净率（PB）',
+                  uiText('auto.components.2481'),
                   fmtNum(fundamentals.pb),
-                  '腾讯行情「市净率」字段',
+                  uiText('auto.components.2482'),
                   fundamentals,
                 )}
               >
@@ -634,25 +635,25 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
             {fundamentals.dividendYield != null ? (
               <Tooltip
                 content={quoteMetricTooltip(
-                  '股息率',
+                  uiText('auto.components.235'),
                   `${fmtNum(fundamentals.dividendYield)}%`,
-                  '腾讯行情接口字段（未获独立源交叉验证，如实标注）',
+                  uiText('auto.components.2483'),
                   fundamentals,
                 )}
               >
                 <span className="whitespace-nowrap">
-                  股息率<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.dividendYield)}%</b>
+                  {uiText('auto.components.235')}<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.dividendYield)}%</b>
                 </span>
               </Tooltip>
             ) : null}
             {fundamentals.marketCapYi != null ? (
               <span className="whitespace-nowrap">
-                总市值<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.marketCapYi)}</b>
-                <span className="ml-0.5 text-muted-text">亿</span>
+                {uiText('auto.components.236')}<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.marketCapYi)}</b>
+                <span className="ml-0.5 text-muted-text">{uiText('auto.components.237')}</span>
               </span>
             ) : null}
             {fundamentals.source ? (
-              <span className="whitespace-nowrap text-muted-text">数据来源：{sourceText(fundamentals.source)}</span>
+              <span className="whitespace-nowrap text-muted-text">{uiText('auto.components.238')}{sourceText(fundamentals.source)}</span>
             ) : null}
           </div>
         </div>
@@ -665,7 +666,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
               const dimension = item.dimensions?.[key];
               const label = dimension?.label || JIAYI_DIMENSION_LABELS[key];
               const reasons = dimension?.reasons ?? [];
-              const tooltipContent = reasons.length ? reasons.join('；') : '暂无依据';
+              const tooltipContent = reasons.length ? reasons.join('；') : uiText('auto.components.239');
               return (
                 <div
                   key={key}
@@ -673,7 +674,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
                 >
                   <div className="flex items-center justify-between gap-1 text-[10px] text-muted-text">
                     <span>{label}</span>
-                    <span className="font-mono">权重 {((dimension?.weight ?? 0) * 100).toFixed(0)}%</span>
+                    <span className="font-mono">{uiText('auto.components.240')} {((dimension?.weight ?? 0) * 100).toFixed(0)}%</span>
                   </div>
                   <Tooltip content={tooltipContent} className="mt-0.5 w-full justify-start">
                     <span
@@ -686,7 +687,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
                     </span>
                   </Tooltip>
                   {dimension?.proxy ? (
-                    <div className="text-[9px] text-sky-500">代理口径</div>
+                    <div className="text-[9px] text-sky-500">{uiText('auto.components.241')}</div>
                   ) : null}
                 </div>
               );
@@ -695,8 +696,8 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
 
           {missing.length > 0 ? (
             <div className="mt-1.5 text-[10px] leading-snug text-amber-500">
-              缺失维度：{missing.map((key) => JIAYI_DIMENSION_LABELS[key] ?? key).join('、')}
-              （数据缺失，权重已在其余维度重分配）
+              {uiText('auto.components.242')}{missing.map((key) => JIAYI_DIMENSION_LABELS[key] ?? key).join('、')}
+              {uiText('auto.components.243')}
             </div>
           ) : null}
         </>

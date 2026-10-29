@@ -5,6 +5,7 @@ import { formatDateTimeIntl } from '../../utils/format';
 import { formatTradingDateLabel } from '../../utils/nextDayProjection';
 import { NextDayLiveMonitor } from './NextDayLiveMonitor';
 import { Tooltip } from './Tooltip';
+import { uiText } from '../../i18n/translate';
 
 interface KronosNextDayProjectionProps {
   summary?: ForecastSummary;
@@ -244,11 +245,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <TrendingUp className="h-4 w-4 shrink-0 text-primary" />
           <span className="text-sm font-extrabold tracking-wide text-foreground">
-            甲乙K线分析
+            {uiText('auto.components.244')}
           </span>
           <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-violet-500">
             <span className="h-1 w-1 rounded-full bg-violet-500" />
-            预测
+            {uiText('auto.components.110')}
           </span>
           {todayTargetText ? (
             <span
@@ -261,11 +262,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
           <span>
-            数据截至 <span className="font-mono font-semibold text-foreground/90">{dataDateText}</span>
+            {uiText('auto.components.245')} <span className="font-mono font-semibold text-foreground/90">{dataDateText}</span>
           </span>
           {generatedText ? (
             <span>
-              生成 <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
+              {uiText('auto.components.246')} <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
             </span>
           ) : null}
         </div>
@@ -274,16 +275,16 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           <div data-testid="kronos-today-prediction" className="mt-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
-                本交易日
+                {uiText('auto.components.247')}
               </span>
-              <span className="text-[10px] text-muted-text">预测 OHLC</span>
+              <span className="text-[10px] text-muted-text">{uiText('auto.components.248')}</span>
               {todayPredictionLabel ? (
                 <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-medium text-violet-500">
                   {todayPredictionLabel}
                 </span>
               ) : null}
               <span className="text-[9px] text-muted-text/70">
-                涨跌幅以预测开盘为基准
+                {uiText('auto.components.249')}
               </span>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -309,9 +310,9 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               data-testid="kronos-next-day-blocked"
               className="mt-2 rounded-md border border-border/50 bg-background/50 px-2 py-1.5 text-[10px] leading-snug text-muted-text"
             >
-              上一交易日收盘后生成的本交易日预测；下一交易日预测将在
-              <span className="font-bold text-foreground">今日收盘后</span>
-              生成（收盘前当日行情未定型，外推次日不精确）。
+              {uiText('auto.components.250')}
+              <span className="font-bold text-foreground">{uiText('auto.components.251')}</span>
+              {uiText('auto.components.252')}
             </div>
           </div>
         ) : (
@@ -319,11 +320,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             data-testid="kronos-next-day-blocked"
             className="mt-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2.5 text-[11px] leading-snug text-muted-text"
           >
-            今日尚未收盘，下一交易日预测将在
-            <span className="font-bold text-foreground">收盘后</span>
-            生成。
+            {uiText('auto.components.253')}
+            <span className="font-bold text-foreground">{uiText('auto.components.254')}</span>
+            {uiText('auto.components.255')}
             <span className="mt-1 block text-[10px] text-muted-text/80">
-              收盘前当日行情未定型，用它外推次日结果不精确，故此处不展示任何预测价。
+              {uiText('auto.components.256')}
             </span>
           </div>
         )}
@@ -405,11 +406,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <TrendingUp className="h-4 w-4 shrink-0 text-primary" />
           <span className="text-sm font-extrabold tracking-wide text-foreground">
-            甲乙K线分析
+            {uiText('auto.components.244')}
           </span>
           <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-violet-500">
             <span className="h-1 w-1 rounded-full bg-violet-500" />
-            预测
+            {uiText('auto.components.110')}
           </span>
           <span className="rounded-md border border-primary/30 bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary">
             “{predictionDateText}”
@@ -428,18 +429,18 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               }`}
             >
               {showDetails ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-              详情
+              {uiText('auto.components.257')}
             </button>
           ) : null}
         </div>
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
         <span>
-          数据截至 <span className="font-mono font-semibold text-foreground/90">{dataDateText}</span>
+          {uiText('auto.components.245')} <span className="font-mono font-semibold text-foreground/90">{dataDateText}</span>
         </span>
         {generatedText ? (
           <span>
-            生成 <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
+            {uiText('auto.components.246')} <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
           </span>
         ) : null}
         <span className={freshnessTone}>
@@ -455,9 +456,9 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           data-testid="kronos-intraday-degraded-hint"
           className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-500"
         >
-          ⚠ 本次为降级预测：盘中实时取数失败，已回落至
+          {uiText('auto.components.258')}
           <span className="font-mono font-bold">{dataDateText}</span>
-          收盘价作为锚点（非当日实时价），开盘/收盘预测可能明显偏离实际；该结果不计入预测台账。
+          {uiText('auto.components.259')}
         </div>
       ) : null}
 
@@ -465,16 +466,16 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         <>
           <div className="mt-2 flex items-center gap-1.5">
             <span className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
-              下一交易日
+              {uiText('auto.components.260')}
             </span>
-            <span className="text-[10px] text-muted-text">预测 OHLC</span>
+            <span className="text-[10px] text-muted-text">{uiText('auto.components.248')}</span>
             {sourceBadge ? (
               <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-medium text-violet-500">
                 {sourceBadge}
               </span>
             ) : null}
             <span className="text-[9px] text-muted-text/70">
-              口径：次日盘中高低点（含影线），涨跌幅以预测开盘为基准
+              {uiText('auto.components.261')}
             </span>
           </div>
 
@@ -489,14 +490,14 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 {/* 开盘（左） */}
                 <div className="min-w-0">
                   <div className="text-[10px] font-bold tracking-wider text-muted-text">
-                    开盘（融合预测）
+                    {uiText('auto.components.262')}
                   </div>
                   <div
                     data-tone={openTone}
                     className={`mt-1 font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl'} ${directionClass[openTone]}`}
                   >
                     {formatPrice(openVal)}
-                    <span className="ml-1 align-baseline text-xs font-bold text-muted-text">元</span>
+                    <span className="ml-1 align-baseline text-xs font-bold text-muted-text">{uiText('auto.components.263')}</span>
                   </div>
                   <div className="mt-2">
                     <span
@@ -509,7 +510,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                     {referenceOpenVal != null
                       && (openVal == null || Math.abs(referenceOpenVal - openVal) >= 0.005) ? (
                       <div data-testid="kronos-model-raw-open" className="mt-1 text-[10px] text-muted-text">
-                        模型原始{' '}
+                        {uiText('auto.components.264')}{' '}
                         <span className="font-mono text-foreground/80">{formatPrice(referenceOpenVal)}</span>
                         <span className="ml-1 font-mono text-foreground/80">
                           {formatPctBetween(referenceOpenVal, referenceOpenVal)}
@@ -521,14 +522,14 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 {/* 收盘（右） */}
                 <div className="min-w-0 border-l border-border/30 pl-2 sm:pl-3">
                   <div className="text-[10px] font-bold tracking-wider text-muted-text">
-                    收盘（融合预测）
+                    {uiText('auto.components.265')}
                   </div>
                   <div
                     data-tone={closeTone}
                     className={`mt-1 font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl'} ${directionClass[closeTone]}`}
                   >
                     {formatPrice(closeVal)}
-                    <span className="ml-1 align-baseline text-xs font-bold text-muted-text">元</span>
+                    <span className="ml-1 align-baseline text-xs font-bold text-muted-text">{uiText('auto.components.263')}</span>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span
@@ -544,7 +545,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   {referenceCloseVal != null
                     && (closeVal == null || Math.abs(referenceCloseVal - closeVal) >= 0.005) ? (
                     <div data-testid="kronos-model-raw-close" className="mt-1 text-[10px] text-muted-text">
-                      模型原始{' '}
+                      {uiText('auto.components.264')}{' '}
                       <span className="font-mono text-foreground/80">{formatPrice(referenceCloseVal)}</span>
                       <span className="ml-1 font-mono text-foreground/80">
                         {formatPctBetween(referenceCloseVal, referenceOpenVal)}
@@ -561,16 +562,16 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 sm:px-3 sm:py-2"
             >
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
-                <span className="shrink-0 text-[9px] font-bold tracking-wider text-muted-text">最高 / 最低</span>
+                <span className="shrink-0 text-[9px] font-bold tracking-wider text-muted-text">{uiText('auto.components.266')}</span>
                 <span
                   data-testid="kronos-fixed-immutable"
                   className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium leading-none text-muted-text"
                 >
-                  固定预测生成后不变
+                  {uiText('auto.components.267')}
                 </span>
               </div>
               <div className="flex items-baseline justify-between gap-1.5">
-                <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最高</span>
+                <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">{uiText('auto.components.268')}</span>
                 <span
                   data-tone={highTone}
                   className={`ml-auto font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} ${directionClass[highTone]}`}
@@ -594,7 +595,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 </div>
               ) : null}
               <div className="mt-2 flex items-baseline justify-between gap-1.5">
-                <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最低</span>
+                <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">{uiText('auto.components.269')}</span>
                 <span
                   data-tone={lowTone}
                   className={`ml-auto font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} ${directionClass[lowTone]}`}
@@ -636,12 +637,12 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/30 pt-2 text-[10px]">
             {summary?.nextDayConfidence != null ? (
               <span className="font-medium text-muted-text">
-                置信度 <span className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-extrabold ${confidenceClass}`}>{summary.nextDayConfidence.toFixed(0)}%</span>
+                {uiText('auto.components.270')} <span className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-extrabold ${confidenceClass}`}>{summary.nextDayConfidence.toFixed(0)}%</span>
               </span>
             ) : null}
             {summary?.nextDayRangeLow != null && summary?.nextDayRangeHigh != null ? (
               <span className="font-medium text-muted-text">
-                预测区间 <span className="font-mono font-bold text-foreground">{formatPrice(summary.nextDayRangeLow)}~{formatPrice(summary.nextDayRangeHigh)}</span>
+                {uiText('auto.components.271')} <span className="font-mono font-bold text-foreground">{formatPrice(summary.nextDayRangeLow)}~{formatPrice(summary.nextDayRangeHigh)}</span>
               </span>
             ) : null}
             {/* 原「动作」徽章（逢低买入/逢高抛出）已下线：1 日回测显示其方向相反；
@@ -649,14 +650,14 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 数据字段仍保留在 summary 中。 */}
             {SHOW_NON_TRADING_LABEL && (
               <Tooltip
-                content="1 日回测（100 只 / 792 条）显示「上涨概率 / 方向 / 动作」无预测力，方向甚至相反，故已下线。本预测仅供研究参考，不构成交易信号。"
+                content={uiText('auto.components.272')}
                 className="ml-auto"
               >
                 <span
                   data-testid="kronos-non-trading-signal"
                   className="rounded-md border border-border/50 bg-background/60 px-2 py-1 text-[11px] font-bold text-muted-text"
                 >
-                  非交易信号
+                  {uiText('auto.components.273')}
                 </span>
               </Tooltip>
             )}
@@ -672,14 +673,14 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               data-testid="kronos-amplitude-risk-hint"
               className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-500"
             >
-              ⚠ 波动超出模型区间：近 20 日实际振幅中位{' '}
+              {uiText('auto.components.274')}{' '}
               <span className="font-mono font-bold">{summary.nextDayRecentAmplitudePct.toFixed(2)}%</span>
-              ，模型预测振幅仅{' '}
+              {uiText('auto.components.275')}{' '}
               <span className="font-mono font-bold">{summary.nextDayPredAmplitudePct.toFixed(2)}%</span>
               {summary.nextDayAmplitudeRatio != null
                 ? `（${summary.nextDayAmplitudeRatio.toFixed(1)} 倍）`
                 : ''}
-              。预测最高/最低容易被实际影线击穿，不宜当作次日价格上限/下限使用。
+              {uiText('auto.components.276')}
             </div>
           ) : null}
           {/* 两条长说明（口径 + 台账差异）不再各占一整段：合并成一行脚注 + 悬停展开，
@@ -687,8 +688,8 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           <Tooltip
             className="mt-1.5"
             content={[
-              '口径说明（非精度承诺）：本卡的「最高/最低」为模型输出的次日盘中高低点（含影线）；「预测最高/最低」卡取多日「收盘价」极值——盘中最高可高于多日最高收盘，两者口径不同、并不矛盾。',
-              '与本卡的差异说明：本卡展示的是最新一轮重算结果；下方「近一月预测 vs 实际」台账按设计只在收盘后首次留存一次、不再覆盖（保留「当时到底给了什么」）。Kronos 是采样模型，同一天两次重算的高/低/区间本就不会完全一致，所以两处数字不同属正常口径差异，不是数据错误。',
+              uiText('auto.components.2484'),
+              uiText('auto.components.2485'),
             ].join('\n\n')}
           >
             <div
@@ -696,13 +697,13 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               className="inline-flex items-center gap-1 text-[9px] leading-none text-muted-text/70"
             >
               <Info className="h-3 w-3 shrink-0" />
-              <span>口径与台账差异说明（悬停查看）</span>
+              <span>{uiText('auto.components.277')}</span>
             </div>
           </Tooltip>
         </>
       ) : (
         <div className="mt-3 flex items-center justify-center rounded-lg border border-dashed border-border/50 py-3 text-[10px] text-muted-text">
-          等待 Kronos 预测
+          {uiText('auto.components.278')}
         </div>
       )}
 

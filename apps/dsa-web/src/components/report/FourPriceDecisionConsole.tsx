@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { FourPriceDecision, FourPriceRadarItem } from '../../utils/fourPriceDecision';
 import { Tooltip } from '../common';
+import { uiText } from '../../i18n/translate';
 
 interface FourPriceDecisionConsoleProps {
   decision: FourPriceDecision;
@@ -59,7 +60,7 @@ const RadarChart: React.FC<{ items: FourPriceRadarItem[] }> = ({ items }) => {
   if (axes.length < 3) {
     return (
       <div className="flex h-[118px] items-center justify-center rounded-md border border-dashed border-border/50 text-[10px] text-muted-text">
-        雷达维度不足
+        {uiText('auto.components.1905')}
       </div>
     );
   }
@@ -87,7 +88,7 @@ const RadarChart: React.FC<{ items: FourPriceRadarItem[] }> = ({ items }) => {
       viewBox="0 0 220 136"
       className="h-[118px] w-full"
       role="img"
-      aria-label="四价预测雷达"
+      aria-label={uiText('auto.components.1906')}
     >
       {[0.25, 0.5, 0.75, 1].map((ratio) => (
         <polygon
@@ -179,39 +180,39 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
       <header className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border/50 px-2 py-1">
         <span className="flex items-center gap-1 text-[11px] font-semibold text-foreground">
           <Target className="h-3 w-3 text-primary" />
-          四价预测 · 甲乙K线分析
+          {uiText('auto.components.1907')}
         </span>
         <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-px font-mono text-[9px] text-primary">
-          目标 {decision.targetDate || '--'}
+          {uiText('auto.components.17')} {decision.targetDate || '--'}
         </span>
         <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-[9px] text-muted-text">
-          锚定 {decision.asOfDate || '--'}
+          {uiText('auto.components.283')} {decision.asOfDate || '--'}
         </span>
         <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-[9px] text-muted-text">
           {decision.sourceLabel}
         </span>
         <span className="ml-auto hidden text-[9px] text-muted-text lg:inline">
-          开盘至当日行情的多维聚合 · 概率为模型估计值
+          {uiText('auto.components.1908')}
         </span>
       </header>
 
       <div className="grid grid-cols-2 divide-x divide-y divide-border/35 border-b border-border/45 sm:grid-cols-4 sm:divide-y-0">
-        <PriceCell label="预测开盘" value={decision.open} changePct={decision.openGapPct} />
+        <PriceCell label={uiText('auto.components.1909')} value={decision.open} changePct={decision.openGapPct} />
         <PriceCell
-          label="预测最高"
+          label={uiText('auto.components.217')}
           value={decision.high}
           changePct={decision.high !== null && decision.prevClose !== null
             ? ((decision.high / decision.prevClose - 1) * 100)
             : null}
         />
         <PriceCell
-          label="预测最低"
+          label={uiText('auto.components.1910')}
           value={decision.low}
           changePct={decision.low !== null && decision.prevClose !== null
             ? ((decision.low / decision.prevClose - 1) * 100)
             : null}
         />
-        <PriceCell label="预测收盘" value={decision.close} changePct={decision.expectedClosePct} accent />
+        <PriceCell label={uiText('auto.components.301')} value={decision.close} changePct={decision.expectedClosePct} accent />
       </div>
 
       <div className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(240px,0.65fr)]">
@@ -219,7 +220,7 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="flex items-center gap-1 text-[11px] font-semibold text-foreground">
               {directionIcon}
-              核心结果统计与未来研判
+              {uiText('auto.components.1911')}
             </span>
             <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-[9px] text-secondary-text">
               {decision.directionLabel}
@@ -228,59 +229,59 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
               {decision.actionLabel}
             </span>
             <span className="ml-auto text-[9px] text-muted-text">
-              置信 {decision.confidenceLabel}
+              {uiText('auto.components.593')} {decision.confidenceLabel}
             </span>
           </div>
 
           <div className="mt-1.5 grid grid-cols-2 overflow-hidden rounded-md border border-border/40 bg-background/25 sm:grid-cols-3 lg:grid-cols-3">
             <Metric
-              label="模型上涨概率"
+              label={uiText('auto.components.1912')}
               value={decision.probUp === null ? '--' : `${decision.probUp.toFixed(1)}%`}
-              hint="模型估计值"
+              hint={uiText('auto.components.1913')}
               tone={decision.probUp === null ? 'text-muted-text' : decision.probUp >= 50 ? 'text-danger' : 'text-success'}
             />
             <Metric
-              label="收盘预期"
+              label={uiText('auto.components.1914')}
               value={signedPct(decision.expectedClosePct)}
-              hint="相对锚定收盘"
+              hint={uiText('auto.components.1915')}
               tone={toneClass(decision.expectedClosePct)}
             />
             <Metric
-              label="相对当前价"
+              label={uiText('auto.components.1916')}
               value={signedPct(decision.actionClosePct)}
               hint={`现价 ${price(decision.currentPrice)}`}
               tone={toneClass(decision.actionClosePct)}
             />
             <Metric
-              label="上行空间"
+              label={uiText('auto.components.216')}
               value={signedPct(decision.upRoomPct)}
               hint={`最高 ${price(decision.high)}`}
               tone={toneClass(decision.upRoomPct)}
             />
             <Metric
-              label="下行暴露"
+              label={uiText('auto.components.1917')}
               value={signedPct(decision.downRiskPct)}
               hint={`最低 ${price(decision.low)}`}
               tone={toneClass(decision.downRiskPct)}
             />
             <Metric
-              label="收盘位置"
+              label={uiText('auto.components.1918')}
               value={decision.closePositionPct === null ? '--' : `${decision.closePositionPct.toFixed(0)}%`}
-              hint="低位 → 高位"
+              hint={uiText('auto.components.1919')}
             />
           </div>
 
           <div className="mt-1.5 space-y-1 text-[10px]">
             <div className="flex gap-2">
-              <span className="w-[3.3rem] shrink-0 text-muted-text">研判</span>
+              <span className="w-[3.3rem] shrink-0 text-muted-text">{uiText('auto.components.1920')}</span>
               <span className="min-w-0 leading-4 text-foreground/85">{decision.thesis}</span>
             </div>
             <div className="flex gap-2">
-              <span className="w-[3.3rem] shrink-0 text-muted-text">操作</span>
+              <span className="w-[3.3rem] shrink-0 text-muted-text">{uiText('auto.components.748')}</span>
               <span className="min-w-0 leading-4 text-foreground/85">{decision.actionReason}</span>
             </div>
             <div className="flex gap-2">
-              <span className="w-[3.3rem] shrink-0 text-muted-text">仓位</span>
+              <span className="w-[3.3rem] shrink-0 text-muted-text">{uiText('auto.components.1921')}</span>
               <span className="min-w-0 leading-4 text-foreground/85">{decision.position}</span>
             </div>
           </div>
@@ -289,9 +290,9 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
         <div className="min-w-0 p-1.5">
           <div className="flex items-center gap-1.5">
             <Radar className="h-3 w-3 text-primary" />
-            <span className="text-[11px] font-semibold text-foreground">四价雷达</span>
+            <span className="text-[11px] font-semibold text-foreground">{uiText('auto.components.1922')}</span>
             <span className="ml-auto text-[9px] text-muted-text">
-              {decision.radar.filter((item) => item.score !== null).length}/{decision.radar.length} 维
+              {decision.radar.filter((item) => item.score !== null).length}/{decision.radar.length} {uiText('auto.components.364')}
             </span>
           </div>
           <RadarChart items={decision.radar} />
@@ -314,8 +315,8 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
         <div className="min-w-0 border-b border-border/45 p-1.5 lg:border-b-0 lg:border-r">
           <div className="flex items-center gap-1.5">
             <Gauge className="h-3 w-3 text-primary" />
-            <span className="text-[11px] font-semibold text-foreground">依据</span>
-            <span className="ml-auto text-[9px] text-muted-text">四价逐项拆解</span>
+            <span className="text-[11px] font-semibold text-foreground">{uiText('auto.components.710')}</span>
+            <span className="ml-auto text-[9px] text-muted-text">{uiText('auto.components.1923')}</span>
           </div>
           <ol className="mt-1 space-y-0.5 text-[9px] leading-4 text-secondary-text">
             {decision.basis.slice(0, 5).map((item, index) => (
@@ -330,21 +331,21 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
         <div className="min-w-0 p-1.5">
           <div className="flex items-center gap-1.5">
             <ShieldAlert className="h-3 w-3 text-warning" />
-            <span className="text-[11px] font-semibold text-foreground">统一决策合同</span>
-            <span className="text-[9px] text-muted-text">多维综合研判</span>
+            <span className="text-[11px] font-semibold text-foreground">{uiText('auto.components.1924')}</span>
+            <span className="text-[9px] text-muted-text">{uiText('auto.components.1925')}</span>
             <span className="ml-auto rounded border border-border/50 bg-background/40 px-1.5 py-px text-[9px] text-secondary-text">
               {decision.actionLabel}
             </span>
           </div>
           <div className="mt-1">
-            <ContractLine label="综合方向">{decision.directionLabel} · {decision.trendLabel}</ContractLine>
-            <ContractLine label="建议仓位">{decision.position}</ContractLine>
-            <ContractLine label="介入条件">{decision.entry}</ContractLine>
-            <ContractLine label="退出条件">{decision.exit}</ContractLine>
-            <ContractLine label="硬性风险">
-              {decision.riskWarnings.length > 0 ? decision.riskWarnings.join('；') : '未触发额外硬性风险'}
+            <ContractLine label={uiText('auto.components.1926')}>{decision.directionLabel} · {decision.trendLabel}</ContractLine>
+            <ContractLine label={uiText('auto.components.1755')}>{decision.position}</ContractLine>
+            <ContractLine label={uiText('auto.components.1927')}>{decision.entry}</ContractLine>
+            <ContractLine label={uiText('auto.components.1928')}>{decision.exit}</ContractLine>
+            <ContractLine label={uiText('auto.components.1929')}>
+              {decision.riskWarnings.length > 0 ? decision.riskWarnings.join('；') : uiText('auto.components.1930')}
             </ContractLine>
-            <ContractLine label="数据限制">{decision.limitations.join('；')}</ContractLine>
+            <ContractLine label={uiText('auto.components.1931')}>{decision.limitations.join('；')}</ContractLine>
           </div>
         </div>
       </div>

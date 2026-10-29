@@ -16,6 +16,7 @@ from typing import List, Optional
 from bot.commands.base import BotCommand
 from bot.models import BotMessage, BotResponse
 from src.config import get_config
+from src.services.backend_copy import backend_copy
 
 logger = logging.getLogger(__name__)
 
@@ -53,16 +54,14 @@ class ResearchCommand(BotCommand):
     def execute(self, message: BotMessage, args: List[str]) -> BotResponse:
         if not args:
             return BotResponse.text_response(
-                f"Usage: {self.usage}\n"
-                "Example: /research 600519 近期有哪些风险\n"
-                "Example: /research 新能源板块前景分析"
+                backend_copy("backend.bot.research.usage", usage=self.usage)
             )
 
         config = get_config()
 
         if not config.agent_mode:
             return BotResponse.text_response(
-                "⚠️ Agent 模式未开启，无法使用深度研究功能。\n请在配置中设置 `AGENT_MODE=true`。"
+                backend_copy("backend.bot.research.agentModeDisabled")
             )
 
         # Parse arguments — first arg may be stock code, rest is the question
@@ -115,7 +114,11 @@ class ResearchCommand(BotCommand):
             if getattr(result, "timed_out", False):
                 logger.warning("[ResearchCommand] Deep research timed out after %ss", duration)
                 return BotResponse.text_response(
-                    f"⏳ 深度研究超时（{duration}s / {research_timeout}s），请稍后重试或缩小研究范围。"
+                    backend_copy(
+                        "backend.bot.research.timeout",
+                        duration=duration,
+                        timeout=research_timeout,
+                    )
                 )
 
             if result.success:
@@ -137,11 +140,15 @@ class ResearchCommand(BotCommand):
                 return BotResponse.markdown_response(report)
             else:
                 return BotResponse.text_response(
-                    f"⚠️ Research did not complete successfully.\n"
-                    f"Partial results: {result.findings_count} findings collected.\n"
-                    f"Time: {duration}s"
+                    backend_copy(
+                        "backend.bot.research.failed",
+                        count=result.findings_count,
+                        duration=duration,
+                    )
                 )
 
         except Exception as exc:
             logger.error("[ResearchCommand] Error: %s", exc, exc_info=True)
-            return BotResponse.text_response(f"❌ Research failed: {exc}")
+            return BotResponse.text_response(
+                backend_copy("backend.bot.research.error", error=exc)
+            )

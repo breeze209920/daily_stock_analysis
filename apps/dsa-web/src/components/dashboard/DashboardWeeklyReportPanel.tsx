@@ -4,6 +4,7 @@ import { CalendarRange, Loader2, RefreshCw } from 'lucide-react';
 import { dashboardApi, type WeeklyReport } from '../../api/dashboard';
 import { normalizeOhlcBars, summarizeOhlc } from '../../types/ohlc';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 /** 周报自动刷新周期：15 分钟（与后端本地快照 TTL 对齐，命中缓存时开销很小）。 */
 const AUTO_REFRESH_MS = 15 * 60 * 1000;
@@ -104,13 +105,13 @@ export const DashboardWeeklyReportPanel: React.FC<DashboardWeeklyReportPanelProp
     >
       <header className="mb-2 flex flex-wrap items-center gap-2">
         <CalendarRange className="h-4 w-4 text-sky-500" />
-        <h3 className="text-sm font-semibold text-foreground">个股周报</h3>
+        <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.620')}</h3>
         <span className="rounded border border-border/50 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
           {report?.code || code}
         </span>
         {report?.available ? (
           <span className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-px text-[10px] text-emerald-500">
-            {report.cacheHit ? '本地快照' : '实时重算'}
+            {report.cacheHit ? uiText('auto.components.621') : uiText('auto.components.622')}
           </span>
         ) : null}
         <button
@@ -121,18 +122,18 @@ export const DashboardWeeklyReportPanel: React.FC<DashboardWeeklyReportPanelProp
           className="ml-auto inline-flex items-center gap-1 rounded-md border border-border/50 px-2 py-1 text-[10px] text-muted-foreground transition hover:border-sky-400/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
         >
           {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-          手动刷新
+          {uiText('auto.components.623')}
         </button>
       </header>
 
       {!enabled ? (
-        <p className="text-xs text-muted-foreground">个股周报已按配置停用（DSA_WEEKLY_REPORT_ENABLED=false）。</p>
+        <p className="text-xs text-muted-foreground">{uiText('auto.components.624')}</p>
       ) : error ? (
         <p className="text-xs text-amber-500">{error}</p>
       ) : !report && loading ? (
-        <p className="text-xs text-muted-foreground">正在加载周报…</p>
+        <p className="text-xs text-muted-foreground">{uiText('auto.components.625')}</p>
       ) : !report?.available ? (
-        <p className="text-xs text-muted-foreground">{report?.reason || '暂无周报数据'}</p>
+        <p className="text-xs text-muted-foreground">{report?.reason || uiText('auto.components.626')}</p>
       ) : (
         <>
           <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -153,36 +154,36 @@ export const DashboardWeeklyReportPanel: React.FC<DashboardWeeklyReportPanelProp
           </div>
 
           <div className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-muted-foreground sm:grid-cols-4">
-            <span>趋势 <b className="text-foreground/80">{trendLabel[metrics?.trend || 'flat']}</b></span>
+            <span>{uiText('auto.components.627')} <b className="text-foreground/80">{trendLabel[metrics?.trend || 'flat']}</b></span>
             <span>MA12 <b className="text-foreground/80">{price(metrics?.ma12)}</b></span>
-            <span>4 周 <b className="text-foreground/80">{pct(metrics?.returns?.w4Pct)}</b></span>
-            <span>12 周 <b className="text-foreground/80">{pct(metrics?.returns?.w12Pct)}</b></span>
-            <span>26 周 <b className="text-foreground/80">{pct(metrics?.returns?.w26Pct)}</b></span>
-            <span>支撑 <b className="text-foreground/80">{price(metrics?.support)}</b></span>
-            <span>压力 <b className="text-foreground/80">{price(metrics?.resistance)}</b></span>
-            <span>量比 <b className="text-foreground/80">{price(metrics?.volumeRatio)}</b></span>
+            <span>{uiText('auto.components.628')} <b className="text-foreground/80">{pct(metrics?.returns?.w4Pct)}</b></span>
+            <span>{uiText('auto.components.629')} <b className="text-foreground/80">{pct(metrics?.returns?.w12Pct)}</b></span>
+            <span>{uiText('auto.components.630')} <b className="text-foreground/80">{pct(metrics?.returns?.w26Pct)}</b></span>
+            <span>{uiText('auto.components.631')} <b className="text-foreground/80">{price(metrics?.support)}</b></span>
+            <span>{uiText('auto.components.632')} <b className="text-foreground/80">{price(metrics?.resistance)}</b></span>
+            <span>{uiText('auto.components.136')} <b className="text-foreground/80">{price(metrics?.volumeRatio)}</b></span>
             <span>
-              年内位置 <b className="text-foreground/80">{pct(metrics?.yearPositionPct)}</b>
+              {uiText('auto.components.633')} <b className="text-foreground/80">{pct(metrics?.yearPositionPct)}</b>
             </span>
             <span>
               MACD <b className="text-foreground/80">
-                {metrics?.macd?.bullish ? '多头' : metrics?.macd?.bearish ? '空头' : '中性'}
+                {metrics?.macd?.bullish ? uiText('auto.components.634') : metrics?.macd?.bearish ? uiText('auto.components.635') : uiText('auto.components.636')}
               </b>
             </span>
-            <span>周连涨 <b className="text-foreground/80">{metrics?.streak ?? 0}</b></span>
-            <span>数据源 <b className="text-foreground/80">{report.source || '--'}</b></span>
+            <span>{uiText('auto.components.637')} <b className="text-foreground/80">{metrics?.streak ?? 0}</b></span>
+            <span>{uiText('auto.components.20')} <b className="text-foreground/80">{report.source || '--'}</b></span>
           </div>
 
           <div className="overflow-hidden rounded-lg border border-border/40">
             <table className="w-full text-[10px]">
               <thead className="bg-background/40 text-muted-foreground">
                 <tr>
-                  <th className="px-2 py-1 text-left font-medium">周（周五收口）</th>
+                  <th className="px-2 py-1 text-left font-medium">{uiText('auto.components.638')}</th>
                   <th className="px-2 py-1 text-right font-medium">O</th>
                   <th className="px-2 py-1 text-right font-medium">H</th>
                   <th className="px-2 py-1 text-right font-medium">L</th>
                   <th className="px-2 py-1 text-right font-medium">C</th>
-                  <th className="px-2 py-1 text-right font-medium">涨跌</th>
+                  <th className="px-2 py-1 text-right font-medium">{uiText('auto.components.639')}</th>
                 </tr>
               </thead>
               <tbody className="font-mono">
@@ -208,14 +209,13 @@ export const DashboardWeeklyReportPanel: React.FC<DashboardWeeklyReportPanelProp
           </div>
 
           <p className="mt-1.5 text-[9px] text-muted-foreground">
-            更新 {report.generatedAt?.slice(0, 19).replace('T', ' ') || '--'} · 共 {bars.length} 周 ·
-            自动刷新 15 分钟
+            {uiText('auto.components.304')} {report.generatedAt?.slice(0, 19).replace('T', ' ') || '--'} {uiText('auto.components.640')} {bars.length} {uiText('auto.components.641')}
           </p>
         </>
       )}
       {loading && report ? (
         <span className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted-foreground">
-          <Loader2 className="h-2.5 w-2.5 animate-spin" /> 同步中
+          <Loader2 className="h-2.5 w-2.5 animate-spin" /> {uiText('auto.components.614')}
         </span>
       ) : null}
     </section>

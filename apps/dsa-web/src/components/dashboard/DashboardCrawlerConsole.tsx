@@ -5,6 +5,7 @@ import { crawlerApi, type CrawlerStatus } from '../../api/crawler';
 import { useCrawlerStore } from '../../stores/crawlerStore';
 import { normalizeOhlcBars, summarizeOhlc } from '../../types/ohlc';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 const price = (value?: number | null): string => (
   value == null || !Number.isFinite(value) ? '--' : value.toFixed(2)
@@ -115,7 +116,7 @@ export const DashboardCrawlerConsole: React.FC<DashboardCrawlerConsoleProps> = (
     >
       <header className="mb-2 flex flex-wrap items-center gap-2">
         <Bug className="h-4 w-4 text-cyan-500" />
-        <h3 className="text-sm font-semibold text-foreground">蜘蛛爬虫调度</h3>
+        <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.559')}</h3>
         <span
           className={cn(
             'rounded px-1.5 py-px text-[10px]',
@@ -124,7 +125,7 @@ export const DashboardCrawlerConsole: React.FC<DashboardCrawlerConsoleProps> = (
               : 'border border-border/50 text-muted-foreground',
           )}
         >
-          {totalEnabled ? '已接入' : '已停用'}
+          {totalEnabled ? uiText('auto.components.560') : uiText('auto.components.561')}
         </span>
         <button
           type="button"
@@ -134,7 +135,7 @@ export const DashboardCrawlerConsole: React.FC<DashboardCrawlerConsoleProps> = (
           className="ml-auto inline-flex items-center gap-1 rounded-md border border-border/50 px-2 py-1 text-[10px] text-muted-foreground transition hover:border-cyan-400/50 hover:text-foreground disabled:opacity-40"
         >
           {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-          状态
+          {uiText('auto.components.15')}
         </button>
         <button
           type="button"
@@ -144,23 +145,23 @@ export const DashboardCrawlerConsole: React.FC<DashboardCrawlerConsoleProps> = (
           className="inline-flex items-center gap-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] text-cyan-600 transition hover:border-cyan-400/60 disabled:cursor-not-allowed disabled:opacity-40 dark:text-cyan-300"
         >
           {running ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-          立即采集
+          {uiText('auto.components.562')}
         </button>
       </header>
 
       {!totalEnabled ? (
         <p className="text-xs text-muted-foreground">
-          爬虫已按配置停用（DSA_CRAWLER_ENABLED=false 或前端开关关闭）。
+          {uiText('auto.components.563')}
         </p>
       ) : (
         <>
           <div className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-muted-foreground sm:grid-cols-3">
-            <span>引擎 <b className="text-foreground/80">{status?.engine || '--'}</b></span>
-            <span>模式 <b className="text-foreground/80">{status?.runtimeMode || '--'}</b></span>
-            <span>缓存 <b className="text-foreground/80">{status?.cacheEntries ?? '--'} 条</b></span>
+            <span>{uiText('auto.components.426')} <b className="text-foreground/80">{status?.engine || '--'}</b></span>
+            <span>{uiText('auto.components.564')} <b className="text-foreground/80">{status?.runtimeMode || '--'}</b></span>
+            <span>{uiText('auto.components.565')} <b className="text-foreground/80">{status?.cacheEntries ?? '--'} {uiText('auto.components.566')}</b></span>
             <span>TTL <b className="text-foreground/80">{status?.cacheTtlSeconds ?? '--'}s</b></span>
-            <span>浏览器 <b className="text-foreground/80">{status?.browserPathConfigured ? '就绪' : 'HTTP 模式'}</b></span>
-            <span>最近运行 <b className="text-foreground/80">{status?.lastRuns?.length ?? 0}</b></span>
+            <span>{uiText('auto.components.567')} <b className="text-foreground/80">{status?.browserPathConfigured ? uiText('auto.components.568') : uiText('auto.components.569')}</b></span>
+            <span>{uiText('auto.components.570')} <b className="text-foreground/80">{status?.lastRuns?.length ?? 0}</b></span>
           </div>
 
           <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px]">
@@ -173,15 +174,15 @@ export const DashboardCrawlerConsole: React.FC<DashboardCrawlerConsoleProps> = (
               </span>
             ) : (
               <span className="text-muted-foreground">
-                {active ? '抓取中…' : phase === 'error' ? '最近一次失败' : '暂无回流数据'}
+                {active ? uiText('auto.components.571') : phase === 'error' ? uiText('auto.components.572') : uiText('auto.components.573')}
               </span>
             )}
             {payload ? (
               <>
-                <span className="text-muted-foreground">{bars.length} 根</span>
+                <span className="text-muted-foreground">{bars.length} {uiText('auto.components.574')}</span>
                 <span className="text-muted-foreground">{timeOf(payload.fetchedAt)}</span>
                 <span className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-px text-emerald-500">
-                  校验 {payload.dataQuality.ok ? '通过' : '异常'}
+                  {uiText('auto.components.575')} {payload.dataQuality.ok ? uiText('auto.components.576') : uiText('auto.components.577')}
                 </span>
                 <span className="ml-auto font-mono opacity-60">#{payload.checksum.slice(0, 10)}</span>
               </>
@@ -192,7 +193,7 @@ export const DashboardCrawlerConsole: React.FC<DashboardCrawlerConsoleProps> = (
             <p className="truncate text-[10px] text-amber-500">{stateError || error}</p>
           ) : (
             <p className="text-[9px] text-muted-foreground">
-              调度由 WS `subscribe_crawler` 与手动 `run` 共用同一采集闸门；结果同源写入中枢与大屏。
+              {uiText('auto.components.578')}
             </p>
           )}
         </>

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { SectorRankings } from '../../types/analysis';
 import { SectorHeatmap } from './SectorHeatmap';
+import { uiText } from '../../i18n/translate';
 
 export interface SystemControlCenterProps {
   /** 正在运行中的任务数量（仅用于「就绪」判定；运行中胶囊已上移到页眉） */
@@ -85,7 +86,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
       <div className="flex items-center justify-between text-xs font-semibold text-muted-text">
         <div className="flex items-center gap-1.5">
           <Activity className="w-3.5 h-3.5 text-primary" />
-          <span>系统控制中心</span>
+          <span>{uiText('auto.components.1151')}</span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -94,7 +95,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
           {activeTaskCount === 0 ? (
             <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 border border-green-500/20 text-[10px] font-medium">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
-              就绪
+              {uiText('auto.components.568')}
             </span>
           ) : null}
 
@@ -103,7 +104,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             type="button"
             onClick={handleRefreshClick}
             disabled={spinning}
-            aria-label="一键清理缓存"
+            aria-label={uiText('auto.components.1152')}
             data-tooltip="一键清理缓存"
             className="group flex items-center justify-center w-6 h-6 rounded-full bg-surface/80 border border-border/50 text-muted-text hover:text-primary hover:border-primary/40 hover:bg-primary/10 transition-all duration-200 active:scale-90 disabled:opacity-60"
           >
@@ -129,7 +130,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             }`}
           >
             <Sunrise className="w-3.5 h-3.5 shrink-0 text-amber-400 transition-transform group-hover:scale-110" />
-            <span className="whitespace-nowrap">开盘前研判</span>
+            <span className="whitespace-nowrap">{uiText('auto.components.1153')}</span>
           </button>
         ) : null}
         {onOpenMarketReview ? (
@@ -137,7 +138,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             type="button"
             onClick={onOpenMarketReview}
             aria-pressed={marketReviewActive}
-            aria-label="打开大盘复盘面板"
+            aria-label={uiText('auto.components.1154')}
             data-testid="system-control-market-review-entry"
             className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl border text-[11px] font-semibold transition-all text-center group shadow-sm sm:text-xs ${
               marketReviewActive
@@ -146,7 +147,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5 shrink-0 text-sky-400 transition-transform group-hover:scale-110" />
-            <span className="whitespace-nowrap">大盘复盘</span>
+            <span className="whitespace-nowrap">{uiText('auto.components.1079')}</span>
           </button>
         ) : null}
         <button
@@ -155,7 +156,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
           className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl bg-surface/70 border border-border/50 text-foreground hover:bg-surface/90 hover:border-primary/40 hover:text-primary transition-all text-center text-xs font-semibold group shadow-sm"
         >
           <Sliders className="w-3.5 h-3.5 text-primary group-hover:scale-110 transition-transform" />
-          <span>运行配置</span>
+          <span>{uiText('auto.components.1155')}</span>
         </button>
 
         <button
@@ -164,7 +165,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
           className="relative flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl bg-surface/70 border border-border/50 text-foreground hover:bg-surface/90 hover:border-violet-500/40 hover:text-violet-500 transition-all text-center text-xs font-semibold group shadow-sm"
         >
           <Layers className="w-3.5 h-3.5 text-violet-500 group-hover:scale-110 transition-transform" />
-          <span>任务面板</span>
+          <span>{uiText('auto.components.1156')}</span>
           {/* 运行中任务数已由页眉胶囊统一展示，这里不再重复挂角标 */}
         </button>
       </div>

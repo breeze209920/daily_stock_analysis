@@ -14,6 +14,7 @@ import type { StockCategoryItem, StockCategoryTag as StockCategoryTagType } from
 import { Badge } from '../common';
 import { StockCategoryTag } from '../category/StockCategoryTag';
 import { CallAuctionBadge } from '../auction/CallAuctionBadge';
+import { uiText } from '../../i18n/translate';
 
 interface ReportMetaChipsProps {
   /** 当前报告的元信息（沿用 ReportOverview 的同一份数据，不新增请求口径） */
@@ -136,10 +137,10 @@ export const ReportMetaChips: React.FC<ReportMetaChipsProps> = ({ meta, classNam
         <button
           onClick={handleMultiDimensionAsk}
           className="shrink-0 inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
-          aria-label="一键多维度问股"
+          aria-label={uiText('auto.components.1932')}
         >
           <Sparkles className="h-3 w-3" />
-          一键多维度问股
+          {uiText('auto.components.1932')}
         </button>
       ) : null}
       {createdAtLabel ? (

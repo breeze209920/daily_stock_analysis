@@ -20,6 +20,7 @@ import {
   type GalaxyNode,
   type Viewport,
 } from '../../utils/forceClusterLayout';
+import { uiText } from '../../i18n/translate';
 
 export interface IndustryForceGalaxyPanelProps {
   selectedStockCode?: string;
@@ -811,14 +812,14 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
     <div ref={panelRef} className={`dashboard-card overflow-hidden p-0 ${className}`} data-testid="industry-force-galaxy">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-sm font-bold text-foreground">行业势力图</span>
+          <span className="text-sm font-bold text-foreground">{uiText('auto.components.798')}</span>
           {selectedStockName ? (
-            <span className="truncate text-[10px] text-primary">聚焦 {selectedStockName}</span>
+            <span className="truncate text-[10px] text-primary">{uiText('auto.components.787')} {selectedStockName}</span>
           ) : null}
           <span className="truncate text-[10px] text-muted-text">
             {snapshot
               ? `${snapshot.tradeDate || ''} · 一级 ${snapshot.industries.filter((i) => i.level === 1).length} / 二级 ${snapshot.industries.filter((i) => i.level === 2).length}`
-              : '加载中…'}
+              : uiText('auto.components.333')}
           </span>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
@@ -826,7 +827,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
             type="button"
             onClick={() => zoomBy(1.25)}
             className="rounded-md p-1 text-muted-text hover:bg-hover hover:text-foreground"
-            aria-label="放大"
+            aria-label={uiText('auto.components.799')}
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -834,7 +835,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
             type="button"
             onClick={() => zoomBy(0.8)}
             className="rounded-md p-1 text-muted-text hover:bg-hover hover:text-foreground"
-            aria-label="缩小"
+            aria-label={uiText('auto.components.800')}
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
@@ -842,7 +843,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
             type="button"
             onClick={resetView}
             className="rounded-md p-1 text-muted-text hover:bg-hover hover:text-foreground"
-            aria-label="重置视图"
+            aria-label={uiText('auto.components.801')}
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
@@ -853,10 +854,10 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
               setExpandedStocks(new Set());
             }}
             className="flex items-center gap-1 rounded-md border border-border/50 px-1.5 py-0.5 text-[10px] text-muted-text hover:text-foreground"
-            aria-label="恢复默认展开层级"
+            aria-label={uiText('auto.components.802')}
           >
             <Maximize2 className="h-3 w-3" />
-            重置层级
+            {uiText('auto.components.803')}
           </button>
         </div>
       </div>
@@ -883,7 +884,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
 
         {loading && !snapshot ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-muted-text">
-            正在加载势力图…
+            {uiText('auto.components.804')}
           </div>
         ) : null}
         {!loading && message && !snapshot ? (
@@ -893,19 +894,19 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
         ) : null}
 
         <div className="pointer-events-none absolute bottom-2 left-3 space-y-0.5 text-[10px] text-muted-text">
-          <div>滚轮缩放 · 拖空白平移 · 拖节点后自动回弹 · 双击复位</div>
+          <div>{uiText('auto.components.805')}</div>
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-danger" />涨
+              <span className="h-2 w-2 rounded-full bg-danger" />{uiText('auto.components.806')}
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-success" />跌
+              <span className="h-2 w-2 rounded-full bg-success" />{uiText('auto.components.807')}
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-px w-4 bg-border" />从属
+              <span className="h-px w-4 bg-border" />{uiText('auto.components.808')}
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-px w-4 border-t border-dashed border-primary" />关联
+              <span className="h-px w-4 border-t border-dashed border-primary" />{uiText('auto.components.644')}
             </span>
           </div>
         </div>

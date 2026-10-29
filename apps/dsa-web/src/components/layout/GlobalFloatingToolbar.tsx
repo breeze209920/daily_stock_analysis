@@ -14,6 +14,7 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { reasoningHubStatusLabel, useOptionalReasoningHub } from '../../contexts/ReasoningHubContext';
+import { uiText } from '../../i18n/translate';
 
 interface QuickAction {
   label: string;
@@ -84,7 +85,7 @@ export function GlobalFloatingToolbar() {
           <div className="flex items-center justify-between border-b border-border/40 px-3 py-2">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
               <Bot className="h-3.5 w-3.5" />
-              快捷操作
+              {uiText('auto.components.1628')}
             </span>
             <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
               <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
@@ -117,7 +118,7 @@ export function GlobalFloatingToolbar() {
 
       <button
         type="button"
-        aria-label={open ? '收起快捷操作' : '展开快捷操作'}
+        aria-label={open ? uiText('auto.components.2571') : uiText('auto.components.2572')}
         aria-expanded={open}
         onClick={() => setOpenFor(open ? null : location.pathname)}
         className="relative flex h-11 w-11 items-center justify-center rounded-full border border-border/60 bg-background/95 text-foreground shadow-lg backdrop-blur transition-transform hover:scale-105"

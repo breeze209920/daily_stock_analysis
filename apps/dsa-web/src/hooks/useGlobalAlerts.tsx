@@ -5,6 +5,7 @@ import { notification } from '../components/common/Message';
 import { useNavigate } from 'react-router-dom';
 import { useStockPoolStore } from '../stores/stockPoolStore';
 import { pollIntervalMs } from '../utils/realtime';
+import { uiText } from '../i18n/translate';
 
 export function useGlobalAlerts() {
   const navigate = useNavigate();
@@ -59,7 +60,7 @@ export function useGlobalAlerts() {
                   navigate('/');
                 }}
               >
-                去查看
+                {uiText('auto.hooks.1')}
               </button>
             ),
             key: notif.id.toString(),

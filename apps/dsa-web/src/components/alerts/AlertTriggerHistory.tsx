@@ -6,6 +6,7 @@ import type { AlertTriggerItem } from '../../types/alerts';
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel } from '../../utils/marketPhase';
 import { buildAlertAdvice, ADVICE_TONE_CLASS } from '../../utils/alertAdvice';
+import { uiText } from '../../i18n/translate';
 
 const statusLabel: Record<string, string> = {
   triggered: '已触发',
@@ -35,8 +36,8 @@ function renderPhaseQuality(trigger: AlertTriggerItem): React.ReactNode {
   }
   return (
     <div className="space-y-1">
-      {phase ? <Badge variant="default">{phase.replace('市场阶段: ', '').replace('市场阶段：', '')}</Badge> : null}
-      {quality ? <div className="text-xs text-secondary-text">质量：{quality}</div> : null}
+      {phase ? <Badge variant="default">{phase.replace(uiText('auto.components.7') + ' ', '').replace(uiText('auto.components.8'), '')}</Badge> : null}
+      {quality ? <div className="text-xs text-secondary-text">{uiText('auto.components.9')}{quality}</div> : null}
       {limitations.length ? (
         <div className="max-w-[180px] text-xs text-muted-text">{limitations.join('；')}</div>
       ) : null}
@@ -57,13 +58,13 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({
   onViewNotifications,
 }) => {
   return (
-    <Card title="触发历史" subtitle="评估记录" variant="bordered" padding="md">
-      {isLoading ? <Loading label="正在加载触发历史" /> : null}
+    <Card title={uiText('auto.components.10')} subtitle={uiText('auto.components.11')} variant="bordered" padding="md">
+      {isLoading ? <Loading label={uiText('auto.components.12')} /> : null}
       {!isLoading && triggers.length === 0 ? (
         <EmptyState
           icon={<Activity className="h-6 w-6" />}
-          title="暂无触发历史"
-          description="后台评估会记录 triggered、skipped、degraded 和 failed 状态；正常未触发不会写入历史。"
+          title={uiText('auto.components.13')}
+          description={uiText('auto.components.14')}
         />
       ) : null}
       {!isLoading && triggers.length > 0 ? (
@@ -71,16 +72,16 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({
           <table className="w-full min-w-[980px] text-left text-sm">
             <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
               <tr>
-                <th className="px-3 py-2 font-medium">状态</th>
-                <th className="px-3 py-2 font-medium">阶段 / 质量</th>
-                <th className="px-3 py-2 font-medium">目标</th>
-                <th className="px-3 py-2 font-medium">观察值</th>
-                <th className="px-3 py-2 font-medium">阈值</th>
-                <th className="px-3 py-2 font-medium">数据源</th>
-                <th className="px-3 py-2 font-medium">数据时间</th>
-                <th className="px-3 py-2 font-medium">原因</th>
-                <th className="px-3 py-2 font-medium">应对建议</th>
-                <th className="px-3 py-2 font-medium">通知</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.15')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.16')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.17')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.18')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.19')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.20')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.21')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.22')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.23')}</th>
+                <th className="px-3 py-2 font-medium">{uiText('auto.components.24')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/40">
@@ -125,7 +126,7 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({
                     {onViewNotifications ? (
                       <Button size="xsm" variant="outline" onClick={() => onViewNotifications(trigger)}>
                         <BellRing className="mr-1 h-3 w-3" />
-                        通知
+                        {uiText('auto.components.24')}
                       </Button>
                     ) : null}
                   </td>

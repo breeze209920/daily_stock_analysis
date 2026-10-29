@@ -1,6 +1,7 @@
 import type React from 'react';
 import { Badge, Tooltip } from '../common';
 import type { NewStockItem } from '../../types/newStocks';
+import { uiText } from '../../i18n/translate';
 
 interface NewStockTableProps {
   items: NewStockItem[];
@@ -15,14 +16,14 @@ const renderCountdownBadge = (item: NewStockItem) => {
     return <span className="text-muted-text">--</span>;
   }
   if (item.noLimitTradingDays === 0) {
-    return <Badge variant="info">首日 ±44%/−36%</Badge>;
+    return <Badge variant="info">{uiText('auto.components.1617')}</Badge>;
   }
   if (item.noLimitTradingDays === 1) {
-    return <Badge variant="danger">首日无涨跌幅</Badge>;
+    return <Badge variant="danger">{uiText('auto.components.1618')}</Badge>;
   }
   return (
     <Badge variant={item.remainingWindowDays <= 1 ? 'danger' : 'warning'}>
-      剩 {item.remainingWindowDays} 个交易日
+      {uiText('auto.components.1619')} {item.remainingWindowDays} {uiText('auto.components.1588')}
     </Badge>
   );
 };
@@ -38,13 +39,13 @@ export const NewStockTable: React.FC<NewStockTableProps> = ({
       <table className="w-full min-w-[880px] text-left text-sm">
         <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
           <tr>
-            <th className="px-3 py-2 font-medium">代码 / 名称</th>
-            <th className="px-3 py-2 font-medium">上市日</th>
-            <th className="px-3 py-2 font-medium">已交易</th>
-            <th className="px-3 py-2 font-medium">倒计时</th>
-            <th className="px-3 py-2 font-medium">状态</th>
-            <th className="px-3 py-2 font-medium">数据源</th>
-            <th className="px-3 py-2 font-medium">操作</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.1620')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.1585')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.1587')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.1621')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.15')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.20')}</th>
+            <th className="px-3 py-2 font-medium">{uiText('auto.components.748')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border/40">
@@ -61,7 +62,7 @@ export const NewStockTable: React.FC<NewStockTableProps> = ({
                 </div>
               </td>
               <td className="px-3 py-3 text-secondary-text">{item.listingDate ?? '--'}</td>
-              <td className="px-3 py-3 text-secondary-text">{item.tradingDaysElapsed} 个交易日</td>
+              <td className="px-3 py-3 text-secondary-text">{item.tradingDaysElapsed} {uiText('auto.components.1588')}</td>
               <td className="px-3 py-3">
                 {renderCountdownBadge(item)}
               </td>
@@ -76,18 +77,18 @@ export const NewStockTable: React.FC<NewStockTableProps> = ({
               <td className="px-3 py-3">
                 {item.verified ? (
                   item.verifiedBy === 'exchange' ? (
-                    <Tooltip content="交易所上市名录">
-                      <Badge variant="success" aria-label="权威名录">权威名录</Badge>
+                    <Tooltip content={uiText('auto.components.1622')}>
+                      <Badge variant="success" aria-label={uiText('auto.components.1623')}>{uiText('auto.components.1623')}</Badge>
                     </Tooltip>
                   ) : item.verifiedBy === 'multi_source' ? (
-                    <Badge variant="success">多源一致</Badge>
+                    <Badge variant="success">{uiText('auto.components.1624')}</Badge>
                   ) : (
-                    <Badge variant="success">已校验</Badge>
+                    <Badge variant="success">{uiText('auto.components.1625')}</Badge>
                   )
                 ) : item.conflict ? (
-                  <Badge variant="danger">多源冲突·待复核</Badge>
+                  <Badge variant="danger">{uiText('auto.components.1626')}</Badge>
                 ) : (
-                  <span className="text-muted-text">未验证</span>
+                  <span className="text-muted-text">{uiText('auto.components.583')}</span>
                 )}
               </td>
               <td className="px-3 py-3">
@@ -97,7 +98,7 @@ export const NewStockTable: React.FC<NewStockTableProps> = ({
                   aria-label={`复核 ${item.code}`}
                   className="rounded-lg border border-border/70 px-3 py-1 text-xs text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
                 >
-                  复核
+                  {uiText('auto.components.1627')}
                 </button>
               </td>
             </tr>

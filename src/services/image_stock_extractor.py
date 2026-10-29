@@ -54,6 +54,18 @@ EXTRACT_PROMPT = """请分析这张股票市场截图或图片，提取其中所
 
 禁止只返回代码数组如 ["159887","512880"]，必须使用对象格式。若未找到任何股票代码，返回：[]"""
 
+
+def _resolve_extract_prompt() -> str:
+    """Return the admin override for the extraction prompt, or the code default."""
+    try:
+        from src.services.prompt_registry import resolve_prompt
+
+        return resolve_prompt("prompt.image.extract") or EXTRACT_PROMPT
+    except Exception as exc:  # noqa: BLE001 - 覆盖值失效时回退代码默认
+        logger.debug("读取截图提取提示词覆盖失败: %s", exc)
+        return EXTRACT_PROMPT
+
+
 # Valid confidence values; invalid ones normalized to medium
 _VALID_CONFIDENCE = frozenset({"high", "medium", "low"})
 
@@ -290,6 +302,9 @@ def _call_litellm_vision(
     if not keys:
         raise ValueError(f"No API key found for vision model {model}")
     key = api_key if api_key and api_key in keys else random.choice(keys)
+
+    if not prompt:
+        prompt = _resolve_extract_prompt()
 
     data_url = f"data:{mime_type};base64,{image_b64}"
     call_kwargs: dict = {

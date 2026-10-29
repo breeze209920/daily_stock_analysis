@@ -11,6 +11,7 @@ import {
   StockHistoryTrendDrawer,
 } from './lazyHomePanels';
 import { ConsoleIconAction, formatPoolAge } from './homeConsoleUi';
+import { uiText } from '../../i18n/translate';
 
 type HistoryDrawerProps = React.ComponentProps<typeof StockHistoryTrendDrawer>;
 type SummaryProps = React.ComponentProps<typeof ReportSummary>;
@@ -113,12 +114,12 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
         data-testid="console-pool-hint"
         className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-2.5 py-1 text-[10px] text-muted-text"
       >
-        <span className="font-semibold text-amber-400">公共池</span>
-        <span>报告更新于 {formatPoolAge(poolReport.generatedAt)}</span>
+        <span className="font-semibold text-amber-400">{uiText('auto.components.1515')}</span>
+        <span>{uiText('auto.pages.675')} {formatPoolAge(poolReport.generatedAt)}</span>
         {poolReport.stale ? (
-          <span className="text-amber-400">· 正在后台刷新；也可点“重新分析”立即更新本账户并写回公共池</span>
+          <span className="text-amber-400">{uiText('auto.pages.676')}</span>
         ) : (
-          <span>· 点“重新分析”会更新本账户并写回公共池</span>
+          <span>{uiText('auto.pages.677')}</span>
         )}
       </div>
     ) : null}
@@ -154,7 +155,7 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
                 data-testid="console-current-stock"
                 className="flex min-w-0 items-baseline gap-1.5"
               >
-                <span className="shrink-0 text-[10px] font-medium text-muted-text">正在浏览</span>
+                <span className="shrink-0 text-[10px] font-medium text-muted-text">{uiText('auto.pages.661')}</span>
                 {consoleStockName ? (
                   <span className="truncate text-sm font-bold leading-none text-foreground">
                     {consoleStockName}

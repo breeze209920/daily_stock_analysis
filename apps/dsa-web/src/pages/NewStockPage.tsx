@@ -26,6 +26,7 @@ import { NewStockTable } from '../components/ipo/NewStockTable';
 import { useNewStockAlerts } from '../hooks/useNewStockAlerts';
 import { useIpoStore } from '../stores/ipoStore';
 import type { NewStockItem, NewStockReviewDecision, NewStockStatusFilter } from '../types/newStocks';
+import { uiText } from '../i18n/translate';
 
 const STATUS_OPTIONS = [
   { value: 'all', label: '全部' },
@@ -164,8 +165,8 @@ const NewStockPage: React.FC = () => {
     <AppPage className="space-y-3">
       <PageHeader
         eyebrow="New Stock Radar"
-        title="新股识别"
-        description="自动识别次新股上市日与各板块无涨跌幅限制期，多数据源交叉校验，并在无涨跌幅期结束时提醒。"
+        title={uiText('auto.components.579')}
+        description={uiText('auto.pages.228')}
         actions={(
           <>
             <Tooltip content={soundEnabled ? '关闭新股提示音' : '开启新股提示音'}>
@@ -213,7 +214,7 @@ const NewStockPage: React.FC = () => {
       ) : null}
 
       <SectionCard
-        title="新股清单"
+        title={uiText('auto.components.584')}
         subtitle="New Stock List"
         actions={(
           <div className="flex flex-wrap items-end gap-3">
@@ -235,21 +236,21 @@ const NewStockPage: React.FC = () => {
         )}
       >
         {listData?.updatedAt ? (
-          <p className="mb-3 text-xs text-muted-text">最近识别时间：{listData.updatedAt}</p>
+          <p className="mb-3 text-xs text-muted-text">{uiText('auto.pages.229')}{listData.updatedAt}</p>
         ) : null}
 
         {listLoading && !listData ? (
-          <Loading label="正在加载新股清单" />
+          <Loading label={uiText('auto.pages.230')} />
         ) : items.length === 0 ? (
           <EmptyState
             icon={<Rocket className="h-6 w-6" />}
-            title="暂无新股跟踪数据"
-            description="点击右上角「刷新识别」扫描最近的次新股清单。"
+            title={uiText('auto.pages.231')}
+            description={uiText('auto.pages.232')}
           />
         ) : filteredItems.length === 0 ? (
           <EmptyState
-            title="没有匹配的新股"
-            description="试试调整状态筛选或关键字。"
+            title={uiText('auto.pages.233')}
+            description={uiText('auto.pages.234')}
           />
         ) : (
           <NewStockTable
@@ -260,15 +261,15 @@ const NewStockPage: React.FC = () => {
         )}
       </SectionCard>
 
-      <SectionCard title="准确率明细" subtitle="Accuracy">
+      <SectionCard title={uiText('auto.pages.235')} subtitle="Accuracy">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatCard label="双源一致" tone="success" value={stats?.verified ?? 0} />
-          <StatCard label="多源冲突" tone="danger" value={stats?.conflicts ?? 0} />
-          <StatCard label="未验证" tone="warning" value={stats?.unverified ?? 0} />
-          <StatCard label="人工修正" tone="primary" value={stats?.corrected ?? 0} />
+          <StatCard label={uiText('auto.components.581')} tone="success" value={stats?.verified ?? 0} />
+          <StatCard label={uiText('auto.components.582')} tone="danger" value={stats?.conflicts ?? 0} />
+          <StatCard label={uiText('auto.components.583')} tone="warning" value={stats?.unverified ?? 0} />
+          <StatCard label={uiText('auto.pages.236')} tone="primary" value={stats?.corrected ?? 0} />
         </div>
         <div className="mt-4">
-          <h3 className="text-sm font-semibold text-foreground">优化建议</h3>
+          <h3 className="text-sm font-semibold text-foreground">{uiText('auto.pages.237')}</h3>
           {suggestions.length > 0 ? (
             <ul className="mt-2 space-y-1.5">
               {suggestions.map((suggestion, index) => (
@@ -276,7 +277,7 @@ const NewStockPage: React.FC = () => {
               ))}
             </ul>
           ) : (
-            <p className="mt-2 text-sm text-muted-text">暂无优化建议。</p>
+            <p className="mt-2 text-sm text-muted-text">{uiText('auto.pages.238')}</p>
           )}
         </div>
       </SectionCard>

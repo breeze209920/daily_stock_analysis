@@ -4,6 +4,7 @@ import { portfolioExposureApi } from '../../api/portfolioExposure';
 import type { PortfolioExposureData } from '../../api/portfolioExposure';
 import { PieChart as ChartPieIcon } from 'lucide-react';
 import { notification } from '../common/Message';
+import { uiText } from '../../i18n/translate';
 
 const COLORS = ['#4F46E5', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#3B82F6', '#EC4899', '#14B8A6', '#F97316', '#6366F1'];
 
@@ -52,14 +53,14 @@ export const PortfolioExposureWidget: React.FC<Props> = ({ priorityFilter, title
   }, [data]);
 
   if (loading) {
-    return <div className="h-64 flex items-center justify-center text-muted-text">正在加载敞口数据...</div>;
+    return <div className="h-64 flex items-center justify-center text-muted-text">{uiText('auto.components.1880')}</div>;
   }
 
   if (!data || data.total_value === 0) {
     return (
       <div className="bg-card rounded-xl shadow-sm border border-border/60 p-6 flex flex-col items-center justify-center text-muted-text h-64">
         <ChartPieIcon className="w-12 h-12 mb-2 opacity-50" />
-        <p>暂无敞口数据</p>
+        <p>{uiText('auto.components.1881')}</p>
       </div>
     );
   }
@@ -70,13 +71,13 @@ export const PortfolioExposureWidget: React.FC<Props> = ({ priorityFilter, title
         <ChartPieIcon className="w-5 h-5 text-indigo-500" />
         {title} 
         <span className="text-sm font-normal text-secondary-text ml-auto">
-          总持仓价值: ¥{(data.total_value / 10000).toFixed(2)}万
+          {uiText('auto.components.1882')}{(data.total_value / 10000).toFixed(2)}{uiText('auto.components.1883')}
         </span>
       </h3>
       
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <div className="flex flex-col">
-          <h4 className="text-sm font-medium text-secondary-text mb-4 text-center">行业资金分布</h4>
+          <h4 className="text-sm font-medium text-secondary-text mb-4 text-center">{uiText('auto.components.1884')}</h4>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -108,7 +109,7 @@ export const PortfolioExposureWidget: React.FC<Props> = ({ priorityFilter, title
         </div>
 
         <div className="flex flex-col">
-          <h4 className="text-sm font-medium text-secondary-text mb-4 text-center">十大重仓股分布</h4>
+          <h4 className="text-sm font-medium text-secondary-text mb-4 text-center">{uiText('auto.components.1885')}</h4>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={barData} layout="vertical" margin={{ top: 0, right: 30, left: 40, bottom: 0 }}>

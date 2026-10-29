@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { uiText } from '../../i18n/translate';
 
 type NoticeType = 'success' | 'error' | 'info' | 'warning';
 
@@ -101,7 +102,7 @@ const NoticeGroupCard: React.FC<{ notice: Notice; onClose: () => void }> = ({ no
           <div className="flex items-center gap-1.5">
             <span className="min-w-0 truncate text-sm font-semibold">{notice.groupLabel ?? notice.message}</span>
             <span className="shrink-0 rounded-full bg-black/10 px-1.5 py-px text-[10px] font-bold dark:bg-white/15">
-              {items.length} 只
+              {items.length} {uiText('auto.components.292')}
             </span>
           </div>
 
@@ -131,14 +132,14 @@ const NoticeGroupCard: React.FC<{ notice: Notice; onClose: () => void }> = ({ no
               onClick={() => setExpanded((value) => !value)}
               className="mt-1.5 text-[11px] font-semibold opacity-80 transition-opacity hover:opacity-100"
             >
-              {expanded ? '收起 ▴' : `展开全部 ${items.length} 只 ▾`}
+              {expanded ? uiText('auto.components.293') : `展开全部 ${items.length} 只 ▾`}
             </button>
           ) : null}
         </div>
 
         <button
           type="button"
-          aria-label="关闭通知"
+          aria-label={uiText('auto.components.294')}
           className="shrink-0 text-lg leading-none opacity-70 hover:opacity-100"
           onClick={onClose}
         >
@@ -174,7 +175,7 @@ function renderNotices() {
               </div>
               <button
                 type="button"
-                aria-label="关闭通知"
+                aria-label={uiText('auto.components.294')}
                 className="shrink-0 text-lg leading-none opacity-70 hover:opacity-100"
                 onClick={(event) => {
                   event.stopPropagation();

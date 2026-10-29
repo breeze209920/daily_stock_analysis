@@ -36,6 +36,18 @@ from src.storage import get_db
 logger = logging.getLogger(__name__)
 
 
+def _resolve_prompt_with_default(prompt_id: str, default: str) -> str:
+    """Return the admin override for ``prompt_id``; fall back to the code constant."""
+    try:
+        from src.services.prompt_registry import resolve_prompt
+
+        resolved = resolve_prompt(prompt_id)
+    except Exception as exc:  # noqa: BLE001 - 提示词覆盖失效不能阻断主流程
+        logger.debug("读取提示词覆盖失败 %s: %s", prompt_id, exc)
+        return default
+    return resolved or default
+
+
 # ============================================================
 # Agent result
 # ============================================================
@@ -541,7 +553,7 @@ class AgentExecutor:
         prompt_template = (
             LEGACY_DEFAULT_AGENT_SYSTEM_PROMPT
             if self.use_legacy_default_prompt
-            else AGENT_SYSTEM_PROMPT
+            else _resolve_prompt_with_default("prompt.agent.system", AGENT_SYSTEM_PROMPT)
         )
         system_prompt = prompt_template.format(
             market_role=market_role,
@@ -593,7 +605,7 @@ class AgentExecutor:
         prompt_template = (
             LEGACY_DEFAULT_CHAT_SYSTEM_PROMPT
             if self.use_legacy_default_prompt
-            else CHAT_SYSTEM_PROMPT
+            else _resolve_prompt_with_default("prompt.chat.system", CHAT_SYSTEM_PROMPT)
         )
         system_prompt = prompt_template.format(
             market_role=market_role,

@@ -5,6 +5,7 @@ import { LayoutDashboard } from 'lucide-react';
 import { Tooltip } from '../common/Tooltip';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
+import { uiText } from '../../i18n/translate';
 
 const StockKLineDrawer = lazy(() =>
   import('../charts/StockKLineDrawer').then((module) => ({
@@ -55,7 +56,7 @@ export const SymbolLink: React.FC<SymbolLinkProps> = ({ code, name, showConsole 
 
   return (
     <span className="inline-flex items-center gap-1">
-      <Tooltip content="查看走势曲线图">
+      <Tooltip content={uiText('auto.components.2455')}>
         <button
           type="button"
           onClick={() => setChartOpen(true)}
@@ -65,7 +66,7 @@ export const SymbolLink: React.FC<SymbolLinkProps> = ({ code, name, showConsole 
         </button>
       </Tooltip>
       {showConsole ? (
-        <Tooltip content="进入中控台">
+        <Tooltip content={uiText('auto.components.2456')}>
           <button
             type="button"
             onClick={goConsole}

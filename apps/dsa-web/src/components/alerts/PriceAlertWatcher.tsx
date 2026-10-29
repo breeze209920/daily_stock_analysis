@@ -6,6 +6,7 @@ import { alertsApi } from '../../api/alerts';
 import type { AlertTriggerItem } from '../../types/alerts';
 import { pollIntervalMs } from '../../utils/realtime';
 import { Button } from '../common/Button';
+import { uiText } from '../../i18n/translate';
 
 /** 轮询间隔：后台 worker 本身按分钟级评测，这里 20 秒拉一次足够「及时」又不打扰服务。 */
 const DEFAULT_POLL_MS = 20_000;
@@ -171,34 +172,34 @@ export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs }) => 
                 {name ? `${name} ${trigger.target}` : trigger.target}
               </span>
               <span className="font-mono text-xs font-semibold text-warning">
-                现价 {fmtNumber(trigger.observedValue)}
+                {uiText('auto.components.25')} {fmtNumber(trigger.observedValue)}
               </span>
               {trigger.threshold != null ? (
                 <span className="ml-auto font-mono text-[11px] text-muted-text">
-                  参考 {fmtNumber(trigger.threshold)}
+                  {uiText('auto.components.26')} {fmtNumber(trigger.threshold)}
                 </span>
               ) : null}
             </div>
             <div className="space-y-2 px-3 py-2">
-              <p className="text-xs leading-5 text-secondary-text">{trigger.reason || '触发价格提醒'}</p>
+              <p className="text-xs leading-5 text-secondary-text">{trigger.reason || uiText('auto.components.27')}</p>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-text">
                 <span className="flex items-center gap-1">
                   <Info className="h-3 w-3" />
-                  {trigger.dataTimestamp ? `${fmtTime(trigger.dataTimestamp)} 行情` : '实时行情'}
+                  {trigger.dataTimestamp ? `${fmtTime(trigger.dataTimestamp)} 行情` : uiText('auto.components.28')}
                 </span>
-                <span>触发于 {fmtTime(trigger.triggeredAt) || '--'}</span>
+                <span>{uiText('auto.components.29')} {fmtTime(trigger.triggeredAt) || '--'}</span>
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-2">
               <Button size="xsm" variant="ghost" onClick={mute}>
-                <VolumeX className="mr-1 h-3.5 w-3.5" /> 静音 30 分钟
+                <VolumeX className="mr-1 h-3.5 w-3.5" /> {uiText('auto.components.30')}
               </Button>
               <Button
                 size="xsm"
                 variant="secondary"
                 onClick={() => setQueue((prev) => prev.filter((item) => item.id !== trigger.id))}
               >
-                <X className="mr-1 h-3.5 w-3.5" /> 知道了
+                <X className="mr-1 h-3.5 w-3.5" /> {uiText('auto.components.31')}
               </Button>
             </div>
           </div>
@@ -206,7 +207,7 @@ export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs }) => 
       })}
       {muted ? (
         <div className="pointer-events-auto self-end rounded-md border border-border/50 bg-background/85 px-2 py-1 text-right text-[11px] text-muted-text">
-          提醒已静音，历史仍可在「告警中心」查看
+          {uiText('auto.components.32')}
         </div>
       ) : null}
     </div>

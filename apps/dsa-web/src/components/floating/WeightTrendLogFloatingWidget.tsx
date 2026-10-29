@@ -19,6 +19,7 @@ import { areStockCodesEquivalent } from '../../utils/stockCode';
 import { pollIntervalMs } from '../../utils/realtime';
 import { Tooltip } from '../common';
 import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
+import { uiText } from '../../i18n/translate';
 
 export const WeightTrendLogFloatingWidget: React.FC = () => {
   const navigate = useNavigate();
@@ -122,12 +123,12 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
     >
       {/* ── 收起态：悬浮图标按钮 ── */}
       {!isOpen ? (
-        <Tooltip content="全链路权重趋势" side="top">
+        <Tooltip content={uiText('auto.components.1391')} side="top">
           <button
             type="button"
             onClick={() => setIsOpen(true)}
             className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
-            aria-label="打开全链路权重评分趋势日志浮窗"
+            aria-label={uiText('auto.components.1392')}
           >
             <span
               className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
@@ -147,13 +148,13 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
               </div>
               <div>
                 <h3 className="font-bold text-sm text-foreground flex items-center gap-1.5">
-                  <span>全链路权重评分趋势分析</span>
+                  <span>{uiText('auto.components.1393')}</span>
                   <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary font-normal">
-                    时序迭代
+                    {uiText('auto.components.1394')}
                   </span>
                 </h3>
                 <span className="text-[10px] text-muted-text">
-                  多环节权重评分涨跌迭代追踪 · 实时风控
+                  {uiText('auto.components.1395')}
                 </span>
               </div>
             </div>
@@ -168,26 +169,26 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                 value={opacity}
                 onChange={(e) => setOpacity(Number(e.target.value))}
                 className="w-12 h-1 accent-primary opacity-60 hover:opacity-100 transition-opacity"
-                aria-label="调整浮窗透明度"
+                aria-label={uiText('auto.components.1396')}
               />
               {/* 刷新 */}
-              <Tooltip content="刷新日志" side="top">
+              <Tooltip content={uiText('auto.components.1397')} side="top">
                 <button
                   type="button"
                   onClick={() => void fetchLogs()}
                   disabled={loading}
-                  aria-label="刷新日志"
+                  aria-label={uiText('auto.components.1397')}
                   className="p-1 rounded-lg hover:bg-surface text-secondary-text hover:text-foreground transition-colors disabled:opacity-40"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 </button>
               </Tooltip>
               {/* 收起 */}
-              <Tooltip content="收起浮窗" side="top">
+              <Tooltip content={uiText('auto.components.1398')} side="top">
                 <button
                   type="button"
                   onClick={() => setIsOpen(false)}
-                  aria-label="收起浮窗"
+                  aria-label={uiText('auto.components.1398')}
                   className="p-1 rounded-lg hover:bg-surface text-secondary-text hover:text-foreground transition-colors"
                 >
                   <X className="w-4 h-4" />
@@ -223,17 +224,17 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
 
                     <div className="text-xs text-secondary-text flex items-center gap-3">
                       <span>
-                        当前价: <strong className="text-rose-500 font-bold">{activeAlert.current_price.toFixed(2)}</strong> 元
+                        {uiText('auto.components.1399')} <strong className="text-rose-500 font-bold">{activeAlert.current_price.toFixed(2)}</strong> {uiText('auto.components.263')}
                       </span>
                       {activeAlert.cost_price && (
                         <span>
-                          成本价: <strong>{activeAlert.cost_price.toFixed(2)}</strong> 元
+                          {uiText('auto.components.1400')} <strong>{activeAlert.cost_price.toFixed(2)}</strong> {uiText('auto.components.263')}
                         </span>
                       )}
                     </div>
 
                     <p className="text-xs text-rose-500 font-medium pt-0.5 leading-relaxed">
-                      分析依据：{activeAlert.alert_message}
+                      {uiText('auto.components.1401')}{activeAlert.alert_message}
                     </p>
 
                     <div className="border-t border-border/40 pt-2 mt-2">
@@ -242,7 +243,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                         onClick={() => handleDirectToStock(activeAlert.stock_code, activeAlert.stock_name)}
                         className="text-xs font-semibold text-blue-500 hover:text-blue-600 dark:text-blue-400 flex items-center gap-1 transition-colors group-hover:translate-x-0.5 duration-200"
                       >
-                        <span>👆 点击浮窗直达「{activeAlert.stock_name}」控制台详情</span>
+                        <span>{uiText('auto.components.1402')}{activeAlert.stock_name}{uiText('auto.components.1403')}</span>
                       </button>
                     </div>
                   </div>
@@ -255,7 +256,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-secondary-text font-medium">
                   <Filter className="w-3.5 h-3.5 text-primary" />
-                  <span>多维筛选：</span>
+                  <span>{uiText('auto.components.1404')}</span>
                 </div>
                 {/* 时间范围切换 */}
                 <div className="flex items-center bg-card rounded-lg p-0.5 border border-border/50">
@@ -270,7 +271,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                           : 'text-secondary-text hover:text-foreground'
                       }`}
                     >
-                      {tr === 'today' ? '今日实时' : tr === '3d' ? '近3日' : '近7日'}
+                      {tr === 'today' ? uiText('auto.components.1405') : tr === '3d' ? uiText('auto.components.1406') : uiText('auto.components.1407')}
                     </button>
                   ))}
                 </div>
@@ -283,9 +284,9 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                   onChange={(e) => setSelectedStockCode(e.target.value)}
                   className="flex-1 h-7 rounded-lg bg-card border border-border/60 px-2 text-xs text-foreground focus:outline-none focus:border-primary"
                 >
-                  <option value="all">全部自选与持仓标的</option>
-                  <option value="605179">一鸣食品 (605179) [持仓·触及止盈]</option>
-                  <option value="002230">科大讯飞 (002230) [算力龙头]</option>
+                  <option value="all">{uiText('auto.components.1408')}</option>
+                  <option value="605179">{uiText('auto.components.1409')}</option>
+                  <option value="002230">{uiText('auto.components.1410')}</option>
                 </select>
 
                 <label className="flex items-center gap-1 cursor-pointer select-none text-[11px] text-secondary-text hover:text-foreground">
@@ -295,7 +296,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                     onChange={(e) => setOnlyAlerts(e.target.checked)}
                     className="w-3.5 h-3.5 rounded accent-primary"
                   />
-                  <span>仅看异动预警</span>
+                  <span>{uiText('auto.components.1411')}</span>
                 </label>
               </div>
 
@@ -324,10 +325,10 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
               <div className="flex items-center justify-between text-secondary-text text-[11px]">
                 <span className="font-semibold flex items-center gap-1">
                   <Clock className="w-3 h-3 text-primary" />
-                  <span>全链路权重时序迭代记录 ({logs.length} 条)</span>
+                  <span>{uiText('auto.components.1412')}{logs.length} {uiText('auto.components.1413')}</span>
                 </span>
                 <span className="text-[10px] text-muted-text">
-                  最近更新: {data?.evaluated_at?.split(' ')[1] || '刚刚'}
+                  {uiText('auto.components.1414')} {data?.evaluated_at?.split(' ')[1] || uiText('auto.components.1415')}
                 </span>
               </div>
 
@@ -344,7 +345,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                       <span className="text-[10px] text-muted-text">({log.stock_code})</span>
                       {log.is_holding && (
                         <span className="px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-500 text-[9.5px] font-bold border border-amber-500/20">
-                          持仓
+                          {uiText('auto.components.1197')}
                         </span>
                       )}
                     </div>
@@ -354,8 +355,8 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                   {/* 综合评分与变动值 */}
                   <div className="p-2 rounded-lg bg-surface/50 border border-border/30 flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-secondary-text">综合决策总分:</span>
-                      <span className="font-bold text-sm text-foreground">{log.composite_score} 分</span>
+                      <span className="text-[11px] text-secondary-text">{uiText('auto.components.1416')}</span>
+                      <span className="font-bold text-sm text-foreground">{log.composite_score} {uiText('auto.components.35')}</span>
                     </div>
 
                     <div className="flex items-center gap-1">
@@ -368,7 +369,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                           <ArrowDownRight className="w-3 h-3" /> {log.composite_delta}
                         </span>
                       ) : (
-                        <span className="text-[10px] text-muted-text">持平</span>
+                        <span className="text-[10px] text-muted-text">{uiText('auto.components.1417')}</span>
                       )}
                     </div>
                   </div>
@@ -392,7 +393,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                             <span className="font-bold text-foreground">{dim.score}</span>
                           </div>
                           <div className="flex items-center justify-between text-[9.5px]">
-                            <span className="text-muted-text">Δ 变动:</span>
+                            <span className="text-muted-text">{uiText('auto.components.1418')}</span>
                             <span
                               className={`font-semibold ${
                                 dim.delta_score > 0
@@ -413,7 +414,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                   {/* 操作指引 */}
                   <div className="text-[10.5px] text-secondary-text flex items-center justify-between border-t border-border/30 pt-1.5">
                     <span className="truncate max-w-[280px]">
-                      策略建议: <strong className="text-primary">{log.action_advice}</strong>
+                      {uiText('auto.components.1419')} <strong className="text-primary">{log.action_advice}</strong>
                     </span>
                     <ExternalLink className="w-3 h-3 text-muted-text opacity-0 group-hover:opacity-100 transition-opacity" />
                   </div>

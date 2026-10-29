@@ -3,6 +3,7 @@ import { Popover } from '../common';
 import { TrendingUp, ShieldAlert, Zap, Layers, Info } from 'lucide-react';
 import type { CallAuctionEvaluation } from '../../types/callAuction';
 import { formatNumberGrouped } from '../../utils/format';
+import { uiText } from '../../i18n/translate';
 
 interface CallAuctionBadgeProps {
   evaluation?: CallAuctionEvaluation | null;
@@ -78,10 +79,10 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
       <div className="flex items-center justify-between border-b border-border/40 pb-2">
         <div className="flex items-center gap-1.5 font-bold">
           <Layers className="w-3.5 h-3.5 text-primary" />
-          <span>早盘集合竞价量能研判</span>
+          <span>{uiText('auto.components.33')}</span>
         </div>
         <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${styleConfig.tagBg}`}>
-          入场权重 {auction_score > 0 ? `+${auction_score}` : auction_score} 分
+          {uiText('auto.components.34')} {auction_score > 0 ? `+${auction_score}` : auction_score} {uiText('auto.components.35')}
         </span>
       </div>
 
@@ -101,9 +102,9 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
       {/* 集合竞价上下排成交量解构 */}
       <div className="space-y-1.5 bg-muted/20 p-2 rounded-lg border border-border/30">
         <div className="flex items-center justify-between text-[11px] text-muted-text">
-          <span>上排未匹配量（买卖挂单）:</span>
+          <span>{uiText('auto.components.36')}</span>
           <span className="font-mono font-medium text-foreground">
-            红买 {buyPct}% / 绿卖 {sellPct}%
+            {uiText('auto.components.37')} {buyPct}{uiText('auto.components.38')} {sellPct}%
           </span>
         </div>
         {/* 买卖委托能量条 */}
@@ -114,17 +115,17 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
           />
         </div>
         <div className="flex items-center justify-between text-[10px] text-muted-text/80 pt-0.5">
-          <span className="text-emerald-500">🔴 买盘委托: {formatNumberGrouped(unmatched_buy_volume, { digits: 3 })} 股</span>
-          <span className="text-rose-500">🟢 卖盘委托: {formatNumberGrouped(unmatched_sell_volume, { digits: 3 })} 股</span>
+          <span className="text-emerald-500">{uiText('auto.components.39')} {formatNumberGrouped(unmatched_buy_volume, { digits: 3 })} {uiText('auto.components.40')}</span>
+          <span className="text-rose-500">{uiText('auto.components.41')} {formatNumberGrouped(unmatched_sell_volume, { digits: 3 })} {uiText('auto.components.40')}</span>
         </div>
 
         <div className="pt-1.5 border-t border-border/30 grid grid-cols-2 gap-2 text-[10.5px]">
           <div>
-            <span className="text-muted-text">下排撮合成交: </span>
-            <span className="font-mono font-semibold text-foreground">{formatNumberGrouped(matched_volume, { digits: 3 })} 股</span>
+            <span className="text-muted-text">{uiText('auto.components.42')} </span>
+            <span className="font-mono font-semibold text-foreground">{formatNumberGrouped(matched_volume, { digits: 3 })} {uiText('auto.components.40')}</span>
           </div>
           <div>
-            <span className="text-muted-text">9:20~9:25真单占比: </span>
+            <span className="text-muted-text">{uiText('auto.components.43')} </span>
             <span className="font-mono font-semibold text-emerald-500">{phase2Pct}%</span>
           </div>
         </div>
@@ -133,7 +134,7 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
       {/* 研判依据 */}
       {reason && (
         <div className="text-[11px] leading-relaxed text-gray-700 dark:text-gray-300 bg-gray-100/80 dark:bg-gray-800 p-2 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm">
-          <span className="text-gray-900 dark:text-gray-100 font-semibold">量化依据：</span>
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">{uiText('auto.components.44')}</span>
           {reason}
         </div>
       )}
@@ -141,14 +142,14 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
       {data_warnings?.length ? (
         <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-2 text-[10px] leading-relaxed text-amber-600 dark:text-amber-400">
           {data_warnings[0]}
-          {!is_live_auction && !is_fallback ? '（开盘承接代理）' : ''}
+          {!is_live_auction && !is_fallback ? uiText('auto.components.45') : ''}
         </div>
       ) : null}
 
       {/* 集合竞价真假单防骗提示 */}
       <div className="text-[9.5px] text-muted-text/70 flex items-start gap-1 pt-0.5">
         <Info className="w-3 h-3 text-muted-text/60 shrink-0 mt-0.5" />
-        <span>9:15~9:20允许撤单（防虚假诱单），9:20~9:25不可撤单（真实挂单主力博弈核心窗口）。</span>
+        <span>{uiText('auto.components.46')}</span>
       </div>
     </div>
   );

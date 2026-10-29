@@ -25,6 +25,7 @@
     },
     "files": [
       "main.js",
+      "copy.js",
       "preload.js",
       "renderer/**/*"
     ],

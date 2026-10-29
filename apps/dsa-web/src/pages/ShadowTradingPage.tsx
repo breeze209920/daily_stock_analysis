@@ -5,6 +5,7 @@ import type { ShadowTradingData } from '../api/shadowTrading';
 import { BarChart3 as ChartBarIcon, RefreshCw as ArrowPathIcon } from 'lucide-react';
 import { Modal, notification } from '../components/common';
 import { PortfolioExposureWidget } from '../components/portfolio/PortfolioExposureWidget';
+import { uiText } from '../i18n/translate';
 
 const ShadowTradingPage: React.FC = () => {
   const [data, setData] = useState<ShadowTradingData | null>(null);
@@ -59,10 +60,10 @@ const ShadowTradingPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
             <ChartBarIcon className="w-6 h-6 text-primary" />
-            暗盘模拟与资金曲线 (Shadow Trading)
+            {uiText('auto.pages.365')}
           </h1>
           <p className="mt-1 text-sm text-secondary-text">
-            基于凯利公式的 AI 预测全自动模拟交易，验证真实资本效率。
+            {uiText('auto.pages.366')}
           </p>
         </div>
         <button
@@ -70,15 +71,15 @@ const ShadowTradingPage: React.FC = () => {
           className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg shadow hover:bg-indigo-700 transition-colors"
         >
           <ArrowPathIcon className="w-4 h-4" />
-          手动同步平仓
+          {uiText('auto.pages.367')}
         </button>
       </div>
 
       <div className="bg-card rounded-xl shadow-sm border border-border/60 p-6">
-        <h3 className="text-lg font-semibold text-foreground mb-6">账户净值曲线 (Equity Curve)</h3>
+        <h3 className="text-lg font-semibold text-foreground mb-6">{uiText('auto.pages.368')}</h3>
         
         {loading ? (
-          <div className="h-64 flex items-center justify-center text-muted-text">加载中...</div>
+          <div className="h-64 flex items-center justify-center text-muted-text">{uiText('auto.components.174')}</div>
         ) : (
           <div className="h-96 w-full">
             {formattedCurve.length > 0 ? (
@@ -117,8 +118,8 @@ const ShadowTradingPage: React.FC = () => {
             ) : (
               <div className="h-full flex items-center justify-center flex-col text-muted-text">
                 <ChartBarIcon className="w-12 h-12 mb-2 opacity-50" />
-                <p>暂无模拟交易历史数据</p>
-                <p className="text-sm mt-1">系统会在每天盘后自动产生净值节点</p>
+                <p>{uiText('auto.pages.369')}</p>
+                <p className="text-sm mt-1">{uiText('auto.pages.370')}</p>
               </div>
             )}
           </div>
@@ -126,7 +127,7 @@ const ShadowTradingPage: React.FC = () => {
       </div>
       
       {/* 风险敞口分析 Widget */}
-      <PortfolioExposureWidget priorityFilter="SHADOW" title="暗盘交易风险敞口 (Shadow Trading Exposure)" />
+      <PortfolioExposureWidget priorityFilter="SHADOW" title={uiText('auto.pages.371')} />
     </div>
   );
 };

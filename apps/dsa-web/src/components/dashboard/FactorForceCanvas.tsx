@@ -22,6 +22,7 @@ import {
   type FactorModel,
   type ViewportTransform,
 } from '../../utils/forceFactorModel';
+import { uiText } from '../../i18n/translate';
 
 /**
  * 标签宽度缓存（font + text → px）。
@@ -662,17 +663,17 @@ export function FactorForceCanvas({
       <div className="factor-stage-head">
         <span className="factor-stage-kicker">
           <Activity size={12} />
-          因子关联图谱
+          {uiText('auto.components.642')}
         </span>
-        <span>{graph.nodes.length} 节点</span>
-        <span>{graph.edges.length} 关联</span>
+        <span>{graph.nodes.length} {uiText('auto.components.643')}</span>
+        <span>{graph.edges.length} {uiText('auto.components.644')}</span>
         <span>
           {frameStats.drawMs
             ? `${frameStats.drawMs.toFixed(1)} ms · ${frameStats.fps || '--'} fps`
             : 'Canvas'}
         </span>
       </div>
-      <div className="factor-filter-rail" aria-label="因子筛选">
+      <div className="factor-filter-rail" aria-label={uiText('auto.components.645')}>
         {FACTOR_DEFINITIONS.map((factor) => (
           <button
             key={factor.key}
@@ -696,7 +697,7 @@ export function FactorForceCanvas({
         type="button"
         onClick={resetView}
         data-tooltip="复位视图"
-        aria-label="复位视图"
+        aria-label={uiText('auto.components.646')}
       >
         <RotateCcw size={14} />
       </button>
@@ -713,10 +714,10 @@ export function FactorForceCanvas({
                 ? `${hover.node.changePct > 0 ? '+' : ''}${hover.node.changePct.toFixed(2)}%`
                 : '--'}
               {' · '}
-              {hover.node.amountYi != null ? `${hover.node.amountYi.toFixed(0)} 亿` : '成交待接入'}
+              {hover.node.amountYi != null ? `${hover.node.amountYi.toFixed(0)} 亿` : uiText('auto.components.647')}
             </span>
           ) : (
-            <span>因子权重作用于全部一级行业</span>
+            <span>{uiText('auto.components.648')}</span>
           )}
         </div>
       ) : null}

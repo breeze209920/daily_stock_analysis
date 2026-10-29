@@ -2,6 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Pause, Play } from 'lucide-react';
 import type { IndustryFlowData, IndustryFlowNode, IndustryFlowPeriod } from '../../api/industryFlow';
+import { uiText } from '../../i18n/translate';
 
 const TAU = Math.PI * 2;
 const PERIODS: Array<{ value: IndustryFlowPeriod; label: string }> = [
@@ -650,7 +651,7 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
           ))}
         </div>
         <div className="flex h-6 items-center overflow-hidden rounded-full border border-border/50 bg-elevated">
-          {([['all', '全部'], ['inflow', '净流入'], ['outflow', '净流出']] as const).map(([value, label]) => (
+          {([['all', uiText('auto.components.79')], ['inflow', uiText('auto.components.781')], ['outflow', uiText('auto.components.782')]] as const).map(([value, label]) => (
             <button
               key={value}
               type="button"
@@ -670,24 +671,24 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
           onClick={togglePause}
           className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-muted-text hover:text-foreground"
           data-tooltip={paused ? '继续流动' : '暂停流动'}
-          aria-label={paused ? '继续' : '暂停'}
+          aria-label={paused ? uiText('auto.components.783') : uiText('auto.components.784')}
         >
           {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-          {paused ? '继续' : '暂停'}
+          {paused ? uiText('auto.components.783') : uiText('auto.components.784')}
         </button>
         <button
           type="button"
           onClick={resetView}
           className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-muted-text hover:text-foreground"
           data-tooltip="复位视角"
-          aria-label="复位视角"
+          aria-label={uiText('auto.components.785')}
         >
           <Maximize2 className="h-3 w-3" />
-          复位
+          {uiText('auto.components.786')}
         </button>
         {selectedLabel ? (
           <span className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-semibold text-sky-400">
-            聚焦 {selectedLabel}（点空白处或「复位」取消）
+            {uiText('auto.components.787')} {selectedLabel}{uiText('auto.components.788')}
           </span>
         ) : null}
         <span className="ml-auto font-mono text-[9px] text-muted-text/70">{fps} FPS</span>
@@ -730,17 +731,17 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-muted-text">
-                  <span>成交额</span><span className="text-right font-mono">{fmtYi(tooltip.node.amountYi)}</span>
-                  <span>资金动能</span>
+                  <span>{uiText('auto.components.696')}</span><span className="text-right font-mono">{fmtYi(tooltip.node.amountYi)}</span>
+                  <span>{uiText('auto.components.789')}</span>
                   <span className="text-right font-mono" style={{ color: tooltip.node.netFlow >= 0 ? '#f87171' : '#34d399' }}>
                     {tooltip.node.netFlow >= 0 ? '+' : ''}{fmtYi(tooltip.node.netFlow)}
                   </span>
-                  <span>上涨/下跌</span>
+                  <span>{uiText('auto.components.790')}</span>
                   <span className="text-right font-mono">{tooltip.node.node.upCount}/{tooltip.node.node.downCount}</span>
-                  <span>领涨</span>
+                  <span>{uiText('auto.components.791')}</span>
                   <span className="truncate text-right">{tooltip.node.node.leader?.name || '--'}</span>
                 </div>
-                <div className="pt-0.5 text-[9px] text-muted-text/80">更新于 {data.generatedAt?.replace('T', ' ').slice(0, 19)}</div>
+                <div className="pt-0.5 text-[9px] text-muted-text/80">{uiText('auto.components.792')} {data.generatedAt?.replace('T', ' ').slice(0, 19)}</div>
               </div>
             ) : tooltip.flow ? (
               <div className="space-y-1">
@@ -750,11 +751,11 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
                   {nodesRef.current.find((n) => n.code === tooltip.flow?.target)?.name}
                 </div>
                 <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-muted-text">
-                  <span>迁移规模</span><span className="text-right font-mono">{fmtYi(tooltip.flow.amountYi)}</span>
-                  <span>相对强度</span><span className="text-right font-mono">{(tooltip.flow.strength * 100).toFixed(0)}%</span>
-                  <span>数据周期</span><span className="text-right">{data.period}</span>
+                  <span>{uiText('auto.components.793')}</span><span className="text-right font-mono">{fmtYi(tooltip.flow.amountYi)}</span>
+                  <span>{uiText('auto.components.794')}</span><span className="text-right font-mono">{(tooltip.flow.strength * 100).toFixed(0)}%</span>
+                  <span>{uiText('auto.components.795')}</span><span className="text-right">{data.period}</span>
                 </div>
-                <div className="pt-0.5 text-[9px] text-muted-text/80">按净流入占比分摊的迁移口径</div>
+                <div className="pt-0.5 text-[9px] text-muted-text/80">{uiText('auto.components.796')}</div>
               </div>
             ) : null}
           </div>
@@ -762,9 +763,9 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
       </div>
 
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px] text-muted-text">
-        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-500" />净流入</span>
-        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />净流出</span>
-        <span>圆大小 = 成交额 · 光晕/线宽 = 资金动能 · 粒子方向 = 资金迁移</span>
+        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-500" />{uiText('auto.components.781')}</span>
+        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />{uiText('auto.components.782')}</span>
+        <span>{uiText('auto.components.797')}</span>
         <span className="ml-auto font-mono">{stamp}</span>
       </div>
     </div>

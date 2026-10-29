@@ -26,6 +26,7 @@ import {
   type MonitorForecastMetrics,
 } from '../../utils/monitorMarketView';
 import { pnlClass } from './shared';
+import { uiText } from '../../i18n/translate';
 
 interface MultiStockMarketBoardProps {
   items: MultiStockMonitorItem[];
@@ -209,28 +210,28 @@ function MonitorQuickMenu({
           <span className="min-w-0 truncate text-xs font-semibold text-foreground">
             {state.item.name || state.item.code}
           </span>
-          <button type="button" onClick={onClose} aria-label="关闭快捷操作" className="text-muted-text hover:text-foreground">
+          <button type="button" onClick={onClose} aria-label={uiText('auto.components.2062')} className="text-muted-text hover:text-foreground">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
         <div className="grid grid-cols-2 gap-1 p-2 text-[10px]">
           <button type="button" onClick={onOpenConsole} className="flex items-center gap-1.5 rounded px-2 py-2 text-left hover:bg-hover">
-            <BarChart3 className="h-3.5 w-3.5 text-cyan" /> 打开中控台
+            <BarChart3 className="h-3.5 w-3.5 text-cyan" /> {uiText('auto.components.2063')}
           </button>
           <button type="button" onClick={onTogglePinned} className="flex items-center gap-1.5 rounded px-2 py-2 text-left hover:bg-hover">
             {state.item.pinned ? <PinOff className="h-3.5 w-3.5 text-warning" /> : <Pin className="h-3.5 w-3.5 text-warning" />}
-            {state.item.pinned ? '取消置顶' : '置顶标的'}
+            {state.item.pinned ? uiText('auto.components.2064') : uiText('auto.components.2065')}
           </button>
           <button type="button" onClick={() => onSetPeriod('1min')} className="flex items-center gap-1.5 rounded px-2 py-2 text-left hover:bg-hover">
-            <RefreshCw className="h-3.5 w-3.5 text-success" /> 分时周期
+            <RefreshCw className="h-3.5 w-3.5 text-success" /> {uiText('auto.components.2066')}
           </button>
           <button type="button" onClick={() => onSetPeriod('day')} className="flex items-center gap-1.5 rounded px-2 py-2 text-left hover:bg-hover">
-            <ArrowUp className="h-3.5 w-3.5 text-danger" /> 日线周期
+            <ArrowUp className="h-3.5 w-3.5 text-danger" /> {uiText('auto.components.2067')}
           </button>
         </div>
         <div className="border-t border-border/50 p-2">
           <label className="block text-[9px] text-muted-text" htmlFor={`monitor-group-${state.item.code}`}>
-            自定义分组
+            {uiText('auto.components.2068')}
           </label>
           <div className="mt-1 flex gap-1">
             <input
@@ -239,7 +240,7 @@ function MonitorQuickMenu({
               value={groupDraft}
               maxLength={20}
               onChange={(event) => setGroupDraft(event.target.value)}
-              placeholder="例如：核心持仓"
+              placeholder={uiText('auto.components.2069')}
               className="h-7 min-w-0 flex-1 rounded border border-border/60 bg-background px-2 text-[10px] text-foreground outline-none focus:border-cyan/50"
             />
             <datalist id="monitor-group-options">
@@ -253,7 +254,7 @@ function MonitorQuickMenu({
               }}
               className="rounded bg-cyan/10 px-2 text-[10px] font-semibold text-cyan hover:bg-cyan/20"
             >
-              保存
+              {uiText('auto.components.1862')}
             </button>
           </div>
         </div>
@@ -262,7 +263,7 @@ function MonitorQuickMenu({
           onClick={onRemove}
           className="flex w-full items-center gap-1.5 border-t border-border/50 px-3 py-2 text-left text-[10px] text-danger hover:bg-danger/10"
         >
-          <Trash2 className="h-3.5 w-3.5" /> 移除盯盘
+          <Trash2 className="h-3.5 w-3.5" /> {uiText('auto.components.2070')}
         </button>
       </div>
     </div>,
@@ -299,7 +300,7 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
   return (
     <section
       className="overflow-hidden rounded-lg border border-border/60 bg-card/72"
-      aria-label="多股实时行情矩阵"
+      aria-label={uiText('auto.components.2071')}
       data-testid="multi-stock-market-board"
     >
       <div className="overflow-x-auto">
@@ -314,7 +315,7 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
             className="sticky top-0 z-20 grid items-center border-b border-border/55 bg-surface/95 px-2 py-1.5 text-[9px] font-semibold uppercase tracking-wide text-muted-text backdrop-blur"
             style={{ gridTemplateColumns }}
           >
-            <span className="sticky left-0 z-[1] bg-surface/95">标的</span>
+            <span className="sticky left-0 z-[1] bg-surface/95">{uiText('auto.components.336')}</span>
             {displayFields.map((field) => (
               <span key={field} className="text-right">{MONITOR_FIELD_META[field].shortLabel}</span>
             ))}

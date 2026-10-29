@@ -6,6 +6,7 @@ import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { screeningApi, screeningDirectionLabel } from '../../api/screening';
 import { sendNotification } from '../../utils/notificationUtils';
 import { normalizeStockCode } from '../../utils/stockCode';
+import { uiText } from '../../i18n/translate';
 
 /** 通知内「一键留存」按钮：自持状态，幂等补录未跟踪的精选池，并同步首页卡片缓存 */
 const ScreeningTrackButton: React.FC<{ finalStocks: any[]; direction?: string | null }> = ({ finalStocks, direction }) => {
@@ -61,7 +62,7 @@ const ScreeningTrackButton: React.FC<{ finalStocks: any[]; direction?: string | 
         cursor: status === 'idle' ? 'pointer' : 'default',
       }}
     >
-      {status === 'tracking' ? '留存中…' : status === 'done' ? `已留存 ${count} 只` : '一键留存'}
+      {status === 'tracking' ? uiText('auto.components.209') : status === 'done' ? `已留存 ${count} 只` : uiText('auto.components.210')}
     </button>
   );
 };
@@ -146,7 +147,7 @@ export const GlobalTaskWatcher: React.FC = () => {
                       cursor: 'pointer',
                     }}
                   >
-                    查看结果
+                    {uiText('auto.components.211')}
                   </button>
                   {currentStatus === 'completed' && stockCount > 0 ? (
                     <>
@@ -167,7 +168,7 @@ export const GlobalTaskWatcher: React.FC = () => {
                           cursor: 'pointer',
                         }}
                       >
-                        首页查看
+                        {uiText('auto.components.212')}
                       </button>
                       <button
                         type="button"

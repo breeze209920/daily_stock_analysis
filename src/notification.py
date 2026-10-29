@@ -70,6 +70,7 @@ from src.report_language import (
     localize_trend_prediction,
     normalize_report_language,
 )
+from src.services.backend_copy import backend_copy
 from src.services.decision_signal_summary import format_decision_signal_excerpt
 from src.utils.data_processing import (
     normalize_model_used,
@@ -157,25 +158,25 @@ class ChannelDetector:
     @staticmethod
     def get_channel_name(channel: NotificationChannel) -> str:
         """获取渠道中文名称"""
-        names = {
-            NotificationChannel.WECHAT: "企业微信",
-            NotificationChannel.FEISHU: "飞书",
-            NotificationChannel.DINGTALK: "钉钉",
-            NotificationChannel.TELEGRAM: "Telegram",
-            NotificationChannel.EMAIL: "邮件",
-            NotificationChannel.PUSHOVER: "Pushover",
-            NotificationChannel.NTFY: "ntfy",
-            NotificationChannel.GOTIFY: "Gotify",
-            NotificationChannel.PUSHPLUS: "PushPlus",
-            NotificationChannel.SERVERCHAN3: "Server酱3",
-            NotificationChannel.CUSTOM: "自定义Webhook",
-            NotificationChannel.DISCORD: "Discord机器人",
-            NotificationChannel.SLACK: "Slack",
-            NotificationChannel.ASTRBOT: "ASTRBOT机器人",
-            NotificationChannel.WEBUI: "前端 Web UI",
-            NotificationChannel.UNKNOWN: "未知渠道",
+        name_keys = {
+            NotificationChannel.WECHAT: "backend.notify.channel.wechat",
+            NotificationChannel.FEISHU: "backend.notify.channel.feishu",
+            NotificationChannel.DINGTALK: "backend.notify.channel.dingtalk",
+            NotificationChannel.TELEGRAM: "backend.notify.channel.telegram",
+            NotificationChannel.EMAIL: "backend.notify.channel.email",
+            NotificationChannel.PUSHOVER: "backend.notify.channel.pushover",
+            NotificationChannel.NTFY: "backend.notify.channel.ntfy",
+            NotificationChannel.GOTIFY: "backend.notify.channel.gotify",
+            NotificationChannel.PUSHPLUS: "backend.notify.channel.pushplus",
+            NotificationChannel.SERVERCHAN3: "backend.notify.channel.serverchan3",
+            NotificationChannel.CUSTOM: "backend.notify.channel.custom",
+            NotificationChannel.DISCORD: "backend.notify.channel.discord",
+            NotificationChannel.SLACK: "backend.notify.channel.slack",
+            NotificationChannel.ASTRBOT: "backend.notify.channel.astrbot",
+            NotificationChannel.WEBUI: "backend.notify.channel.webui",
+            NotificationChannel.UNKNOWN: "backend.notify.channel.unknown",
         }
-        return names.get(channel, "未知渠道")
+        return backend_copy(name_keys.get(channel, "backend.notify.channel.unknown"))
 
 
 class NotificationService(
