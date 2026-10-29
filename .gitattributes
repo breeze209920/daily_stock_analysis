@@ -1,3 +1,8 @@
+# 默认按文本归一：入库前把 CRLF 转成 LF，避免 Windows 提交把 CRLF blob 带进仓库。
+# 下面按类型追加的规则（强制 LF / binary）会覆盖本行；不写 eol 是为了不改变各平台的
+# 检出行为，只约束入库内容。
+* text=auto
+
 # 对 changelog 使用 union 合并策略
 # 多个并发 PR 向 [Unreleased] 末尾追加条目时，Git 直接取两边所有行而不产生冲突标记。
 # 适用于 append-only 的 changelog 文件。

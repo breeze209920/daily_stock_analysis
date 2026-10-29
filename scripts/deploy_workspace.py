@@ -22,6 +22,7 @@ Environment:
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import sys
 import tarfile
@@ -291,6 +292,37 @@ def assert_local_is_newest(client: "paramiko.SSHClient", *, force: bool = False)
               "服务器无更新/独有代码文件")
 
 
+#: 打包时需要统一成 LF 的文本类型。Windows 工作区（core.autocrlf=true）检出的是
+#: CRLF，直接打进 tar 会让服务器文件与 main 的 LF blob 逐行不同，部署闸门每次都
+#: 刷一屏假 "WIP"。二进制与换行敏感的格式不在白名单内，保持原样。
+LF_SUFFIXES = frozenset({
+    ".py", ".pyi", ".sh", ".bash", ".j2", ".jinja", ".jinja2",
+    ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
+    ".md", ".txt", ".html", ".css", ".js", ".ts", ".tsx", ".jsx",
+    ".sql", ".csv", ".env",
+})
+
+
+def _add_normalized(archive: tarfile.TarFile, source: Path, arcname: str) -> None:
+    """把单个文件写入包，保留权限位并按需把 CRLF 归一成 LF。"""
+    info = archive.gettarinfo(str(source), arcname)
+    # 符号链接（如 CLAUDE.md -> AGENTS.md）只在 tar 头里存链接目标，不能附带数据：
+    # 按普通文件写入会把后续成员的头挤歪，解包只能读到前一部分。
+    if not info.isreg():
+        archive.addfile(info)
+        return
+    suffix = source.suffix.lower()
+    if suffix in {".sh", ".bash"}:
+        # Windows 无执行位，tar 会写成 0666，解包后服务器脚本就丢了 +x。
+        info.mode = 0o755
+    if suffix in LF_SUFFIXES:
+        data = source.read_bytes().replace(b"\r\n", b"\n")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+        return
+    with source.open("rb") as handle:
+        archive.addfile(info, handle)
+
 
 def build_package(source_dir: Path | None = None) -> None:
     print("[1/6] packaging runtime patch ...")
@@ -303,7 +335,7 @@ def build_package(source_dir: Path | None = None) -> None:
             for item in source_dir.rglob("*"):
                 if not item.is_file() or not _should_include(item):
                     continue
-                archive.add(item, arcname=item.relative_to(source_dir).as_posix())
+                _add_normalized(archive, item, item.relative_to(source_dir).as_posix())
                 count += 1
         else:
             for relative in RUNTIME_PATHS:
@@ -312,13 +344,13 @@ def build_package(source_dir: Path | None = None) -> None:
                     continue
                 if source.is_file():
                     if _should_include(source):
-                        archive.add(source, arcname=relative)
+                        _add_normalized(archive, source, relative)
                         count += 1
                     continue
                 for item in source.rglob("*"):
                     if not item.is_file() or not _should_include(item):
                         continue
-                    archive.add(item, arcname=item.relative_to(REPO).as_posix())
+                    _add_normalized(archive, item, item.relative_to(REPO).as_posix())
                     count += 1
     if count == 0:
         sys.exit("no runtime files found")

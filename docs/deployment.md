@@ -178,6 +178,6 @@ systemctl restart dsa-api.service
   - GitHub 只作为第二 remote，且**只能由服务器代推**。
 - **git 协议必须裸读**：垫片转发时不能用 `read(n)`（管道上会等读满或 EOF），否则 git 只写几百字节就等回应，直接死锁。垫片里用的是 `os.read` + `Channel.recv` 轮询。
 - **服务器私有令牌要有 `workflow` 权限**：仓库含 `.github/workflows/`，用只有 `repo` 权限的 PAT 推送会在**收完整个包之后**才被拒绝（白传一遍）。
-- **CRLF/LF 会造成假差异**：从 Windows 上传的文件是 CRLF，仓库里是 LF，`git status` 会报一堆「已修改」。判断真实差异要先归一化行尾再比。
+- **CRLF/LF 会造成假差异**：从 Windows 上传的文件是 CRLF，仓库里是 LF，`git status` 会报一堆「已修改」。判断真实差异要先归一化行尾再比（`git diff --ignore-cr-at-eol`）。现在 `scripts/deploy_workspace.py` 打包时已按后缀白名单把文本统一转成 LF、把 `.sh` / `.bash` 固化为 `0755`，`.gitattributes` 再用 `* text=auto` 兜住入库内容，两条链路都不该再产生行尾噪音。
 - **不要用 `git filter-branch` 在 Windows 上重写历史**：历史里若有名为 `c:` 的路径（Wine `dosdevices` 符号链接），Windows 无法把它写进索引，只能在 Linux 上做。
 - **应用目录是检出目标，不是手工上传目录**：改动请走 git，不要再 `scp` 覆盖文件，否则下次检出会把你的手改抹掉。
