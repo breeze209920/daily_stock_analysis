@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **3 日命中率复核脚本纳入仓库**（`scripts/recheck_3d.py`、`scripts/recheck_3d_auto.sh`）：此前只存在于部署服务器且被 cron（工作日 16:20）调用，换机或重建服务器即失效。脚本改为由自身位置推导仓库根，不再硬编码 `/root/daily_stock_analysis`；判定与聚合仍直接复用 `src.services.prediction_verification_service`，口径与线上台账同源，哨兵文件 `data/recheck_3d/done_<target>.ok` 保证幂等。
 - [文档] **补齐 Crawl4AI 运行时清单、第三方署名与 Web 端页面归属约定**（`requirements-crawl4ai.txt`、`THIRD_PARTY_NOTICES.md`、`apps/dsa-web/docs/ui-information-architecture.md`）：这三个文件此前只存在于部署服务器，`scripts/install_crawl4ai_runtime.sh` 读取的 `requirements-crawl4ai.txt` 与 `docs/crawl4ai-spider.md` 指向的 MIT 署名文件在主仓缺失，全新检出会直接断链；现补入仓库，并归档 Web 客户端各模块归属边界（导航、壳层、Home 编排、工具嵌入、交易边界、布局系统与性能策略）。
 - [改进] **统一仓库与部署链路的行尾格式**（`scripts/deploy_workspace.py`、`.gitattributes`）：打包时按后缀白名单把文本统一转成 LF，并把 `.sh` / `.bash` 固化为 `0755`（Windows 无执行位，tar 默认写 `0666`，解包后脚本会丢 `+x`）；符号链接（`CLAUDE.md -> AGENTS.md`）只写链接头不带数据，避免 tar 成员错位。`.gitattributes` 新增 `* text=auto` 作为归一化兜底，并把 10 个历史 CRLF blob（`src/nodes/**/README.md`、`src/services/kronos/**`）renormalize 为 LF。服务器工作树同步后 `git status` 脏项从 348 降到 0（仅剩未跟踪的临时脚本），部署闸门不再刷行尾假差异。
 - [文档] **AGENTS.md 取消 `Co-Authored-By` 禁令**：commit message 仍要求使用英文，但允许通过 `Co-Authored-By` trailer 标注协作方。
