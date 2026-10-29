@@ -216,8 +216,6 @@ const HomePage: React.FC = () => {
   // 之间反复动画、永不停止（旧注释里"锚定方向一致所以不抖动"的判断是错的）。
   // 天气现在就像普通模块一样随页面滚出视口，TAB 条滚过它后自然吸顶，布局不会跳。
   const t0Vis = useSmartVisibility('dsa_t0_vis_mode');
-  // 最新选股成果默认智能跟随滚动（不锁定，避免挡住下方内容）；用户可固定/隐藏
-  const screeningVis = useSmartVisibility('dsa_screening_vis_mode', 'auto');
   // 开盘前市场研判：默认跟随智能显隐；入口在天气卡的操作组里，面板仍渲染在模块区
   const preMarketVis = useSmartVisibility('dsa_pre_market_vis_mode', 'auto');
 
@@ -328,7 +326,6 @@ const HomePage: React.FC = () => {
     marketReviewPayload,
     weatherVis,
     preMarketVis,
-    screeningVis,
     t0Vis,
   });
 
@@ -967,7 +964,12 @@ const HomePage: React.FC = () => {
 
   /** 实时推理中枢：研判面板与天气雷达共用一张卡、一个标的输入、一条页签。 */
   const reasoningHubWidget = (
-    <AgentDashboardInsights weatherSlot={marketWeatherRadarWidget} />
+    <AgentDashboardInsights
+      weatherSlot={marketWeatherRadarWidget}
+      onSelectStock={handleBrowseStock}
+      selectedStockCode={consoleStockCode === 'MARKET' ? undefined : consoleStockCode}
+      selectedStockName={consoleStockName}
+    />
   );
 
 
@@ -1075,7 +1077,6 @@ const HomePage: React.FC = () => {
               const currentScrollY = e.currentTarget.scrollTop;
               weatherVis.handleScroll(currentScrollY);
               t0Vis.handleScroll(currentScrollY);
-              screeningVis.handleScroll(currentScrollY);
               preMarketVis.handleScroll(currentScrollY);
             }}
           >
@@ -1097,7 +1098,6 @@ const HomePage: React.FC = () => {
               systemControlWidget={systemControlWidget}
               weatherVis={weatherVis}
               preMarketVis={preMarketVis}
-              screeningVis={screeningVis}
               t0Vis={t0Vis}
               tabBarTopRef={tabBarTopRef}
               tabBarStickyRef={tabBarStickyRef}
@@ -1114,10 +1114,6 @@ const HomePage: React.FC = () => {
               onRestorePreMarket={() => {
                 preMarketVis.backToAuto();
                 openConsoleTab('pre-market');
-              }}
-              onRestoreScreening={() => {
-                screeningVis.backToAuto();
-                openConsoleTab('screening');
               }}
               onRestoreT0={() => {
                 t0Vis.backToAuto();
@@ -1145,8 +1141,6 @@ const HomePage: React.FC = () => {
               <ConsolePanelStack
                 activeConsoleTab={activeConsoleTab}
                 marketSectors={marketSectors ?? undefined}
-                consoleStockCode={consoleStockCode}
-                consoleStockName={consoleStockName}
                 onSelectStock={handleBrowseStock}
                 tabActivated={tabActivated}
                 setConsoleModuleRef={setConsoleModuleRef}
@@ -1155,7 +1149,6 @@ const HomePage: React.FC = () => {
                 }}
                 isStockTracked={isStockTracked}
                 preMarketVis={preMarketVis}
-                screeningVis={screeningVis}
                 t0Vis={t0Vis}
                 marketReviewContent={marketReviewReport || undefined}
                 marketReviewPayload={marketReviewPayload}

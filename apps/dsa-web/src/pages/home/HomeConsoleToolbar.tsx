@@ -17,7 +17,6 @@ export interface HomeConsoleToolbarProps {
   systemControlWidget?: ReactNode;
   weatherVis: VisibilityState;
   preMarketVis: VisibilityState;
-  screeningVis: VisibilityState;
   t0Vis: VisibilityState;
   tabBarTopRef: React.RefObject<HTMLDivElement | null>;
   tabBarStickyRef: React.RefObject<HTMLDivElement | null>;
@@ -34,7 +33,6 @@ export interface HomeConsoleToolbarProps {
   onRestoreStockBar: () => void;
   onRestoreWeather: () => void;
   onRestorePreMarket: () => void;
-  onRestoreScreening: () => void;
   onRestoreT0: () => void;
   market: OverviewProps['market'];
   watchlist: OverviewProps['watchlist'];
@@ -54,7 +52,6 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
   systemControlWidget,
   weatherVis,
   preMarketVis,
-  screeningVis,
   t0Vis,
   tabBarTopRef,
   tabBarStickyRef,
@@ -69,7 +66,6 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
   onRestoreStockBar,
   onRestoreWeather,
   onRestorePreMarket,
-  onRestoreScreening,
   onRestoreT0,
   market,
   watchlist,
@@ -161,15 +157,6 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
                 className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
               >
                 开盘前研判 · 点击恢复
-              </button>
-            ) : null}
-            {screeningVis.mode === 'pinned-closed' && !screeningVis.visible ? (
-              <button
-                type="button"
-                onClick={onRestoreScreening}
-                className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
-              >
-                最新选股成果 · 点击恢复
               </button>
             ) : null}
             {t0Vis.mode === 'pinned-closed' && !t0Vis.visible ? (

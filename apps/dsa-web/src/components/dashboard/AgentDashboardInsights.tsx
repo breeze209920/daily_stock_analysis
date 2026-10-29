@@ -5,6 +5,16 @@ import { dashboardApi, type DashboardCapabilities } from '../../api/dashboard';
 import { useOptionalReasoningHub } from '../../contexts/ReasoningHubContext';
 import { useInViewport } from '../../hooks/useInViewport';
 import { useCrawlerStore } from '../../stores/crawlerStore';
+import {
+  DashboardNewStockStrip,
+  FourPriceRankPanel,
+  IndustryForceGalaxyPanel,
+  LatestScreeningPanel,
+  MarketForceMapPanel,
+  MarketQuantPanel,
+  prefetchIndustryForceGalaxyPanel,
+  prefetchMarketForceMapPanel,
+} from '../../pages/home/lazyHomePanels';
 import { DashboardCrawlerConsole } from './DashboardCrawlerConsole';
 import { DashboardOhlcForecastPanel } from './DashboardOhlcForecastPanel';
 import { DashboardWeeklyReportPanel } from './DashboardWeeklyReportPanel';
@@ -18,18 +28,46 @@ export interface AgentDashboardInsightsProps {
    * 这样研判中枢不直连天气数据链路，天气卡片的可见性/刷新仍由首页控制。
    */
   weatherSlot?: React.ReactNode;
+  /**
+   * 榜单 / 行业 / 选股 / 量化面板共用的「打开这只票」动作，由首页统一注入：
+   * 中枢不另建一套股票选择链路，点行仍走首页既有的浏览或分析策略。
+   */
+  onSelectStock?: (code: string, name?: string) => void;
+  /** 行业势力图高亮当前中控台标的（沿用首页 consoleTarget，不额外取数） */
+  selectedStockCode?: string;
+  selectedStockName?: string;
 }
 
-type HubTabId = 'weather' | 'premarket' | 'weekly' | 'forecast' | 'crawler' | 'signals';
+type HubTabId =
+  | 'weather'
+  | 'premarket'
+  | 'weekly'
+  | 'forecast'
+  | 'four-price-rank'
+  | 'industry'
+  | 'screening'
+  | 'quant'
+  | 'crawler'
+  | 'signals';
 
 const HUB_TABS: ReadonlyArray<{ id: HubTabId; label: string }> = [
   { id: 'weather', label: '天气' },
   { id: 'premarket', label: '盘前' },
   { id: 'weekly', label: '周报' },
   { id: 'forecast', label: '四价' },
+  { id: 'four-price-rank', label: '强弱榜' },
+  { id: 'industry', label: '行业' },
+  { id: 'screening', label: '选股' },
+  { id: 'quant', label: '量化' },
   { id: 'crawler', label: '蜘蛛' },
   { id: 'signals', label: '信号' },
 ];
+
+/**
+ * 行业势力图渲染开关：true = 新版 Canvas 聚类星系图，false = 旧版 SVG 环形图。
+ * 与中控台原实现保持同一取舍（当前回退到旧版，保留新版实现待优化）。
+ */
+const USE_GALAXY_FORCE_MAP = false;
 
 /** 盘前与信号面板按需加载：只在切到对应页签时才下载 chunk 与取数。 */
 const LazyPreMarketConsole = React.lazy(() =>
@@ -53,12 +91,16 @@ const HubPanelSkeleton: React.FC = () => (
  *
  * - 顶部只有一个标的输入，四块共用同一份取数口径；
  * - 一条页签、一次只展开一块：切到哪块才挂载哪块，避免首屏同时打四个接口；
+ * - 强弱榜 / 行业 / 选股 / 量化并入本中枢（原中控台页签），复用同一批面板组件；
  * - 能力开关由 `GET /dashboard/capabilities` 下发，停用的模块只显示停用说明；
  * - 手动刷新 / 采集动作登记到推理中枢流水（`pushEvent`），便于和其它模块对齐。
  */
 export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
   className,
   weatherSlot,
+  onSelectStock,
+  selectedStockCode,
+  selectedStockName,
 }) => {
   const activeStock = useCrawlerStore((state) => state.activeStock);
   const hub = useOptionalReasoningHub();
@@ -90,6 +132,21 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
   const forecastEnabled = capabilities?.ohlcForecastEnabled ?? true;
   const crawlerEnabled = capabilities?.crawlerEnabled ?? true;
   const pushEvent = hub?.pushEvent;
+
+  // 「行业」页签的 chunk 较重（约 70KB JS + 63KB CSS），首次点开在慢链路上要 1~4s。
+  // 首页空闲时预热一次（只下 chunk、不取数），点开时只剩接口等待；与首屏按需挂载策略不冲突。
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const prefetchIndustry = USE_GALAXY_FORCE_MAP
+      ? prefetchIndustryForceGalaxyPanel
+      : prefetchMarketForceMapPanel;
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(prefetchIndustry, { timeout: 5000 });
+      return () => window.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(prefetchIndustry, 3000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const onActivity = (title: string, detail: string) => {
     pushEvent?.(title, detail);
@@ -201,6 +258,36 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
               enabled={crawlerEnabled}
               onActivity={onActivity}
             />
+          ) : null}
+          {activeTab === 'four-price-rank' ? (
+            <FourPriceRankPanel onSelectStock={onSelectStock} />
+          ) : null}
+          {activeTab === 'industry' ? (
+            /* 统一的数据测试钩子：新旧两版实现共用，避免测试随实现切换而漂移 */
+            <div data-testid="industry-force-map-frame">
+              {USE_GALAXY_FORCE_MAP ? (
+                <IndustryForceGalaxyPanel
+                  selectedStockCode={selectedStockCode}
+                  selectedStockName={selectedStockName}
+                  onSelectStock={onSelectStock}
+                />
+              ) : (
+                <MarketForceMapPanel
+                  selectedStockCode={selectedStockCode}
+                  selectedStockName={selectedStockName}
+                  onSelectStock={onSelectStock}
+                />
+              )}
+            </div>
+          ) : null}
+          {activeTab === 'screening' ? (
+            <div className="flex flex-col gap-2">
+              <DashboardNewStockStrip />
+              <LatestScreeningPanel onSelectStock={onSelectStock} visible />
+            </div>
+          ) : null}
+          {activeTab === 'quant' ? (
+            <MarketQuantPanel onSelectStock={onSelectStock} />
           ) : null}
         </div>
       ) : (

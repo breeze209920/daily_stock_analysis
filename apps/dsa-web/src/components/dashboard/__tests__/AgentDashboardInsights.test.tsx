@@ -11,6 +11,8 @@ const {
   getOhlcForecastMock,
   crawlerGetStatusMock,
   crawlerRunMock,
+  getFourPriceRankMock,
+  poolStatsMock,
   viewport,
 } = vi.hoisted(() => ({
   getCapabilitiesMock: vi.fn(),
@@ -18,7 +20,22 @@ const {
   getOhlcForecastMock: vi.fn(),
   crawlerGetStatusMock: vi.fn(),
   crawlerRunMock: vi.fn(),
+  getFourPriceRankMock: vi.fn(),
+  poolStatsMock: vi.fn(),
   viewport: { inView: true },
+}));
+
+// 「强弱榜」并入中枢后会在本文件里真实挂载：只桩取数，URL 等纯函数走真实实现。
+vi.mock('../../../api/jiayiScore', async () => {
+  const actual = await vi.importActual<typeof import('../../../api/jiayiScore')>('../../../api/jiayiScore');
+  return { ...actual, getFourPriceRank: getFourPriceRankMock };
+});
+
+vi.mock('../../../api/poolAnalysis', () => ({
+  poolAnalysisApi: {
+    stats: poolStatsMock,
+    get: vi.fn(),
+  },
 }));
 
 vi.mock('../../../api/dashboard', () => ({
@@ -189,15 +206,41 @@ describe('AgentDashboardInsights', () => {
     getOhlcForecastMock.mockResolvedValue(FORECAST);
     crawlerGetStatusMock.mockResolvedValue(CRAWLER_STATUS);
     crawlerRunMock.mockResolvedValue(CRAWLER_PAYLOAD);
+    getFourPriceRankMock.mockResolvedValue({
+      targetDate: '2026-10-27',
+      asOf: '2026-10-24T20:30:00',
+      cohortSize: 0,
+      gainers: [],
+      losers: [],
+      caliber: '每只票取最新一次写入',
+    });
+    poolStatsMock.mockResolvedValue({ total: 0 });
   });
 
   afterEach(() => {
     vi.clearAllMocks();
   });
 
-  const openTab = (id: 'weather' | 'weekly' | 'forecast' | 'crawler') => {
+  const openTab = (id: string) => {
     fireEvent.click(screen.getByTestId(`agent-hub-tab-${id}`));
   };
+
+  it('mounts the merged console panels only after their tab is opened', async () => {
+    render(<AgentDashboardInsights />);
+
+    // 四个面板原先在中控台，现并入中枢：页签必须都在，但默认「天气」页签下不挂载任何一块。
+    for (const id of ['four-price-rank', 'industry', 'screening', 'quant']) {
+      expect(screen.getByTestId(`agent-hub-tab-${id}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByTestId('four-price-rank-panel')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('industry-force-map-frame')).not.toBeInTheDocument();
+
+    openTab('four-price-rank');
+    expect(screen.getByTestId('agent-hub-tab-four-price-rank')).toHaveAttribute('aria-selected', 'true');
+    // 懒加载面板：切到页签后才下载 chunk 并取数
+    expect(await screen.findByTestId('four-price-rank-panel')).toBeInTheDocument();
+    expect(getFourPriceRankMock).toHaveBeenCalled();
+  });
 
   it('shows one module at a time behind a single tab strip', () => {
     render(<AgentDashboardInsights weatherSlot={<div data-testid="weather-slot" />} />);

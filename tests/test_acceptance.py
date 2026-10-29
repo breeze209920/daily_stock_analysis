@@ -283,8 +283,14 @@ def test_run_acceptance_writes_audit_jsonl_and_reads_back():
     record = acceptance.run_acceptance("next_day_prediction", trigger="pytest")
 
     import os
+    from datetime import datetime
 
-    audit_file = os.path.join(os.environ["ACCEPTANCE_DATA_DIR"], "acceptance", "audit_20261028.jsonl")
+    # 审计文件名按「运行当天」滚动，写死日期会让这套用例在次日必然失败。
+    today = datetime.now().strftime("%Y-%m-%d")
+    audit_file = os.path.join(
+        os.environ["ACCEPTANCE_DATA_DIR"], "acceptance",
+        f"audit_{today.replace('-', '')}.jsonl",
+    )
     assert os.path.exists(audit_file)
     with open(audit_file, "r", encoding="utf-8") as handle:
         lines = [json.loads(line) for line in handle if line.strip()]
@@ -296,7 +302,7 @@ def test_run_acceptance_writes_audit_jsonl_and_reads_back():
     assert lines[0]["after"]["status"] == record["after"]["status"]
     assert isinstance(lines[0]["duration_ms"], int)
 
-    back = acceptance.list_audit(limit=10, day="2026-10-28")
+    back = acceptance.list_audit(limit=10, day=today)
     assert [item["run_id"] for item in back] == [record["run_id"]]
     assert acceptance.list_audit(limit=10, day="2026-01-01") == []
 

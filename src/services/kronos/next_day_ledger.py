@@ -237,6 +237,11 @@ _MIGRATION_COLUMNS = {
     "sample_high": "REAL",
     "sample_low": "REAL",
     "sample_band_n": "INTEGER",
+    # 2026-10-29：这两列此前只存在于线上库、不在代码声明里（ad-hoc ALTER 遗留的孤儿列），
+    # 结果是 pred_direction 永远为空、actual_quality_reason 只能靠手工写。
+    # 现在收进正式 schema，由写入/核对路径自己维护。
+    "pred_direction": "TEXT",
+    "actual_quality_reason": "TEXT",
 }
 
 
@@ -263,6 +268,44 @@ def _canonical_code(raw: Any) -> str:
             if len(base) == 6 and base.isdigit():
                 return base
     return text
+
+
+# ── 别名重复护栏（2026-10-29）───────────────────────────────────────────────
+# 线上核对发现同一只股票每天被写两条：`000001`（engine 档）与 `SH000001`（kronos 档），
+# 后者的 stock_name 是「平安银行」、anchor_close 与前者完全一致 —— 说明上游把用户输入的
+# 指数式代码解析成了个股，却仍用原始前缀码落库。它不会被四价强弱榜选中（榜单只认裸 6 位），
+# 但会虚增台账行数、污染 engine_tier 分层统计。
+# 处理方式：前缀码写入前，若同目标日已存在「同锚点」的裸码行，则按既有的
+# 「首次写入后不覆盖」契约直接跳过；真正的指数行（如 anchor≈3300 的上证指数）
+# 不会命中该条件，仍按原样留存。
+_ALIAS_PREFIXES = ("SH", "SZ")
+_ALIAS_ANCHOR_TOLERANCE = 0.0005
+
+# 实际四价与预测偏离过大时，标记为「待核」而不是当作真实预测误差（除权/行情错位）。
+_ACTUAL_DEVIATION_REASON = "价格连续性异常（除权/行情错位待核）"
+_ACTUAL_DEVIATION_LIMIT_PCT = _env_float(
+    "KRONOS_NEXT_DAY_ACTUAL_DEVIATION_LIMIT", 25.0, minimum=5.0, maximum=200.0
+)
+
+
+def _alias_base_code(code: str) -> Optional[str]:
+    """前缀码 → 裸 6 位代码（``SH000001`` → ``000001``）；非前缀码返回 ``None``。"""
+    text = str(code or "").strip().upper().replace(".", "")
+    if len(text) == 8 and text[:2] in _ALIAS_PREFIXES and text[2:].isdigit():
+        return text[2:]
+    return None
+
+
+def _alias_row_exists(
+    conn: sqlite3.Connection, base: str, target: str, anchor_close: float
+) -> bool:
+    """同目标日是否已存在同锚点的裸码行。"""
+    row = conn.execute(
+        "SELECT 1 FROM next_day_forecasts "
+        "WHERE stock_code = ? AND target_date = ? AND abs(anchor_close - ?) < ? LIMIT 1",
+        (base, target, float(anchor_close), _ALIAS_ANCHOR_TOLERANCE),
+    ).fetchone()
+    return row is not None
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
@@ -429,6 +472,14 @@ def record_forecast(
         return round(anchor_close + (v - anchor_close) / fallback_k, 3)
 
     predicted_at = record_time.isoformat(timespec="seconds")
+    # 方向口径与 dev_* 同源（都用 anchor_close 作基准），0.05% 死区用来吸收四舍五入抖动，
+    # 避免把「几乎持平」写成 up/down 而误导下游按方向过滤。
+    if anchor_close > 0 and pred_close > anchor_close * 1.0005:
+        pred_direction = "up"
+    elif anchor_close > 0 and pred_close < anchor_close * 0.9995:
+        pred_direction = "down"
+    else:
+        pred_direction = "flat"
     row = (
         code,
         stock_name,
@@ -472,6 +523,7 @@ def record_forecast(
         _round(summary.get("next_day_range_high")),
         summary.get("next_day_range_risk"),
         (str(engine_tier).strip().lower() or None),
+        pred_direction,
         _round(summary.get("next_day_prob_up"), 2),
         (str(summary.get("next_day_prob_up_source") or "").strip() or None),
         _round(summary.get("next_day_prob_sigma_pct"), 3),
@@ -487,6 +539,14 @@ def record_forecast(
 
     conn = _connect()
     try:
+        alias_base = _alias_base_code(code)
+        if alias_base and _alias_row_exists(conn, alias_base, target, anchor_close):
+            logger.warning(
+                "[NDL] 跳过别名重复写入 %s：同目标日 %s 已有裸码 %s 的同锚点留存"
+                "（首次写入后不覆盖，前缀码不再单独占一行）",
+                code, target, alias_base,
+            )
+            return False
         cur = conn.execute(
             """
             INSERT OR IGNORE INTO next_day_forecasts (
@@ -498,10 +558,10 @@ def record_forecast(
                 model_raw_physical_invalid, model_raw_limit_clipped,
                 model_raw_gap_pct, model_raw_amplitude_pct, model_raw_first_bar_dispersion_pct,
                 consensus_score, path_calibration_factor, regime,
-                confidence, range_low, range_high, range_risk, engine_tier,
+                confidence, range_low, range_high, range_risk, engine_tier, pred_direction,
                 prob_up, prob_source, prob_sigma_pct, prob_market_prior,
                 sample_high, sample_low, sample_band_n, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (""" + ", ".join(["?"] * len(row)) + """)
             """,
             row,
         )
@@ -789,18 +849,31 @@ def _verify_row(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
         round(pred_close - act_close, 3)
         if (pred_close is not None and act_close is not None) else None
     )
+    # 偏离过大的行先标记「待核」，避免把除权、行情错位当成真实的预测误差计入精度统计。
+    # 线上 6 行 |dev_close_pct|>30% 里有 2 行（688809 / 688137）此前没有任何标记，
+    # 会直接把 MAE 抬高；这里补上自动判定。已有的人工标记不覆盖。
+    try:
+        quality_reason = str(row["actual_quality_reason"] or "").strip()
+    except (IndexError, KeyError):
+        quality_reason = ""
+    dev_close_pct = devs["dev_close_pct"]
+    if not quality_reason and dev_close_pct is not None \
+            and abs(dev_close_pct) > _ACTUAL_DEVIATION_LIMIT_PCT:
+        quality_reason = _ACTUAL_DEVIATION_REASON
     cur = conn.execute(
         """
         UPDATE next_day_forecasts SET
             actual_open = ?, actual_high = ?, actual_low = ?, actual_close = ?,
             dev_open_pct = ?, dev_high_pct = ?, dev_low_pct = ?, dev_close_pct = ?,
-            dev_close_abs = ?, verified_at = ?
+            dev_close_abs = ?, verified_at = ?,
+            actual_quality_reason = COALESCE(NULLIF(actual_quality_reason, ''), ?)
         WHERE id = ? AND actual_close IS NULL
         """,
         (
             actual.get("open"), actual.get("high"), actual.get("low"), actual.get("close"),
             devs["dev_open_pct"], devs["dev_high_pct"], devs["dev_low_pct"], devs["dev_close_pct"],
-            dev_close_abs, datetime.now().isoformat(timespec="seconds"), row["id"],
+            dev_close_abs, datetime.now().isoformat(timespec="seconds"),
+            quality_reason or None, row["id"],
         ),
     )
     return bool(cur.rowcount)

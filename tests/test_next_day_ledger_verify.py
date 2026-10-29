@@ -153,3 +153,107 @@ def test_record_forecast_rejects_target_before_write_day(monkeypatch, tmp_path):
         as_of_date="2026-10-13", target_date="2026-10-14",
         summary=_summary(), market="cn", now="2026-10-13",
     ) is True
+
+
+def test_alias_prefixed_code_does_not_write_a_second_row(monkeypatch, tmp_path):
+    """前缀码与裸码指向同一标的时，同目标日只留一行（2026-10-29 线上核对）。
+
+    线上每天都有 `000001`（engine 档）与 `SH000001`（kronos 档，stock_name=平安银行）
+    两条同锚点记录，虚增台账行数并污染 engine_tier 分层统计。
+    """
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(ledger, "_load_actual", _fixed_actual)
+
+    assert ledger.record_forecast(
+        stock_code="000001", stock_name="平安银行",
+        as_of_date="2026-10-28", target_date="2026-10-29",
+        summary=_summary(), market="cn", engine_tier="engine",
+        verify_on_record=False, now="2026-10-28",
+    ) is True
+
+    # 同锚点、同目标日的前缀码 → 命中别名护栏，不再单独占一行
+    assert ledger.record_forecast(
+        stock_code="SH000001", stock_name="平安银行",
+        as_of_date="2026-10-28", target_date="2026-10-29",
+        summary=_summary(), market="cn", engine_tier="kronos",
+        verify_on_record=False, now="2026-10-28",
+    ) is False
+
+    conn = ledger._connect()
+    try:
+        rows = conn.execute(
+            "SELECT stock_code FROM next_day_forecasts WHERE target_date = '2026-10-29'"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert [r["stock_code"] for r in rows] == ["000001"]
+
+
+def test_alias_guard_keeps_genuine_index_row(monkeypatch, tmp_path):
+    """真正的指数行锚点与个股不同，不应被别名护栏误杀。"""
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(ledger, "_load_actual", _fixed_actual)
+
+    index_summary = dict(_summary())
+    index_summary["last_close"] = 3300.0
+
+    assert ledger.record_forecast(
+        stock_code="SH000001", stock_name="上证指数",
+        as_of_date="2026-10-28", target_date="2026-10-29",
+        summary=index_summary, market="cn", engine_tier="engine",
+        verify_on_record=False, now="2026-10-28",
+    ) is True
+
+
+def test_pred_direction_is_written(monkeypatch, tmp_path):
+    """pred_direction 此前是恒为空的孤列，现在按 pred_close 相对锚点写入。"""
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(ledger, "_load_actual", _fixed_actual)
+
+    cases = [("600001", 10.5, "up"), ("600002", 9.5, "down"), ("600003", 10.0, "flat")]
+    for code, close, _ in cases:
+        assert ledger.record_forecast(
+            stock_code=code, stock_name=code,
+            as_of_date="2026-10-28", target_date="2026-10-29",
+            summary=_summary(close=close), market="cn",
+            verify_on_record=False, now="2026-10-28",
+        ) is True
+
+    conn = ledger._connect()
+    try:
+        got = {
+            r["stock_code"]: r["pred_direction"]
+            for r in conn.execute("SELECT stock_code, pred_direction FROM next_day_forecasts")
+        }
+    finally:
+        conn.close()
+    assert got == {code: expected for code, _, expected in cases}
+
+
+def test_verify_marks_large_deviation_as_quality_issue(monkeypatch, tmp_path):
+    """偏离 >25% 的行自动标记「价格连续性异常」，避免把除权当成预测失败。"""
+    _use_tmp_ledger(monkeypatch, tmp_path)
+
+    # 预测 10.0，实际 6.0 → 偏离 +66.7%，属于除权/行情错位区间
+    monkeypatch.setattr(
+        ledger, "_load_actual",
+        lambda code, day: {"open": 6.0, "high": 6.2, "low": 5.8, "close": 6.0},
+    )
+    # 本地仓库是否覆盖该日不可控，这里只验证核对路径本身，跳过停牌标记
+    monkeypatch.setattr(ledger, "mark_unavailable", lambda **_: {"marked": 0, "restored": 0})
+    conn = ledger._connect()
+    try:
+        _insert(conn, "688809", "2026-10-22", "2026-10-23", pred_close=10.0)
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert ledger.verify_pending(limit=10) == 1
+    conn = ledger._connect()
+    try:
+        row = conn.execute(
+            "SELECT actual_quality_reason FROM next_day_forecasts WHERE stock_code = '688809'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row["actual_quality_reason"] == ledger._ACTUAL_DEVIATION_REASON

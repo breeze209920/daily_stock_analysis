@@ -1482,6 +1482,9 @@ describe('HomePage', () => {
       </SWRConfig>,
     );
 
+    // 「四价强弱榜」已并入实时推理中枢：先切到该页签，面板才挂载/取数
+    fireEvent.click(await screen.findByTestId('agent-hub-tab-four-price-rank'));
+
     // 行是可点击的 <button>，可访问名来自行内文本（点击文本冒泡到按钮）
     const rowText = await screen.findByText('中国广核', {}, { timeout: 6000 }).catch(() => null);
     if (!rowText) {
@@ -2041,7 +2044,8 @@ describe('HomePage', () => {
   });
 
   it('T+0盯盘固定隐藏后，滚动到子页面顶部自动展开', async () => {
-    // 2026-10-16：默认 TAB 改为「四价强弱榜」，T+0 矩阵默认不再渲染（模块受 TAB 门控）。
+    // 2026-10-16：默认 TAB 已改为「T+0盯盘」（强弱榜等面板并入实时推理中枢），
+    // T+0 矩阵仍受自己的显隐开关门控。
     // "pinned-closed → 滚回顶部自动展开"是显隐 Hook 的行为，与当前停在哪个 TAB 无关：
     // 先验证恢复条出现、滚到顶部后自行消失（无需点击），最后切到 T+0 TAB 确认模块已展开。
     window.localStorage.setItem('dsa_t0_vis_mode', 'pinned-closed');
@@ -2383,17 +2387,17 @@ describe('HomePage', () => {
     const scrollToSpy = vi.fn();
     scrollContainer.scrollTo = scrollToSpy;
 
-    fireEvent.click(screen.getByRole('tab', { name: /选股成果/ }));
+    fireEvent.click(screen.getByRole('tab', { name: '多股盯盘' }));
 
     // 460 - 100 + 120 = 480：滚到 TAB 条那一行
     await waitFor(() => {
       expect(scrollToSpy).toHaveBeenCalledWith({ top: 480, behavior: 'smooth' });
     });
     // 模块是替换显示的：点过的 TAB 变为选中态
-    expect(screen.getByRole('tab', { name: /选股成果/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '多股盯盘' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('中控台「行业势力图」TAB：切换后嵌入独立势力图模块', async () => {
+  it('实时推理中枢「行业」TAB：切换后嵌入独立势力图模块', async () => {
     vi.mocked(industryHeatmapApi.get).mockResolvedValue({
       success: true,
       data: {
@@ -2510,7 +2514,7 @@ describe('HomePage', () => {
     expect(screen.queryByTestId('industry-force-map-frame')).not.toBeInTheDocument();
     expect(industryFlowApi.get).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('tab', { name: /行业势力图/ }));
+    fireEvent.click(screen.getByTestId('agent-hub-tab-industry'));
 
     expect(await screen.findByTestId('industry-force-map-frame')).toBeInTheDocument();
     expect(industryFlowApi.get).not.toHaveBeenCalled();
@@ -2548,9 +2552,15 @@ describe('HomePage', () => {
       reviewEntry.compareDocumentPosition(runConfig) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
-    // 保留的 TAB 仍在
-    for (const name of [/行业势力图/, /选股成果/, /T\+0盯盘/, /量化雷达/]) {
-      expect(screen.getByRole('tab', { name })).toBeInTheDocument();
+    // 保留的 TAB 仍在；四价强弱榜 / 行业 / 选股 / 量化已收进实时推理中枢，TAB 条不再重复
+    expect(within(screen.getByTestId('console-tab-bar')).getByRole('tab', { name: /T\+0盯盘/ })).toBeInTheDocument();
+    expect(within(screen.getByTestId('console-tab-bar')).getByRole('tab', { name: /多股盯盘/ })).toBeInTheDocument();
+    for (const name of [/行业势力图/, /选股成果/, /四价强弱榜/, /量化雷达/]) {
+      expect(screen.queryByRole('tab', { name })).not.toBeInTheDocument();
+    }
+    // 并入中枢后的短页签仍在
+    for (const id of ['four-price-rank', 'industry', 'screening', 'quant']) {
+      expect(screen.getByTestId(`agent-hub-tab-${id}`)).toBeInTheDocument();
     }
   });
 
@@ -2564,9 +2574,9 @@ describe('HomePage', () => {
     const scrollToSpy = vi.fn();
     scrollContainer.scrollTo = scrollToSpy;
 
-    // 默认已停在「四价强弱榜」（2026-10-16 起）；为复现"矩阵未渲染"的前提，
+    // 默认已停在「T+0盯盘」（强弱榜等面板已并入推理中枢）；为复现"矩阵未渲染"的前提，
     // 先经天气行的常驻入口切到「开盘前研判」，再由 markT0Nav 触发切回 T+0 + 定位。
-    expect(screen.getByRole('tab', { name: /四价强弱榜/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /T\+0盯盘/ })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getAllByTestId('system-control-pre-market-entry')[0]);
     await waitFor(() => {
       expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'true');
