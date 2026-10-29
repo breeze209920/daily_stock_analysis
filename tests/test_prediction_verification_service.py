@@ -135,6 +135,79 @@ def test_sync_from_market_review_extracts_forecasts(pv_db) -> None:
     assert len(service._load_by_date(date(2026, 8, 5))) == 2
 
 
+def test_sync_skips_forecasts_without_valid_close(pv_db) -> None:
+    """无基准价的条目不得进台账。
+
+    结算端对 ``base <= 0`` 一律 continue，这类行永远拿不到 ``verify_horizons``，
+    只会让它所属 cohort 一直「缺 N 条」，把 3 日复核门禁永久卡死
+    （2026-10-09 实测：301718 未上市、920157 上市首日无前收、韩股无行情源）。
+    """
+    record_date = date(2026, 10, 9)
+    stocks = [
+        {
+            "code": "600519",
+            "name": "贵州茅台",
+            "close": 1500.0,
+            "short_term": {"direction": "看多", "score": 0.62},
+            "medium_term": {"direction": "看多", "score": 0.55},
+        },
+        {
+            "code": "301718",
+            "name": "",
+            "close": 0.0,
+            "tech_score": 50.0,
+            "news_count": 1,
+            "news_impact": 40.0,
+            "short_term": {"direction": "看多", "score": 0.165},
+            "medium_term": {"direction": "看多", "score": 0.1},
+            "explanation": "全球资讯关联 1 条，影响 +40.0",
+        },
+        {
+            "code": "920157",
+            "name": "",
+            "close": None,
+            "tech_score": 50.0,
+            "news_count": 1,
+            "news_impact": 40.0,
+            "short_term": {"direction": "看多", "score": 0.165},
+            "medium_term": {"direction": "看多", "score": 0.1},
+            "explanation": "全球资讯关联 1 条，影响 +40.0",
+        },
+        {
+            "code": "005930",
+            "name": "",
+            "close": 0,
+            "tech_score": 50.0,
+            "news_count": 1,
+            "news_impact": 40.0,
+            "short_term": {"direction": "看多", "score": 0.165},
+            "medium_term": {"direction": "看多", "score": 0.1},
+            "explanation": "全球资讯关联 1 条，影响 +40.0",
+        },
+    ]
+    payload = {
+        "record_date": record_date.isoformat(),
+        "report": {"stock_section": {"stocks": stocks}},
+    }
+    with pv_db.get_session() as session:
+        session.add(
+            MarketReviewAnalysis(
+                record_date=record_date,
+                risk_posture="risk_on",
+                global_score=1.5,
+                payload=json.dumps(payload, ensure_ascii=False),
+            )
+        )
+        session.commit()
+
+    service = PredictionVerificationService(db_manager=pv_db)
+    result = service.sync_from_market_review(record_date=record_date)
+    assert result["synced"] == 1, result
+    rows = service._load_by_date(record_date)
+    assert [r.code for r in rows] == ["600519"]
+    assert float(rows[0].close) == 1500.0
+
+
 def test_save_records_force_overrides(pv_db) -> None:
     service = PredictionVerificationService(db_manager=pv_db)
     records = [{

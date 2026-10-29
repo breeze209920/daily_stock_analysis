@@ -167,21 +167,39 @@ class PredictionVerificationService:
             return None
 
     def _extract_forecasts(self, analysis: MarketReviewAnalysis, record_date: date) -> List[Dict[str, Any]]:
-        """从综合研判报告提取个股预测快照（不含 technical/news 冗余明细）。"""
+        """从综合研判报告提取个股预测快照（不含 technical/news 冗余明细）。
+
+        **无有效基准价的条目直接剔除，不进预测台账**：结算式是 ``actual / close - 1``，
+        且 :meth:`_verify_records_for_code` 对 ``base <= 0`` 一律 ``continue``，因此
+        ``close<=0`` 的台账行永远拿不到 ``verify_horizons``，只会让所属 cohort 一直
+        「缺 N 条」，把复核门禁（``scripts/recheck_3d.py``）永久卡死。
+        这类条目的成因是资讯关联把「无可取行情」的代码带进了个股池，实测两类：
+        尚未上市（如 301718 上市日 2026-10-22，却在 10-09 出现在报告里）、
+        上市首日尚无前收（如 920157，当日 15:05 生成报告时仓库尚未落当日 K 线），
+        以及本地无行情源的港股/韩股代码。报告展示保持不变，仅是不进台账。
+        """
         payload = analysis.to_dict().get("payload") or {}
         report = payload.get("report") or {}
         stocks = (report.get("stock_section") or {}).get("stocks") or []
         records: List[Dict[str, Any]] = []
+        skipped_no_price: List[str] = []
         for s in stocks:
             code = str(s.get("code") or "").strip()
             if not code:
+                continue
+            try:
+                close = float(s.get("close"))
+            except (TypeError, ValueError):
+                close = 0.0
+            if close <= 0:
+                skipped_no_price.append(code)
                 continue
             short_term = s.get("short_term") or {}
             medium_term = s.get("medium_term") or {}
             records.append({
                 "code": code,
                 "name": s.get("name") or "",
-                "close": s.get("close"),
+                "close": close,
                 "short_direction": short_term.get("direction"),
                 "short_score": short_term.get("score"),
                 "medium_direction": medium_term.get("direction"),
@@ -196,6 +214,13 @@ class PredictionVerificationService:
                 "explanation": s.get("explanation", ""),
                 "record_date": record_date.isoformat(),
             })
+        if skipped_no_price:
+            logger.info(
+                "[PredVerify] %s 跳过 %d 条无基准价的预测（不可结算）：%s",
+                record_date,
+                len(skipped_no_price),
+                ",".join(skipped_no_price[:8]) + ("…" if len(skipped_no_price) > 8 else ""),
+            )
         return records
 
     def save_records(

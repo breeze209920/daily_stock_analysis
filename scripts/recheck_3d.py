@@ -112,9 +112,27 @@ def build_readiness(
     for row in rows:
         key = row.record_date.isoformat() if isinstance(row.record_date, date) else str(row.record_date)
         c = cohorts.setdefault(
-            key, {"total": 0, "ready": 0, "pending": 0, "pending_days": [], "codes_pending": []}
+            key,
+            {
+                "total": 0,
+                "ready": 0,
+                "pending": 0,
+                "unverifiable": 0,
+                "pending_days": [],
+                "codes_pending": [],
+                "codes_unverifiable": [],
+            },
         )
         c["total"] += 1
+        base = row.close
+        if not base or float(base) <= 0:
+            # 无基准价（未上市 / 上市首日无前收 / 无行情源代码）在结算端会被 ``base <= 0``
+            # 永久跳过，永远拿不到 3 日判定。计入 unverifiable 而非 pending，
+            # 否则门禁会被这类结构性脏数据永久卡死。
+            c["unverifiable"] += 1
+            if len(c["codes_unverifiable"]) < 6:
+                c["codes_unverifiable"].append(row.code)
+            continue
         if h_entry(row) is not None:
             c["ready"] += 1
         else:
@@ -214,10 +232,13 @@ def render_markdown(target: str, readiness: Dict[str, Any], summary: Dict[str, A
     lines.append("")
     lines.append("## 一、数据就绪")
     lines.append("")
-    lines.append("| 预测日(cohort) | 条数 | 已有 3 日判定 | 待补 | 状态 |")
-    lines.append("|---|---|---|---|---|")
+    lines.append("| 预测日(cohort) | 条数 | 已有 3 日判定 | 待补 | 不可结算 | 状态 |")
+    lines.append("|---|---|---|---|---|---|")
     for key, c in readiness["cohorts"].items():
-        lines.append("| %s | %d | %d | %d | %s |" % (key, c["total"], c["ready"], c["pending"], c["state"]))
+        lines.append(
+            "| %s | %d | %d | %d | %d | %s |"
+            % (key, c["total"], c["ready"], c["pending"], c.get("unverifiable", 0), c["state"])
+        )
     lines.append("")
     lines.append("## 二、总体 3 日表现")
     lines.append("")

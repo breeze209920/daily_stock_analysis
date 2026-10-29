@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [修复] **预测台账不再写入无基准价条目**（`src/services/prediction_verification_service.py`）：`_extract_forecasts` 对 `close<=0 / 缺失` 的条目直接剔除并记一条 info 日志。结算端对 `base<=0` 一律 `continue`，这类台账行永远拿不到 `verify_horizons`，只会让所属 cohort 一直「缺 N 条」。成因是资讯关联把「无可取行情」的代码带进了个股池：尚未上市（`301718` 上市日 2026-10-22 却出现在 10-09 报告里）、上市首日尚无前收（`920157` 上市日即 2026-10-09，当日 15:05 生成报告时仓库尚未落当日 K 线）、本地无行情源的韩股（`000660`/`005930`/`034730`/`000270`/`006400`）。报告展示不变，仅是不进台账。
+- [修复] **3 日复核门禁区分「不可结算」**（`scripts/recheck_3d.py`）：`build_readiness` 把 `close<=0` 记录计入新增的 `unverifiable` 字段（并在 Markdown 报告里单列一列），不再计入 `pending`；有基准价但缺 3 日判定的记录仍照常阻断门禁。
+- [测试] **无基准价过滤与门禁回归**（`tests/test_prediction_verification_service.py`、`tests/test_recheck_3d.py`）：覆盖 `close=0 / None / 0` 三种形态被剔除、有效条目保留，以及「不可结算记录不阻塞门禁」「pending 记录仍阻塞门禁」两条语义。
 - [改进] **3 日命中率复核脚本纳入仓库**（`scripts/recheck_3d.py`、`scripts/recheck_3d_auto.sh`）：此前只存在于部署服务器且被 cron（工作日 16:20）调用，换机或重建服务器即失效。脚本改为由自身位置推导仓库根，不再硬编码 `/root/daily_stock_analysis`；判定与聚合仍直接复用 `src.services.prediction_verification_service`，口径与线上台账同源，哨兵文件 `data/recheck_3d/done_<target>.ok` 保证幂等。
 - [文档] **补齐 Crawl4AI 运行时清单、第三方署名与 Web 端页面归属约定**（`requirements-crawl4ai.txt`、`THIRD_PARTY_NOTICES.md`、`apps/dsa-web/docs/ui-information-architecture.md`）：这三个文件此前只存在于部署服务器，`scripts/install_crawl4ai_runtime.sh` 读取的 `requirements-crawl4ai.txt` 与 `docs/crawl4ai-spider.md` 指向的 MIT 署名文件在主仓缺失，全新检出会直接断链；现补入仓库，并归档 Web 客户端各模块归属边界（导航、壳层、Home 编排、工具嵌入、交易边界、布局系统与性能策略）。
 - [改进] **统一仓库与部署链路的行尾格式**（`scripts/deploy_workspace.py`、`.gitattributes`）：打包时按后缀白名单把文本统一转成 LF，并把 `.sh` / `.bash` 固化为 `0755`（Windows 无执行位，tar 默认写 `0666`，解包后脚本会丢 `+x`）；符号链接（`CLAUDE.md -> AGENTS.md`）只写链接头不带数据，避免 tar 成员错位。`.gitattributes` 新增 `* text=auto` 作为归一化兜底，并把 10 个历史 CRLF blob（`src/nodes/**/README.md`、`src/services/kronos/**`）renormalize 为 LF。服务器工作树同步后 `git status` 脏项从 348 降到 0（仅剩未跟踪的临时脚本），部署闸门不再刷行尾假差异。
