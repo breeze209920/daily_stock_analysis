@@ -3391,6 +3391,128 @@ textarea {
   animation: pulseDot 1.8s ease-in-out infinite;
 }
 
+/* =========================================
+   大盘天气 · 大屏特效动画层
+   仪表盘动效全部走声明式 CSS / SVG 变换（transform + opacity），
+   没有 JS 每帧计算，行情轮询与数值刷新不会被动画阻塞；
+   prefers-reduced-motion 由全局规则统一降为单帧静态。
+   ========================================= */
+
+.market-weather-fx {
+  --mw-accent: #a78bfa;
+  isolation: isolate;
+}
+
+/* 雷达扫描：遮罩只留外环，避免扫光糊住中心数值 */
+.market-weather-fx__sweep {
+  position: absolute;
+  inset: -3px;
+  pointer-events: none;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    color-mix(in srgb, var(--mw-accent) 30%, transparent) 34deg,
+    transparent 94deg,
+    transparent 360deg
+  );
+  -webkit-mask-image: radial-gradient(circle, transparent 56%, #000 66%, #000 100%);
+  mask-image: radial-gradient(circle, transparent 56%, #000 66%, #000 100%);
+  animation: mwSweep 5.6s linear infinite;
+  will-change: transform;
+}
+
+/* 呼吸光晕：给仪表盘一层与情绪色同源的低频底光 */
+.market-weather-fx__aura {
+  position: absolute;
+  inset: 5%;
+  pointer-events: none;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--mw-accent) 20%, transparent) 0%,
+    transparent 68%
+  );
+  filter: blur(2px);
+  animation: mwAura 4.2s ease-in-out infinite;
+}
+
+/* SVG 刻度环 / 轨道粒子：以自身包围盒中心为轴，纯 transform 动画 */
+.market-weather-fx__ring,
+.market-weather-fx__ring-reverse,
+.market-weather-fx__orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.market-weather-fx__ring {
+  animation: mwRingSpin 26s linear infinite;
+}
+
+.market-weather-fx__ring-reverse {
+  animation: mwRingSpinReverse 18s linear infinite;
+}
+
+.market-weather-fx__orbit {
+  animation: mwOrbit 12s linear infinite;
+}
+
+/* 呼吸脉冲环：向外扩张后淡出，制造「心跳」节奏 */
+.market-weather-fx__pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mwPulse 3.4s ease-out infinite;
+}
+
+/* 分值游标：只做透明度呼吸，避免覆盖弧线落点的 transform 定位 */
+.market-weather-fx__marker {
+  animation: mwMarkerFade 2.4s ease-in-out infinite;
+}
+
+/* 指标数值：仅在数值变化（key 重挂载）时闪入，静止时不占用合成层 */
+.market-weather-fx__value {
+  animation: mwValueFlash 0.45s ease-out both;
+}
+
+@keyframes mwSweep {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mwRingSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mwRingSpinReverse {
+  to { transform: rotate(-360deg); }
+}
+
+@keyframes mwOrbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mwAura {
+  0%, 100% { opacity: 0.45; transform: scale(0.96); }
+  50% { opacity: 0.8; transform: scale(1.04); }
+}
+
+@keyframes mwPulse {
+  0% { opacity: 0.55; transform: scale(0.92); }
+  70% { opacity: 0; transform: scale(1.16); }
+  100% { opacity: 0; transform: scale(1.16); }
+}
+
+@keyframes mwMarkerFade {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes mwValueFlash {
+  0% { opacity: 0; transform: translateY(3px); }
+  35% { opacity: 1; }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
 /* ── K 线图骨架屏 ─────────────────────────────── */
 .kline-skeleton {
   background: linear-gradient(

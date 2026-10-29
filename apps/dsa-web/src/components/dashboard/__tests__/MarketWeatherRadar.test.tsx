@@ -3,19 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MarketWeatherRadar } from '../MarketWeatherRadar';
 import type { MarketWeather } from '../../../api/weather';
 
-const { getWeatherMock, getNextDayForecastMock, forecastMock, clearCacheMock } = vi.hoisted(() => ({
+const { getWeatherMock, clearCacheMock } = vi.hoisted(() => ({
   getWeatherMock: vi.fn(),
-  getNextDayForecastMock: vi.fn(),
-  forecastMock: vi.fn(),
   clearCacheMock: vi.fn(),
 }));
 
 vi.mock('../../../api/weather', () => ({
-  weatherApi: { getCurrentWeather: getWeatherMock, getNextDayForecast: getNextDayForecastMock },
-}));
-
-vi.mock('../../../api/analysis', () => ({
-  analysisApi: { forecast: forecastMock },
+  weatherApi: { getCurrentWeather: getWeatherMock },
 }));
 
 vi.mock('../../../api/system', () => ({
@@ -49,42 +43,6 @@ describe('MarketWeatherRadar', () => {
     vi.useFakeTimers();
     clearCacheMock.mockResolvedValue(undefined);
     getWeatherMock.mockResolvedValue(weather());
-    getNextDayForecastMock.mockResolvedValue({
-      schema_version: 'market-weather-forecast-v1',
-      status: 'ok',
-      as_of: '2026-10-15T12:00:00',
-      anchor_trade_date: '2026-10-14',
-      target_trade_date: '2026-10-15',
-      target_status: 'in_progress',
-      target_note: '数据基准日 2026-10-14（已收盘）→ 预测 2026-10-15',
-      direction: {
-        label: 'down',
-        label_cn: '偏空',
-        composite_score: -0.3882,
-        confidence: '高',
-        confidence_score: 1,
-        probabilities: { up: 0.0425, flat: 0.3876, down: 0.5699 },
-      },
-      index: { symbol: 'sh000001', name: '上证指数', close: 3767.23, change_pct: -0.88, trend_label: '震荡整理', signal_score: 46, as_of: '2026-10-15T08:21:23' },
-      volatility: {
-        status: 'ok',
-        range_pct: 1.581,
-        points: { pred_low: 3732.24, pred_close: 3762.02, pred_high: 3791.81 },
-        amplitude_pct20: 1.074,
-        evidence: ['指数 20 日均振幅 1.07%'],
-      },
-      volume: { status: 'ok', regime: '缩量', ratio_3d_5d: 0.949, recent_amount_yi: 15500.3, previous_amount_yi: 16332.6, expected_change_pct: -3.06, evidence: ['近 3 日均额 15500 亿'] },
-      capital_flow: { status: 'partial', label: '中性', evidence: ['北向资金净流入 -0.5 亿'] },
-      sentiment: { status: 'ok', label: '情绪偏冷', evidence: ['赚钱效应 2/10'] },
-      dimensions: [],
-      data_support: { available_dimensions: 7, total_dimensions: 7, completeness: 1, missing_dimensions: [], missing_keys: [], dimension_sources: {}, notes: [] },
-      explain: { summary: '综合分 -0.39（偏空，置信高）', reasons: [], risks: [] },
-      disclaimer: '预测基于历史统计与规则模型，仅用于研究与复盘参考，不构成投资建议。',
-    });
-    forecastMock.mockResolvedValue({
-      success: true,
-      summary: { lastClose: 3500, predFinalClose: 3560, predChangePct: 1.71, predMaxClose: 3580, predMinClose: 3520, upDays: 2, downDays: 1, upRatio: 0.66 },
-    });
   });
 
   afterEach(() => {
@@ -131,43 +89,31 @@ describe('MarketWeatherRadar', () => {
     expect(screen.getByText('暂无数据，请运行复盘')).toBeInTheDocument();
   });
 
-  it('fetches weather and forecast on mount', async () => {
+  it('renders the animated gauge layers and drops the retired forecast modules', () => {
+    const { container } = render(<MarketWeatherRadar score={75} />);
+    // 上半部分动画体系：扫描 / 光晕 / 刻度环 / 轨道 / 脉冲 / 游标
+    expect(container.querySelector('.market-weather-fx__sweep')).not.toBeNull();
+    expect(container.querySelector('.market-weather-fx__aura')).not.toBeNull();
+    expect(container.querySelector('.market-weather-fx__ring')).not.toBeNull();
+    expect(container.querySelector('.market-weather-fx__ring-reverse')).not.toBeNull();
+    expect(container.querySelector('.market-weather-fx__orbit')).not.toBeNull();
+    expect(container.querySelector('.market-weather-fx__pulse')).not.toBeNull();
+    expect(container.querySelector('.market-weather-fx__marker')).not.toBeNull();
+
+    // 下半部分模组（次日预报 / AI 3 日走势）已整体下线
+    expect(screen.queryByTestId('next-day-forecast')).toBeNull();
+    expect(screen.queryByText(/AI 大盘/)).toBeNull();
+  });
+
+  it('fetches weather on mount', async () => {
     render(<MarketWeatherRadar score={75} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(8000);
     });
 
     expect(getWeatherMock).toHaveBeenCalled();
-    expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ stockCode: 'sh000001', modelType: 'kronos-mini' }));
     expect(screen.getByText('☀️ 晴')).toBeInTheDocument();
     expect(screen.getByText('今日市场情绪偏暖')).toBeInTheDocument();
-  });
-
-  it('renders the next-day forecast strip from the weather API', async () => {
-    render(<MarketWeatherRadar score={75} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(900);
-    });
-
-    expect(getNextDayForecastMock).toHaveBeenCalled();
-    expect(screen.getByText('方向 偏空')).toBeInTheDocument();
-    expect(screen.getByText('3732.24 ~ 3791.81')).toBeInTheDocument();
-    expect(screen.getByText('情绪 偏冷')).toBeInTheDocument();
-    expect(screen.getByText('7/7')).toBeInTheDocument();
-  });
-
-  it('keeps the strip in a degraded state when the forecast request fails', async () => {
-    getNextDayForecastMock.mockRejectedValue(new Error('401'));
-    render(<MarketWeatherRadar score={75} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
-    expect(screen.getByText('次日预报暂不可用')).toBeInTheDocument();
-    expect(screen.getByText('☀️ 晴')).toBeInTheDocument();
   });
 
   it('renders the weather status variants', async () => {
@@ -179,36 +125,21 @@ describe('MarketWeatherRadar', () => {
     expect(screen.getByText('⛈️ 暴风雨')).toBeInTheDocument();
   });
 
-  it('renders the AI prediction summary', async () => {
-    render(<MarketWeatherRadar score={75} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(8000);
-    });
-    expect(screen.getByText('AI 大盘 3个交易日走势预测')).toBeInTheDocument();
-    expect(screen.getByText(/预期变动: \+1\.71%/)).toBeInTheDocument();
-    expect(screen.getByText(/目标: 3560\.00/)).toBeInTheDocument();
-  });
-
-  it('refreshes weather and forecast from the refresh button', async () => {
+  it('refreshes weather from the refresh button', async () => {
     render(<MarketWeatherRadar score={75} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     getWeatherMock.mockClear();
-    forecastMock.mockClear();
 
     fireEvent.click(screen.getByLabelText('刷新大盘天气'));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(getWeatherMock).toHaveBeenCalled();
-    expect(forecastMock).toHaveBeenCalled();
   });
 
-it('shows the visibility toggle with mode labels', () => {
+  it('shows the visibility toggle with mode labels', () => {
     const onToggle = vi.fn();
     render(<MarketWeatherRadar score={75} visibilityMode="pinned-open" onToggleVisibility={onToggle} />);
     fireEvent.click(screen.getByLabelText('已固定显示（点击恢复智能跟随）'));
@@ -317,15 +248,11 @@ it('shows the visibility toggle with mode labels', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     getWeatherMock.mockClear();
-    getNextDayForecastMock.mockClear();
-    forecastMock.mockClear();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
     });
 
     expect(getWeatherMock).toHaveBeenCalled();
-    expect(getNextDayForecastMock).toHaveBeenCalled();
-    expect(forecastMock).toHaveBeenCalled();
   });
 });

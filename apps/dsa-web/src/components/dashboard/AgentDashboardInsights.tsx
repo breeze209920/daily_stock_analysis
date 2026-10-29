@@ -46,7 +46,7 @@ const LazySignalConsole = React.lazy(() =>
 );
 
 const HubPanelSkeleton: React.FC = () => (
-  <div className="h-28 animate-pulse rounded-xl border border-border/45 bg-background/25" />
+  <div className="h-24 animate-pulse rounded-xl border border-border/45 bg-background/25" />
 );
 
 /**
@@ -100,15 +100,15 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
     <div
       ref={wrapRef}
       data-testid="agent-dashboard-insights"
-      className={`mb-2 w-full ${className ?? ''}`}
+      className={`mb-1.5 w-full rounded-xl border border-border/45 bg-background/40 px-2 py-1.5 backdrop-blur-sm ${className ?? ''}`}
     >
       {/* 标题、标的输入与页签同处一行：标的代码只在输入框里出现一次，
           页签不再单独占一整行，中枢卡首屏高度少一行。窄屏时按 gap 自然换行。 */}
-      <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Radar className="h-4 w-4 text-primary" />
-        <h2 className="text-sm font-semibold text-foreground">{uiText('auto.components.532')}</h2>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Radar className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
+        <h2 className="text-[13px] font-semibold leading-none text-foreground">{uiText('auto.components.532')}</h2>
         <form
-          className="flex items-center gap-1.5"
+          className="flex items-center gap-1"
           onSubmit={(event) => {
             event.preventDefault();
             const next = draft.trim().toUpperCase();
@@ -121,11 +121,11 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
             onChange={(event) => setDraft(event.target.value)}
             aria-label={uiText('auto.components.533')}
             placeholder={uiText('auto.components.534')}
-            className="w-36 rounded-md border border-border/50 bg-background/40 px-2 py-1 font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
+            className="w-28 rounded-md border border-border/50 bg-background/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
           />
           <button
             type="submit"
-            className="rounded-md border border-border/50 px-2 py-1 text-[10px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
+            className="rounded-md border border-border/50 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
           >
             {uiText('auto.components.535')}
           </button>
@@ -152,7 +152,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
                 aria-selected={selected}
                 data-testid={`agent-hub-tab-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
-                className={`rounded-md border px-2 py-0.5 text-[10px] transition-colors ${
+                className={`rounded-md border px-1.5 py-0.5 text-[10px] transition-colors ${
                   selected
                     ? 'border-primary/50 bg-primary/10 text-foreground'
                     : 'border-border/50 text-muted-foreground hover:border-primary/40 hover:text-foreground'
@@ -166,7 +166,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
       </div>
 
       {inView ? (
-        <div role="tabpanel" data-testid="agent-hub-tabpanel">
+        <div role="tabpanel" data-testid="agent-hub-tabpanel" className="mt-1">
           {activeTab === 'weather' ? (
             weatherSlot ?? (
               <p className="text-[10px] text-muted-foreground">{uiText('auto.components.538')}</p>
@@ -205,7 +205,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
           ) : null}
         </div>
       ) : (
-        <div className="h-28 animate-pulse rounded-xl border border-border/45 bg-background/25" />
+        <div className="mt-1 h-24 animate-pulse rounded-xl border border-border/45 bg-background/25" />
       )}
 
       {!weatherEnabled ? (

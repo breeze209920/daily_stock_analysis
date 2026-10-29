@@ -2385,7 +2385,7 @@ export function AgentTradingScene({
   return (
     <div
       ref={wrapRef}
-      className={`mb-2 w-full overflow-hidden rounded-xl border border-border/45 bg-background/40 ${className ?? ''}`}
+      className={`mb-1.5 w-full overflow-hidden rounded-xl border border-border/45 bg-background/40 ${className ?? ''}`}
     >
       {/* 画布与叠层单独成组：下方控制台展开时，胶囊仍固定在画布右下角。 */}
       <div className="relative">

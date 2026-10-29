@@ -16,12 +16,9 @@ import {
 } from 'lucide-react';
 
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
-import { analysisApi } from '../../api/analysis';
-import { weatherApi, type MarketWeather, type NextDayForecast } from '../../api/weather';
+import { weatherApi, type MarketWeather } from '../../api/weather';
 import { systemApi } from '../../api/system';
-import type { ForecastResponse } from '../../types/analysis';
 import { Tooltip } from '../common';
-import { NextDayMarketForecast } from './NextDayMarketForecast';
 import { MarketInsightTicker } from './MarketInsightTicker';
 import { uiText } from '../../i18n/translate';
 
@@ -32,7 +29,7 @@ interface MarketWeatherRadarProps {
   visibilityMode?: VisibilityMode;
   /** 点击显隐模式按钮：智能→锁定隐藏→锁定显示→智能 循环 */
   onToggleVisibility?: () => void;
-  /** 外部触发刷新信号：值变化时清缓存并重新拉取天气/预测 */
+  /** 外部触发刷新信号：值变化时清缓存并重新拉取天气 */
   refreshKey?: number;
 }
 
@@ -102,6 +99,12 @@ function arcPath(
   return `M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2}`;
 }
 
+/** 弧上某角度对应的坐标（轨道粒子 / 分值游标定位用） */
+function polarPoint(cx: number, cy: number, r: number, angleDeg: number): { x: number; y: number } {
+  const rad = (angleDeg * Math.PI) / 180;
+  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+}
+
 /** 数字滚动动画 hook */
 function useCountUp(target: number | undefined, duration = 800): number | undefined {
   const [current, setCurrent] = useState<number | undefined>(target);
@@ -159,7 +162,10 @@ const METRIC_TONE_CLASS: Record<MetricTone, string> = {
   warn: 'text-amber-400',
 };
 
-/** 单个指标模块：统一「图标 + 标签 + 数值」结构，避免各数据点各自堆胶囊 */
+/**
+ * 单个指标模块：统一「图标 + 标签 + 数值」结构，避免各数据点各自堆胶囊。
+ * 数值用 key 触发一次性闪光动画：只有真正变化时才重挂载，不产生常驻动画开销。
+ */
 const MetricTile: React.FC<{
   icon: React.ReactNode;
   label: string;
@@ -173,13 +179,23 @@ const MetricTile: React.FC<{
         {icon}
         <span className="truncate">{label}</span>
       </span>
-      <span className={`truncate font-mono text-[12px] font-semibold leading-none ${METRIC_TONE_CLASS[tone]}`}>
+      <span
+        key={String(value)}
+        className={`truncate font-mono text-[12px] font-semibold leading-none ${METRIC_TONE_CLASS[tone]} market-weather-fx__value`}
+      >
         {value}
       </span>
     </span>
   </Tooltip>
 );
 
+/**
+ * 实时推理中枢「天气」页签：只保留大盘天气上半部分的情绪仪表盘摘要。
+ *
+ * 下半部分的次日预报与 AI 3 日走势模组已整体下线：它们的结论由中枢「盘前 / 四价」
+ * 页签与盯盘大屏底部状态条承担，天气卡只负责「此刻市场是什么天气」。
+ * 动画全部走 CSS / SVG 声明式动画，数据刷新不重建动画循环，也不阻塞行情轮询。
+ */
 export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   score,
   trend,
@@ -187,13 +203,9 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   onToggleVisibility,
   refreshKey,
 }) => {
-  const [prediction, setPrediction] = useState<ForecastResponse | null>(null);
   const [weather, setWeather] = useState<MarketWeather | null>(null);
-  const [nextDayForecast, setNextDayForecast] = useState<NextDayForecast | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  // Kronos 推理可能持续数十秒：轮询与手动刷新共用同一个在飞标记，避免重复推理
-  const kronosInFlightRef = useRef(false);
 
   const fetchWeatherData = React.useCallback(async () => {
     try {
@@ -204,50 +216,14 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
     }
   }, []);
 
-  const fetchPredictionData = React.useCallback(async () => {
-    try {
-      const res = await weatherApi.getNextDayForecast();
-      setNextDayForecast(res);
-    } catch (err) {
-      console.error('Failed to fetch next-day forecast', err);
-    }
-  }, []);
-
-  const fetchKronosPrediction = React.useCallback(async () => {
-    if (kronosInFlightRef.current) return;
-    kronosInFlightRef.current = true;
-    try {
-      const targetIndex = import.meta.env.VITE_MARKET_INDEX || 'sh000001';
-      const predLen = Number(import.meta.env.VITE_MARKET_PRED_LEN || 3);
-      const lookback = Number(import.meta.env.VITE_MARKET_LOOKBACK || 60);
-      const modelType = import.meta.env.VITE_FORECAST_MODEL || 'kronos-mini';
-      const sampleCount = Number(import.meta.env.VITE_FORECAST_SAMPLES || 1);
-
-      const res = await analysisApi.forecast({
-        stockCode: targetIndex,
-        predLen,
-        lookback,
-        modelType,
-        sampleCount,
-      });
-      if (res.success) {
-        setPrediction(res);
-      }
-    } catch (err) {
-      console.error('Failed to fetch market forecast', err);
-    } finally {
-      kronosInFlightRef.current = false;
-    }
-  }, []);
-
   const handleRefresh = React.useCallback(async () => {
     if (isRefreshing) return;
     setIsRefreshing(true);
     // 先清系统缓存（后端天气内存缓存），确保拉取的是最新数据而非陈旧缓存
     try { await systemApi.clearCache(); } catch { /* 清缓存失败不阻塞刷新 */ }
-    await Promise.all([fetchWeatherData(), fetchPredictionData(), fetchKronosPrediction()]);
+    await fetchWeatherData();
     setTimeout(() => setIsRefreshing(false), 500); // 确保动画可见
-  }, [isRefreshing, fetchWeatherData, fetchPredictionData, fetchKronosPrediction]);
+  }, [isRefreshing, fetchWeatherData]);
 
   const prevRefreshKey = useRef(refreshKey);
   useEffect(() => {
@@ -258,28 +234,18 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   }, [refreshKey, handleRefresh]);
 
   useEffect(() => {
-    // 先让轻量天气卡完成首屏，再错峰请求预测与 Kronos。
+    // 首屏只拉轻量天气卡，预测类重请求已不在本模块内
     void fetchWeatherData();
-    const predictionTimerId = window.setTimeout(() => {
-      void fetchPredictionData();
-    }, 900);
-    const kronosTimerId = window.setTimeout(() => {
-      void fetchKronosPrediction();
-    }, 8000);
 
-    // 大盘天报每 10 分钟自动刷新：天气 / 次日预报 / AI 3 日走势一起更新。
-    // Kronos 推理较重，但 10 分钟远大于单次推理耗时，且用 in-flight 标记避免叠加请求。
+    // 大盘天气每 10 分钟自动刷新
     const pollId = window.setInterval(() => {
       void fetchWeatherData();
-      void fetchPredictionData();
-      void fetchKronosPrediction();
     }, REFRESH_INTERVAL_MS);
 
     // 标签页隔夜挂着再切回来时先补一次，避免看到昨天的数字
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void fetchWeatherData();
-        void fetchPredictionData();
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -299,20 +265,17 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         .sort((a, b) => a - b)[0];
       scheduled.id = window.setTimeout(() => {
         void fetchWeatherData();
-        void fetchPredictionData();
         armScheduledRefresh(); // 触发后重新排下一个时点
       }, Math.max(1000, nextAt - now.getTime()));
     };
     armScheduledRefresh();
 
     return () => {
-      window.clearTimeout(predictionTimerId);
-      window.clearTimeout(kronosTimerId);
       window.clearInterval(pollId);
       window.clearTimeout(scheduled.id);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [fetchWeatherData, fetchPredictionData, fetchKronosPrediction]);
+  }, [fetchWeatherData]);
 
   const sentiment = getSentiment(score);
   const theme = SENTIMENT_THEME[sentiment];
@@ -327,14 +290,18 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   const trackPath = arcPath(cx, cy, r, startAngle, endAngle);
 
   // 进度弧（基于分数）
-  const progress = score !== undefined ? Math.max(0, Math.min(100, score)) / 100 : 0;
+  const hasScore = score !== undefined && Number.isFinite(score);
+  const progress = hasScore ? Math.max(0, Math.min(100, score)) / 100 : 0;
   const progressEnd = startAngle + totalArc * progress;
-  const progressPath = score !== undefined
+  const progressPath = hasScore
     ? arcPath(cx, cy, r, startAngle, progressEnd)
     : '';
 
   // 弧线总周长（用于 stroke-dasharray 动画）
   const arcLen = 2 * Math.PI * r * (totalArc / 360);
+
+  // 分值游标：沿弧线落点，给动态数值一个可追踪的空间锚点
+  const marker = polarPoint(cx, cy, r, progressEnd);
 
   const trendIcon = trend === 'up'
     ? <TrendingUp  className="w-3 h-3" />
@@ -380,7 +347,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         ? 'neutral'
         : 'bullish';
 
-  /** 预警统一从天气状态、外围风险与次日预报的风险项汇总，不额外造数据 */
+  /** 预警统一从天气状态与外围风险汇总，不额外造数据 */
   const alerts = useMemo(() => {
     const items: string[] = [];
     if (weather?.status === 'storm') {
@@ -391,34 +358,40 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
     if (weather?.global_context?.risk_posture === 'risk_off') {
       items.push(`外围：${weather.global_context.posture_label}，留意开盘传导`);
     }
-    const forecastRisks = nextDayForecast?.explain?.risks ?? [];
-    items.push(...forecastRisks);
-    if (!forecastRisks.length) {
-      const missing = nextDayForecast?.data_support?.missing_dimensions ?? [];
-      if (missing.length) {
-        items.push(`数据缺口：${missing.join('、')}（已从权重中剔除）`);
-      }
-    }
     return Array.from(new Set(items.filter(Boolean)));
-  }, [weather, nextDayForecast]);
+  }, [weather]);
 
   return (
-    <div className="relative flex flex-col gap-1.5" data-testid="market-weather-radar">
+    <div className="relative flex flex-col gap-1" data-testid="market-weather-radar">
       {/* ── 顶部：交易五律滚动字幕（单行，不占用主区指标空间） ── */}
       <MarketInsightTicker />
 
       {/* ── 主区：仪表盘 + 天气摘要 + 指标模块（窄屏指标自动落到下一行） ── */}
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 sm:flex-nowrap">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
 
-        {/* 仪表盘 SVG：手机 48px，桌面 56px */}
-        <div className="relative h-[48px] w-[48px] flex-shrink-0 sm:h-[56px] sm:w-[56px]">
+        {/* 情绪仪表盘：外层扫描 / 光晕由 CSS 驱动，内层 SVG 只负责弧线与数值 */}
+        <div
+          className="market-weather-fx relative h-[50px] w-[50px] flex-shrink-0 sm:h-[56px] sm:w-[56px]"
+          style={{ '--mw-accent': theme.arc } as React.CSSProperties}
+        >
+          <div className="market-weather-fx__sweep" aria-hidden="true" />
+          <div className="market-weather-fx__aura" aria-hidden="true" />
           <svg
             viewBox="0 0 112 112"
-            className="w-full h-full"
+            className="relative z-10 h-full w-full"
             style={{ overflow: 'visible' }}
             aria-label={`市场情绪 ${animatedScore ?? '--'} / 100`}
           >
             <defs>
+              <radialGradient id="mw-core-grad">
+                <stop offset="0%" stopColor={theme.arc} stopOpacity="0.26" />
+                <stop offset="68%" stopColor={theme.arc} stopOpacity="0.06" />
+                <stop offset="100%" stopColor={theme.arc} stopOpacity="0" />
+              </radialGradient>
+              <linearGradient id="mw-arc-grad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor={theme.arc} stopOpacity="0.42" />
+                <stop offset="100%" stopColor={theme.arc} stopOpacity="1" />
+              </linearGradient>
               <filter id="arcGlow">
                 <feGaussianBlur stdDeviation="2.5" result="blur" />
                 <feMerge>
@@ -427,12 +400,48 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                 </feMerge>
               </filter>
             </defs>
+
+            {/* 核心能量场：随情绪色变化，给数值一个发光底座 */}
+            <circle cx={cx} cy={cy} r="32" fill="url(#mw-core-grad)" className="market-weather-fx__core" />
+
+            {/* 外圈双层刻度环：顺 / 逆时针各一层，形成纵深 */}
+            <g className="market-weather-fx__ring" aria-hidden="true">
+              <circle
+                cx={cx} cy={cy} r="52"
+                fill="none" stroke={theme.arc} strokeOpacity="0.26"
+                strokeWidth="1" strokeDasharray="3 7"
+              />
+            </g>
+            <g className="market-weather-fx__ring-reverse" aria-hidden="true">
+              <circle
+                cx={cx} cy={cy} r="48"
+                fill="none" stroke={theme.arc} strokeOpacity="0.14"
+                strokeWidth="1" strokeDasharray="1 5"
+              />
+            </g>
+
+            {/* 轨道粒子：两颗不同半径/速度的流光，绕仪表盘缓慢巡航 */}
+            <g className="market-weather-fx__orbit" aria-hidden="true">
+              <circle cx={cx} cy={cy} r="52" fill="none" stroke="none" />
+              <circle cx={cx + 52} cy={cy} r="1.7" fill={theme.arc} opacity="0.9" />
+              <circle cx={cx - 40} cy={cy + 34} r="1.1" fill={theme.arc} opacity="0.65" />
+            </g>
+
+            {/* 呼吸脉冲环：与情绪分值同色，在轨道内侧缓慢扩张 */}
+            <circle
+              cx={cx} cy={cy} r={r}
+              fill="none" stroke={theme.arc} strokeOpacity="0.16"
+              strokeWidth="1.5"
+              className="market-weather-fx__pulse"
+              aria-hidden="true"
+            />
+
             <path d={trackPath} fill="none" stroke="rgba(128,128,128,0.15)" strokeWidth="7" strokeLinecap="round" />
             {progressPath && (
               <path
                 d={progressPath}
                 fill="none"
-                stroke={theme.arc}
+                stroke="url(#mw-arc-grad)"
                 strokeWidth="7"
                 strokeLinecap="round"
                 filter="url(#arcGlow)"
@@ -443,6 +452,19 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                 }}
               />
             )}
+
+            {/* 分值游标：弧线末端的定位光点，数值变化时沿弧滑动 */}
+            {hasScore && (
+              <g
+                transform={`translate(${marker.x} ${marker.y})`}
+                className="market-weather-fx__marker"
+                aria-hidden="true"
+              >
+                <circle r="6" fill={theme.arc} opacity="0.22" />
+                <circle r="2.6" fill={theme.arc} />
+              </g>
+            )}
+
             <text x="56" y="50" textAnchor="middle" dominantBaseline="middle" fontSize="24" fontWeight="800" fontFamily="monospace" fill={theme.arc}>
               {animatedScore ?? '--'}
             </text>
@@ -557,7 +579,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         </div>
 
         {/* ── 指标模块：桌面在右侧横排，窄屏落到下一行 2×2 ── */}
-        <div className="order-3 grid w-full grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border/20 pt-1.5 sm:order-none sm:w-auto sm:shrink-0 sm:grid-cols-4 sm:gap-3 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+        <div className="order-3 grid w-full grid-cols-2 gap-x-3 gap-y-1 border-t border-border/20 pt-1 sm:order-none sm:w-auto sm:shrink-0 sm:grid-cols-4 sm:gap-2.5 sm:border-l sm:border-t-0 sm:pl-2.5 sm:pt-0">
           <MetricTile
             icon={<Thermometer className="h-2.5 w-2.5" />}
             label={uiText('auto.components.1022')}
@@ -628,34 +650,6 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
           </div>
         </div>
       )}
-
-      {/* ── 预测区：次日预报与 AI 3 日走势合并为同一块，避免多个独立预测模组堆叠 ── */}
-      <div className="mt-0.5 flex flex-col gap-1.5 border-t border-border/20 pt-2">
-        <NextDayMarketForecast forecast={nextDayForecast} loading={isRefreshing} />
-
-        {prediction?.summary && (
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] sm:flex-nowrap sm:text-xs">
-            <span className="flex items-center gap-1.5 font-semibold text-muted-text">
-              <svg className="w-3.5 h-3.5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
-              <span className="sm:hidden">{uiText('auto.components.1036')}</span>
-              <span className="hidden sm:inline">{uiText('auto.components.1037')}</span>
-            </span>
-            <div className="flex shrink-0 items-center gap-3 whitespace-nowrap font-mono">
-              <span className={
-                (prediction.summary.predChangePct ?? 0) > 0 ? 'text-red-500' :
-                (prediction.summary.predChangePct ?? 0) < 0 ? 'text-green-500' : 'text-muted-text'
-              }>
-                {uiText('auto.components.1038')} {prediction.summary.predChangePct > 0 ? '+' : ''}{prediction.summary.predChangePct?.toFixed(2)}%
-              </span>
-              <span className="font-medium text-foreground">
-                {uiText('auto.components.1039')} {prediction.summary.predFinalClose?.toFixed(2)}
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 };

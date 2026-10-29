@@ -83,7 +83,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
   <>
     <div className="shrink-0 pt-0">
       <ModuleCollapse name="weather" visible={weatherVis.visible}>
-        <div className="mb-2 transition-all duration-300 ease-in-out">
+        <div className="mb-1.5 transition-all duration-300 ease-in-out">
           {reasoningHubWidget}
         </div>
       </ModuleCollapse>
@@ -92,7 +92,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
       {systemControlWidget ? (
         <div
           data-testid="home-system-control-strip"
-          className="mb-2 flex w-full justify-end"
+          className="mb-1.5 flex w-full justify-end"
         >
           {systemControlWidget}
         </div>
