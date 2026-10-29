@@ -1,10 +1,27 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GlobalAlertModal } from '../GlobalAlertModal';
 import { useGlobalAlertStore } from '../../../stores/globalAlertStore';
 
+const probeServerConnectionMock = vi.hoisted(() => vi.fn());
+const appMessageSuccessMock = vi.hoisted(() => vi.fn());
+
 vi.mock('../../../stores/globalAlertStore', () => ({
   useGlobalAlertStore: vi.fn(),
+}));
+
+vi.mock('../../../api', () => ({
+  probeServerConnection: probeServerConnectionMock,
+}));
+
+vi.mock('../Message', () => ({
+  AppMessage: {
+    success: appMessageSuccessMock,
+    error: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+    destroy: vi.fn(),
+  },
 }));
 
 const mockStore = (over: Partial<ReturnType<typeof useGlobalAlertStore>> = {}) => {
@@ -22,6 +39,8 @@ const mockStore = (over: Partial<ReturnType<typeof useGlobalAlertStore>> = {}) =
 describe('GlobalAlertModal', () => {
   afterEach(() => {
     vi.useRealTimers();
+    probeServerConnectionMock.mockReset();
+    appMessageSuccessMock.mockReset();
   });
 
   it('renders nothing without alert type', () => {
@@ -64,14 +83,76 @@ describe('GlobalAlertModal', () => {
     expect(screen.getByText('网络连接异常')).toBeInTheDocument();
   });
 
-  it('runs retry callback for network errors', () => {
-    const retryCallback = vi.fn();
+  it('shows the auto-retry progress bar while waiting to reconnect', () => {
+    mockStore({ alertType: 'network_error' });
+    render(<GlobalAlertModal />);
+
+    expect(screen.getByTestId('network-auto-progress')).toBeInTheDocument();
+  });
+
+  it('hides the progress bar once the browser goes offline', () => {
+    mockStore({ alertType: 'network_error' });
+    render(<GlobalAlertModal />);
+
+    fireEvent(window, new Event('offline'));
+    expect(screen.queryByTestId('network-auto-progress')).toBeNull();
+  });
+
+  it('runs retry callback and closes after a successful reconnect', async () => {
+    const retryCallback = vi.fn(() => Promise.resolve());
     const state = mockStore({ alertType: 'network_error', retryCallback });
     render(<GlobalAlertModal />);
 
     fireEvent.click(screen.getByRole('button', { name: '重试连接' }));
-    expect(state.hideAlert).toHaveBeenCalledTimes(1);
     expect(retryCallback).toHaveBeenCalled();
+
+    await waitFor(() => expect(state.hideAlert).toHaveBeenCalledTimes(1));
+    expect(appMessageSuccessMock).toHaveBeenCalledWith(
+      expect.objectContaining({ message: '连接已恢复' }),
+    );
+  });
+
+  it('shows retry progress and keeps the alert open while reconnecting', async () => {
+    let resolveRetry: () => void = () => undefined;
+    const retryCallback = vi.fn(
+      () => new Promise<void>((resolve) => { resolveRetry = resolve; }),
+    );
+    const state = mockStore({ alertType: 'network_error', retryCallback });
+    render(<GlobalAlertModal />);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试连接' }));
+
+    const retryButton = screen.getByRole('button', { name: '正在重试…' });
+    expect(retryButton).toBeDisabled();
+    expect(retryButton).toHaveAttribute('aria-busy', 'true');
+    expect(state.hideAlert).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveRetry();
+      await Promise.resolve();
+    });
+    expect(state.hideAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a failure hint and keeps the alert open when manual retry fails', async () => {
+    const retryCallback = vi.fn(() => Promise.reject(new Error('still offline')));
+    const state = mockStore({ alertType: 'network_error', retryCallback });
+    render(<GlobalAlertModal />);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试连接' }));
+    await waitFor(() => expect(screen.getByText(/仍然无法连接服务器/)).toBeInTheDocument());
+    expect(state.hideAlert).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '重试连接' })).not.toBeDisabled();
+  });
+
+  it('probes the server when no original request can be replayed', async () => {
+    probeServerConnectionMock.mockResolvedValue(undefined);
+    const state = mockStore({ alertType: 'network_error', retryCallback: undefined });
+    render(<GlobalAlertModal />);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试连接' }));
+    expect(probeServerConnectionMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(state.hideAlert).toHaveBeenCalledTimes(1));
   });
 
   it('shows offline copy and switches back online on reconnect', () => {
@@ -131,6 +212,7 @@ describe('GlobalAlertModal', () => {
       await Promise.resolve();
     });
     expect(state.hideAlert).not.toHaveBeenCalled();
+    expect(screen.getByText(/自动重试未成功/)).toBeInTheDocument();
   });
 
   it('offers a dismiss action for network errors', () => {
@@ -138,6 +220,14 @@ describe('GlobalAlertModal', () => {
     render(<GlobalAlertModal />);
 
     fireEvent.click(screen.getByRole('button', { name: '稍后再说' }));
+    expect(state.hideAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('dismisses the alert on Escape', () => {
+    const state = mockStore({ alertType: 'network_error' });
+    render(<GlobalAlertModal />);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
     expect(state.hideAlert).toHaveBeenCalledTimes(1);
   });
 

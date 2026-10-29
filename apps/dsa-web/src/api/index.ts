@@ -131,15 +131,36 @@ function isGatewayUnavailableError(error: unknown): boolean {
   return typeof status === 'number' && GATEWAY_UNAVAILABLE_STATUS.has(status);
 }
 
-/** 网络异常重试回调：失败时重新展示弹窗（绕过冷却，供用户手动重试后仍失败反馈） */
-function buildNetworkRetryCallback(config: AxiosRequestConfig | undefined): (() => void) | undefined {
+/** 网络异常重试回调：失败时向上抛给提示界面，由界面展示「仍未连接成功」反馈 */
+function buildNetworkRetryCallback(config: AxiosRequestConfig | undefined): (() => Promise<void>) | undefined {
   if (!config) return undefined;
-  const retry = () => {
-    void apiClient.request(config).catch(() => {
-      useGlobalAlertStore.getState().showAlert('network_error', retry);
-    });
+  return async () => {
+    await apiClient.request(config);
   };
-  return retry;
+}
+
+/** 主动探测服务端连通性：没有原始请求可重放时，用于「重试连接」重新建立连接 */
+const SERVER_PROBE_TIMEOUT_MS = 10_000;
+
+export async function probeServerConnection(): Promise<void> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? globalThis.setTimeout(() => controller.abort(), SERVER_PROBE_TIMEOUT_MS)
+    : null;
+  try {
+    const base = API_BASE_URL.replace(/\/+$/, '');
+    const response = await fetch(`${base}/api/v1/health`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Server health check failed with ${response.status}`);
+    }
+  } finally {
+    if (timer !== null) globalThis.clearTimeout(timer);
+  }
 }
 
 /** 根据 axios 错误码给出更精准的用户提示（超时 vs 断网 vs 连接被拒） */
@@ -149,9 +170,9 @@ function networkAlertDetail(error: unknown): string {
     return '请求超时，服务器响应较慢，系统已自动重试。请稍后再试。';
   }
   if (code === 'ECONNREFUSED' || code === 'ERR_CONNECTION_REFUSED') {
-    return '无法连接服务器（连接被拒绝），服务可能正在重启，请稍后重试。';
+    return '无法连接服务器（连接被拒绝），系统已自动重试。服务可能正在重启，请稍后重试。';
   }
-  return '无法连接服务器，请检查网络设置后重试，或稍后再试。';
+  return '无法连接服务器，系统已自动重试。请检查网络设置后重试，或稍后再试。';
 }
 
 /** 网络异常弹窗防抖：冷却期内或已展示时不重复打断浏览 */
