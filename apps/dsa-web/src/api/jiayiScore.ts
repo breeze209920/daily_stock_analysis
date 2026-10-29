@@ -647,14 +647,15 @@ export interface JiayiScoreMeta {
 
 /**
  * 最小四价形状：供「四价口径对照」表逐行渲染（Kronos 面板 / 本地引擎 / 相互辅助）。
- * `source` 可选——融合自带的引擎侧不重复标注来源。
+ * `source` 可选——融合自带的引擎侧不重复标注来源；新股统计先验（`listing-prior`）
+ * 也可能直接作为对照行传入，故一并允许。
  */
 export interface FourPrices {
   open: number | null;
   high: number | null;
   low: number | null;
   close: number | null;
-  source?: 'panel' | 'engine';
+  source?: 'panel' | 'engine' | 'listing-prior';
 }
 
 /**

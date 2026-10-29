@@ -604,7 +604,7 @@ interface SceneAmbient {
   tier: string;
   binding: string;
   link: HubStatus;
-  weather: { label: string; temperature: number; posture: string } | null;
+  weather: { label: string; temperature: number | null; posture: string } | null;
   /** 天气模块被配置停用（与「暂无数据」区分，避免误报待接入）。 */
   weatherDisabled: boolean;
   spider: SpiderStage;
@@ -871,7 +871,7 @@ function drawHeader(ctx: CanvasRenderingContext2D, t: number, ambient: SceneAmbi
   ctx.font = `500 9px ${MONO}`;
   ctx.fillStyle = wh('rgba(148,180,215,0.8)');
   const weatherText = ambient.weather
-    ? `${ambient.weather.label} ${ambient.weather.temperature}°C · ${ambient.weather.posture}`
+    ? `${ambient.weather.label}${ambient.weather.temperature != null ? ` ${ambient.weather.temperature}°C` : ''} · ${ambient.weather.posture}`
     : ambient.weatherDisabled ? '天气 · 已停用' : '天气 · 待接入';
   ctx.fillText(weatherText, VW - 26, 56);
   ctx.textAlign = 'left';
@@ -1028,6 +1028,7 @@ function drawCandles(
     last,
     change: data.live ? lastChangePct(data.candles) : ((last.c - firstClose) / firstClose) * 100,
     list,
+    forecast,
   };
 }
 
@@ -2154,7 +2155,7 @@ export function AgentTradingScene({
     weather: hub?.weather
       ? {
           label: WEATHER_LABELS[hub.weather.status] ?? hub.weather.status,
-          temperature: hub.weather.temperature,
+          temperature: hub.weather.temperature ?? null,
           posture: hub.weather.global_context?.posture_label ?? hub.weather.description ?? '',
         }
       : null,
