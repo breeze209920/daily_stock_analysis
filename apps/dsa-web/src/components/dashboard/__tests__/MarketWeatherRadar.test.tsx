@@ -263,4 +263,69 @@ it('shows the visibility toggle with mode labels', () => {
     expect(clearCacheMock).toHaveBeenCalled();
     expect(getWeatherMock).toHaveBeenCalled();
   });
+
+  it('renders weather modules with accurate values and expandable details', async () => {
+    getWeatherMock.mockResolvedValue(weather({
+      status: 'storm',
+      description: '国内外共振承压，恐慌情绪蔓延建议防守',
+      temperature: 56,
+      factors: { up_down_ratio: 2.1, net_inflow: '-32亿' },
+      global_context: {
+        global_score: -1.2,
+        risk_posture: 'risk_off',
+        posture_label: '外围偏空',
+        drivers: [{ name: '纳斯达克', code: 'IXIC', change_pct: -1.5 }],
+        transmission_summary: '纳指走弱压制科技成长',
+      },
+      pool: {
+        hit: 'fresh',
+        ttl_seconds: 60,
+        age_seconds: 12,
+        data_ts: '2026-10-29T10:05:00',
+        updated_at: '2026-10-29T10:05:00',
+        source: 'scheduler',
+        refreshed: false,
+      },
+    }));
+
+    render(<MarketWeatherRadar score={75} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+
+    // 温度 / 湿度 / 风力 / 预警：数值与后端字段一一对应，不做二次换算
+    expect(screen.getByText('56°')).toBeInTheDocument();
+    expect(screen.getByText('2.10')).toBeInTheDocument();
+    expect(screen.getByText('-32亿')).toBeInTheDocument();
+    expect(screen.getByText('2 条')).toBeInTheDocument();
+    expect(screen.getByText(/更新 10:05/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('展开天气详情'));
+    const details = screen.getByTestId('market-weather-details');
+    expect(details).toHaveTextContent('每 10 分钟自动刷新');
+    expect(details).toHaveTextContent('纳斯达克 -1.50%');
+    expect(details).toHaveTextContent('纳指走弱压制科技成长');
+    expect(details).toHaveTextContent('天气：暴风雨');
+
+    fireEvent.click(screen.getByLabelText('收起天气详情'));
+    expect(screen.queryByTestId('market-weather-details')).toBeNull();
+  });
+
+  it('auto refreshes the weather bulletin every 10 minutes', async () => {
+    render(<MarketWeatherRadar score={75} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    getWeatherMock.mockClear();
+    getNextDayForecastMock.mockClear();
+    forecastMock.mockClear();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    });
+
+    expect(getWeatherMock).toHaveBeenCalled();
+    expect(getNextDayForecastMock).toHaveBeenCalled();
+    expect(forecastMock).toHaveBeenCalled();
+  });
 });

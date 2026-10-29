@@ -1153,12 +1153,12 @@ describe('AgentScreeningPanel', () => {
     screeningApiMock.execute.mockResolvedValue({ task_id: 'taskE' });
     renderPanel();
     fireEvent.click(screen.getByText('系统默认（自动分配）'));
-    fireEvent.click(screen.getByText('Kronos（标准）'));
+    fireEvent.click(screen.getByText('DeepSeek V4 Flash（快速）'));
     fireEvent.click(screen.getByRole('button', { name: /开始筛选/ }));
     await waitFor(() => expect(screeningApiMock.execute).toHaveBeenCalled());
     await waitFor(() => expect(sseCallCount()).toBe(1));
     const args = screeningApiMock.execute.mock.calls[0];
-    expect(args[1]).toBe('kronos');
+    expect(args[1]).toBe('deepseek/deepseek-v4-flash');
   });
 
   it('天气接口异常时仍可启动（weather 参数为 undefined）', async () => {

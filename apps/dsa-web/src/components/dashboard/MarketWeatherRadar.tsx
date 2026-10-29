@@ -1,11 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { TrendingUp, TrendingDown, Minus, Sparkles, Pin, PinOff, Globe } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Droplets,
+  Globe,
+  Minus,
+  Pin,
+  PinOff,
+  Sparkles,
+  Thermometer,
+  TrendingDown,
+  TrendingUp,
+  Wind,
+} from 'lucide-react';
 
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { analysisApi } from '../../api/analysis';
 import { weatherApi, type MarketWeather, type NextDayForecast } from '../../api/weather';
 import { systemApi } from '../../api/system';
 import type { ForecastResponse } from '../../types/analysis';
+import { Tooltip } from '../common';
 import { NextDayMarketForecast } from './NextDayMarketForecast';
 
 interface MarketWeatherRadarProps {
@@ -18,6 +33,10 @@ interface MarketWeatherRadarProps {
   /** 外部触发刷新信号：值变化时清缓存并重新拉取天气/预测 */
   refreshKey?: number;
 }
+
+/** 天气数据自动刷新节奏：与页面轮询、详情区文案共用同一个常量 */
+const REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+const REFRESH_INTERVAL_LABEL = '10 分钟';
 
 /** 根据分数返回情绪类别 */
 function getSentiment(score: number | undefined): 'greed' | 'neutral' | 'fear' | 'unknown' {
@@ -35,6 +54,19 @@ const SENTIMENT_THEME = {
   unknown: { arc: '#64748b', glow: 'rgba(100,116,139,0.12)', label: '待分析', bg: 'transparent' },
 } as const;
 
+/** 天气状况 → 展示文案与色板；文案与后端 status 一一对应，不做猜测 */
+const WEATHER_STATUS_META: Record<string, { text: string; tone: string }> = {
+  sunny:  { text: '☀️ 晴',     tone: 'bg-red-500/10 text-red-500 border-red-500/25' },
+  cloudy: { text: '⛅ 多云',   tone: 'bg-surface/40 text-foreground border-border/30' },
+  rain:   { text: '🌧️ 雨',    tone: 'bg-green-500/10 text-green-500 border-green-500/25' },
+  storm:  { text: '⛈️ 暴风雨', tone: 'bg-amber-500/10 text-amber-400 border-amber-500/25' },
+};
+
+function getWeatherStatusMeta(status?: string | null) {
+  if (!status) return null;
+  return WEATHER_STATUS_META[status] ?? null;
+}
+
 /** 情绪描述文字 */
 function getSentimentText(score: number | undefined): string {
   if (score === undefined) return '暂无数据，请运行复盘';
@@ -43,6 +75,12 @@ function getSentimentText(score: number | undefined): string {
   if (score <= 25) return '市场极度悲观，可关注超跌反弹';
   if (score <= 40) return '市场情绪低迷，建议防守为主';
   return '市场震荡，观望情绪浓厚';
+}
+
+/** 从后端 ISO 时间戳里取 HH:mm，避免受浏览器时区影响 */
+function formatClock(value?: string | null): string | null {
+  const match = String(value ?? '').match(/T(\d{2}:\d{2})/);
+  return match ? match[1] : null;
 }
 
 /**
@@ -110,6 +148,36 @@ function useCountUp(target: number | undefined, duration = 800): number | undefi
   return current;
 }
 
+type MetricTone = 'bullish' | 'bearish' | 'neutral' | 'warn';
+
+const METRIC_TONE_CLASS: Record<MetricTone, string> = {
+  bullish: 'text-red-500',
+  bearish: 'text-green-500',
+  neutral: 'text-foreground',
+  warn: 'text-amber-400',
+};
+
+/** 单个指标模块：统一「图标 + 标签 + 数值」结构，避免各数据点各自堆胶囊 */
+const MetricTile: React.FC<{
+  icon: React.ReactNode;
+  label: string;
+  value: React.ReactNode;
+  hint: string;
+  tone?: MetricTone;
+}> = ({ icon, label, value, hint, tone = 'neutral' }) => (
+  <Tooltip content={hint} className="min-w-0">
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex items-center gap-1 text-[9px] font-medium text-muted-text/70">
+        {icon}
+        <span className="truncate">{label}</span>
+      </span>
+      <span className={`truncate font-mono text-[11px] font-semibold leading-none ${METRIC_TONE_CLASS[tone]}`}>
+        {value}
+      </span>
+    </span>
+  </Tooltip>
+);
+
 export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   score,
   trend,
@@ -121,6 +189,9 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   const [weather, setWeather] = useState<MarketWeather | null>(null);
   const [nextDayForecast, setNextDayForecast] = useState<NextDayForecast | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  // Kronos 推理可能持续数十秒：轮询与手动刷新共用同一个在飞标记，避免重复推理
+  const kronosInFlightRef = useRef(false);
 
   const fetchWeatherData = React.useCallback(async () => {
     try {
@@ -141,6 +212,8 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   }, []);
 
   const fetchKronosPrediction = React.useCallback(async () => {
+    if (kronosInFlightRef.current) return;
+    kronosInFlightRef.current = true;
     try {
       const targetIndex = import.meta.env.VITE_MARKET_INDEX || 'sh000001';
       const predLen = Number(import.meta.env.VITE_MARKET_PRED_LEN || 3);
@@ -150,16 +223,18 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
 
       const res = await analysisApi.forecast({
         stockCode: targetIndex,
-        predLen: predLen,
-        lookback: lookback,
-        modelType: modelType,
-        sampleCount: sampleCount,
+        predLen,
+        lookback,
+        modelType,
+        sampleCount,
       });
       if (res.success) {
         setPrediction(res);
       }
     } catch (err) {
       console.error('Failed to fetch market forecast', err);
+    } finally {
+      kronosInFlightRef.current = false;
     }
   }, []);
 
@@ -190,13 +265,13 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
       void fetchKronosPrediction();
     }, 8000);
 
-    // 原先只在挂载时取一次数：页面开着就一直显示那一刻的值（隔夜更离谱），
-    // 而服务端数据本身会变。这里按后端天气缓存同样的节奏（5 分钟）轮询天气与次日预报；
-    // Kronos 预测较重（模型推理），不参与轮询，只随手动刷新更新。
+    // 大盘天报每 10 分钟自动刷新：天气 / 次日预报 / AI 3 日走势一起更新。
+    // Kronos 推理较重，但 10 分钟远大于单次推理耗时，且用 in-flight 标记避免叠加请求。
     const pollId = window.setInterval(() => {
       void fetchWeatherData();
       void fetchPredictionData();
-    }, 5 * 60 * 1000);
+      void fetchKronosPrediction();
+    }, REFRESH_INTERVAL_MS);
 
     // 标签页隔夜挂着再切回来时先补一次，避免看到昨天的数字
     const onVisible = () => {
@@ -207,7 +282,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
     };
     document.addEventListener('visibilitychange', onVisible);
 
-    // 每天两个关键时点再各刷新一次（5 分钟轮询只保证「不过期」，这两个点保证「拿到新口径」）：
+    // 每天两个关键时点再各刷新一次（10 分钟轮询只保证「不过期」，这两个点保证「拿到新口径」）：
     //   · 15:10 —— 收盘数据落定，锚点/预测目标日切到下一个交易日
     //   · 09:30 —— 盘前研判（08:05-09:30）跑完并开盘
     const scheduled = { id: 0 };
@@ -260,10 +335,10 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   const arcLen = 2 * Math.PI * r * (totalArc / 360);
 
   const trendIcon = trend === 'up'
-    ? <TrendingUp  className="w-3.5 h-3.5" />
+    ? <TrendingUp  className="w-3 h-3" />
     : trend === 'down'
-    ? <TrendingDown className="w-3.5 h-3.5" />
-    : <Minus        className="w-3.5 h-3.5" />;
+    ? <TrendingDown className="w-3 h-3" />
+    : <Minus        className="w-3 h-3" />;
 
   const trendColor = trend === 'up'
     ? 'text-red-500'
@@ -273,13 +348,65 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
 
   const trendText = trend === 'up' ? '情绪回暖' : trend === 'down' ? '情绪降温' : '情绪平稳';
 
-  return (
-    <div className="relative flex flex-col gap-1.5">
-      {/* ── 主内容区：始终单行 flex ── */}
-      <div className="flex items-center gap-2.5 sm:gap-4">
+  const statusMeta = getWeatherStatusMeta(weather?.status);
+  const globalContext = weather?.global_context ?? null;
+  const updatedClock = formatClock(weather?.pool?.updated_at ?? weather?.pool?.data_ts);
 
-        {/* 仪表盘 SVG：手机 46px，桌面 72px */}
-        <div className="relative w-[46px] h-[46px] sm:w-[72px] sm:h-[72px] flex-shrink-0">
+  const temperature = weather?.temperature;
+  const temperatureTone: MetricTone = temperature === null || temperature === undefined
+    ? 'neutral'
+    : temperature >= 60
+      ? 'bullish'
+      : temperature <= 40
+        ? 'bearish'
+        : 'neutral';
+
+  const upDownRatio = weather?.factors?.up_down_ratio;
+  const humidityValue = typeof upDownRatio === 'number' && Number.isFinite(upDownRatio)
+    ? upDownRatio.toFixed(2)
+    : '--';
+  const humidityTone: MetricTone = typeof upDownRatio === 'number' && Number.isFinite(upDownRatio)
+    ? (upDownRatio >= 1 ? 'bullish' : 'bearish')
+    : 'neutral';
+
+  const netInflow = weather?.factors?.net_inflow ?? null;
+  const inflowTone: MetricTone = netInflow === null
+    ? 'neutral'
+    : netInflow.startsWith('-')
+      ? 'bearish'
+      : netInflow === '0亿'
+        ? 'neutral'
+        : 'bullish';
+
+  /** 预警统一从天气状态、外围风险与次日预报的风险项汇总，不额外造数据 */
+  const alerts = useMemo(() => {
+    const items: string[] = [];
+    if (weather?.status === 'storm') {
+      items.push('天气：暴风雨，恐慌情绪蔓延，优先防守');
+    } else if (weather?.status === 'rain') {
+      items.push('天气：雨天，盘面承压，控制仓位');
+    }
+    if (weather?.global_context?.risk_posture === 'risk_off') {
+      items.push(`外围：${weather.global_context.posture_label}，留意开盘传导`);
+    }
+    const forecastRisks = nextDayForecast?.explain?.risks ?? [];
+    items.push(...forecastRisks);
+    if (!forecastRisks.length) {
+      const missing = nextDayForecast?.data_support?.missing_dimensions ?? [];
+      if (missing.length) {
+        items.push(`数据缺口：${missing.join('、')}（已从权重中剔除）`);
+      }
+    }
+    return Array.from(new Set(items.filter(Boolean)));
+  }, [weather, nextDayForecast]);
+
+  return (
+    <div className="relative flex flex-col gap-1.5" data-testid="market-weather-radar">
+      {/* ── 主区：仪表盘 + 天气摘要 + 指标模块（窄屏指标自动落到下一行） ── */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 sm:flex-nowrap">
+
+        {/* 仪表盘 SVG：手机 48px，桌面 56px */}
+        <div className="relative h-[48px] w-[48px] flex-shrink-0 sm:h-[56px] sm:w-[56px]">
           <svg
             viewBox="0 0 112 112"
             className="w-full h-full"
@@ -320,43 +447,56 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
           </svg>
         </div>
 
-        {/* ── 中间内容区 ── */}
-        <div className="flex-1 min-w-0 flex flex-col gap-1">
-
-          {/* 行1：天气状态 + 全球风向 + 趋势 + 右侧控制按钮 */}
+        {/* ── 天气摘要 ── */}
+        <div className="flex min-w-[170px] flex-1 flex-col gap-1">
+          {/* 行1：天气状况 + 外围风向 + 趋势 + 数据新鲜度 + 右侧控制 */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            {weather && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-surface/40 border border-border/30 text-[10px] sm:text-[11px] font-semibold text-foreground backdrop-blur-sm">
-                {weather.status === 'sunny' ? '☀️ 晴' : weather.status === 'cloudy' ? '⛅ 多云' : weather.status === 'rain' ? '🌧️ 雨' : '⛈️ 暴风雨'}
+            {statusMeta && (
+              <span className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold backdrop-blur-sm ${statusMeta.tone}`}>
+                {statusMeta.text}
               </span>
             )}
-            {/* 全球风向胶囊 */}
-            {weather?.global_context && (
-              <span
-                aria-label={weather.global_context.transmission_summary}
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] sm:text-[11px] font-semibold backdrop-blur-sm ${
-                  weather.global_context.risk_posture === 'risk_on'
-                    ? 'bg-red-500/10 text-red-500 border-red-500/25'
-                    : weather.global_context.risk_posture === 'risk_off'
-                    ? 'bg-green-500/10 text-green-500 border-green-500/25'
-                    : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
-                }`}
-              >
-                <Globe className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
-                <span>{weather.global_context.posture_label}</span>
-                <span className="font-mono text-[9px] opacity-80">
-                  {weather.global_context.global_score > 0 ? '+' : ''}{weather.global_context.global_score.toFixed(2)}
+            {globalContext && (
+              <Tooltip content={globalContext.transmission_summary || '全球外围综合方向'}>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold backdrop-blur-sm ${
+                    globalContext.risk_posture === 'risk_on'
+                      ? 'bg-red-500/10 text-red-500 border-red-500/25'
+                      : globalContext.risk_posture === 'risk_off'
+                      ? 'bg-green-500/10 text-green-500 border-green-500/25'
+                      : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
+                  }`}
+                >
+                  <Globe className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                  <span>{globalContext.posture_label}</span>
+                  <span className="font-mono text-[9px] opacity-80">
+                    {globalContext.global_score > 0 ? '+' : ''}{globalContext.global_score.toFixed(2)}
+                  </span>
                 </span>
-              </span>
+              </Tooltip>
             )}
-            {/* 趋势 */}
             <span className={`flex items-center gap-0.5 text-[10px] font-medium ${trendColor}`}>
               {trend !== undefined && trendIcon}
               <span>{trendText}</span>
             </span>
+            {updatedClock && (
+              <span className="hidden text-[9px] font-mono text-muted-text/60 sm:inline">
+                更新 {updatedClock}
+              </span>
+            )}
 
             {/* 右侧控制按钮组 */}
             <div className="ml-auto flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setDetailsOpen((prev) => !prev)}
+                aria-label={detailsOpen ? '收起天气详情' : '展开天气详情'}
+                aria-expanded={detailsOpen}
+                className="flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[9px] font-medium text-muted-text transition-colors hover:bg-surface/50 hover:text-foreground"
+              >
+                {detailsOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                <span className="hidden sm:inline">详情</span>
+              </button>
               {onToggleVisibility && (
                 <button
                   type="button"
@@ -404,14 +544,89 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
           </div>
 
           {/* 行2：描述文字 — 手机单行，桌面双行 */}
-          <p className="text-[11px] sm:text-[13px] font-semibold text-foreground leading-snug line-clamp-1 sm:line-clamp-2">
+          <p
+            className="text-[11px] sm:text-[13px] font-semibold text-foreground leading-snug line-clamp-1 sm:line-clamp-2"
+            title={weather ? weather.description : getSentimentText(score)}
+          >
             {weather ? weather.description : getSentimentText(score)}
           </p>
         </div>
+
+        {/* ── 指标模块：桌面在右侧横排，窄屏落到下一行 2×2 ── */}
+        <div className="order-3 grid w-full grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border/20 pt-1.5 sm:order-none sm:w-auto sm:shrink-0 sm:grid-cols-4 sm:gap-3 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+          <MetricTile
+            icon={<Thermometer className="h-2.5 w-2.5" />}
+            label="盘面温度"
+            value={temperature === null || temperature === undefined ? '--' : `${temperature}°`}
+            tone={temperatureTone}
+            hint="盘面温度 = 50 + 综合得分×10（0~100），越高越偏多；数据来自大盘天气复合算法"
+          />
+          <MetricTile
+            icon={<Droplets className="h-2.5 w-2.5" />}
+            label="湿度"
+            value={humidityValue}
+            tone={humidityTone}
+            hint="湿度以样本涨跌比表示（上涨家数/下跌家数），仅反映样本结构，不代表全市场"
+          />
+          <MetricTile
+            icon={<Wind className="h-2.5 w-2.5" />}
+            label="风力"
+            value={netInflow ?? '--'}
+            tone={inflowTone}
+            hint="风力以样本均涨跌幅折算的资金动能表示，正值偏流入、负值偏流出"
+          />
+          <MetricTile
+            icon={<AlertTriangle className="h-2.5 w-2.5" />}
+            label="预警"
+            value={alerts.length > 0 ? `${alerts.length} 条` : '无'}
+            tone={alerts.length > 0 ? 'warn' : 'neutral'}
+            hint={alerts.length > 0 ? alerts.join('；') : '当前无天气/外围/数据风险提示'}
+          />
+        </div>
       </div>
 
+      {/* ── 次要信息折叠区：口径、外围驱动、预警明细 ── */}
+      {detailsOpen && (
+        <div
+          className="rounded-lg border border-border/25 bg-surface/15 px-2.5 py-2 text-[10px] leading-relaxed text-muted-text"
+          data-testid="market-weather-details"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>更新：{updatedClock ?? '--'} · 每 {REFRESH_INTERVAL_LABEL}自动刷新</span>
+            <span>口径：样本行情 + 全球外围 60/40 加权</span>
+          </div>
+          {globalContext && (
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="font-semibold text-foreground">外围驱动</span>
+              {globalContext.drivers.length > 0 ? (
+                globalContext.drivers.map((driver) => (
+                  <span key={`${driver.code}-${driver.name}`} className="font-mono text-muted-text/80">
+                    {driver.name} {driver.change_pct > 0 ? '+' : ''}{driver.change_pct.toFixed(2)}%
+                  </span>
+                ))
+              ) : (
+                <span className="text-muted-text/70">暂无驱动明细</span>
+              )}
+            </div>
+          )}
+          {globalContext?.transmission_summary && (
+            <p className="mt-1 text-muted-text/80">传导：{globalContext.transmission_summary}</p>
+          )}
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span className="font-semibold text-foreground">预警</span>
+            {alerts.length > 0 ? (
+              alerts.map((alert) => (
+                <span key={alert} className="text-amber-400/85">{alert}</span>
+              ))
+            ) : (
+              <span className="text-muted-text/70">当前无风险提示</span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* ── 预测区：次日预报与 AI 3 日走势合并为同一块，避免多个独立预测模组堆叠 ── */}
-      <div className="mt-1 flex flex-col gap-1.5 border-t border-border/20 pt-2">
+      <div className="mt-0.5 flex flex-col gap-1.5 border-t border-border/20 pt-2">
         <NextDayMarketForecast forecast={nextDayForecast} loading={isRefreshing} />
 
         {prediction?.summary && (

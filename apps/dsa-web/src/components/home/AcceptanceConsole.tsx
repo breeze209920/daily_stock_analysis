@@ -80,9 +80,9 @@ function RepairList({ repairs }: { repairs: AcceptanceRepairAction[] }) {
             {item.skipped ? '跳过' : item.ok ? '已修复' : '修复失败'}
           </span>
           <span className="shrink-0 text-foreground">{item.action}</span>
-          <span className="min-w-0 truncate text-muted-foreground" title={item.detail}>
-            {item.detail}
-          </span>
+          <Tooltip content={item.detail} side="top" className="min-w-0">
+            <span className="min-w-0 truncate text-muted-foreground">{item.detail}</span>
+          </Tooltip>
         </li>
       ))}
     </ul>
@@ -103,13 +103,14 @@ function ModuleCard({ module }: { module: AcceptanceModuleStatus }) {
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className={`h-1.5 w-1.5 rounded-full ${LEVEL_DOT[module.status]}`} />
         <span className="text-[11px] font-semibold text-foreground">{module.label}</span>
-        <span
-          className={`rounded px-1 py-0.5 font-mono text-[10px] ${badgeClass}`}
-          title={module.summary}
-          aria-label={`${module.label} 验收 ${module.passed}/${module.total}`}
-        >
-          {module.passed}/{module.total}
-        </span>
+        <Tooltip content={module.summary} side="top">
+          <span
+            className={`rounded px-1 py-0.5 font-mono text-[10px] ${badgeClass}`}
+            aria-label={`${module.label} 验收 ${module.passed}/${module.total}`}
+          >
+            {module.passed}/{module.total}
+          </span>
+        </Tooltip>
         <span className={`text-[10px] ${LEVEL_TEXT[module.status]}`}>{LEVEL_LABEL[module.status]}</span>
         {module.running ? (
           <span className="text-[10px] text-amber-600 dark:text-amber-400">体检/修复中…</span>

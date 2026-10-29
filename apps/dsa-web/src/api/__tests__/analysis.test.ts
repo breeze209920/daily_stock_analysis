@@ -37,7 +37,7 @@ describe('analysisApi', () => {
       top_p: 0.9,
       sample_count: 3,
       apply_price_limit: true,
-    }, { timeout: 100_000 });
+    }, { timeout: 100_000, retryOnNetworkError: true });
     expect(result.stockCode).toBe('600519');
   });
 
@@ -64,7 +64,7 @@ describe('analysisApi', () => {
       top_p: 0.8,
       sample_count: 3,
       apply_price_limit: false,
-    }, { timeout: 100_000 });
+    }, { timeout: 100_000, retryOnNetworkError: true });
   });
 
   it('analyzes synchronously with default request fields', async () => {

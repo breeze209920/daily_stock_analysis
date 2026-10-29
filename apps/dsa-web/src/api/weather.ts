@@ -14,14 +14,26 @@ export interface GlobalWeatherContext {
   transmission_summary: string;
 }
 
+/** 公共池元信息：用于展示数据新鲜度与自动刷新说明（后端 disabled/旧版可能不返回） */
+export interface MarketWeatherPoolMeta {
+  hit: 'fresh' | 'stale' | 'refreshed' | 'stale_failed' | string;
+  ttl_seconds: number;
+  age_seconds: number | null;
+  data_ts: string | null;
+  updated_at: string | null;
+  source: string | null;
+  refreshed: boolean;
+}
+
 export interface MarketWeather {
-  status: 'sunny' | 'cloudy' | 'rain' | 'storm';
+  status: 'sunny' | 'cloudy' | 'rain' | 'storm' | 'disabled' | string;
   description: string;
-  temperature: number;
-  factors: {
-    up_down_ratio: number;
-    net_inflow: string;
-  };
+  /** 0~100 盘面温度；停用或数据不足时可能为 null */
+  temperature?: number | null;
+  factors?: {
+    up_down_ratio?: number | null;
+    net_inflow?: string | null;
+  } | null;
   global_context?: GlobalWeatherContext | null;
   selected_stocks: Array<{
     code: string;
@@ -31,6 +43,8 @@ export interface MarketWeather {
     change_amount: number;
     type: 'top' | 'favorite';
   }>;
+  enabled?: boolean;
+  pool?: MarketWeatherPoolMeta | null;
 }
 
 export interface NextDayForecastDimension {

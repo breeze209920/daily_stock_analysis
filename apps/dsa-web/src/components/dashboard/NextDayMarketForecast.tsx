@@ -47,7 +47,7 @@ const ProbabilityBar: React.FC<{
   const available = up !== null || flat !== null || down !== null;
   return (
     <span
-      className="flex h-1.5 w-[92px] sm:w-[120px] rounded-full overflow-hidden bg-border/40"
+      className="flex h-1.5 w-[84px] sm:w-[110px] rounded-full overflow-hidden bg-border/40"
       role="img"
       aria-label={
         available
@@ -73,6 +73,11 @@ function chipClass(tone: 'bullish' | 'bearish' | 'neutral'): string {
   if (tone === 'bearish') return 'bg-green-500/10 text-green-500 border-green-500/25';
   return 'bg-surface/40 text-muted-text border-border/30';
 }
+
+/** 指标分组之间的竖向分隔线，替代此前把所有胶囊堆在同一行 */
+const Divider: React.FC = () => (
+  <span aria-hidden="true" className="hidden h-3 w-px bg-border/30 sm:block" />
+);
 
 export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
   forecast,
@@ -123,11 +128,12 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
 
   return (
     <div
-      className="flex flex-col gap-1.5"
+      className="rounded-lg border border-border/25 bg-surface/10 px-2.5 py-1.5"
       data-testid="next-day-forecast"
       data-status={forecast.status}
     >
-      <div className="flex items-center gap-2 flex-wrap">
+      {/* ── 标题行：日期 / 方向 / 综合分 / 数据支撑 / 展开 ── */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="flex items-center gap-1 text-[10px] font-semibold text-muted-text">
           <Activity className="w-3 h-3 text-primary" />
           <span>{`次日预报 ${forecast.target_trade_date ?? ''}`.trim()}</span>
@@ -150,25 +156,57 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
                 ? '综合分 --'
                 : `综合分 ${direction.composite_score > 0 ? '+' : ''}${direction.composite_score.toFixed(2)}`}
             </span>
+          </>
+        )}
+
+        {/* ml-auto 必须留在 Tooltip 的触发壳上（它才是 flex 子项），否则右侧对齐会失效 */}
+        <span className="ml-auto flex items-center gap-1">
+          <Tooltip content={support.notes.join('；') || undefined}>
+            <span className="text-[10px] font-mono text-muted-text">
+              {`${support.available_dimensions}/${support.total_dimensions}`}
+            </span>
+          </Tooltip>
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-label={expanded ? '收起预报依据' : '展开预报依据'}
+            aria-expanded={expanded}
+            className="p-0.5 rounded hover:bg-surface/50 text-muted-text transition-colors"
+          >
+            {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+        </span>
+      </div>
+
+      {/* ── 结论行：概率 / 区间 / 量能·资金·情绪 分组排列 ── */}
+      {!degraded && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/15 pt-1.5 text-[10px]">
+          <span className="flex items-center gap-1.5">
+            <span className="text-muted-text/60">概率</span>
             <ProbabilityBar
               up={direction.probabilities.up}
               flat={direction.probabilities.flat}
               down={direction.probabilities.down}
             />
-            <span className="text-[10px] font-mono text-muted-text">
+            <span className="font-mono text-muted-text">
               {`${pct(direction.probabilities.up)} / ${pct(direction.probabilities.flat)} / ${pct(direction.probabilities.down)}`}
             </span>
-          </>
-        )}
-
-        {points && (
-          <span className="text-[10px] font-mono text-foreground">
-            {`${num(points.pred_low)} ~ ${num(points.pred_high)}`}
           </span>
-        )}
 
-        {!degraded && (
-          <>
+          <Divider />
+
+          {points && (
+            <span className="flex items-center gap-1">
+              <span className="text-muted-text/60">区间</span>
+              <span className="font-mono text-foreground">
+                {`${num(points.pred_low)} ~ ${num(points.pred_high)}`}
+              </span>
+            </span>
+          )}
+
+          <Divider />
+
+          <span className="flex flex-wrap items-center gap-1.5">
             <Tooltip content={volume.evidence.join('；')}>
               <span className={`px-1.5 py-[2px] rounded-md border text-[10px] font-medium ${chipClass(volumeTone)}`}>
                 {`量能 ${volume.regime ?? '--'} ${
@@ -188,30 +226,17 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
                 {`情绪 ${sentiment.label.replace(/^情绪/, '')}`}
               </span>
             </Tooltip>
-          </>
-        )}
-
-        {/* ml-auto 必须留在 Tooltip 的触发壳上（它才是 flex 子项），否则右侧对齐会失效 */}
-        <Tooltip content={support.notes.join('；') || undefined} className="ml-auto">
-          <span className="flex items-center gap-1 text-[10px] text-muted-text font-mono">
-            {`${support.available_dimensions}/${support.total_dimensions}`}
-          <button
-            type="button"
-            onClick={() => setExpanded((prev) => !prev)}
-            aria-label={expanded ? '收起预报依据' : '展开预报依据'}
-            aria-expanded={expanded}
-            className="p-0.5 rounded hover:bg-surface/50 text-muted-text transition-colors"
-          >
-            {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-          </button>
           </span>
-        </Tooltip>
-      </div>
+        </div>
+      )}
 
-      {loading && <span className="text-[10px] text-muted-text/60">更新中…</span>}
+      {loading && <span className="mt-1 block text-[10px] text-muted-text/60">更新中…</span>}
 
       {expanded && (
-        <div className="flex flex-col gap-1 text-[10px] text-muted-text" data-testid="next-day-forecast-evidence">
+        <div
+          className="mt-1.5 flex flex-col gap-1 rounded-md border border-border/15 bg-surface/20 px-2 py-1.5 text-[10px] text-muted-text"
+          data-testid="next-day-forecast-evidence"
+        >
           {forecast.explain.summary && <span className="text-foreground">{forecast.explain.summary}</span>}
           {/* 每行：分值 / 维度 / 权重×贡献 / 证据（悬停看来源与数据时间）；按贡献绝对值从大到小 */}
           {evidenceLines.map((line) => (

@@ -14,22 +14,26 @@ type HomeConsoleNavigationOptions = {
   marketReviewPayload: MarketReviewPayload | null;
   weatherVis: VisibilityState;
   preMarketVis: VisibilityState;
+  screeningVis: VisibilityState;
   t0Vis: VisibilityState;
 };
 
-export const DEFAULT_CONSOLE_TAB = 't0';
+export const DEFAULT_CONSOLE_TAB = 'four-price-rank';
 
 /**
  * 中控台页签：
  * - T+0 盯盘（原「T+0监控」+「T+0预测」合并）
  * - 多股盯盘（原 TAB 条右侧常驻入口，改为页签内嵌面板）
- * 四价强弱榜 / 行业势力图 / 选股成果 / 量化雷达已并入「实时推理中枢」，
- * 不再在中控台重复出现（同一能力只保留一个入口）。
+ * - 四价强弱榜 / 行业势力图 / 选股成果 / 量化雷达
  * 「跟随交易」仍保留为 TAB 条右侧常驻入口。
  */
 const CONSOLE_TABS: Array<{ id: string; label: string }> = [
   { id: 't0', label: 'T+0盯盘' },
   { id: 'multi-monitor', label: '多股盯盘' },
+  { id: 'four-price-rank', label: '四价强弱榜' },
+  { id: 'industry', label: '行业势力图' },
+  { id: 'screening', label: '选股成果' },
+  { id: 'quant', label: '量化雷达' },
 ];
 
 /**
@@ -47,6 +51,7 @@ export function useHomeConsoleNavigation({
   marketReviewPayload,
   weatherVis,
   preMarketVis,
+  screeningVis,
   t0Vis,
 }: HomeConsoleNavigationOptions) {
   const [activeConsoleTab, setActiveConsoleTab] = useState<string>(DEFAULT_CONSOLE_TAB);
@@ -121,9 +126,15 @@ export function useHomeConsoleNavigation({
     if (id === 'pre-market' && preMarketVis.mode === 'pinned-closed' && !preMarketVis.visible) {
       preMarketVis.backToAuto();
     }
-    // 「量化雷达」页签已并入推理中枢，这里只保留 T+0 的显隐联动。
-    if (id === 't0' && t0Vis.mode === 'pinned-closed' && !t0Vis.visible) {
+    if (
+      (id === 't0' || id === 'quant')
+      && t0Vis.mode === 'pinned-closed'
+      && !t0Vis.visible
+    ) {
       t0Vis.backToAuto();
+    }
+    if (id === 'screening' && screeningVis.mode === 'pinned-closed' && !screeningVis.visible) {
+      screeningVis.backToAuto();
     }
 
     // Wait for the replacement tab to finish layout before measuring its anchor.
@@ -142,6 +153,9 @@ export function useHomeConsoleNavigation({
     preMarketVis.backToAuto,
     preMarketVis.mode,
     preMarketVis.visible,
+    screeningVis.backToAuto,
+    screeningVis.mode,
+    screeningVis.visible,
     scrollDashboardTo,
     t0Vis.backToAuto,
     t0Vis.mode,
@@ -280,6 +294,7 @@ export function useHomeConsoleNavigation({
   const hasCollapsedModule = (
     (weatherVis.mode === 'pinned-closed' && !weatherVis.visible)
     || (t0Vis.mode === 'pinned-closed' && !t0Vis.visible)
+    || (screeningVis.mode === 'pinned-closed' && !screeningVis.visible)
     || (preMarketVis.mode === 'pinned-closed' && !preMarketVis.visible)
   );
 
