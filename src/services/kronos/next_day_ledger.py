@@ -728,6 +728,52 @@ def _apply_band_calibration(
     return out
 
 
+def _apply_close_mode(
+    summary: Dict[str, Any], *, code: str, anchor_close: float
+) -> Dict[str, Any]:
+    """给未走过面板档的引擎四价补「收盘口径」，与面板档同源、同配置。
+
+    为什么需要（2026-10-30 VER-1 复核）：``run_market_retention`` 不经过
+    ``jiayi_composite_score._finalize_display_prices``，``KRONOS_NEXT_DAY_CLOSE_MODE``
+    对它完全无效——生产 engine 档 n=62,152 的收盘 MAPE，模型 2.711% 反而输给
+    「直接用昨收」的 2.649%。按目标日做扩张窗口（样本外）扫描，最优收缩系数
+    k≈0.35–0.40（OOS 2.604%），固定 k=0.5（``blend``）为 2.614%，而逐日自适应重拟合
+    因日级 regime 漂移反而更差（2.693%）。这里复用 ``_close_mode()``，``model``
+    口径原样返回，``anchor``/``blend`` 与面板档逐位一致；收盘改值后仍夹回高低包络，
+    避免破坏 OHLC 物理一致性。
+    """
+    try:
+        from src.services.quant.jiayi_composite_score import _close_mode
+        from src.services.kronos.service import _snap_to_tick, _tick_size_for
+    except Exception as exc:  # noqa: BLE001 - 口径不可用时不改价
+        logger.info("[NDL] %s 收盘口径不可用，按模型收盘落库: %s", code, exc)
+        return summary
+
+    mode = _close_mode()
+    if mode == "model" or anchor_close <= 0:
+        return summary
+    try:
+        close = float(summary.get("next_day_close"))
+    except (TypeError, ValueError):
+        return summary
+    if close <= 0:
+        return summary
+
+    value = anchor_close if mode == "anchor" else anchor_close + 0.5 * (close - anchor_close)
+    value = _snap_to_tick(value, _tick_size_for(code))
+    bounds = [
+        float(v)
+        for v in (summary.get("next_day_low"), summary.get("next_day_high"))
+        if isinstance(v, (int, float)) and float(v) > 0
+    ]
+    if len(bounds) == 2 and bounds[0] <= bounds[1]:
+        value = min(max(value, bounds[0]), bounds[1])
+
+    out = dict(summary)
+    out["next_day_close"] = value
+    return out
+
+
 def record_forecast(
     *,
     stock_code: str,
@@ -2366,9 +2412,11 @@ def run_market_retention(
         summary = result.get("summary") or {}
         # 引擎档补「区间分档加宽」：本路径不走面板档的 _finalize_display_prices，
         # 不补就等于 v3 校准只标定不生效（线上 6 万余行 band_mode 全空的成因）。
-        summary = _apply_band_calibration(
-            summary, code=code, anchor_close=_round(summary.get("last_close")) or 0.0
-        )
+        anchor_close = _round(summary.get("last_close")) or 0.0
+        summary = _apply_band_calibration(summary, code=code, anchor_close=anchor_close)
+        # 引擎档补「收盘口径」：同一路径此前也绕过 KRONOS_NEXT_DAY_CLOSE_MODE，
+        # 模型收盘 MAPE 2.711% 输给昨收基线 2.649%（VER-1）。
+        summary = _apply_close_mode(summary, code=code, anchor_close=anchor_close)
         if record_forecast(
             stock_code=code,
             stock_name=result.get("stock_name"),

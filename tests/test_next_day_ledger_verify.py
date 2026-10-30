@@ -246,6 +246,38 @@ def test_record_forecast_persists_band_metadata(monkeypatch, tmp_path):
     assert tuple(empty) == (None, None)
 
 
+def test_apply_close_mode_blends_and_clamps(monkeypatch):
+    """引擎台账路径必须与面板档同口径地执行 KRONOS_NEXT_DAY_CLOSE_MODE。
+
+    背景（VER-1）：`run_market_retention` 不走 `_finalize_display_prices`，
+    该环境变量对它完全无效；生产 engine 档收盘 MAPE 模型 2.711% 输给
+    昨收基线 2.649%，扩张窗口样本外最优点在 k≈0.35–0.40。
+    """
+    summary = {"last_close": 10.0, "next_day_open": 10.0,
+               "next_day_high": 10.5, "next_day_low": 9.5,
+               "next_day_close": 10.4}
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "model")
+    assert ledger._apply_close_mode(summary, code="600623", anchor_close=10.0) == summary
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "blend")
+    blended = ledger._apply_close_mode(summary, code="600623", anchor_close=10.0)
+    assert blended["next_day_close"] == pytest.approx(10.2)   # 昨收与模型各半
+    # 其它分量与非价格键不受影响，且不修改入参
+    assert summary["next_day_close"] == 10.4
+    assert blended["next_day_high"] == 10.5
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "anchor")
+    anchored = ledger._apply_close_mode(summary, code="600623", anchor_close=10.0)
+    assert anchored["next_day_close"] == pytest.approx(10.0)
+
+    # 收盘被夹回高低包络，避免破坏 OHLC 物理一致性
+    tight = dict(summary, next_day_high=10.05, next_day_close=10.4)
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "anchor")
+    clamped = ledger._apply_close_mode(tight, code="600623", anchor_close=10.3)
+    assert clamped["next_day_close"] == pytest.approx(10.05)
+
+
 def test_migration_adds_band_columns_and_csv_export(monkeypatch, tmp_path):
     """老库升级自动补列，且 CSV 导出带上新列（顺序固定供离线脚本消费）。"""
     path = _use_tmp_ledger(monkeypatch, tmp_path)

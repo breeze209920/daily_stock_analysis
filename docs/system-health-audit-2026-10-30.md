@@ -423,7 +423,7 @@
 
 | ID | 级别 | 问题 | 证据 | 修复建议 |
 |---|---|---|---|---|
-| VER-1 | **高** | **模型收盘不如“直接用昨收”基线**：模型 close MAPE 2.764%，同口径 anchor 基线 2.698%、方向命中 58.4% | 生产库全量 SQL 复算（n=63,573） | 立即停止把四价当“预测结论”对外展示；先做 close 收缩系数与方向阈值的 walk-forward 校准，未跑赢基线前默认展示 anchor + 区间，而非模型点值 |
+| VER-1 | **高** | **模型收盘不如“直接用昨收”基线**：模型 close MAPE 2.764%，同口径 anchor 基线 2.698%、方向命中 58.4% | 生产库全量 SQL 复算（n=63,573） | 立即停止把四价当“预测结论”对外展示；先做 close 收缩系数与方向阈值的 walk-forward 校准，未跑赢基线前默认展示 anchor + 区间，而非模型点值。**状态：代码已修复（2026-10-30 22:35 上线）**——根因是 `KRONOS_NEXT_DAY_CLOSE_MODE` 只在 `_finalize_display_prices` 生效，而引擎档夜间主写入路径 `run_market_retention` 不经过它，导致配置整体失效；现由 `next_day_ledger._apply_close_mode()` 在写入前补齐（与面板档同源同配置）。口径选择依据：engine n=62,152 三口径 A/B `model 2.711% / anchor 2.649% / blend 2.586%`；walk-forward OOS 最优 k≈0.35（2.604%）、k=0.5（2.614%）、自适应更差（2.693%），故线上切固定 `blend`（k=0.5）而非新增自适应逻辑。**存量行仍为旧口径，需下一轮全量写入后复核 `pred_close` 与 `anchor_close` 距离分布** |
 | VER-2 | **高** | **v3 带宽校准未进入台账**：69,026 行 `band_mode` 全为 NULL、`band_width_pre_pct` 全空，带宽比仅 1.056x，both 包住率 17.25%（远低于提交说明中的 44.1%） | 生产库 `select coalesce(band_mode,'NULL')` 全 NULL；`grep next_day_band_mode` 仅 `quant/next_day_four_price_all.py:139`（面板档）注入，夜间全市场 `engine` 档（62,152 行）未注入 | 在 `kronos/service.py:994`、`next_day_ledger.py:2295` 两个 engine 写入口补齐 `next_day_band_mode` / `next_day_band_width_pre_pct`；并给 `engine` 档接同一套 `_band_k_table()` 加宽。**状态：已修复（2026-10-30 22:10 上线）**——`_apply_band_calibration` 在 `run_market_retention` 写入前调用，复用 `_BAND_K_TABLES`/`_amplitude_bucket_ks`，已通过本地断言与线上编译/导入；存量 69,026 行为旧口径，需等下一轮全量写入后复核 |
 | VER-3 | 中 | 生产 `CORS_ALLOW_ALL=true` 仍在生效（虽 `ADMIN_AUTH_ENABLED=true`，但 CORS 全开 + `allow_credentials` 仍可被任意站点带 Cookie 发起写操作） | 生产 `.env` + `api/app.py:1160-1169` | 收紧为站点域白名单；线上 `.env` 立即改 `false`。**状态：已修复（2026-10-30 22:13 上线）**——生产 `.env` 改为 `CORS_ALLOW_ALL=false` + `CORS_ORIGINS=https://stock.jiayiai.vip`，实测白名单 Origin 预检 200 并回显、非白名单 400 且不回显、未登录 `/api/v1/stocks` 仍 401 |
 | VER-4 | 中 | 线上日志 425M / 28 个轮转文件，单文件 20–21M 且 debug 级别占多数 | `du -sh logs`、`ls -lhS` | debug 日志降级为按需开启；轮转保留 7 天 + 压缩，可回收约 350M |
@@ -437,6 +437,7 @@
 - P0#2（ClickHouse 空口令）：本次未复核端口可达性，状态沿用原结论。
 - P0#3（CORS/鉴权）：鉴权已在线上开启；CORS 已于 2026-10-30 22:13 收紧为 `CORS_ALLOW_ALL=false` + `CORS_ORIGINS=https://stock.jiayiai.vip` 并重启验证（见 VER-3）。
 - P1#7（带宽校准）：VER-2 已修复并上线（见 §13.3）；存量 62,152 行 engine 记录仍是旧口径，需下一轮全市场写入后复核 `band_mode` 非空率与带宽比。
+- 预测准确性（VER-1）：`_apply_close_mode()` 已在 `run_market_retention` 写入前调用，线上 `.env` 显式 `KRONOS_NEXT_DAY_CLOSE_MODE=blend`；运行时自检 `CLOSE_MODE = blend`、合成样例 10.0/10.4 → 10.2 正确。写入方已定位为 `dsa-fourprice-build.timer`(20:30) 与 `dsa-ledger-market.timer`(18:50)，实测 engine 行落在 18:50–19:25 窗口，即命中的 `run_market_retention`；10-30 批次（5,374 行）在部署前写入，故仍为旧口径。
 
 ---
 

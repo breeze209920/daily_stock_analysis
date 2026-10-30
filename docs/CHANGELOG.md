@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [修复] **引擎档台账补齐收盘口径，`KRONOS_NEXT_DAY_CLOSE_MODE` 在夜间全市场写入路径真正生效**（`src/services/kronos/next_day_ledger.py`）：该配置此前只在 `_finalize_display_prices`（面板档/全量文件路径）里读取，而引擎档主写入入口 `run_market_retention` 不经过它，导致线上 6 万余行 engine 记录一律按模型收盘落库，模型 2.711% 输给「用昨收」基线 2.649%。新增 `_apply_close_mode()`，在 `run_market_retention` 调用 `_apply_band_calibration` 之后、`record_forecast` 之前按同一套 `model`/`anchor`/`blend` 语义与 tick 吸附/高低包络改写 `next_day_close`；`record_forecast` 的「原样落库」契约保持不变。口径选择依据生产 engine 样本（n=62,152）三口径 A/B 与按日扩张窗口：`model 2.711% / anchor 2.649% / blend 2.586%`，OOS 最优 k≈0.35（2.604%）、k=0.5（2.614%）、逐日自适应反而更差（2.693%），故线上取固定 `blend`。代码默认值仍为 `model`，不改变其他部署的默认行为。
+- [测试] **引擎路径收盘口径回归**（`tests/test_next_day_ledger_verify.py`）：新增 `test_apply_close_mode_blends_and_clamps`，覆盖 `model` 原样返回、`blend` 取中点且不改入参、`anchor` 归零、以及合成值越出 `[low, high]` 时被夹紧。
 - [修复] **移动端滚动区底部留白收回到底栏高度**（`apps/dsa-web/src/components/layout/Shell.tsx`）：`main` 的 `pb-[calc(7.25rem+env(safe-area-inset-bottom))]` 是「底栏 4rem + 已移除的底部浮动行 3.25rem」，浮动行收进页眉「更多」后多出的 52px 在底栏上方留下一条空块；现改为 `4rem`，与底栏等高，e2e「底栏不遮挡主内容」断言仍通过。
 - [改进] **首页移除底部「开始分析」占位块**（`apps/dsa-web/src/pages/HomePage.tsx`）：未选中报告时中控台原先用整块高度居中渲染一张虚线占位卡，在长页面底部形成一大片空块；现直接移除该分支与 `EmptyState` 引用，点位数/报告由页眉搜索与「分析」按钮承担，页面在四价强弱榜之后即收敛。同步更新 `HomePage.test.tsx` 中两条以「开始分析」为断言的用例（改为断言不再渲染）。
 - [改进] **T+0 快速定位浮标移动端只留「⌖」并贴屏幕右下角**（`apps/dsa-web/src/components/dashboard/T0QuickNavDock.tsx`）：`<lg` 视口只保留「定位到 T+0 实时监控矩阵」圆钮（44×44 热区），固定于 `right-6 / bottom 4.5rem`（底栏上方），上一只 / 下一只 / 「x/N」收进 `lg` 专属分组；原先 `useMobileDockRightClass('t0')` 仍按底部四浮标在位时计算偏移，浮标会悬在页面中部压住内容，现不再参与移动端定位。`T0QuickNavDock.test.tsx` 同步改为校验右下角定位、桌面分组隐藏与 44px 热区，并移除「蜘蛛关闭右移补位」用例。
