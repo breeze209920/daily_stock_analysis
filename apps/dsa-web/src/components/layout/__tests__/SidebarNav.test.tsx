@@ -64,7 +64,7 @@ describe('SidebarNav', () => {
 
     await screen.findByRole('link', { name: '选股' });
     const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/screening', '/portfolio', '/sim']);
+    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/decision-signals', '/screening', '/portfolio']);
   });
 
   it('refreshes the screening navigation item after any config save event', async () => {
@@ -145,15 +145,28 @@ describe('SidebarNav', () => {
     expect(toolsLink).toHaveClass('font-medium');
   });
 
-  it('keeps the trading platform inside tools instead of a separate navigation item', () => {
+  it('keeps the trading platform scoped to the system domain with an ops tag', () => {
     render(
       <MemoryRouter initialEntries={['/tools']}>
-        <SidebarNav />
+        <SidebarNav collapsed={false} />
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: '工具' })).toHaveAttribute('href', '/tools');
-    expect(screen.queryByRole('link', { name: '交易平台' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '交易平台' })).toHaveAttribute('href', '/trading-platform');
+    // 服务器目录与交易平台都是低频运维入口，抽屉里统一标注。
+    expect(screen.getAllByText('运维')).toHaveLength(2);
+  });
+
+  it('groups navigation entries under the five domains when expanded', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav collapsed={false} />
+      </MemoryRouter>,
+    );
+
+    for (const label of ['行情分析', '持仓与交易', '监控预警', '复盘研究', '系统']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
   });
 
   it('renders the simulated trading navigation item and marks it active', () => {

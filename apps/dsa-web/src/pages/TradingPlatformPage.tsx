@@ -517,9 +517,9 @@ const OverviewTab: React.FC<{
               <h2 className="text-lg font-semibold text-foreground">{uiText('auto.pages.481')}</h2>
               <p className="mt-1 text-sm text-secondary-text">{uiText('auto.pages.482')}</p>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => void loadHealth()}>
+            <Button variant="ghost" size="sm" aria-label={uiText('auto.components.547')} onClick={() => void loadHealth()}>
               <RefreshCw className="h-4 w-4" />
-              {uiText('auto.components.547')}
+              <span className="hidden sm:inline">{uiText('auto.components.547')}</span>
             </Button>
           </div>
           {healthError ? <InlineAlert className="mt-4" variant="danger" message={healthError} /> : null}

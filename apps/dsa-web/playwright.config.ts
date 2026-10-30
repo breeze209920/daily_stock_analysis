@@ -65,6 +65,37 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+      // 移动端热区扫描只在移动视口 project 下执行，避免重复跑三次
+      testIgnore: /mobile-tap-targets\.spec\.ts/,
+    },
+    {
+      name: 'mobile-chrome',
+      testMatch: /mobile-tap-targets\.spec\.ts/,
+      use: { ...devices['Pixel 7'] },
+    },
+    {
+      // 最窄档：375×667（iPhone SE / 老款 Android），覆盖小屏换行与溢出
+      name: 'mobile-narrow',
+      testMatch: /mobile-tap-targets\.spec\.ts/,
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 375, height: 667 },
+        hasTouch: true,
+        isMobile: true,
+      },
+    },
+    {
+      // 主流 iPhone 档：390×844（iPhone 12/13/14），覆盖 iOS 安全区与竖屏长页。
+      // 刻意沿用 Chromium 引擎：webkit 需额外 `playwright install webkit`，
+      // 会让 CI 多一份浏览器依赖；iOS Safari 的真实差异走真机清单核对。
+      name: 'mobile-iphone',
+      testMatch: /mobile-tap-targets\.spec\.ts/,
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+      },
     },
   ],
 });

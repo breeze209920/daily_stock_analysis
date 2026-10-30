@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
-import { Trash2, ScanLine, Activity } from 'lucide-react';
+import { Trash2, ScanLine, Activity, RefreshCw } from 'lucide-react';
 import { klineApi } from '../../api/kline';
 import { Modal } from '../common';
 import { InlineAlert } from '../common/InlineAlert';
+import { ForecastAccuracySummary } from '../common/predict/ForecastAccuracySummary';
 import { uiText } from '../../i18n/translate';
 
 export const TrackedPredictionsPanel: React.FC = () => {
@@ -15,6 +16,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
   const [isVerifying, setIsVerifying] = useState(false);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
   const [winRate, setWinRate] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [currentQuotes, setCurrentQuotes] = useState<Record<string, number>>({});
 
   const calculateWinRate = useCallback((data: any[]) => {
@@ -25,12 +27,15 @@ export const TrackedPredictionsPanel: React.FC = () => {
 
   const fetchData = useCallback(async () => {
     try {
+      setLoading(true);
       const data = await trackedPredictionsApi.getTrackedPredictions(100);
       setPredictions(data);
       calculateWinRate(data);
     } catch (err) {
       console.warn('Failed to load tracked predictions', err);
       setErrorMsg('预测台账加载失败，请稍后重试');
+    } finally {
+      setLoading(false);
     }
   }, [calculateWinRate]);
 
@@ -168,8 +173,18 @@ export const TrackedPredictionsPanel: React.FC = () => {
           </div>
         </div>
         
-        {/* 锁定行位置开关 */}
+        {/* 锁定行位置开关 + 刷新 */}
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void fetchData()}
+            disabled={loading}
+            aria-label={uiText('auto.components.547')}
+            className="flex items-center gap-1.5 text-xs text-muted-text bg-surface/80 border border-border/60 rounded-lg px-2.5 py-1.5 transition-colors hover:text-foreground disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-primary' : ''}`} />
+            <span className="hidden sm:inline">{uiText('auto.components.547')}</span>
+          </button>
           <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-muted-text bg-surface/80 border border-border/60 rounded-lg px-2.5 py-1.5 transition-colors hover:text-foreground">
             <input
               type="checkbox"
@@ -202,26 +217,21 @@ export const TrackedPredictionsPanel: React.FC = () => {
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
-        {/* Stats row */}
-        <div className="grid grid-cols-3 gap-4">
-          <div className="bg-surface/50 rounded-xl p-5 border border-border/50 text-center">
-            <div className="text-sm text-muted-text mb-1">{uiText('auto.components.1357')}</div>
-            <div className="text-3xl font-bold font-mono text-foreground">{predictions.length}</div>
-          </div>
-          <div className="bg-surface/50 rounded-xl p-5 border border-border/50 text-center">
-            <div className="text-sm text-muted-text mb-1">{uiText('auto.components.1358')}</div>
-            <div className="text-3xl font-bold font-mono text-blue-400">
-              {predictions.filter(p => p.hit_status !== 'pending' && p.hit_status != null).length}
-            </div>
-          </div>
-          <div className="bg-surface/50 rounded-xl p-5 border border-border/50 text-center flex flex-col justify-center relative overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-br from-red-500/10 to-transparent"></div>
-            <div className="relative z-10">
-              <div className="text-sm text-muted-text mb-1">{uiText('auto.components.1359')}</div>
-              <div className="text-3xl font-bold font-mono text-red-400">{winRate}%</div>
-            </div>
-          </div>
-        </div>
+        {/* Stats row：与四价预测面板共用同一套质量统计单元 */}
+        <ForecastAccuracySummary
+          testId="tracked-predictions-accuracy"
+          layout="grid"
+          columns={3}
+          items={[
+            { key: 'total', label: uiText('auto.components.1357'), value: predictions.length },
+            {
+              key: 'verified',
+              label: uiText('auto.components.1358'),
+              value: predictions.filter(p => p.hit_status !== 'pending' && p.hit_status != null).length,
+            },
+            { key: 'winRate', label: uiText('auto.components.1359'), value: `${winRate}%`, tone: 'danger' },
+          ]}
+        />
 
         <div className="flex justify-end">
           <button

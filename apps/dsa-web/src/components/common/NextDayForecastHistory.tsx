@@ -2,6 +2,7 @@ import React from 'react';
 import { Activity, AlertTriangle, ChevronDown, ChevronUp, Download, History } from 'lucide-react';
 
 import { Tooltip } from './Tooltip';
+import { ForecastAccuracySummary } from './predict/ForecastAccuracySummary';
 import {
   analysisApi,
   type NextDayHistoryItem,
@@ -505,17 +506,18 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
           </Tooltip>
         )}
         {stats?.mapeMeanPct != null && (
-          <span className="ml-1 text-[10px] text-muted-text">
-             {uiText('auto.components.328')} <span className="font-mono font-semibold text-foreground/90">{fmt(stats.mapeMeanPct)}%</span>
-            {' · '}≤1%{' '}
-            <span className="font-mono font-semibold text-foreground/90">{fmt(stats.hitRatePct, 1)}%</span>
-            {stats.rangeCoveragePct != null && (
-              <>
-                {' · '}{uiText('auto.components.329')}{' '}
-                <span className="font-mono font-semibold text-foreground/90">{fmt(stats.rangeCoveragePct, 1)}%</span>
-              </>
-            )}
-          </span>
+          <ForecastAccuracySummary
+            testId="next-day-history-accuracy"
+            layout="inline"
+            className="ml-1"
+            items={[
+              { key: 'mape', label: uiText('auto.components.328'), value: `${fmt(stats.mapeMeanPct)}%` },
+              { key: 'hit', label: '≤1%', value: `${fmt(stats.hitRatePct, 1)}%` },
+              ...(stats.rangeCoveragePct != null
+                ? [{ key: 'range', label: uiText('auto.components.329'), value: `${fmt(stats.rangeCoveragePct, 1)}%` }]
+                : []),
+            ]}
+          />
         )}
       </div>
 

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Crosshair, Loader2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { Crosshair, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react';
 
 import { dashboardApi, type OhlcForecast } from '../../api/dashboard';
 import { cn } from '../../utils/cn';
 import { uiText } from '../../i18n/translate';
+import { ForecastAccuracySummary } from '../common/predict/ForecastAccuracySummary';
+import { ForecastPanelShell, type ForecastPanelState } from '../common/predict/ForecastPanelShell';
 
 const price = (value?: number | null): string => (
   value == null || !Number.isFinite(value) ? '--' : value.toFixed(2)
@@ -15,6 +17,13 @@ const pct = (value?: number | null): string => (
 
 /** 自动刷新周期：预测是 30s 短缓存 + 纯计算，盘中 5 分钟足够。 */
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
+
+const GRADE_TONE: Record<string, string> = {
+  精准: 'border-sky-500/30 bg-sky-500/10 text-sky-500',
+  标准: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-500',
+  偏离: 'border-amber-500/30 bg-amber-500/10 text-amber-500',
+  错误: 'border-danger/30 bg-danger/10 text-danger',
+};
 
 export interface DashboardOhlcForecastPanelProps {
   code: string;
@@ -98,136 +107,138 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
     { key: 'close', label: '收盘 C' },
   ];
 
-  return (
-    <section
-      data-testid="dashboard-ohlc-forecast"
-      className="flex min-w-0 flex-col rounded-xl border border-border/45 bg-background/25 p-3"
-    >
-      <header className="mb-2 flex flex-wrap items-center gap-2">
-        <Crosshair className="h-4 w-4 text-violet-500" />
-        <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.585')}</h3>
-        <span className="rounded border border-border/50 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
-          {forecast?.code || code}
+  const state: ForecastPanelState = !enabled
+    ? 'disabled'
+    : error
+      ? 'error'
+      : !forecast && loading
+        ? 'loading'
+        : !forecast?.available
+          ? 'empty'
+          : 'ready';
+
+  /** 四价与昨收/振幅/区间合并成同一条可换行指标带：宽屏一行读完，窄屏自动折行。 */
+  const renderDetail = (view: OhlcForecast) => (
+    <>
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-muted-text">
+        {fields.map((field) => {
+          const value = view[field.key];
+          const isClose = field.key === 'close';
+          return (
+            <span key={field.key} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+              <span className="text-[9px]">{field.label}</span>
+              <b
+                className={cn(
+                  'font-mono text-sm font-bold',
+                  isClose
+                    ? (view.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')
+                    : 'text-foreground',
+                )}
+              >
+                {price(value)}
+              </b>
+            </span>
+          );
+        })}
+        <span className="mx-0.5 hidden h-3 w-px self-center bg-border/50 sm:inline-block" />
+        <span className="whitespace-nowrap">{uiText('auto.components.590')} {price(view.prevClose)}</span>
+        <span className={cn('whitespace-nowrap font-mono', view.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')}>
+          {pct(view.changePct)}
         </span>
-        {forecast ? (
-          <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1.5 py-px text-[10px] text-violet-500">
-            {uiText('auto.components.17')} {forecast.target}
+        <span className="whitespace-nowrap">{uiText('auto.components.591')} {pct(view.rangePct)}</span>
+        <span className="whitespace-nowrap">{uiText('auto.components.452')} {price(view.band.low)} ~ {price(view.band.high)}</span>
+        <span className="whitespace-nowrap">{uiText('auto.components.592')}{price(view.limitPct)}%</span>
+        <span className="whitespace-nowrap rounded border border-border/50 px-1.5 py-px">
+          {uiText('auto.components.593')} {view.confidence.level} {Math.round(view.confidence.score * 100)}%
+        </span>
+        {view.valid ? (
+          <span className="inline-flex items-center gap-1 whitespace-nowrap text-emerald-500">
+            <ShieldCheck className="h-3 w-3" />{uiText('auto.components.594')}
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-amber-500">
+            <TriangleAlert className="h-3 w-3" />{view.issues.join('；')}
+          </span>
+        )}
+      </div>
+
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-text">
+        <span className="rounded border border-border/45 px-1.5 py-px">
+          {uiText('auto.components.595')} {view.reasoning.score.toFixed(0)}/100
+          {view.reasoning.action ? ` · ${view.reasoning.action}` : ''}
+        </span>
+        <span>{uiText('auto.components.596')} {view.reasoning.weeklyTrend === 'up' ? uiText('auto.components.597') : view.reasoning.weeklyTrend === 'down' ? uiText('auto.components.598') : uiText('auto.components.147')}</span>
+        <span className="font-mono">{uiText('auto.components.599')} {pct(view.reasoning.totalTiltPct)}</span>
+        <span>ATR {view.inputs.atrPct.toFixed(2)}%</span>
+        <span>{uiText('auto.components.600')} {pct(view.inputs.momentumPct)}</span>
+        {view.market?.available ? (
+          <span data-testid="dashboard-ohlc-market">
+            {uiText('auto.components.601')} {view.market.code ?? uiText('auto.components.602')} {pct(view.market.changePct ?? 0)}
+            {' · '}ATR {(view.market.atrPct ?? 0).toFixed(2)}%
           </span>
         ) : null}
-        <button
-          type="button"
-          data-testid="dashboard-ohlc-refresh"
-          onClick={() => void load(true)}
-          disabled={!enabled || refreshing || loading}
-          className="ml-auto inline-flex items-center gap-1 rounded-md border border-border/50 px-2 py-1 text-[10px] text-muted-foreground transition hover:border-violet-400/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-          {uiText('auto.components.586')}
-        </button>
-      </header>
+      </div>
 
-      {!enabled ? (
-        <p className="text-xs text-muted-foreground">{uiText('auto.components.587')}</p>
-      ) : error ? (
-        <p className="text-xs text-amber-500">{error}</p>
-      ) : !forecast && loading ? (
-        <p className="text-xs text-muted-foreground">{uiText('auto.components.588')}</p>
-      ) : !forecast?.available ? (
-        <p className="text-xs text-muted-foreground">{uiText('auto.components.589')}</p>
-      ) : (
-        <>
-          {/* 四价与昨收/振幅/区间合并成同一条可换行指标带：
-              宽屏一行读完，窄屏按 gap 自动折行，不再固定占「四宫格 + 元信息」两段高度。 */}
-          <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
-            {fields.map((field) => {
-              const value = forecast[field.key];
-              const isClose = field.key === 'close';
-              return (
-                <span key={field.key} className="inline-flex items-baseline gap-1 whitespace-nowrap">
-                  <span className="text-[9px]">{field.label}</span>
-                  <b
-                    className={cn(
-                      'font-mono text-sm font-bold',
-                      isClose
-                        ? (forecast.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')
-                        : 'text-foreground',
-                    )}
-                  >
-                    {price(value)}
-                  </b>
-                </span>
-              );
-            })}
-            <span className="mx-0.5 hidden h-3 w-px self-center bg-border/50 sm:inline-block" />
-            <span className="whitespace-nowrap">{uiText('auto.components.590')} {price(forecast.prevClose)}</span>
-            <span className={cn('whitespace-nowrap font-mono', forecast.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')}>
-              {pct(forecast.changePct)}
-            </span>
-            <span className="whitespace-nowrap">{uiText('auto.components.591')} {pct(forecast.rangePct)}</span>
-            <span className="whitespace-nowrap">{uiText('auto.components.452')} {price(forecast.band.low)} ~ {price(forecast.band.high)}</span>
-            <span className="whitespace-nowrap">{uiText('auto.components.592')}{price(forecast.limitPct)}%</span>
-            <span className="whitespace-nowrap rounded border border-border/50 px-1.5 py-px">
-              {uiText('auto.components.593')} {forecast.confidence.level} {Math.round(forecast.confidence.score * 100)}%
-            </span>
-            {forecast.valid ? (
-              <span className="inline-flex items-center gap-1 whitespace-nowrap text-emerald-500">
-                <ShieldCheck className="h-3 w-3" />{uiText('auto.components.594')}
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-amber-500">
-                <TriangleAlert className="h-3 w-3" />{forecast.issues.join('；')}
-              </span>
-            )}
-          </div>
-
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
-            <span className="rounded border border-border/45 px-1.5 py-px">
-              {uiText('auto.components.595')} {forecast.reasoning.score.toFixed(0)}/100
-              {forecast.reasoning.action ? ` · ${forecast.reasoning.action}` : ''}
-            </span>
-            <span>{uiText('auto.components.596')} {forecast.reasoning.weeklyTrend === 'up' ? uiText('auto.components.597') : forecast.reasoning.weeklyTrend === 'down' ? uiText('auto.components.598') : uiText('auto.components.147')}</span>
-            <span className="font-mono">{uiText('auto.components.599')} {pct(forecast.reasoning.totalTiltPct)}</span>
-            <span>ATR {forecast.inputs.atrPct.toFixed(2)}%</span>
-            <span>{uiText('auto.components.600')} {pct(forecast.inputs.momentumPct)}</span>
-            {forecast.market?.available ? (
-              <span data-testid="dashboard-ohlc-market">
-                {uiText('auto.components.601')} {forecast.market.code ?? uiText('auto.components.602')} {pct(forecast.market.changePct ?? 0)}
-                {' · '}ATR {(forecast.market.atrPct ?? 0).toFixed(2)}%
-              </span>
-            ) : null}
-            <span className="ml-auto opacity-60">{uiText('auto.components.603')} {forecast.asOf || '--'}</span>
-          </div>
-
-          <div className="mt-auto rounded-lg border border-border/40 bg-background/30 px-2 py-1.5">
-            <div className="mb-1 flex items-center gap-1 text-[10px] font-medium text-foreground/80">
-              <ShieldCheck className="h-3 w-3 text-emerald-500" />
-              {uiText('auto.components.604')}
-            </div>
-            {stats && stats.verified > 0 ? (
-              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground sm:grid-cols-3">
-                <span>{uiText('auto.components.605')} <b className="text-foreground/80">{stats.verified}</b></span>
-                <span>{uiText('auto.components.328')} <b className="text-foreground/80">{pct(stats.mapeMeanPct)}</b></span>
-                <span>{uiText('auto.components.606')} <b className="text-foreground/80">{pct(stats.hitRatePct)}</b></span>
-                <span>{uiText('auto.components.607')} <b className="text-foreground/80">{pct(stats.directionHitRatePct)}</b></span>
-                <span>{uiText('auto.components.329')} <b className="text-foreground/80">{pct(stats.rangeCoveragePct)}</b></span>
-                <span>{uiText('auto.components.608')} <b className="text-foreground/80">{pct(stats.anchorMapeMeanPct)}</b></span>
-                <span className="col-span-2 sm:col-span-3">
-                  {uiText('auto.components.609')} {grades['精准'] ?? 0} {uiText('auto.components.610')} {grades['标准'] ?? 0} {uiText('auto.components.611')} {grades['偏离'] ?? 0} {uiText('auto.components.612')} {grades['错误'] ?? 0}
-                </span>
-              </div>
-            ) : (
-              <p className="text-[10px] text-muted-foreground">
-                {uiText('auto.components.613')}
-              </p>
-            )}
-          </div>
-        </>
-      )}
-      {loading && forecast ? (
-        <span className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted-foreground">
+      {loading ? (
+        <span className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted-text">
           <Loader2 className="h-2.5 w-2.5 animate-spin" /> {uiText('auto.components.614')}
         </span>
       ) : null}
-    </section>
+    </>
+  );
+
+  return (
+    <ForecastPanelShell
+      testId="dashboard-ohlc-forecast"
+      title={uiText('auto.components.585')}
+      icon={<Crosshair className="h-4 w-4 text-violet-500" />}
+      code={forecast?.code || code}
+      badge={
+        forecast ? (
+          <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1.5 py-px text-[10px] text-violet-500">
+            {uiText('auto.components.17')} {forecast.target}
+          </span>
+        ) : null
+      }
+      meta={forecast ? <>{uiText('auto.components.603')} {forecast.asOf || '--'}</> : null}
+      onRefresh={() => void load(true)}
+      refreshing={refreshing}
+      refreshDisabled={!enabled || loading}
+      refreshLabel={uiText('auto.components.586')}
+      refreshTestId="dashboard-ohlc-refresh"
+      state={state}
+      stateText={{
+        disabled: uiText('auto.components.587'),
+        loading: uiText('auto.components.588'),
+        empty: uiText('auto.components.589'),
+        error,
+      }}
+      footer={
+        forecast?.available ? (
+          <ForecastAccuracySummary
+            testId="dashboard-ohlc-accuracy"
+            title={uiText('auto.components.604')}
+            icon={<ShieldCheck className="h-3 w-3 text-emerald-500" />}
+            emptyText={uiText('auto.components.613')}
+            items={stats && stats.verified > 0 ? [
+              { key: 'verified', label: uiText('auto.components.605'), value: stats.verified },
+              { key: 'mape', label: uiText('auto.components.328'), value: pct(stats.mapeMeanPct) },
+              { key: 'hit', label: uiText('auto.components.606'), value: pct(stats.hitRatePct) },
+              { key: 'direction', label: uiText('auto.components.607'), value: pct(stats.directionHitRatePct) },
+              { key: 'range', label: uiText('auto.components.329'), value: pct(stats.rangeCoveragePct) },
+              { key: 'anchor', label: uiText('auto.components.608'), value: pct(stats.anchorMapeMeanPct) },
+            ] : []}
+            grades={stats && stats.verified > 0 ? [
+              { key: '精准', label: '精准', count: grades['精准'] ?? 0, className: GRADE_TONE['精准'] },
+              { key: '标准', label: '标准', count: grades['标准'] ?? 0, className: GRADE_TONE['标准'] },
+              { key: '偏离', label: '偏离', count: grades['偏离'] ?? 0, className: GRADE_TONE['偏离'] },
+              { key: '错误', label: '错误', count: grades['错误'] ?? 0, className: GRADE_TONE['错误'] },
+            ] : undefined}
+          />
+        ) : null
+      }
+    >
+      {forecast && forecast.available ? renderDetail(forecast) : null}
+    </ForecastPanelShell>
   );
 };

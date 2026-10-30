@@ -13,7 +13,7 @@ vi.mock('../tools/toolRegistry', async () => {
     { key: 'alerts', path: '/alerts', label: '告警', hint: 'alerts', Component: Alerts },
   ];
   return {
-    TOOL_GROUPS: [{ group: '研究决策', items }],
+    TOOL_GROUPS: [{ domain: '复盘研究', items }],
     ALL_TOOLS: items,
   };
 });

@@ -699,9 +699,11 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onAcknowledgeHlAlert?.(code, hlAlert.tone); }}
-            className="shrink-0 rounded bg-black/15 px-1.5 py-0.5 text-[9px] font-bold hover:bg-black/25 dark:bg-white/15 dark:hover:bg-white/25"
+            aria-label={uiText('auto.components.2612')}
+            className="inline-flex shrink-0 items-center justify-center rounded bg-black/15 px-1.5 py-0.5 text-[9px] font-bold hover:bg-black/25 dark:bg-white/15 dark:hover:bg-white/25"
           >
-            {uiText('auto.components.2612')}
+            <Check className="h-3 w-3" aria-hidden="true" />
+            <span className="hidden sm:inline">{uiText('auto.components.2612')}</span>
           </button>
         </div>
       )}

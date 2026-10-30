@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import useSWR from 'swr';
-import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, Target } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, Target, MoreHorizontal } from 'lucide-react';
 import { analysisApi } from '../../api/analysis';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { jiayiScoreApi } from '../../api/jiayiScore';
@@ -13,6 +13,7 @@ import { PredictionGuidePanel } from './PredictionGuidePanel';
 import { Button } from './Button';
 import { Tooltip } from './Tooltip';
 import { InlineAlert } from './InlineAlert';
+import { Popover } from './Popover';
 import { JiayiScoreCard } from './JiayiScoreCard';
 import { NextTradingDayAdvice } from './NextTradingDayAdvice';
 import { T0SignalPanel } from './T0SignalPanel';
@@ -27,7 +28,7 @@ import { calcMA5Strategy, type MA5StrategyResult } from '../../utils/ma5Strategy
 import { klineApi, type KLinePeriod } from '../../api/kline';
 import { normalizeKLineBars } from '../../utils/klineNormalize';
 import { sendNotification } from '../../utils/notificationUtils';
-import { getShanghaiHour, getTodayInShanghai } from '../../utils/format';
+import { getTodayInShanghai } from '../../utils/format';
 import { loadForecastCache, saveForecastCache } from '../../utils/forecastCache';
 import { alignPredictedPathToProjection } from '../../utils/nextDayProjection';
 import {
@@ -35,138 +36,47 @@ import {
   backtestIntradayT0Signals,
   getT0LiveStatus,
   findPredictedT0Signals,
-  DEFAULT_T0_SIGNAL_PARAMS,
   type T0LiveStatus,
   type T0TradeSignal,
   type T0SignalParams,
 } from '../../utils/intradayT0Signals';
 import { uiText } from '../../i18n/translate';
+import {
+  BALANCE_THRESHOLD_PX,
+  decideConsoleBalanceStep,
+  nextCompactLevel,
+  pickBalanceFoldTarget,
+} from './predict/consoleBalance';
+import type { ConsoleBalanceStep, ConsoleCompactLevel } from './predict/consoleBalance';
+import {
+  DEFAULT_PARAMS,
+  HORIZON_PRESETS,
+  T0_ALERT_KEY,
+  T0_PARAMS_KEY,
+  buildFutureTradingDates,
+  forecastCacheScope,
+  forecastCacheSession,
+  isForecastCacheUsable,
+  loadT0AlertEnabled,
+  loadT0SignalParams,
+} from './predict/forecastSession';
+import type { PredictionParams } from './predict/forecastSession';
 
-const T0_PARAMS_KEY = 'dsa.t0SignalParams';
-const T0_ALERT_KEY = 'dsa.t0AlertEnabled';
-
-/** 两栏实测内容高度差超过该阈值，才开始找平。 */
-export const BALANCE_THRESHOLD_PX = 72;
-/** 一步调整至少要减少这么多像素的高度差，否则视为无效，宁可不改。 */
-const BALANCE_MIN_GAIN_PX = 12;
-
-/** 找平可动用的块：核心洞察收放、下下交易日左移右、最后一档纵向压缩。 */
-export type ConsoleBalanceStep = 'hide' | 'show' | 'second-right' | 'compact' | 'stop';
-
-export interface ConsoleBalanceInput {
-  /** 左栏内容高度（各子块从首到末的实际跨度，不含拉伸留白） */
-  leftHeight: number;
-  /** 右栏内容高度 */
-  rightHeight: number;
-  /** 核心洞察展开态的正文高度；已收起或无法测量时传 null */
-  coreInsightHeight: number | null;
-  /** 「下下交易日预测」块高度 */
-  secondDayHeight: number | null;
-  coreInsightHidden: boolean;
-  secondMovedRight: boolean;
-  /** 当前已进入纵向压缩的一栏；none 表示尚未压缩 */
-  compactSide: 'none' | 'left' | 'right';
-  /** 本轮布局已经试过的动作，避免同一动作反复触发 */
-  tried: readonly ConsoleBalanceStep[];
-  threshold?: number;
-}
-
-/**
- * 决定下一步找平动作。
- *
- * 单项 72px 阈值只能判断「要不要动」，动完之后右栏往往仍高出 100px 左右：
- * 核心洞察收起只是第一步，所以这里按「预估调整后的残余高度差」挑最优动作，
- * 并且要求至少有 {@link BALANCE_MIN_GAIN_PX} 的净收益，避免为一个几乎等高的
- * 布局来回搬内容。搬动「下下交易日预测」（左→右）会让一栏减少、另一栏等量增加，
- * 因此它对高度差的影响是块高的两倍。
- */
-export function decideConsoleBalanceStep(input: ConsoleBalanceInput): ConsoleBalanceStep {
-  const threshold = input.threshold ?? BALANCE_THRESHOLD_PX;
-  const diff = input.rightHeight - input.leftHeight;
-  if (!Number.isFinite(diff) || Math.abs(diff) <= threshold) return 'stop';
-
-  const candidates: Array<{ step: ConsoleBalanceStep; delta: number }> = [];
-  const { coreInsightHeight, secondDayHeight } = input;
-
-  if (coreInsightHeight != null && coreInsightHeight > 0) {
-    // 收起让右栏变矮，展开让右栏变高
-    candidates.push({ step: input.coreInsightHidden ? 'show' : 'hide', delta: input.coreInsightHidden ? coreInsightHeight : -coreInsightHeight });
-  }
-  if (!input.secondMovedRight && secondDayHeight != null && secondDayHeight > 0 && input.leftHeight > 0) {
-    candidates.push({ step: 'second-right', delta: 2 * secondDayHeight });
-  }
-
-  let best: { step: ConsoleBalanceStep; score: number } | null = null;
-  for (const candidate of candidates) {
-    if (input.tried.includes(candidate.step)) continue;
-    const score = Math.abs(diff + candidate.delta);
-    if (Math.abs(diff) - score < BALANCE_MIN_GAIN_PX) continue;
-    // 优先选「一步就能把差值压回阈值内」的动作，避免为了更小的残差去搬更重的块
-    if (score <= threshold) return candidate.step;
-    if (!best || score < best.score) best = { step: candidate.step, score };
-  }
-  if (best) return best.step;
-  // 搬块也压不回阈值：最后一级是对更高的一栏做纵向压缩（只收紧间距与行高，不改字号）
-  if (input.compactSide === 'none' && !input.tried.includes('compact')) return 'compact';
-  return 'stop';
-}
-
-/** 压缩分两档：1 = 只收间距与行高（`.console-column--compact`），2 = 追加字号收紧（`.console-column--compact-deep`）。 */
-export type ConsoleCompactLevel = 0 | 1 | 2;
+// 纯逻辑已拆到 ./predict/，这里保留同名 re-export，既有调用方（含单测）导入路径不变。
+export {
+  BALANCE_THRESHOLD_PX,
+  decideConsoleBalanceStep,
+  nextCompactLevel,
+  pickBalanceFoldTarget,
+} from './predict/consoleBalance';
+export type { ConsoleBalanceInput, ConsoleBalanceStep, ConsoleCompactLevel } from './predict/consoleBalance';
+export { forecastCacheSession } from './predict/forecastSession';
 
 /**
- * 压缩档位推进：1 档压不回阈值就升到 2 档；压完反而更差、或 2 档也没带来
- * {@link BALANCE_MIN_GAIN_PX} 的净收益，就回到 0（撤回），避免无意义地牺牲可读性。
+ * 窄屏「更多」浮层内的菜单项排版。
+ * 触控热区（≥44×44）由 index.css 的移动端全局规则兜底，这里只负责排布与视觉。
  */
-export function nextCompactLevel(input: {
-  level: ConsoleCompactLevel;
-  diff: number;
-  baseDiff: number;
-  threshold?: number;
-}): ConsoleCompactLevel {
-  if (input.level === 0) return 0;
-  const threshold = input.threshold ?? BALANCE_THRESHOLD_PX;
-  const absDiff = Math.abs(input.diff);
-  const gain = input.baseDiff - absDiff;
-  if (gain < 0) return 0;
-  if (input.level === 1) return absDiff <= threshold ? 1 : 2;
-  return gain < BALANCE_MIN_GAIN_PX ? 0 : 2;
-}
-
-/**
- * 找平最后一级（折叠）的可选块，按「信息价值从低到高」排列：先是盘中解释、风险提示，
- * 再是模型原始值，最后是四价口径对照表。决策类数字（评分、四价、策略点位）不在其中。
- */
-export const BALANCE_FOLD_SELECTORS = [
-  '[data-testid="kronos-intraday-range-explainer"]',
-  '[data-testid="kronos-amplitude-risk-hint"]',
-  '[data-testid="kronos-intraday-degraded-hint"]',
-  '[data-testid="kronos-model-raw-open"]',
-  '[data-testid="kronos-model-raw-close"]',
-  '[data-testid="jiayi-kronos-compare"]',
-] as const;
-
-/** 从更高的一栏里挑下一个还没折叠的低价值块；全部折完返回 null。 */
-export function pickBalanceFoldTarget(column: HTMLElement | null): HTMLElement | null {
-  if (!column) return null;
-  for (const selector of BALANCE_FOLD_SELECTORS) {
-    const el = column.querySelector<HTMLElement>(selector);
-    if (el && el.getAttribute('data-balance-hidden') !== 'true') return el;
-  }
-  return null;
-}
-
-function loadT0SignalParams(): T0SignalParams {
-  try {
-    const raw = localStorage.getItem(T0_PARAMS_KEY);
-    if (raw) return { ...DEFAULT_T0_SIGNAL_PARAMS, ...(JSON.parse(raw) as Partial<T0SignalParams>) };
-  } catch { /* 忽略损坏的本地参数 */ }
-  return DEFAULT_T0_SIGNAL_PARAMS;
-}
-
-function loadT0AlertEnabled(): boolean {
-  try { return localStorage.getItem(T0_ALERT_KEY) === '1'; } catch { return false; }
-}
+const MENU_ITEM_CLASS = 'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-secondary-text transition-colors hover:bg-surface hover:text-foreground';
 
 /** 后端快照数据（snake_case 原始格式，用于极速首屏渲染） */
 interface ForecastSnapshotData {
@@ -303,71 +213,6 @@ interface PredictionPanelProps {
 }
 
 
-interface PredictionParams {
-  lookback:        number;
-  predLen:         number;
-  modelType:       string;
-  temperature:     number;
-  topP:            number;
-  sampleCount:     number;
-  applyPriceLimit: boolean;
-}
-
-const DEFAULT_PARAMS: PredictionParams = {
-  lookback:        180,
-  predLen:         3,
-  modelType:       'kronos-mini',
-  temperature:     0.3,
-  topP:            0.88,
-  sampleCount:     5,
-  applyPriceLimit: true,
-};
-
-const HORIZON_PRESETS: Record<number, Partial<PredictionParams>> = {
-  3:  { lookback: 180, temperature: 0.30, topP: 0.88, sampleCount: 5 },
-  5:  { lookback: 240, temperature: 0.35, topP: 0.90, sampleCount: 5 },
-  7:  { lookback: 300, temperature: 0.42, topP: 0.92, sampleCount: 6 },
-  10: { lookback: 360, temperature: 0.48, topP: 0.92, sampleCount: 6 },
-  15: { lookback: 400, temperature: 0.52, topP: 0.93, sampleCount: 6 },
-  20: { lookback: 400, temperature: 0.55, topP: 0.94, sampleCount: 7 },
-};
-
-function forecastCacheScope(params: PredictionParams): string {
-  return [
-    params.lookback,
-    params.predLen,
-    params.modelType,
-    params.temperature,
-    params.topP,
-    params.sampleCount,
-    params.applyPriceLimit ? 1 : 0,
-  ].join(':');
-}
-
-export function forecastCacheSession(): string {
-  const date = getTodayInShanghai();
-  const hour = getShanghaiHour();
-  const session = Number.isFinite(hour) && hour >= 15 ? 'postclose' : 'preclose';
-  return `${date}:${session}`;
-}
-
-/**
- * 本地缓存可用性：**盘中预测的锚点必须是今天**。
- *
- * 盘中后端 `require_intraday=True` 本应注入当日实时 bar 作为锚点；但联网全源失败时会回落
- * 仓库，锚点停在上一交易日（`asOfDate < 今天`）。这类降级预测一旦写进缓存，会在整个交易
- * 时段被当成「当前预测」反复复现——实测 600641 2026-10-09：13:38 的降级结果（开盘 46.28、
- * 锚点 10-08）一直复现到收盘，而当日实际开 44.20。
- *
- * 收盘后 / 盘前的预测锚点本身就可能落在上一交易日，故不做此约束。
- */
-function isForecastCacheUsable(cached: ForecastResponse): boolean {
-  const freshness = cached.summary?.dataFreshness;
-  if (freshness?.marketPhase !== 'intraday') return true;
-  const anchorDate = String(freshness.asOfDate ?? cached.asOfDate ?? '').slice(0, 10);
-  return anchorDate === getTodayInShanghai().slice(0, 10);
-}
-
 /** Convert the report's embedded snake_case snapshot to the panel contract. */
 function mapInitialForecast(initialData?: ForecastSnapshotData): ForecastResponse | null {
   if (!initialData?.success) return null;
@@ -434,44 +279,6 @@ function mapInitialForecast(initialData?: ForecastSnapshotData): ForecastRespons
     engineSignal: initialData.engine_signal,
     degradedReason: initialData.degraded_reason,
   };
-}
-
-function parseDateOnly(value?: string | null): Date | null {
-  const dateText = String(value ?? '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return null;
-  const date = new Date(`${dateText}T00:00:00Z`);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function formatDateOnly(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function buildFutureTradingDates(
-  lastHistoryDate: string,
-  count: number,
-  nextTradingDate?: string | null,
-): string[] {
-  if (count <= 0) return [];
-
-  const lastHistory = parseDateOnly(lastHistoryDate);
-  if (!lastHistory) return [];
-
-  const backendNext = parseDateOnly(nextTradingDate);
-  const start = backendNext && backendNext.getTime() > lastHistory.getTime()
-    ? backendNext
-    : new Date(lastHistory.getTime() + 24 * 60 * 60 * 1000);
-
-  const dates: string[] = [];
-  const cursor = new Date(start.getTime());
-  while (dates.length < count) {
-    const weekday = cursor.getUTCDay();
-    if (weekday !== 0 && weekday !== 6) {
-      dates.push(formatDateOnly(cursor));
-    }
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-  }
-  return dates;
 }
 
 const MODEL_OPTIONS = [
@@ -2035,51 +1842,120 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               </Button>
             ))}
           </div>
-          <Button
-            onClick={() => setShowT0((v) => !v)}
-            variant={showT0 ? 'secondary' : 'outline'}
-            size="sm"
-            className="whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            {uiText('auto.components.130')}
-          </Button>
-          <Tooltip
+          <span className="hidden sm:inline-flex">
+            <Button
+              onClick={() => setShowT0((v) => !v)}
+              variant={showT0 ? 'secondary' : 'outline'}
+              size="sm"
+              className="whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              {uiText('auto.components.130')}
+            </Button>
+          </span>
+          <span className="hidden sm:inline-flex">
+            <Tooltip
+              content={
+                summary
+                  ? `${params.predLen}日预测置信度 ${summary.confidence?.toFixed(0) ?? '--'}%，加入后自动联动预B/预S做T提醒`
+                  : `加入监控并启用${params.predLen}日预测与做T点位联动`
+              }
+            >
+              <button
+                onClick={handleToggleMonitor}
+                className={`whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7 rounded-lg border transition-colors ${
+                  isTracked
+                    ? 'border-warning/40 bg-warning/10 text-warning font-semibold hover:bg-warning/15'
+                    : 'border-border/60 bg-card/80 text-muted-text hover:text-foreground hover:border-warning/30'
+                }`}
+                aria-pressed={isTracked}
+              >
+                {isTracked ? uiText('auto.components.430') : uiText('auto.components.431')}
+              </button>
+            </Tooltip>
+          </span>
+          <span className="hidden sm:inline-flex">
+            <button
+              className="flex items-center gap-0.5 text-caption sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
+              onClick={() => setShowAdv((v) => !v)}
+              aria-expanded={showAdv}
+              aria-label={showAdv ? uiText('auto.components.2497') : uiText('auto.components.2498')}
+            >
+              {showAdv ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">
+                {showAdv ? uiText('auto.components.102') : uiText('auto.components.432')}
+              </span>
+            </button>
+          </span>
+          <span className="hidden sm:inline-flex">
+            <button
+              onClick={() => setIsFullscreen(!isFullscreen)}
+              className="flex items-center gap-1 px-2 py-1 text-caption sm:text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground transition-colors shadow-sm"
+              aria-label={isFullscreen ? uiText('auto.components.2499') : uiText('auto.components.2500')}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">
+                {isFullscreen ? uiText('auto.components.131') : uiText('auto.components.132')}
+              </span>
+            </button>
+          </span>
+          {/*
+            窄屏（<sm）把「做T / 监控 / 高级 / 全屏」收进「更多」浮层：
+            标题栏一行原本挤 8 个控件，小屏换行后既遮图表又难辨认主次。
+            桌面端仍按原样平铺，信息密度不变。
+          */}
+          <Popover
+            trigger="click"
+            placement="bottomRight"
+            closeOnSelect
             content={
-              summary
-                ? `${params.predLen}日预测置信度 ${summary.confidence?.toFixed(0) ?? '--'}%，加入后自动联动预B/预S做T提醒`
-                : `加入监控并启用${params.predLen}日预测与做T点位联动`
+              <div className="-m-2 flex flex-col gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowT0((v) => !v)}
+                  aria-pressed={showT0}
+                  className={MENU_ITEM_CLASS}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  {uiText('auto.components.130')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleMonitor}
+                  aria-pressed={isTracked}
+                  className={MENU_ITEM_CLASS}
+                >
+                  {isTracked ? uiText('auto.components.430') : uiText('auto.components.431')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAdv((v) => !v)}
+                  aria-expanded={showAdv}
+                  className={MENU_ITEM_CLASS}
+                >
+                  {showAdv ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {showAdv ? uiText('auto.components.102') : uiText('auto.components.432')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreen(!isFullscreen)}
+                  className={MENU_ITEM_CLASS}
+                >
+                  {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {isFullscreen ? uiText('auto.components.131') : uiText('auto.components.132')}
+                </button>
+              </div>
             }
           >
             <button
-              onClick={handleToggleMonitor}
-              className={`whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7 rounded-lg border transition-colors ${
-                isTracked
-                  ? 'border-warning/40 bg-warning/10 text-warning font-semibold hover:bg-warning/15'
-                  : 'border-border/60 bg-card/80 text-muted-text hover:text-foreground hover:border-warning/30'
-              }`}
-              aria-pressed={isTracked}
+              type="button"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-border/60 bg-card/80 text-muted-text transition-colors hover:text-foreground sm:hidden"
+              aria-label={uiText('common.moreActions')}
+              aria-haspopup="menu"
             >
-              {isTracked ? uiText('auto.components.430') : uiText('auto.components.431')}
+              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
             </button>
-          </Tooltip>
-          <button
-            className="flex items-center gap-0.5 text-caption sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
-            onClick={() => setShowAdv((v) => !v)}
-            aria-expanded={showAdv}
-            aria-label={showAdv ? uiText('auto.components.2497') : uiText('auto.components.2498')}
-          >
-            {showAdv ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            {showAdv ? uiText('auto.components.102') : uiText('auto.components.432')}
-          </button>
-          <button
-            onClick={() => setIsFullscreen(!isFullscreen)}
-            className="flex items-center gap-1 px-2 py-1 text-caption sm:text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground transition-colors shadow-sm"
-            aria-label={isFullscreen ? uiText('auto.components.2499') : uiText('auto.components.2500')}
-          >
-            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            {isFullscreen ? uiText('auto.components.131') : uiText('auto.components.132')}
-          </button>
+          </Popover>
           <Button
             onClick={() => void fetchPrediction()}
             disabled={loading}

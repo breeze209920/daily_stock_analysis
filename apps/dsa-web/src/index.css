@@ -2496,6 +2496,29 @@ textarea {
   touch-action: pan-x;
 }
 
+/* ============ Mobile touch targets ============ */
+/**
+ * 移动端最小点击热区：<lg（与 Shell 的 1024px 断点一致）下所有按钮类控件至少 44×44。
+ * 桌面信息密度不受影响；紧凑数据区若被 44px 撑破布局，用 data-compact 显式豁免，
+ * 豁免用例必须在交付说明中逐条列出，不允许无理由扩散。
+ * 放在 components 层，便于用 Tailwind 的 min-h-* / min-w-* 工具类在具体组件上覆盖。
+ */
+@layer components {
+  @media (max-width: 1023px) {
+    button:not([data-compact]),
+    [role='button']:not([data-compact]) {
+      min-height: 44px;
+      min-width: 44px;
+    }
+
+    [data-compact] button,
+    [data-compact] [role='button'] {
+      min-height: 0;
+      min-width: 0;
+    }
+  }
+}
+
 .shell-page-frame::before {
   content: "";
   position: absolute;

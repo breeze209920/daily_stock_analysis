@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BarChart3, LogOut, NotebookPen, RotateCcw, Sparkles } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
-import { PRIMARY_NAV_ITEMS, prefetchNavRoute, type PrimaryNavItem } from '../../app/navigation';
+import { NAV_SECTIONS, prefetchNavRoute } from '../../app/navigation';
 import { ALPHASIFT_CONFIG_CHANGED_EVENT, SYSTEM_CONFIG_CHANGED_EVENT, alphasiftApi } from '../../api/alphasift';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
@@ -57,12 +57,19 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
     };
   }, []);
 
-  const navItems: readonly PrimaryNavItem[] = showAlphaSiftNav
-    ? PRIMARY_NAV_ITEMS
-    : PRIMARY_NAV_ITEMS.filter((item) => item.key !== 'screening');
+  // 选股入口依赖 AlphaSift 是否启用；按域过滤而不是把整条导航拍平。
+  const visibleSections = NAV_SECTIONS
+    .map((section) => ({
+      ...section,
+      items: showAlphaSiftNav
+        ? section.items
+        : section.items.filter((item) => item.key !== 'screening'),
+    }))
+    .filter((section) => section.items.length > 0);
   const isRail = variant === 'rail';
   const itemBaseClass = cn(
-    'group relative flex h-[var(--nav-item-height)] w-full items-center rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
+    'group relative flex w-full items-center rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
+    isRail ? 'h-10' : 'h-[var(--nav-item-height)]',
     isRail
       ? 'justify-center gap-2.5 px-2'
       : collapsed
@@ -76,7 +83,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   const itemActiveClass = 'border-[var(--nav-active-border)] bg-[var(--nav-active-bg)] font-medium text-[hsl(var(--primary))]';
   const itemIconClass = cn(isRail ? 'h-[18px] w-[18px]' : 'h-5 w-5', 'shrink-0 transition-transform duration-300');
   const itemLabelClass = cn(
-    'truncate transition-[opacity,max-width] duration-300 ease-in-out',
+    'flex-1 truncate transition-[opacity,max-width] duration-300 ease-in-out',
     isRail ? 'text-center' : '',
     collapsed ? 'max-w-0 opacity-0' : 'max-w-[140px] opacity-100'
   );
@@ -143,7 +150,24 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
         )}
         aria-label={t('layout.mainNav')}
       >
-        {navItems.map(({ key, labelKey, to, icon: Icon, exact, badge }) => {
+        {visibleSections.map((section, sectionIndex) => (
+          <div
+            key={section.key}
+            className={cn(
+              'flex flex-col gap-1.5',
+              sectionIndex > 0
+                ? (collapsed
+                  ? 'mt-1 border-t border-border/40 pt-1'
+                  : 'mt-2 border-t border-border/40 pt-2')
+                : ''
+            )}
+          >
+            {!collapsed ? (
+              <span className="px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-text">
+                {t(section.labelKey)}
+              </span>
+            ) : null}
+            {section.items.map(({ key, labelKey, to, icon: Icon, exact, badge, tag }) => {
           const label = t(labelKey);
           const navLink = (
           <NavLink
@@ -166,6 +190,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
                 <Icon className={cn(itemIconClass, isActive ? 'text-[var(--nav-icon-active)]' : 'text-current')} />
                 {!collapsed ? (
                   <span className={itemLabelClass}>{label}</span>
+                ) : null}
+                {!collapsed && tag === 'ops' ? (
+                  <span className="ml-auto rounded bg-hover px-1 py-0.5 text-[9px] leading-none text-muted-text">
+                    {t('layout.nav.tag.ops')}
+                  </span>
                 ) : null}
                 {badge === 'completion' && completionBadge ? (
                   <StatusDot
@@ -223,8 +252,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
               )}
             </React.Fragment>
           );
-        })}
-
+            })}
+          </div>
+        ))}
       </nav>
 
       {authEnabled ? (
