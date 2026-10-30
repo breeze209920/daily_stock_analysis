@@ -30,6 +30,14 @@ vi.mock('../../../api/analysis', () => ({
       stats: { verified: 0, grades: {} },
     }),
     nextDayHistoryCsvUrl: () => '/api/v1/kronos/next-day-history.csv?days=7',
+    // 台账面板同时拉取「次日实时跟踪」快照；给空快照，避免未定义方法在 effect 里抛错。
+    nextDayLive: vi.fn().mockResolvedValue({
+      code: '',
+      target_date: null,
+      as_of: null,
+      items: [],
+      alerts: [],
+    }),
   },
 }));
 
@@ -1072,7 +1080,10 @@ describe('PredictionPanel', () => {
     forecastMock.mockResolvedValue(makeResponse({ summary: undefined }));
     renderPanel();
     expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
-    expect(screen.queryByText(/下一交易日/)).not.toBeInTheDocument();
+    // 无摘要时仍保留中性决策声明；不再用宽松的 /下一交易日/ 文案断言——
+    // 台账面板标题「下一交易日预测台账」会命中该正则，与「决策信号」无关。
+    expect(screen.getByTestId('engine-non-trading-signal')).toBeInTheDocument();
+    expect(screen.getByTestId('engine-non-trading-signal')).toHaveTextContent(/非交易信号/);
   });
 
   it('pushes the realtime quote price up to the parent immediately', async () => {
