@@ -2626,6 +2626,7 @@ export const AUTO_ZH = {
   'auto.components.2618': "全部确认",
   'auto.components.2619': "预测HL提醒记录",
   'auto.components.2620': "关闭",
+  'auto.components.2621': "仅在卡片提醒（不弹浮层）",
   'auto.hooks.1': "去查看",
   'auto.pages.1': "筛选流编排",
   'auto.pages.2': "导出配置",

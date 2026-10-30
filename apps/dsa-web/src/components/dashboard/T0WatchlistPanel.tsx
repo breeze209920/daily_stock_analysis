@@ -17,7 +17,7 @@ import { Tooltip } from '../common';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import {
   X, Bell, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, ChevronsDownUp, ChevronsUpDown,
-  Sparkles, Pin, PinOff, Settings2, ArrowDownAZ, ArrowUpAZ, ShieldCheck, ShieldAlert, Eye,
+  Sparkles, Pin, PinOff, Settings2, ArrowDownAZ, ArrowUpAZ, ShieldCheck, ShieldAlert, Eye, EyeOff,
   RefreshCw, TriangleAlert, Lock, SlidersHorizontal, Check, History,
 } from 'lucide-react';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
@@ -213,6 +213,8 @@ const T0_VIEW_MODE_ORDER: T0ViewMode[] = ['predLC', 'dayLC', 'hc', 'oc'];
 const T0_VIEW_MODE_STORAGE_KEY = 'dsa.t0.viewMode';
 /** 提醒音效开关（持久化，默认开启） */
 const T0_MUTE_STORAGE_KEY = 'dsa.t0.muteAlerts';
+/** 仅在卡片提醒、不弹顶部浮层开关（持久化，默认开启） */
+const T0_CARD_ONLY_STORAGE_KEY = 'dsa.t0.cardOnlyAlerts';
 
 interface T0StockCardProps {
   code: string;
@@ -1323,6 +1325,22 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
   }, [muteAlerts]);
   // 未确认的「预测 H/L 触及」提醒（新→旧）：卡片高亮与顶部悬浮层共用同一状态
   const [hlAlerts, setHlAlerts] = useState<T0HlAlert[]>([]);
+  // 仅在卡片提醒（不弹顶部浮层）：默认开启；卡片高亮、音效与盯盘日志不受影响
+  const [cardOnlyAlerts, setCardOnlyAlerts] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem(T0_CARD_ONLY_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(T0_CARD_ONLY_STORAGE_KEY, cardOnlyAlerts ? '1' : '0');
+    } catch {
+      /* 隐私模式等写入失败：仅影响记忆，不影响本次提醒 */
+    }
+  }, [cardOnlyAlerts]);
   // 已触发去重键：价格回到区间内才允许再次触发，目标交易日变化视为新一轮
   const hlTriggeredRef = useRef<Set<string>>(new Set());
   // 盯盘日志（预测 H/L 触发记录），首屏从 localStorage 恢复，供后续查询
@@ -2094,6 +2112,19 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
               document.body,
             )}
           </div>
+          {/* 仅卡片提醒开关：开启后不再弹顶部浮层，卡片高亮/音效/日志照旧 */}
+          <Tooltip content={uiText('auto.components.2621')}>
+            <button
+              type="button"
+              onClick={() => setCardOnlyAlerts((v) => !v)}
+              className={`p-1.5 rounded-lg transition-all duration-300 ${cardOnlyAlerts ? 'text-primary bg-primary/10 hover:bg-primary/20' : 'text-muted-text hover:bg-surface'}`}
+              aria-label={uiText('auto.components.2621')}
+              aria-pressed={cardOnlyAlerts}
+              data-testid="t0-hl-card-only-toggle"
+            >
+              {cardOnlyAlerts ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </Tooltip>
           {/* 盯盘日志：预测 H/L 触发记录查询入口 */}
           <Tooltip content={uiText('auto.components.2619')}>
             <button
@@ -2213,8 +2244,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
         </div>
       )}
 
-      {/* 预测 H/L 触及悬浮提醒：portal 到 body，固定屏幕顶层，不被矩阵容器裁切 */}
-      {hlAlerts.length > 0 && createPortal(
+      {/* 预测 H/L 触及悬浮提醒：portal 到 body，固定屏幕顶层，不被矩阵容器裁切；开启「仅卡片提醒」时不渲染 */}
+      {!cardOnlyAlerts && hlAlerts.length > 0 && createPortal(
         <div
           data-testid="t0-hl-overlay"
           className="pointer-events-none fixed inset-x-0 top-2 z-[10000] flex flex-col items-center gap-1.5 px-3"

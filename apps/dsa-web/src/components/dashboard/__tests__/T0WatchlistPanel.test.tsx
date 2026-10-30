@@ -775,6 +775,8 @@ describe('T0WatchlistPanel', () => {
       },
     };
 
+    // 本用例验证浮层：显式关闭「仅卡片提醒」开关
+    window.localStorage.setItem('dsa.t0.cardOnlyAlerts', '0');
     const { rerender } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
     const entry = await screen.findByTestId('t0-hl-overlay-entry');
@@ -800,5 +802,40 @@ describe('T0WatchlistPanel', () => {
     expect(screen.queryByTestId('t0-hl-hit-600519')).toBeNull();
     expect(screen.queryByTestId('t0-hl-overlay-entry')).toBeNull();
     expect(screen.getByTestId('t0-card').getAttribute('data-hl-alert')).toBe('idle');
+  });
+
+  it('默认开启「仅卡片提醒」：不弹浮层，卡片高亮与盯盘日志仍生效，关闭开关后浮层出现', async () => {
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote({ price: 1821, changePct: 1.2 })] };
+    predictionLookupData.value = {
+      items: {
+        '600519': {
+          code: '600519',
+          name: '贵州茅台',
+          prediction: {
+            open: 1790, high: 1820, low: 1770, close: 1810, prevClose: 1780,
+            targetDate: '2026-10-26', asOfDate: '2026-10-23',
+          },
+        },
+      },
+    };
+
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+
+    // 默认只卡片提醒：卡片持续高亮，但屏幕顶层不弹浮层
+    const strip = await screen.findByTestId('t0-hl-hit-600519');
+    expect(strip.textContent).toContain('触及预测H 1820.00');
+    expect(screen.queryByTestId('t0-hl-overlay')).toBeNull();
+    expect(screen.getByTestId('t0-card').getAttribute('data-hl-alert')).toBe('high');
+
+    // 日志照旧记录
+    fireEvent.click(screen.getByLabelText('盯盘日志'));
+    expect(screen.getAllByTestId('t0-hl-log-entry')).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText('盯盘日志'));
+
+    // 关闭「仅卡片提醒」→ 浮层补上，卡片高亮保持
+    fireEvent.click(screen.getByTestId('t0-hl-card-only-toggle'));
+    expect(await screen.findByTestId('t0-hl-overlay-entry')).toBeInTheDocument();
+    expect(screen.getByTestId('t0-card').getAttribute('data-hl-alert')).toBe('high');
   });
 });
