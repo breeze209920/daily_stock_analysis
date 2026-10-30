@@ -1,9 +1,47 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const smokePassword = process.env.DSA_WEB_SMOKE_PASSWORD;
 const MIN_TARGET_PX = 44;
+/** 页面渲染出真实内容的最低控件数：低于它说明只扫到了加载态，结果不可信 */
+const MIN_SCANNED_TARGETS = 5;
 
-test.skip(!smokePassword, 'Set DSA_WEB_SMOKE_PASSWORD to run mobile tap-target checks.');
+/**
+ * 本用例只验证「布局与热区」，不验证业务链路，因此不依赖后端与许可证。
+ *
+ * 真实链路需要「已激活机器 + 平台账号」，CI 与本地都无法保证；这里沿用
+ * `prediction-monitor.spec.ts` 的做法，用 `page.route` 把 API 全部拦掉，
+ * 让应用壳在移动端真实渲染出来。
+ */
+async function mockShellApi(page: Page) {
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+
+    if (path === '/api/v1/auth/status') {
+      return route.fulfill({
+        json: {
+          authEnabled: false,
+          loggedIn: false,
+          passwordSet: false,
+          passwordChangeable: false,
+          setupState: 'no_password',
+        },
+      });
+    }
+    if (path === '/api/v1/platform/auth/status') {
+      return route.fulfill({
+        json: { enabled: false, bootstrap_required: false, authenticated: false, user: null },
+      });
+    }
+    if (path === '/api/v1/system/config/setup/status') {
+      return route.fulfill({
+        json: { isComplete: true, readyForSmoke: true, requiredMissingKeys: [], nextStepKey: null, checks: [] },
+      });
+    }
+    if (path === '/api/v1/analysis/tasks/stream') {
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' });
+    }
+    return route.fulfill({ json: {} });
+  });
+}
 
 /**
  * 移动端冒烟覆盖页：只挑高频页面，避免把一次扫描拖成全站回归。
@@ -23,31 +61,33 @@ type TargetScanResult = {
   smallTargets: string[];
   /** 文档横向溢出像素数（>1 视为布局错乱） */
   horizontalOverflowPx: number;
+  /** 实际参与判定的控件数量：过小说明页面没渲染出真实内容，扫描就是假通过 */
+  checkedTargets: number;
 };
 
-async function login(page: Page) {
-  await page.goto('/login');
-  await page.waitForLoadState('domcontentloaded');
-
-  const passwordInput = page.locator('#password');
-  if (!(await passwordInput.isVisible({ timeout: 2_000 }).catch(() => false))) {
-    // 已登录（会话复用）或后端关闭鉴权时直接返回
-    return;
-  }
-
-  await passwordInput.fill(smokePassword!);
-  await page.getByRole('button', { name: /授权进入工作台|完成设置并登录/ }).click();
+async function openMobileShell(page: Page, path: string) {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('dsa.uiLanguage', 'zh');
+    window.localStorage.setItem('dsa_setup_wizard_dismissed', 'true');
+    // 「请使用电脑浏览器访问」首用提示会在移动端盖住底栏，先标记为已关闭
+    window.localStorage.setItem(
+      'dsa:web-device-notice-dismissed-at',
+      String(Date.now())
+    );
+  });
+  await mockShellApi(page);
+  await page.goto(path);
   await page.waitForLoadState('domcontentloaded');
 }
 
 /**
  * 等应用壳真正挂载后再扫描。
  *
- * 只等 domcontentloaded 会命中骨架屏：骨架里几乎没有 button，热区扫描会「假通过」，
- * 底栏也还没渲染。这里以「移动端固定底栏出现」作为壳挂载信号，再等骨架块
- * （animate-pulse）退场，避免把占位块当成真实控件统计。
+ * 只等 domcontentloaded 会命中加载态：此时底栏已渲染、业务内容还没出来，
+ * 扫描会「假通过」。这里用两个信号：移动端固定底栏出现（壳挂载）、
+ * 可点击控件数量达到 minTargets（业务内容已渲染）。
  */
-async function waitForAppShell(page: Page) {
+async function waitForAppShell(page: Page, minTargets: number) {
   await page.waitForFunction(() => {
     const bottomNav = Array.from(document.querySelectorAll('nav')).find((el) => {
       const style = window.getComputedStyle(el);
@@ -62,30 +102,49 @@ async function waitForAppShell(page: Page) {
     return Boolean(bottomNav);
   }, null, { timeout: 20_000 });
 
+  await page.waitForFunction(
+    (min) => document.querySelectorAll('button, [role="button"]').length >= min,
+    minTargets,
+    { timeout: 20_000 }
+  );
+
   await page
     .waitForFunction(() => document.querySelectorAll('.animate-pulse').length === 0, null, {
       timeout: 15_000,
     })
     .catch(() => undefined);
+
+  // 浮层入场动画会带 scale，动画期间量到的尺寸偏小；等有限次动画收尾再扫描。
+  // 无限循环动画（骨架 pulse、状态呼吸灯）不计入，否则会一直等到超时。
+  await page
+    .waitForFunction(
+      () =>
+        document
+          .getAnimations()
+          .filter(
+            (animation) =>
+              animation.playState === 'running' &&
+              animation.effect?.getTiming().iterations !== Infinity
+          ).length === 0,
+      null,
+      { timeout: 10_000 }
+    )
+    .catch(() => undefined);
 }
 
 test.describe('mobile tap targets', () => {
-  test.beforeEach(async ({ page }) => {
-    await login(page);
-  });
-
   for (const route of MOBILE_ROUTES) {
     test(`${route.name}：可点击控件 ≥ ${MIN_TARGET_PX}px 且无横向溢出`, async ({ page }) => {
-      await page.goto(route.path);
-      await page.waitForLoadState('domcontentloaded');
+      await openMobileShell(page, route.path);
       await expect(page.locator('body')).toBeVisible();
-      await waitForAppShell(page);
+      await waitForAppShell(page, MIN_SCANNED_TARGETS);
 
       const result = await page.evaluate((minPx: number): TargetScanResult => {
         const smallTargets: string[] = [];
         const candidates = Array.from(
           document.querySelectorAll<HTMLElement>('button, [role="button"]')
         );
+        let checkedTargets = 0;
 
         for (const el of candidates) {
           // data-compact 是移动端热区的显式豁免，由交付说明逐条登记
@@ -105,6 +164,8 @@ test.describe('mobile tap targets', () => {
           // 视口外的元素不参与判定，避免长页面滚动位置造成误报
           if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
 
+          checkedTargets += 1;
+
           if (rect.height < minPx || rect.width < minPx) {
             const label =
               el.getAttribute('aria-label') ||
@@ -121,8 +182,14 @@ test.describe('mobile tap targets', () => {
         return {
           smallTargets: smallTargets.slice(0, 20),
           horizontalOverflowPx: Math.max(0, doc.scrollWidth - doc.clientWidth),
+          checkedTargets,
         };
       }, MIN_TARGET_PX);
+
+      expect(
+        result.checkedTargets,
+        `${route.name} 只扫描到 ${result.checkedTargets} 个控件，页面未渲染真实内容`
+      ).toBeGreaterThanOrEqual(MIN_SCANNED_TARGETS);
 
       expect(
         result.smallTargets,
@@ -140,10 +207,9 @@ test.describe('mobile tap targets', () => {
    * 否则页面最后一行内容会被永久压在底栏下面、点不到也看不全。
    */
   test('底部导航不遮挡主内容（main 底部留白 ≥ 底栏高度）', async ({ page }) => {
-    await page.goto('/');
-    await page.waitForLoadState('domcontentloaded');
+    await openMobileShell(page, '/');
     await expect(page.locator('body')).toBeVisible();
-    await waitForAppShell(page);
+    await waitForAppShell(page, MIN_SCANNED_TARGETS);
 
     const result = await page.evaluate(() => {
       const bottomNav = Array.from(document.querySelectorAll<HTMLElement>('nav')).find((el) => {
