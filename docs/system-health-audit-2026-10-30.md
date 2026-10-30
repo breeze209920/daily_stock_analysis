@@ -426,9 +426,9 @@
 | VER-1 | **高** | **模型收盘不如“直接用昨收”基线**：模型 close MAPE 2.764%，同口径 anchor 基线 2.698%、方向命中 58.4% | 生产库全量 SQL 复算（n=63,573） | 立即停止把四价当“预测结论”对外展示；先做 close 收缩系数与方向阈值的 walk-forward 校准，未跑赢基线前默认展示 anchor + 区间，而非模型点值。**状态：代码已修复（2026-10-30 22:35 上线）**——根因是 `KRONOS_NEXT_DAY_CLOSE_MODE` 只在 `_finalize_display_prices` 生效，而引擎档夜间主写入路径 `run_market_retention` 不经过它，导致配置整体失效；现由 `next_day_ledger._apply_close_mode()` 在写入前补齐（与面板档同源同配置）。口径选择依据：engine n=62,152 三口径 A/B `model 2.711% / anchor 2.649% / blend 2.586%`；walk-forward OOS 最优 k≈0.35（2.604%）、k=0.5（2.614%）、自适应更差（2.693%），故线上切固定 `blend`（k=0.5）而非新增自适应逻辑。**存量行仍为旧口径，需下一轮全量写入后复核 `pred_close` 与 `anchor_close` 距离分布** |
 | VER-2 | **高** | **v3 带宽校准未进入台账**：69,026 行 `band_mode` 全为 NULL、`band_width_pre_pct` 全空，带宽比仅 1.056x，both 包住率 17.25%（远低于提交说明中的 44.1%） | 生产库 `select coalesce(band_mode,'NULL')` 全 NULL；`grep next_day_band_mode` 仅 `quant/next_day_four_price_all.py:139`（面板档）注入，夜间全市场 `engine` 档（62,152 行）未注入 | 在 `kronos/service.py:994`、`next_day_ledger.py:2295` 两个 engine 写入口补齐 `next_day_band_mode` / `next_day_band_width_pre_pct`；并给 `engine` 档接同一套 `_band_k_table()` 加宽。**状态：已修复（2026-10-30 22:10 上线）**——`_apply_band_calibration` 在 `run_market_retention` 写入前调用，复用 `_BAND_K_TABLES`/`_amplitude_bucket_ks`，已通过本地断言与线上编译/导入；存量 69,026 行为旧口径，需等下一轮全量写入后复核 |
 | VER-3 | 中 | 生产 `CORS_ALLOW_ALL=true` 仍在生效（虽 `ADMIN_AUTH_ENABLED=true`，但 CORS 全开 + `allow_credentials` 仍可被任意站点带 Cookie 发起写操作） | 生产 `.env` + `api/app.py:1160-1169` | 收紧为站点域白名单；线上 `.env` 立即改 `false`。**状态：已修复（2026-10-30 22:13 上线）**——生产 `.env` 改为 `CORS_ALLOW_ALL=false` + `CORS_ORIGINS=https://stock.jiayiai.vip`，实测白名单 Origin 预检 200 并回显、非白名单 400 且不回显、未登录 `/api/v1/stocks` 仍 401 |
-| VER-4 | 中 | 线上日志 425M / 28 个轮转文件，单文件 20–21M 且 debug 级别占多数 | `du -sh logs`、`ls -lhS` | debug 日志降级为按需开启；轮转保留 7 天 + 压缩，可回收约 350M |
-| VER-5 | 低 | `KRONOS_NEXT_DAY_SHRINK=1`（不收缩），与代码默认的收缩口径不一致，线上口径依赖单一环境变量而非默认值 | 生产 `.env` | 显式写注释说明该值是刻意覆盖（或删除以回到默认） |
-| VER-6 | 低 | 台账读取失败线上留存日志 0 条（`grep -rh '台账读取失败' logs` = 0），但日志仅保留 2–3 天，无法据此证明“7 天 0 次” | 日志保留窗口 | 清理前先归档 10-28 事件日志，再按 P1#8 验收 |
+| VER-4 | 中 | 线上日志 425M / 28 个轮转文件，单文件 20–21M 且 debug 级别占多数 | `du -sh logs`、`ls -lhS` | debug 日志降级为按需开启；轮转保留 7 天 + 压缩，可回收约 350M。**状态：已修复（2026-10-30 22:52 上线）**——根因是「文件名按日期命名 + `RotatingFileHandler` 只做单文件内轮转 + 系统 logrotate 的 `logs/*.log` 匹配不到 `.log.1`」，跨日零清理。`setup_logging()` 改为调试日志默认不落盘（`LOG_DEBUG_FILE_ENABLED` 开启，`--debug` 仍强制写）、启动时按 `LOG_RETENTION_DAYS=7`（mtime 判定）清理按日期日志；线上实测 419M→**204M**（回收 215M，debug 文件清零，54→36 个文件），重启后日志打出「调试日志未开启」，未再生成 `*_debug_*` |
+| VER-5 | 低 | `KRONOS_NEXT_DAY_SHRINK=1`（不收缩），与代码默认的收缩口径不一致，线上口径依赖单一环境变量而非默认值 | 生产 `.env` | 显式写注释说明该值是刻意覆盖（或删除以回到默认）。**状态：已修复（2026-10-30 22:52）**——复核确认 1 不是漂移而是**必需**：`KRONOS_NEXT_DAY_MODE=clamp`（默认）下该系数不参与定价，但台账用它按 k 反推 `raw_close`，设默认 0.1 会把原始收盘放大 10 倍。线上 `.env` 已就地补「刻意覆盖」注释（备份 `.env.bak.20261030225253`），`.env.example` 新增 D1a 段说明 `SHRINK/MODE/OPEN_ANCHOR/HILO_SHRINK` 四个此前完全缺失的开关 |
+| VER-6 | 低 | 台账读取失败线上留存日志 0 条（`grep -rh '台账读取失败' logs` = 0），但日志仅保留 2–3 天，无法据此证明“7 天 0 次” | 日志保留窗口 | 清理前先归档 10-28 事件日志，再按 P1#8 验收。**状态：已归档（2026-10-30 22:51）**——清理前把全部 55 个日志文件打包为 `/root/dsa_log_archive/logs-20261030-2251.tar.gz`（40M，`gzip -t` 通过）；留存窗口现由 `LOG_RETENTION_DAYS=7` 保证，`台账读取失败` 的 7 天 0 次仍需时间累积（`logger.warning` 走 INFO 文件，不受调试日志关闭影响） |
 
 ### 13.4 复核后状态更新
 
@@ -438,6 +438,7 @@
 - P0#3（CORS/鉴权）：鉴权已在线上开启；CORS 已于 2026-10-30 22:13 收紧为 `CORS_ALLOW_ALL=false` + `CORS_ORIGINS=https://stock.jiayiai.vip` 并重启验证（见 VER-3）。
 - P1#7（带宽校准）：VER-2 已修复并上线（见 §13.3）；存量 62,152 行 engine 记录仍是旧口径，需下一轮全市场写入后复核 `band_mode` 非空率与带宽比。
 - 预测准确性（VER-1）：`_apply_close_mode()` 已在 `run_market_retention` 写入前调用，线上 `.env` 显式 `KRONOS_NEXT_DAY_CLOSE_MODE=blend`；运行时自检 `CLOSE_MODE = blend`、合成样例 10.0/10.4 → 10.2 正确。写入方已定位为 `dsa-fourprice-build.timer`(20:30) 与 `dsa-ledger-market.timer`(18:50)，实测 engine 行落在 18:50–19:25 窗口，即命中的 `run_market_retention`；10-30 批次（5,374 行）在部署前写入，故仍为旧口径。
+- 日志治理（VER-4 / VER-5 / VER-6）：调试日志默认停写 + 7 天留存已在线上生效，418M→204M；清理前已把 55 个文件归档到 `/root/dsa_log_archive/`（40M，`gzip -t` 通过）；`SHRINK=1` 已在 `.env` 就地注明为刻意覆盖。`台账读取失败` 的「7 天 0 次」仍需继续观察，归档包可作为事件回溯基线。
 
 ---
 

@@ -2,10 +2,23 @@
 """Regression tests for application logging configuration."""
 
 import logging
+import os
+import time
 
 import pytest
 
 from src.logging_config import DEFAULT_QUIET_LOGGERS, LITELLM_LOGGERS, setup_logging
+
+
+@pytest.fixture(autouse=True)
+def _debug_file_on(monkeypatch):
+    """本文件的用例都在验证调试日志的过滤规则，需要调试日志文件真正落盘。
+
+    2026-10-30 起调试日志默认不写（VER-4，线上一天约 80MB），这里显式打开；
+    「默认关闭 / 按需开启」的行为由 ``test_debug_file_*`` 用例单独覆盖。
+    """
+    monkeypatch.setenv("LOG_DEBUG_FILE_ENABLED", "1")
+    monkeypatch.delenv("LOG_RETENTION_DAYS", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -134,3 +147,62 @@ def test_invalid_litellm_log_level_falls_back_to_warning(tmp_path, monkeypatch):
     assert "invalid level warning should remain" in debug_log_text
     assert "LITELLM_LOG_LEVEL" in debug_log_text
     assert "已回退为 WARNING" in debug_log_text
+
+
+# ── 日志留存（2026-10-30 VER-4）──────────────────────────────────────────────────
+def test_debug_file_is_off_by_default(tmp_path, monkeypatch):
+    """不配置也不带 --debug 时不再写调试日志（线上一天 ~80MB 是堆叠主因）。"""
+    monkeypatch.delenv("LOG_DEBUG_FILE_ENABLED", raising=False)
+    setup_logging(log_prefix="stock_analysis", log_dir=str(tmp_path), debug=False)
+
+    logging.getLogger("src.sample").debug("debug 默认不落盘")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+
+    assert not list(tmp_path.glob("stock_analysis_debug_*.log"))
+    # 常规日志不受影响
+    assert list(tmp_path.glob("stock_analysis_2*.log"))
+
+
+def test_debug_flag_forces_debug_file(tmp_path, monkeypatch):
+    """``debug=True``（CLI ``--debug``）仍要能拿到调试日志。"""
+    monkeypatch.delenv("LOG_DEBUG_FILE_ENABLED", raising=False)
+    setup_logging(log_prefix="stock_analysis", log_dir=str(tmp_path), debug=True)
+    assert list(tmp_path.glob("stock_analysis_debug_*.log"))
+
+
+def test_old_dated_logs_are_pruned_by_retention_days(tmp_path, monkeypatch):
+    """超过 LOG_RETENTION_DAYS 的按日期日志（含 .log.1 轮转备份）会被清理。"""
+    monkeypatch.setenv("LOG_RETENTION_DAYS", "7")
+    old = time.time() - 10 * 86400
+
+    stale = tmp_path / "api_server_20261001.log"
+    stale_rotated = tmp_path / "api_server_20261001.log.2"
+    stale_renamed = tmp_path / "api_server_20261001.log-20261002"
+    fresh = tmp_path / "api_server_20261029.log"
+    unrelated = tmp_path / "longbridge_sdk.log"
+    for path in (stale, stale_rotated, stale_renamed, unrelated):
+        path.write_text("x", encoding="utf-8")
+        os.utime(path, (old, old))
+    fresh.write_text("x", encoding="utf-8")
+
+    setup_logging(log_prefix="api_server", log_dir=str(tmp_path), debug=False)
+
+    assert not stale.exists()
+    assert not stale_rotated.exists()
+    assert not stale_renamed.exists()
+    # 窗口内的文件、以及名字不带日期的日志都不动
+    assert fresh.exists()
+    assert unrelated.exists()
+
+
+def test_retention_can_be_disabled(tmp_path, monkeypatch):
+    """``LOG_RETENTION_DAYS=0`` 关闭自动清理。"""
+    monkeypatch.setenv("LOG_RETENTION_DAYS", "0")
+    old = time.time() - 10 * 86400
+    stale = tmp_path / "api_server_20261001.log"
+    stale.write_text("x", encoding="utf-8")
+    os.utime(stale, (old, old))
+
+    setup_logging(log_prefix="api_server", log_dir=str(tmp_path), debug=False)
+    assert stale.exists()
