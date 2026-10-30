@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(currentDir, '../..');
 const shouldRunWebSmoke = !!process.env.DSA_WEB_SMOKE_PASSWORD;
+/**
+ * 指向已部署实例时（`DSA_WEB_BASE_URL=https://...`）不再本地起 dev server，
+ * 直接对远端前端做布局验收；未设置时仍是本地 4173。
+ */
+const externalBaseUrl = (process.env.DSA_WEB_BASE_URL || '').trim().replace(/\/$/, '');
 
 function resolveBackendCommand() {
   if (process.env.DSA_WEB_SMOKE_BACKEND_CMD) {
@@ -31,36 +36,39 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: 'list',
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: externalBaseUrl || 'http://127.0.0.1:4173',
     locale: 'zh-CN',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },
   // 前端 dev server 始终启动（供 page.route 全量 mock 的用例使用）；
-  // 后端仅在提供 DSA_WEB_SMOKE_PASSWORD 时启动（真实链路 smoke 用例）。
-  webServer: [
-    ...(shouldRunWebSmoke
-      ? [
-          {
-            command: resolveBackendCommand(),
-            cwd: repoRoot,
-            url: 'http://127.0.0.1:8000/api/v1/auth/status',
-            reuseExistingServer: !process.env.CI,
-            timeout: 120_000,
-          },
-        ]
-      : []),
-    {
-      command: 'npm run dev -- --host 127.0.0.1 --port 4173',
-      cwd: currentDir,
-      url: 'http://127.0.0.1:4173',
-      reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
-      // E2E 下关闭「请使用电脑浏览器访问」首用弹窗，避免遮罩拦截点击
-      env: { VITE_WEB_DEVICE_NOTICE_ENABLED: 'false' },
-    },
-  ],
+  // 后端仅在提供 DSA_WEB_SMOKE_PASSWORD 时启动（真实链路 smoke 用例）；
+  // 指定 DSA_WEB_BASE_URL 时直接对已部署实例执行，不再本地起服务。
+  webServer: externalBaseUrl
+    ? undefined
+    : [
+        ...(shouldRunWebSmoke
+          ? [
+              {
+                command: resolveBackendCommand(),
+                cwd: repoRoot,
+                url: 'http://127.0.0.1:8000/api/v1/auth/status',
+                reuseExistingServer: !process.env.CI,
+                timeout: 120_000,
+              },
+            ]
+          : []),
+        {
+          command: 'npm run dev -- --host 127.0.0.1 --port 4173',
+          cwd: currentDir,
+          url: 'http://127.0.0.1:4173',
+          reuseExistingServer: !process.env.CI,
+          timeout: 120_000,
+          // E2E 下关闭「请使用电脑浏览器访问」首用弹窗，避免遮罩拦截点击
+          env: { VITE_WEB_DEVICE_NOTICE_ENABLED: 'false' },
+        },
+      ],
   projects: [
     {
       name: 'chromium',
