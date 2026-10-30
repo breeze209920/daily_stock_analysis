@@ -58,7 +58,7 @@ describe('T0QuickNavDock', () => {
     expect(screen.queryByRole('button', { name: '下一只监控个股' })).not.toBeInTheDocument();
   });
 
-  it('竖排：三个按钮在上、数量「x/N」在下（横排改竖列的回归锁）', () => {
+  it('竖排：定位按钮在前，切股与数量收在桌面专属分组内', () => {
     const { container } = render(
       <T0QuickNavDock
         codes={['600519', '000858', '002594']}
@@ -79,10 +79,20 @@ describe('T0QuickNavDock', () => {
       '上一只监控个股',
       '下一只监控个股',
     ]);
-    expect(root.lastElementChild?.textContent).toBe('2/3');
+
+    // 切股与数量整组只在 lg 起显示（移动端只保留定位圆钮）
+    const desktopGroup = root.lastElementChild as HTMLElement;
+    expect(desktopGroup.className).toContain('hidden');
+    expect(desktopGroup.className).toContain('lg:flex');
+    expect(desktopGroup.lastElementChild?.textContent).toBe('2/3');
+
+    // 移动端定位圆钮补齐 44×44 热区
+    const jumpButton = root.querySelector('button');
+    expect(jumpButton?.className).toContain('h-11');
+    expect(jumpButton?.className).toContain('w-11');
   });
 
-  it('移动端排在底部横排最左位（right 14.5rem），lg 起回到右侧竖列 right-6', () => {
+  it('贴屏幕右下角：移动端 right-6 / 底栏上方 4.5rem，lg 起回到右侧竖列', () => {
     const { container } = render(
       <T0QuickNavDock
         codes={['600519']}
@@ -93,30 +103,15 @@ describe('T0QuickNavDock', () => {
     );
     const root = container.firstElementChild as HTMLElement;
 
-    // 移动端与蜘蛛 / 助手 / 权重 / 今日优选同排、贴底 4.5rem
-    expect(root.className).toContain('right-[14.5rem]');
+    expect(root.className).toContain('right-6');
     expect(root.className).toContain('bottom-[calc(4.5rem+env(safe-area-inset-bottom))]');
-    // lg 起恢复右侧竖列最底格
     expect(root.className).toContain('lg:right-6');
     expect(root.className).toContain('lg:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]');
-    // 旧的「为避开助手而横向偏移」写法不能再回来，否则浮标会脱离横排
+
+    // 旧的「与四个浮标同排」横向偏移不能再回来，否则浮标会脱离右下角
+    expect(root.className).not.toContain('right-[14.5rem]');
+    expect(root.className).not.toContain('right-[11.25rem]');
     expect(root.className).not.toContain('right-[4.5rem]');
     expect(root.className).not.toContain('right-3');
-  });
-
-  it('蜘蛛关闭时横排右移补位：14.5rem → 11.25rem', () => {
-    useCrawlerStore.setState({ enabled: false });
-    const { container } = render(
-      <T0QuickNavDock
-        codes={['600519']}
-        currentCode="600519"
-        onSelectStock={vi.fn()}
-        onJumpToMatrix={vi.fn()}
-      />,
-    );
-    const root = container.firstElementChild as HTMLElement;
-
-    expect(root.className).toContain('right-[11.25rem]');
-    expect(root.className).not.toContain('right-[14.5rem]');
   });
 });

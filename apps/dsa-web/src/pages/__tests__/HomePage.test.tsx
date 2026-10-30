@@ -439,7 +439,7 @@ describe('HomePage', () => {
     expect(await screen.findByRole('heading', { name: 'Full Markdown Report' })).toBeInTheDocument();
   });
 
-  it('shows the empty report workspace when history is empty', async () => {
+  it('history empty: the bottom 「开始分析」 placeholder is no longer rendered', async () => {
     vi.mocked(historyApi.getList).mockResolvedValue({
       total: 0,
       page: 1,
@@ -453,9 +453,8 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('开始分析')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '开始分析', level: 3 })).toBeInTheDocument();
-    expect(screen.getByText('输入股票代码进行分析，或从左侧选择历史报告查看。')).toBeInTheDocument();
+    expect(screen.queryByText('开始分析')).not.toBeInTheDocument();
+    expect(screen.queryByText('输入股票代码进行分析，或从左侧选择历史报告查看。')).not.toBeInTheDocument();
     expect(await screen.findByText('暂无个股记录')).toBeInTheDocument();
   });
 
@@ -2841,8 +2840,8 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
     await screen.findByTestId('home-dashboard');
-    // 初始没有任何报告 → 空态
-    expect(await screen.findByText('开始分析')).toBeInTheDocument();
+    // 初始没有任何报告：底部「开始分析」占位卡已移除，中控台不自带空态提示
+    expect(screen.queryByText('开始分析')).not.toBeInTheDocument();
 
     // 提交一只还没分析过的股票（等同搜索 / 选股入口点击）
     await act(async () => {
