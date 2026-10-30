@@ -58,7 +58,9 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
 
         <main
           className={cn(
-            "flex flex-col min-h-0 min-w-0 flex-1 pt-0 pb-[calc(7.25rem+env(safe-area-inset-bottom))] lg:pb-0 touch-pan-y overflow-y-auto overflow-x-hidden transition-all duration-300 ease-in-out",
+            // 移动端底部留白 = 底栏高度（4rem）。原值 7.25rem 是「底栏 + 底部浮动行 3.25rem」，
+            // 浮动行已收进页眉「更多」，多出的 3.25rem 会在底栏上方留一条空块。
+            "flex flex-col min-h-0 min-w-0 flex-1 pt-0 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0 touch-pan-y overflow-y-auto overflow-x-hidden transition-all duration-300 ease-in-out",
             isFullscreenOrMaximized ? "lg:pl-3.5" : "lg:pl-2.5"
           )}
         >
