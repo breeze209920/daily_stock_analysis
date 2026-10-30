@@ -658,6 +658,76 @@ def validate_ledger(
     return report
 
 
+def _apply_band_calibration(
+    summary: Dict[str, Any], *, code: str, anchor_close: float
+) -> Dict[str, Any]:
+    """给未走过面板档的引擎四价补「区间分档加宽」，并把口径留痕进 summary。
+
+    为什么需要（2026-10-30 线上复核）：``run_market_retention`` 与 ``service`` 逐只留存
+    都直接用引擎四价，**不经过** ``jiayi_composite_score._finalize_display_prices``，
+    于是全市场 6 万余行的 ``band_mode`` / ``band_width_pre_pct`` 全空、预测带宽比只有
+    1.06x —— v3 分档校准只标定、没生效。这里复用同一张 ``_BAND_K_TABLES`` 与同一个
+    ``_amplitude_bucket_ks``，保证台账四价与面板档口径一致；已带 ``next_day_band_mode``
+    的面板 / 先验行原样返回（不重复加宽）。
+
+    加宽仍受交易所涨跌停约束，并保持 OHLC 物理一致（高 ≥ max(开,收)、低 ≤ min(开,收)）。
+    返回新 dict，不修改调用方持有的 summary。
+    """
+    if str(summary.get("next_day_band_mode") or "").strip():
+        return summary
+    try:
+        high = float(summary.get("next_day_high"))
+        low = float(summary.get("next_day_low"))
+    except (TypeError, ValueError):
+        return summary
+    if not (anchor_close > 0 and high > 0 and low > 0 and high >= low):
+        return summary
+    width_pct = (high - low) / anchor_close * 100.0
+    if width_pct <= 0:
+        return summary
+
+    try:
+        from src.services.quant.jiayi_composite_score import _amplitude_bucket_ks, _band_mode
+        from src.services.kronos.service import _snap_to_tick, _tick_size_for
+        from src.services.ohlc_forecast import price_limit_pct_for
+    except Exception as exc:  # noqa: BLE001 - 校准不可用时不改价，按未加宽落库
+        logger.info("[NDL] %s 分档加宽不可用，按未加宽落库: %s", code, exc)
+        return summary
+
+    band_k_override = _env_float("KRONOS_NEXT_DAY_BAND_K", 0.0, minimum=0.0, maximum=10.0)
+    if band_k_override > 0:
+        k_high = k_low = band_k_override
+        mode = "override"
+    else:
+        k_high, k_low = _amplitude_bucket_ks(width_pct)
+        mode = _band_mode()
+
+    tick = _tick_size_for(code)
+    limit = price_limit_pct_for(code) / 100.0
+    widened_high = _snap_to_tick(anchor_close + k_high * (high - anchor_close), tick)
+    widened_low = _snap_to_tick(anchor_close + k_low * (low - anchor_close), tick)
+    if limit > 0:
+        widened_high = min(widened_high, _snap_to_tick(anchor_close * (1.0 + limit), tick))
+        widened_low = max(
+            widened_low, _snap_to_tick(anchor_close * (1.0 - limit), tick), tick
+        )
+    refs = [
+        float(value)
+        for value in (summary.get("next_day_open"), summary.get("next_day_close"))
+        if isinstance(value, (int, float)) and float(value) > 0
+    ]
+    if refs:
+        widened_high = max(widened_high, max(refs))
+        widened_low = min(widened_low, min(refs))
+
+    out = dict(summary)
+    out["next_day_high"] = widened_high
+    out["next_day_low"] = widened_low
+    out["next_day_band_mode"] = mode
+    out["next_day_band_width_pre_pct"] = round(width_pct, 3)
+    return out
+
+
 def record_forecast(
     *,
     stock_code: str,
@@ -2250,9 +2320,10 @@ def run_market_retention(
 ) -> Dict[str, Any]:
     """跑一遍全市场（Tier 2 引擎）并写入台账；可重入，已存在的目标日自动跳过。
 
-    ⚠️ 口径提示：本路径直接用引擎四价，**不经过** ``_finalize_display_prices`` 分档加宽，
-    因此写入行的 ``band_mode`` / ``band_width_pre_pct`` 为空（语义 = 未加宽），
-    与 ``next_day_four_price_all`` 的全量路径不同；离线复核需按「未加宽」处理这些行。
+    2026-10-30 变更：本路径此前**跳过** ``_finalize_display_prices`` 的分档加宽，
+    导致全市场行 ``band_mode`` 全空、带宽比仅 1.06x。现在写入前统一调
+    :func:`_apply_band_calibration`（与面板档同一张 ``_BAND_K_TABLES``），
+    因此本路径写入的行也会带 ``band_mode`` / ``band_width_pre_pct``，可正常参与离线复核。
     """
     codes = _market_codes(limit=limit, min_amount_yi=min_amount_yi)
     if not codes:
@@ -2292,12 +2363,18 @@ def run_market_retention(
         if not target or (str(code).strip().upper(), target) in done:
             skipped += 1
             continue
+        summary = result.get("summary") or {}
+        # 引擎档补「区间分档加宽」：本路径不走面板档的 _finalize_display_prices，
+        # 不补就等于 v3 校准只标定不生效（线上 6 万余行 band_mode 全空的成因）。
+        summary = _apply_band_calibration(
+            summary, code=code, anchor_close=_round(summary.get("last_close")) or 0.0
+        )
         if record_forecast(
             stock_code=code,
             stock_name=result.get("stock_name"),
             as_of_date=result.get("as_of_date"),
             target_date=target,
-            summary=result.get("summary") or {},
+            summary=summary,
             market=market,
             engine_tier=str(result.get("engine_tier") or result.get("model_type") or "engine"),
             now=now,

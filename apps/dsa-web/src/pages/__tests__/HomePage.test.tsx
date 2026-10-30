@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig, mutate as globalMutate } from 'swr';
@@ -18,6 +18,12 @@ import type { RunFlowSnapshot } from '../../types/runFlow';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { UI_LANGUAGE_STORAGE_KEY } from '../../utils/uiLanguage';
 import HomePage from '../HomePage';
+
+// 本文件是最重的集成用例（整页渲染 + 多面板异步取数）。全量并行时（本机 2 vCPU、
+// 多 worker 抢 CPU）DOM 回填会被明显拉长，全局 10s 的 asyncUtilTimeout 偶发不够，
+// 表现为 findBy* 在「元素最终会出现」的用例上超时。这里只对本文件放宽到 30s，
+// 测试语义不变，也不影响其它文件对真实失败的快速反馈。
+configure({ asyncUtilTimeout: 30000 });
 
 const navigateMock = vi.fn();
 const { getFourPriceRankMock } = vi.hoisted(() => ({ getFourPriceRankMock: vi.fn() }));

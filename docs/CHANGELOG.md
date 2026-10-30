@@ -1118,6 +1118,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [改进] **移除 Tier3 最简兜底引擎，本地引擎成为系统默认兜底**（`src/services/kronos/deterministic.py`、`src/services/kronos/engine_policy.py`）：`deterministic_forecast` 不再从 Tier2 降级到 EWMA 随机游走，本地引擎失败即返回失败；`fallback_forecast` 保留实现但标记为已停用（仅供历史 A/B 与回滚）；`ALLOWED_ENGINES` 收敛为 `("kronos","engine")`，不再读取 `FORECAST_FALLBACK_ENGINE`，`fallback_engine` 固定 `engine`，状态文件中历史 `active_engine="fallback"` 自动按 `engine` 继续，避免升级后出现无引擎空窗。
 - [测试] **引擎降级与校验状态回归**（`tests/test_next_day_ledger_validation.py`、`tests/test_kronos_engine_policy.py`、`tests/test_kronos_deterministic.py`）：新增写入即带校验状态、偏离定级映射、批量回写、全量分批遍历、参数反推与样本不足、盘后回测自动校验、CSV 列等用例；引擎测试改为「引擎失败直接失败，不再降级 Tier3」，并断言 `fallback` 不可选、历史状态按 `engine` 迁移。
 - [文档] **引擎层级与兜底策略、校验状态说明**（`docs/next-day-four-price-trading-rules.md`、`.env.example`）：补充 Kronos/本地引擎两级口径、Tier3 移除与 `listing-prior` 隔离说明、`validate` CLI 与参数建议口径、`validation_status` 字段语义，并同步 `KRONOS_NEXT_DAY_VALIDATION_MIN_SAMPLES` 配置说明与历史 `engine/fallback` 注释。
+- [修复] **全市场台账四价补齐分档加宽，`band_mode` 不再全空**（`src/services/kronos/next_day_ledger.py`）：`run_market_retention` 写入前新增 `_apply_band_calibration`，复用面板档同一张 `_BAND_K_TABLES` 与 `_amplitude_bucket_ks`，按加宽前带宽分档、高低非对称加宽，并受涨跌停包络与 OHLC 一致性约束；已带 `next_day_band_mode` 的面板 / 新股先验行原样返回、不二次加宽，`record_forecast` 仍保持「原样落库」的审计语义。成因：该路径此前直接用引擎四价、不经过 `_finalize_display_prices`，线上 69,026 行 `band_mode` 全 NULL、带宽比仅 1.056x，v3 校准只标定不生效。
+- [chore] **运行期日志与 PID 文件不再入库**（`.gitignore`）：`server.log` 由根目录直接跑 uvicorn/FastAPI 时生成，含堆栈与绝对路径；新增 `/server.log`、`/server.log.*`、`/server.pid` 与通用 `*.log`、`*.pid` 忽略规则，并把已跟踪的 `server.log` / `server.pid` 从索引移除（工作区文件保留）。
+- [改进] **CORS 默认策略文档化并在生产收紧**（`.env.example`）：明确 `CORS_ALLOW_ALL=true` 仅适用于内网演示，且会强制关闭跨域凭据（Cookie 不随跨域请求发送）；生产应保持 `false` 并把真实站点写入 `CORS_ORIGINS`。生产 `.env` 已改为 `CORS_ALLOW_ALL=false` + `CORS_ORIGINS=https://stock.jiayiai.vip`；站点为同源部署（前端由同一 FastAPI 托管），实测白名单 Origin 预检 200 并回显该 Origin，非白名单 Origin 预检 400 且不回显。
 
 ## [3.25.0] - 2026-07-03
 
