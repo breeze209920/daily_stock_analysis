@@ -4,18 +4,32 @@ import {
   BellOff,
   BellRing,
   Check,
+  MoreHorizontal,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { Button } from '../../components/common/Button';
 import { InlineAlert } from '../../components/common/InlineAlert';
+import { Popover } from '../../components/common/Popover';
 import { Tooltip } from '../../components/common/Tooltip';
 import { ThemeToggle } from '../../components/theme/ThemeToggle';
 import { StockAutocomplete } from '../../components/StockAutocomplete';
 import type { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { uiText } from '../../i18n/translate';
+import { openFloatingWidget, type FloatingWidgetSlot } from '../../utils/floatingWidgetBus';
 
 type Translate = ReturnType<typeof useUiLanguage>['t'];
+
+/** 移动端「更多」菜单里的四个浮标入口：底部浮动行已移除，入口统一收在这里。 */
+const FLOATING_MENU_ENTRIES: Array<{
+  slot: FloatingWidgetSlot;
+  labelKey: 'home.moreSpider' | 'home.moreToday' | 'home.moreRobot' | 'home.moreWeight';
+}> = [
+  { slot: 'spider', labelKey: 'home.moreSpider' },
+  { slot: 'today', labelKey: 'home.moreToday' },
+  { slot: 'robot', labelKey: 'home.moreRobot' },
+  { slot: 'weight', labelKey: 'home.moreWeight' },
+];
 
 export interface HomeStrategyOption {
   id: string;
@@ -108,8 +122,8 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
           : 'px-1 py-1.5 md:px-2.5 md:py-2'
       }`}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-2.5 lg:flex-row lg:items-center">
-        <div className="flex w-full min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5 lg:gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 lg:gap-2.5">
           <button
             onClick={onOpenSidebar}
             className="lg:hidden -ml-1 flex-shrink-0 rounded-lg p-1.5 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
@@ -153,15 +167,16 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                 id="strategy-menu-button"
                 type="button"
                 aria-haspopup="menu"
+                aria-label={selectedStrategy?.name || t('home.strategy')}
                 aria-expanded={strategyMenuOpen}
                 aria-controls={strategyMenuOpen ? 'strategy-menu' : undefined}
                 onClick={onToggleStrategyMenu}
                 onKeyDown={onStrategyButtonKeyDown}
                 disabled={isAnalyzing}
-                className="home-surface-button flex h-10 max-w-[8.5rem] items-center gap-1.5 rounded-xl px-3 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60 sm:max-w-[11rem]"
+                className="home-surface-button flex h-10 max-w-[8.5rem] items-center gap-1.5 rounded-xl px-3 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60 max-sm:w-10 max-sm:justify-center max-sm:px-0 sm:max-w-[11rem]"
               >
                 <SlidersHorizontal className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
-                <span className="truncate">{selectedStrategy?.name || t('home.strategy')}</span>
+                <span className="hidden truncate sm:inline">{selectedStrategy?.name || t('home.strategy')}</span>
               </button>
               {strategyMenuOpen ? (
                 <div
@@ -198,9 +213,89 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
               ) : null}
             </div>
           ) : null}
+
+          <button
+            type="button"
+            onClick={() => onAnalyze(query)}
+            disabled={!query || isAnalyzing}
+            className="btn-primary flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-xs sm:px-4"
+          >
+            {isAnalyzing ? (
+              <>
+                <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+                {t('home.analyzing')}
+              </>
+            ) : t('home.analyze')}
+          </button>
+
+          <div className="flex-shrink-0 lg:hidden">
+            <Popover
+              trigger="click"
+              placement="bottomRight"
+              closeOnSelect
+              content={(
+                <div className="flex flex-col p-1 text-xs">
+                  {FLOATING_MENU_ENTRIES.map((entry) => (
+                    <button
+                      key={entry.slot}
+                      type="button"
+                      onClick={() => openFloatingWidget(entry.slot)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
+                    >
+                      {uiText(entry.labelKey)}
+                    </button>
+                  ))}
+                  <div className="my-1 h-px bg-border/60" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={onToggleNotifications}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
+                  >
+                    {notificationsEnabled ? <BellRing className="h-4 w-4" aria-hidden="true" /> : <BellOff className="h-4 w-4" aria-hidden="true" />}
+                    {uiText('home.notify')}
+                  </button>
+                  <div className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground">
+                    {uiText('theme.toggle')}
+                    <ThemeToggle variant="icon" />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onTriggerMarketReview}
+                    disabled={isMarketReviewRunning}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover disabled:opacity-60"
+                  >
+                    <BarChart3 className="h-4 w-4" aria-hidden="true" />
+                    {t('home.marketReview')}
+                  </button>
+                  {activeTaskCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={onOpenTaskDrawer}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-cyan" aria-hidden="true" />
+                      {activeTaskCount} {uiText('auto.pages.674')}
+                    </button>
+                  ) : null}
+                </div>
+              )}
+            >
+              <button
+                type="button"
+                aria-label={uiText('home.moreTools')}
+                aria-haspopup="menu"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-subtle bg-surface/60 text-secondary-text transition-colors hover:border-subtle-hover hover:text-foreground"
+              >
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </Popover>
+          </div>
         </div>
 
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2.5 lg:w-auto lg:flex-1">
+        <div className="hidden min-w-0 items-center gap-2.5 lg:flex lg:w-auto lg:flex-1">
           <button
             onClick={onToggleNotifications}
             className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border transition-all ${
@@ -235,23 +330,6 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
             <BarChart3 className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="hidden whitespace-nowrap sm:inline">{t('home.marketReview')}</span>
           </Button>
-
-          <button
-            type="button"
-            onClick={() => onAnalyze(query)}
-            disabled={!query || isAnalyzing}
-            className="btn-primary flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-4"
-          >
-            {isAnalyzing ? (
-              <>
-                <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                </svg>
-                {t('home.analyzing')}
-              </>
-            ) : t('home.analyze')}
-          </button>
 
           {activeTaskCount > 0 ? (
             <button

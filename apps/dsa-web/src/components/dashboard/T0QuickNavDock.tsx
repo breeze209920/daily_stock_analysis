@@ -47,7 +47,7 @@ export const T0QuickNavDock: React.FC<T0QuickNavDockProps> = ({
   return (
     /**
      * 位置：
-     * - 移动端（<lg）浮标改为底部横排最左位（默认 right 12.5rem），与蜘蛛 / 助手 / 权重 / 今日优选同排、
+     * - 移动端（<lg）浮标改为底部横排最左位（默认 right 14.5rem），与蜘蛛 / 助手 / 权重 / 今日优选同排、
      *   统一贴底 4.5rem（底部 4rem 是 DOCK 导航栏，留 8px），避免竖排抬到 20rem 压住首屏内容；
      *   蜘蛛或助手关闭时按右侧可见浮标数右移补位，横排始终贴右边缘；
      * - 桌面端（lg）保持右侧竖列最底格 bottom 1.25rem。

@@ -31,14 +31,14 @@ describe('RobotFloatingWidget Crawl4AI control', () => {
   it('收起态移动端站位随蜘蛛显隐补位', () => {
     const { unmount } = render(<MemoryRouter><RobotFloatingWidget /></MemoryRouter>);
     // 蜘蛛可见时助手排横排第 2 位
-    expect(screen.getByTestId('robot-core-widget').className).toContain('right-[4.25rem]');
+    expect(screen.getByTestId('robot-core-widget').className).toContain('right-[4.75rem]');
     unmount();
 
     useCrawlerStore.setState({ enabled: false });
     render(<MemoryRouter><RobotFloatingWidget /></MemoryRouter>);
     // 蜘蛛关闭后顶到最右，横排不再留空
     expect(screen.getByTestId('robot-core-widget').className).toContain('right-6');
-    expect(screen.getByTestId('robot-core-widget').className).not.toContain('right-[4.25rem]');
+    expect(screen.getByTestId('robot-core-widget').className).not.toContain('right-[4.75rem]');
   });
 
   it('shows server-owned autonomous crawler status without a stop control', () => {

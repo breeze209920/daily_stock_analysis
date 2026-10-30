@@ -25,6 +25,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
 import { wsClient } from '../../utils/wsClient';
+import { subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
 import { Tooltip } from '../common';
 import { uiText } from '../../i18n/translate';
 
@@ -82,6 +83,9 @@ export const RobotFloatingWidget: React.FC = () => {
   }, [isCollapsed, setWidgetExpanded]);
   useEffect(() => () => setWidgetExpanded(false), [setWidgetExpanded]);
 
+  // 移动端入口收进页眉「更多」菜单，这里只响应展开请求
+  useEffect(() => subscribeFloatingWidget('robot', () => setIsCollapsed(false)), []);
+
   if (!isWidgetVisible) return null;
 
   return (
@@ -93,6 +97,7 @@ export const RobotFloatingWidget: React.FC = () => {
       animate={{ opacity: widgetOpacity, scale: 1 }}
       className={clsx(
         "fixed z-[100] flex flex-col gap-2 transition-all",
+        isCollapsed && "max-lg:hidden",
         // 移动端（<lg）：右下角浮标改为底部横排（蜘蛛 / 助手 / 权重 / 今日优选 / T+0），
         // 统一贴底 4.5rem。助手固定排第 2 位；蜘蛛关闭时补到最右（right-6），避免横排右侧留空。
         // 桌面端（lg）：保持右侧竖列，助手在 T+0 浮标上方（7.75rem / 展开 8rem）。

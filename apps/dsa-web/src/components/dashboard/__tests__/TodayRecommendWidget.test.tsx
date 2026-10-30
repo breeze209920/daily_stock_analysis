@@ -48,7 +48,7 @@ describe('TodayRecommendWidget', () => {
     });
   });
 
-  it('收起态浮标：移动端并入底部横排（right 9.75rem），lg 起回到右侧竖列 13.5rem', () => {
+  it('收起态浮标：移动端并入底部横排（right 11.25rem），lg 起回到右侧竖列 13.5rem', () => {
     const { container } = render(
       <MemoryRouter>
         <TodayRecommendWidget />
@@ -57,7 +57,7 @@ describe('TodayRecommendWidget', () => {
 
     const root = container.firstElementChild as HTMLElement;
     // 移动端与其它浮标同排贴底，避免竖排抬高后压住首屏天气面板
-    expect(root.className).toContain('right-[9.75rem]');
+    expect(root.className).toContain('right-[11.25rem]');
     expect(root.className).toContain('bottom-[calc(4.5rem+env(safe-area-inset-bottom))]');
     // lg 起恢复右侧竖列，位于权重浮标上方 13.5rem
     expect(root.className).toContain('lg:right-6');
@@ -74,9 +74,9 @@ describe('TodayRecommendWidget', () => {
       </MemoryRouter>,
     );
     const root = container.firstElementChild as HTMLElement;
-    // 蜘蛛关闭：右侧只剩权重一格可见 → 7rem
-    expect(root.className).toContain('right-[7rem]');
-    expect(root.className).not.toContain('right-[9.75rem]');
+    // 蜘蛛关闭：右侧只剩权重一格可见 → 8rem
+    expect(root.className).toContain('right-[8rem]');
+    expect(root.className).not.toContain('right-[11.25rem]');
     unmount();
 
     useRobotStore.setState({ isWidgetVisible: false });
@@ -86,7 +86,7 @@ describe('TodayRecommendWidget', () => {
       </MemoryRouter>,
     );
     const root2 = second.firstElementChild as HTMLElement;
-    // 蜘蛛与助手都关闭：右侧只剩权重 → 4.25rem
-    expect(root2.className).toContain('right-[4.25rem]');
+    // 蜘蛛与助手都关闭：右侧只剩权重 → 4.75rem
+    expect(root2.className).toContain('right-[4.75rem]');
   });
 });

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, useDragControls } from 'framer-motion';
 import { LineChart, Zap, TrendingUp, RefreshCw, ChevronDown, ChevronUp, AlertCircle, ExternalLink, Sparkles } from 'lucide-react';
@@ -10,6 +10,7 @@ import { areStockCodesEquivalent, normalizeStockCode } from '../../utils/stockCo
 import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../../utils/stockCategoryHelper';
 import { Tooltip } from '../common';
 import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
+import { subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
 import { uiText } from '../../i18n/translate';
 
 
@@ -293,6 +294,9 @@ export const TodayRecommendWidget: React.FC = () => {
     }
   }, [data, fetchData, loading, useCache]);
 
+  // 移动端入口收进页眉「更多」菜单，这里只响应展开请求
+  useEffect(() => subscribeFloatingWidget('today', openWidget), [openWidget]);
+
   /* ── 点击股票卡片 ── */
   const handleStockClick = useCallback((stock: RecommendStock) => {
     const store = useStockPoolStore.getState();
@@ -342,8 +346,8 @@ export const TodayRecommendWidget: React.FC = () => {
         'fixed z-[90] transition-all duration-300',
         // 桌面端（lg）仍在右侧竖列最上方：T+0 1.25rem → 助手 7.75rem → 权重 10.5rem → 本浮标 13.5rem。
         // 曾出现 7.5rem 与助手 7.75rem 叠住的问题，故桌面间距由测试锁死。
-        // 移动端（<lg）不再竖排：与其它浮标一起在底部横排，默认排第 4 位（right 9.75rem），
-        // 蜘蛛 / 助手关闭时由 useMobileDockRightClass 右移补位；统一贴底 4.5rem。
+        // 移动端（<lg）：收起态入口已并入页眉「更多」菜单，浮标只在桌面竖列显示。
+        isMinimized && 'max-lg:hidden',
         isMinimized
           ? `${mobileDockRight} bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-[calc(13.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing`
           : 'right-6 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(4rem+env(safe-area-inset-bottom))] w-[400px] rounded-2xl bg-white/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-amber-500/25 shadow-[0_8px_32px_rgba(0,0,0,0.18)] overflow-hidden flex flex-col max-h-[calc(82vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(82vh-4rem-env(safe-area-inset-bottom))]',

@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Bug } from 'lucide-react';
 import clsx from 'clsx';
@@ -8,6 +8,7 @@ import { SpiderCrawlSummary } from './SpiderCrawlSummary';
 import { Tooltip } from '../common';
 import { useCrawlerStore } from '../../stores/crawlerStore';
 import { useRobotStore } from '../../stores/robotStore';
+import { subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
 import { wsClient } from '../../utils/wsClient';
 import './SpiderQuickWidget.css';
 import { uiText } from '../../i18n/translate';
@@ -36,6 +37,9 @@ export const SpiderQuickWidget: React.FC = () => {
     setFullscreen(true);
   }, [activeStock]);
 
+  // 移动端入口收进页眉「更多」菜单，这里只响应展开请求
+  useEffect(() => subscribeFloatingWidget('spider', handleOpen), [handleOpen]);
+
   const handleFullscreenChange = useCallback((open: boolean) => {
     if (!open) {
       setFullscreen(false);
@@ -56,7 +60,7 @@ export const SpiderQuickWidget: React.FC = () => {
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 320, damping: 24 }}
         className={clsx(
-          'spider-quick-widget fixed right-6 z-[92] cursor-grab active:cursor-grabbing',
+          'spider-quick-widget fixed right-6 z-[92] max-lg:hidden cursor-grab active:cursor-grabbing',
           robotExpanded && 'is-shifted',
         )}
       >

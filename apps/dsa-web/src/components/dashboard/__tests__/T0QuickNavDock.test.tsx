@@ -82,7 +82,7 @@ describe('T0QuickNavDock', () => {
     expect(root.lastElementChild?.textContent).toBe('2/3');
   });
 
-  it('移动端排在底部横排最左位（right 12.5rem），lg 起回到右侧竖列 right-6', () => {
+  it('移动端排在底部横排最左位（right 14.5rem），lg 起回到右侧竖列 right-6', () => {
     const { container } = render(
       <T0QuickNavDock
         codes={['600519']}
@@ -94,7 +94,7 @@ describe('T0QuickNavDock', () => {
     const root = container.firstElementChild as HTMLElement;
 
     // 移动端与蜘蛛 / 助手 / 权重 / 今日优选同排、贴底 4.5rem
-    expect(root.className).toContain('right-[12.5rem]');
+    expect(root.className).toContain('right-[14.5rem]');
     expect(root.className).toContain('bottom-[calc(4.5rem+env(safe-area-inset-bottom))]');
     // lg 起恢复右侧竖列最底格
     expect(root.className).toContain('lg:right-6');
@@ -104,7 +104,7 @@ describe('T0QuickNavDock', () => {
     expect(root.className).not.toContain('right-3');
   });
 
-  it('蜘蛛关闭时横排右移补位：12.5rem → 9.75rem', () => {
+  it('蜘蛛关闭时横排右移补位：14.5rem → 11.25rem', () => {
     useCrawlerStore.setState({ enabled: false });
     const { container } = render(
       <T0QuickNavDock
@@ -116,7 +116,7 @@ describe('T0QuickNavDock', () => {
     );
     const root = container.firstElementChild as HTMLElement;
 
-    expect(root.className).toContain('right-[9.75rem]');
-    expect(root.className).not.toContain('right-[12.5rem]');
+    expect(root.className).toContain('right-[11.25rem]');
+    expect(root.className).not.toContain('right-[14.5rem]');
   });
 });

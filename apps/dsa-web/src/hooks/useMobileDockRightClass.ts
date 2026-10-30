@@ -11,15 +11,17 @@ const SLOT_ORDER: MobileDockSlot[] = ['spider', 'robot', 'weight', 'today', 't0'
 
 /**
  * 移动端 right 偏移表：索引 = 本浮标右侧仍可见的浮标数量。
- * 36px 按钮 + 8px 间隙 = 2.75rem 步进，右贴边基准 1.5rem。
+ * 44px 按钮 + 8px 间隙 = 3.25rem 步进，右贴边基准 1.5rem。
+ * （按钮在 <lg 由全局 44px 热区规则撑到 44px，因此步进必须按 44 算，
+ * 否则相邻两个圆钮会紧贴成一条实心块。）
  * Tailwind 只识别字面量 class，这里必须逐项写全，不能用模板字符串拼接。
  */
 const RIGHT_CLASSES = [
   'right-6',
-  'right-[4.25rem]',
-  'right-[7rem]',
-  'right-[9.75rem]',
-  'right-[12.5rem]',
+  'right-[4.75rem]',
+  'right-[8rem]',
+  'right-[11.25rem]',
+  'right-[14.5rem]',
 ] as const;
 
 /**

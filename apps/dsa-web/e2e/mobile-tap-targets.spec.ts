@@ -1,8 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const MIN_TARGET_PX = 44;
-/** 页面渲染出真实内容的最低控件数：低于它说明只扫到了加载态，结果不可信 */
-const MIN_SCANNED_TARGETS = 5;
+/**
+ * 页面渲染出真实内容的最低控件数：低于它说明只扫到了加载态，结果不可信。
+ *
+ * 移动端底部浮动行并入页眉「更多」后，单页可见控件数整体减少约 4 个，
+ * 窄屏空态页（关注 / 持仓、预警）只剩 3 个，因此下限取 3；
+ * 加载态页面通常只有 0-1 个控件，仍能被这条断言拦住。
+ */
+const MIN_SCANNED_TARGETS = 3;
 
 /**
  * 本用例只验证「布局与热区」，不验证业务链路，因此不依赖后端与许可证。
@@ -132,6 +138,86 @@ async function waitForAppShell(page: Page, minTargets: number) {
     .catch(() => undefined);
 }
 
+/**
+ * 扫描当前视口内的可点击控件，产出过小控件与横向溢出。
+ *
+ * 页面内容是异步加载的：壳已挂载、控件总数也够了，但某次扫描仍可能命中
+ * 列表重渲染 / 空态切换的瞬间，只扫到极少数控件。这种抖动会变成「偶发假失败」，
+ * 因此控件数不足时重试，把不稳定因素收敛在扫描环节，而不是放宽断言。
+ */
+async function scanTargets(page: Page): Promise<TargetScanResult> {
+  const scan = () =>
+    page.evaluate((minPx: number): TargetScanResult => {
+      const smallTargets: string[] = [];
+      // 触控目标不只有 button：导航是 <a>，下拉与勾选是原生表单控件，
+      // 只看 button 会漏掉大面积的可点区域（预警页曾因此只扫到 2 个控件）。
+      const candidates = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          [
+            'button',
+            'a[href]',
+            'select',
+            'input:not([type="hidden"])',
+            'textarea',
+            '[role="button"]',
+            '[role="link"]',
+            '[role="tab"]',
+            '[role="switch"]',
+            '[role="checkbox"]',
+            '[role="menuitem"]',
+          ].join(',')
+        )
+      );
+      let checkedTargets = 0;
+
+      for (const el of candidates) {
+        // data-compact 是移动端热区的显式豁免，由交付说明逐条登记
+        if (el.hasAttribute('data-compact') || el.closest('[data-compact]')) continue;
+
+        const style = window.getComputedStyle(el);
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          style.pointerEvents === 'none'
+        ) {
+          continue;
+        }
+
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        // 视口外的元素不参与判定，避免长页面滚动位置造成误报
+        if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
+
+        checkedTargets += 1;
+
+        if (rect.height < minPx || rect.width < minPx) {
+          const label =
+            el.getAttribute('aria-label') ||
+            el.textContent?.trim().slice(0, 24) ||
+            el.tagName.toLowerCase();
+          const classes = String(el.className).slice(0, 60);
+          smallTargets.push(
+            `${label} (${Math.round(rect.width)}x${Math.round(rect.height)}) @ ${classes}`
+          );
+        }
+      }
+
+      const doc = document.documentElement;
+      return {
+        smallTargets: smallTargets.slice(0, 20),
+        horizontalOverflowPx: Math.max(0, doc.scrollWidth - doc.clientWidth),
+        checkedTargets,
+      };
+    }, MIN_TARGET_PX);
+
+  let result = await scan();
+  for (let attempt = 0; attempt < 2 && result.checkedTargets < MIN_SCANNED_TARGETS; attempt += 1) {
+    await page.waitForTimeout(1000);
+    result = await scan();
+  }
+  return result;
+}
+
 test.describe('mobile tap targets', () => {
   for (const route of MOBILE_ROUTES) {
     test(`${route.name}：可点击控件 ≥ ${MIN_TARGET_PX}px 且无横向溢出`, async ({ page }) => {
@@ -139,52 +225,7 @@ test.describe('mobile tap targets', () => {
       await expect(page.locator('body')).toBeVisible();
       await waitForAppShell(page, MIN_SCANNED_TARGETS);
 
-      const result = await page.evaluate((minPx: number): TargetScanResult => {
-        const smallTargets: string[] = [];
-        const candidates = Array.from(
-          document.querySelectorAll<HTMLElement>('button, [role="button"]')
-        );
-        let checkedTargets = 0;
-
-        for (const el of candidates) {
-          // data-compact 是移动端热区的显式豁免，由交付说明逐条登记
-          if (el.hasAttribute('data-compact') || el.closest('[data-compact]')) continue;
-
-          const style = window.getComputedStyle(el);
-          if (
-            style.display === 'none' ||
-            style.visibility === 'hidden' ||
-            style.pointerEvents === 'none'
-          ) {
-            continue;
-          }
-
-          const rect = el.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) continue;
-          // 视口外的元素不参与判定，避免长页面滚动位置造成误报
-          if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
-
-          checkedTargets += 1;
-
-          if (rect.height < minPx || rect.width < minPx) {
-            const label =
-              el.getAttribute('aria-label') ||
-              el.textContent?.trim().slice(0, 24) ||
-              el.tagName.toLowerCase();
-            const classes = String(el.className).slice(0, 60);
-            smallTargets.push(
-              `${label} (${Math.round(rect.width)}x${Math.round(rect.height)}) @ ${classes}`
-            );
-          }
-        }
-
-        const doc = document.documentElement;
-        return {
-          smallTargets: smallTargets.slice(0, 20),
-          horizontalOverflowPx: Math.max(0, doc.scrollWidth - doc.clientWidth),
-          checkedTargets,
-        };
-      }, MIN_TARGET_PX);
+      const result = await scanTargets(page);
 
       expect(
         result.checkedTargets,
