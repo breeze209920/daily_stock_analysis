@@ -23,8 +23,11 @@ logger = logging.getLogger("KronosEnginePolicy")
 
 PRIMARY_ENGINE = "kronos"
 ENGINE_ENGINE = "engine"
-ENGINE_FALLBACK = "fallback"
-ALLOWED_ENGINES = (PRIMARY_ENGINE, ENGINE_ENGINE, ENGINE_FALLBACK)
+#: 历史持久化状态里可能残留的 Tier3 档位名（已从业务链路移除）。
+#: 读到该值时按本地引擎（``ENGINE_ENGINE``）继续，保证升级后无引擎可用的空窗。
+_LEGACY_FALLBACK_ENGINE = "fallback"
+#: 可选引擎档位：Kronos（主链路）+ 本地引擎（系统默认兜底）。
+ALLOWED_ENGINES = (PRIMARY_ENGINE, ENGINE_ENGINE)
 
 FAILURE_CODES = (
     "dependency_missing",
@@ -106,12 +109,8 @@ def _static_config() -> Dict[str, Any]:
         configured_primary = PRIMARY_ENGINE
     elif configured_primary not in ALLOWED_ENGINES:
         configured_primary = PRIMARY_ENGINE
-    fallback_engine = (
-        os.getenv("FORECAST_FALLBACK_ENGINE", ENGINE_ENGINE).strip().lower()
-        or ENGINE_ENGINE
-    )
-    if fallback_engine not in (ENGINE_ENGINE, ENGINE_FALLBACK):
-        fallback_engine = ENGINE_ENGINE
+    # 兜底引擎固定为本地引擎：Tier3（fallback）已移除，不再读取 FORECAST_FALLBACK_ENGINE。
+    fallback_engine = ENGINE_ENGINE
     return {
         "configured_primary_engine": configured_primary,
         "primary_engine": PRIMARY_ENGINE,
@@ -195,6 +194,12 @@ def _read_state_unlocked() -> Dict[str, Any]:
 
     config = _static_config()
     active = str(state.get("active_engine") or "").strip().lower()
+    if active == _LEGACY_FALLBACK_ENGINE:
+        # 旧状态文件可能记录着 Tier3 档位；该档已移除，按本地引擎继续而不是回主链路。
+        logger.warning(
+            "[KronosEnginePolicy] 状态文件仍记录已移除的 fallback 档，按本地引擎继续"
+        )
+        active = ENGINE_ENGINE
     if active not in ALLOWED_ENGINES:
         active = config["configured_primary_engine"]
     if config["force_primary"] and active != PRIMARY_ENGINE and not state.get("override_reason"):

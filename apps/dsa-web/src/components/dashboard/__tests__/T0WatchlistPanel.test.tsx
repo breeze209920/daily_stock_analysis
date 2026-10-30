@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { T0WatchlistPanel } from '../T0WatchlistPanel';
 
@@ -757,5 +757,48 @@ describe('T0WatchlistPanel', () => {
     // 点击删除规则
     fireEvent.click(screen.getByText('删除'));
     expect(deleteRuleMock).toHaveBeenCalledWith(88);
+  });
+
+  it('实时价触及预测 H 时弹出顶层悬浮提醒、卡片持续高亮并写入盯盘日志，确认后清除', async () => {
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote({ price: 1821, changePct: 1.2 })] };
+    predictionLookupData.value = {
+      items: {
+        '600519': {
+          code: '600519',
+          name: '贵州茅台',
+          prediction: {
+            open: 1790, high: 1820, low: 1770, close: 1810, prevClose: 1780,
+            targetDate: '2026-10-26', asOfDate: '2026-10-23',
+          },
+        },
+      },
+    };
+
+    const { rerender } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+
+    const entry = await screen.findByTestId('t0-hl-overlay-entry');
+    expect(entry.textContent).toContain('贵州茅台');
+    expect(entry.textContent).toContain('触及预测H 1820.00');
+    expect(entry.textContent).toContain('当前价 1821.00');
+
+    const card = screen.getByTestId('t0-card');
+    expect(card.getAttribute('data-hl-alert')).toBe('high');
+    expect(screen.getByTestId('t0-hl-hit-600519')).toBeInTheDocument();
+
+    // 同一触及在后续轮询中不重复触发
+    rerender(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expect(screen.getAllByTestId('t0-hl-overlay-entry')).toHaveLength(1);
+
+    // 触发记录进入盯盘日志，供后续查询
+    fireEvent.click(screen.getByLabelText('盯盘日志'));
+    expect(screen.getByTestId('t0-hl-log')).toBeInTheDocument();
+    expect(screen.getAllByTestId('t0-hl-log-entry')).toHaveLength(1);
+
+    // 卡片手动确认后，高亮标识与悬浮提醒同时清除
+    fireEvent.click(within(screen.getByTestId('t0-hl-hit-600519')).getByText('确认'));
+    expect(screen.queryByTestId('t0-hl-hit-600519')).toBeNull();
+    expect(screen.queryByTestId('t0-hl-overlay-entry')).toBeNull();
+    expect(screen.getByTestId('t0-card').getAttribute('data-hl-alert')).toBe('idle');
   });
 });

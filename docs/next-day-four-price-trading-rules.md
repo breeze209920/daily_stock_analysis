@@ -89,7 +89,10 @@ KPI（n=3，§8 有样本量声明）：
 - **逐字段**（开 / 高 / 低 / 收）：n、MAPE（均值 / 中位）、≤1%、≤2.5%、方向命中率、包住率（高 / 低）。
 - **区间**：预测带宽 / 实际带宽、高低全包率。
 - 取数：`GET /api/v1/kronos/next-day-history`（含 `stats`）、`GET /api/v1/kronos/next-day-history.csv`；
-  CLI：`python -m src.services.kronos.next_day_ledger stats|list|export|backtest|market`。
+  CLI：`python -m src.services.kronos.next_day_ledger stats|list|export|backtest|market|validate`。
+  - `backtest` 在回填真实四价后会自动跑一次批量偏离校验（结果在返回值的 `validation` 字段）；
+    `validate` 可单独补跑，按 `id` 升序**扫完窗口内全部留存行**（不受界面条数上限约束），
+    除重算并回写 `validation_status` 外，还会给出四价收缩系数建议值（仅建议，不自动改写配置）。
 - 节奏：每交易日盘后自动回测（`run_daily_backtest`，18:40 后；回填按 `id` 升序**扫完**全部待核对行）+ 每日 CSV 快照；每周看一次定级分布与包住率趋势。
   - 若仓库「最近一个已收盘交易日」的日线尚未刷新（行数 < `KRONOS_NEXT_DAY_BACKTEST_MIN_BARS`，默认 1000），回测本轮**自动延后重试**（不标记当日已跑），避免逐只打行情快照兜底。
 
@@ -98,11 +101,12 @@ KPI（n=3，§8 有样本量声明）：
 | 要求 | 状态 |
 | --- | --- |
 | 唯一依据 / 首次留存不可修改 / 30 天滚动保留 | 已实现（`next_day_ledger.py`） |
-| CSV 全量字段导出（52 列，含偏离与定级） | 已实现；本次已导出 600623 与全盘（见下） |
+| CSV 全量字段导出（62 列，含偏离、定级与校验状态） | 已实现；本次已导出 600623 与全盘（见下） |
 | 逐字段 KPI（n / MAPE / 达标率 / 包住率） | 已实现（`_field_stats`） |
 | 执行缓冲（不得打满，买卖非对称） | **本次新增**：默认 +0.5% / −2.0%，可用 env 覆盖；自动操盘与一键跟随同源 |
 | 准入闸门（§3） | **未实现**（样本 n=3；先登记规则） |
 | 版本冻结与对比流程 | 以本文档为唯一真源 |
+| 入库校验状态（`validation_status`） | **本次新增**：写入即标注 passed/failed，盘后回测与 `validate` 按偏离定级刷新为 passed/warning/failed/pending/skipped |
 
 导出产物（本次）：
 
@@ -140,10 +144,10 @@ KPI（n=3，§8 有样本量声明）：
 
 ## 10. 新股统计先验（listing-prior-v1，2026-10-28）
 
-**定位**：这是「日线不足 20 根、引擎与兜底都算不出来」时的**降级展示层**，不是预测模型。
+**定位**：这是「日线不足 30 根、本地引擎算不出来」时的**降级展示层**，不是预测模型。
 它让全量四价的覆盖审计可以区分「降级」与「失败」，但**严禁**作为任何交易决策输入（见下方隔离清单）。
 
-- **触发条件**：标的只有 1~19 个交易日日线（引擎门槛 30 根、兜底门槛 20 根都不满足）。
+- **触发条件**：标的只有 1~19 个交易日日线（本地引擎门槛 30 根不满足，且已无 Tier3 兜底可降）。
   引擎返回失败后由 `predict_ohlc` 自动落到本层；也可显式 `tier="listing-prior"`。
 - **统计口径**（`scripts/build_new_listing_cohort_stats.py` → `data/new_listing_cohort_stats.json`，
   可用 `NEXT_DAY_NEW_LISTING_STATS_PATH` 指向离线快照）：
@@ -162,7 +166,7 @@ KPI（n=3，§8 有样本量声明）：
   是为了让它**永远低于** `_build_next_day_forecast` 里「方向升级」的 45 分门槛。
 - **隔离清单（硬约束）**：
   - 台账照写，但 `engine_tier="listing-prior"`，并加入 `_ANCHOR_GUARD_SKIP_TIERS`
-    （与 engine/fallback 一样由批量任务按仓库日线生成，锚点同源）。
+    （与 engine 一样由批量任务按仓库日线生成，锚点同源）。
   - `ledger_four_price_rank` 在**任何档位**都剔除 `listing-prior`：不参与「四价强弱榜」排名，
     也不计入 `excluded_fallback`，保证 `cohort_size` 与引擎覆盖口径一致。
   - 综合评分兜底只给 `composite_score=null / rating=null`，**不打分、不定级**。
@@ -171,4 +175,19 @@ KPI（n=3，§8 有样本量声明）：
   - 前端四价卡固定展示「新股统计先验（样本 N）」与「上市不足 30 日，仅供观察，不构成交易依据」。
 - **覆盖验收**：全量产物 `coverage.fresh + coverage.degraded + coverage.failed = requested`，
   `coverage.degraded_codes` 逐只列出 `{code, board, age, sample}`。若 `degraded_codes` 出现
-  20 根以上的票，说明引擎/兜底链路有回归，应先查引擎而不是接受先验结果。
+  20 根以上的票，说明本地引擎链路有回归，应先查引擎而不是接受先验结果。
+
+## 11. 引擎层级与兜底策略（2026-10-30）
+
+- **引擎层级**：
+  - Tier 1 `kronos`：Kronos 大模型时序外推（`src/services/kronos/service.py`，需 torch）。
+  - Tier 2 `engine`：本地确定性引擎（`deterministic.py` `engine_forecast`，`engine-v3`），
+    **系统默认兜底**：Kronos 不可用或 `fast_only` 时 `deterministic_forecast` 直接走本档。
+- **Tier 3 已移除**：原「最简 EWMA 兜底」（`fallback-v1`）不再参与预测链路；
+  本地引擎失败时直接返回失败，不再产出无方向能力的随机游走结果。
+  `fallback_forecast` 仅保留实现用于历史 A/B 与回滚，业务链路不得调用。
+- **策略配置**（`engine_policy.py`）：`ALLOWED_ENGINES = ("kronos", "engine")`；
+  `FORECAST_FALLBACK_ENGINE` 不再读取，兜底档固定为 `engine`；
+  状态文件中历史遗留的 `active_engine="fallback"` 会自动按 `engine` 继续（不回落 Kronos）。
+- **不是引擎档的降级层**：`listing-prior`（§10，新股统计先验）仍保留，
+  仅用于全量覆盖审计的 `degraded` 区分，不参与引擎优先级与降级判定。

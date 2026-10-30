@@ -506,6 +506,10 @@ interface SceneState {
   ringAcc: number;
   lastStates: SkillState[];
   lastTimestamp: number;
+  /** 行情 / 预测刷新瞬间的闪入强度，1 → 0 衰减，不参与 React 状态。 */
+  flash: number;
+  /** 上一帧的数据签名：只有真实数据变化才触发闪入，演示循环不会误闪。 */
+  dataSig: string;
 }
 
 const LINK_GEOMETRY = SKILLS.map((_, index) => {
@@ -797,14 +801,94 @@ function buildGradients(ctx: CanvasRenderingContext2D) {
   screenGlow.addColorStop(0.45, sf('screenGlow1'));
   screenGlow.addColorStop(1, sf('screenGlow2'));
 
-  return { bg, topGlow, coreGlow, room, screenGlow };
+  // 收盘价下方的能量带：虚拟坐标固定，逐帧只做填充。
+  const plotTop = CHART_CARD.y + 64;
+  const plotH = CHART_CARD.h - 64 - 62;
+  const plotFill = ctx.createLinearGradient(0, plotTop, 0, plotTop + plotH);
+  plotFill.addColorStop(0, tint(ACCENT, 0.2));
+  plotFill.addColorStop(0.55, tint(ACCENT, 0.07));
+  plotFill.addColorStop(1, tint(ACCENT, 0));
+
+  // 扫描光带：0–52 局部坐标建立一次，逐帧只平移；中间一道高亮芯线 + 两侧柔光。
+  const scan = ctx.createLinearGradient(0, 0, 52, 0);
+  scan.addColorStop(0, tint(ACCENT, 0));
+  scan.addColorStop(0.45, tint(ACCENT, 0.05));
+  scan.addColorStop(0.5, tint(ACCENT, 0.42));
+  scan.addColorStop(0.55, tint(ACCENT, 0.05));
+  scan.addColorStop(1, tint(ACCENT, 0));
+
+  // 背景极光：两团低频漂移的柔光，暗色走 lighter、亮色走 source-over。
+  const auroraViolet = ctx.createRadialGradient(0, 0, 0, 0, 0, 560);
+  auroraViolet.addColorStop(0, tint(VIOLET, 0.16));
+  auroraViolet.addColorStop(0.55, tint(VIOLET, 0.05));
+  auroraViolet.addColorStop(1, tint(VIOLET, 0));
+
+  const auroraAccent = ctx.createRadialGradient(0, 0, 0, 0, 0, 480);
+  auroraAccent.addColorStop(0, tint(ACCENT, 0.13));
+  auroraAccent.addColorStop(0.6, tint(ACCENT, 0.04));
+  auroraAccent.addColorStop(1, tint(ACCENT, 0));
+
+  // 横向扫过的柔光带。
+  const band = ctx.createLinearGradient(0, 0, 240, 0);
+  band.addColorStop(0, tint(ACCENT, 0));
+  band.addColorStop(0.5, tint(ACCENT, 0.06));
+  band.addColorStop(1, tint(ACCENT, 0));
+
+  // 品牌菱形柔光与头部分隔线的流动高光。
+  const brandGlow = ctx.createRadialGradient(0, 0, 0, 0, 0, 30);
+  brandGlow.addColorStop(0, tint(ACCENT, 0.42));
+  brandGlow.addColorStop(1, tint(ACCENT, 0));
+
+  const headerSweep = ctx.createLinearGradient(0, 0, 150, 0);
+  headerSweep.addColorStop(0, tint(ACCENT, 0));
+  headerSweep.addColorStop(0.5, tint(ACCENT, 0.5));
+  headerSweep.addColorStop(1, tint(ACCENT, 0));
+
+  // 9 条连线的方向性渐变（节点 → 核心），随主题一起重建。
+  const linkGrads = LINK_GEOMETRY.map((link) => {
+    const grad = ctx.createLinearGradient(link.x0, link.y0, link.x1, link.y1);
+    grad.addColorStop(0, tint(ACCENT, 0.34));
+    grad.addColorStop(1, tint(VIOLET, 0.5));
+    return grad;
+  });
+
+  // 共识核心的球面感渐变：局部坐标建立一次，绘制时由 translate/scale 定位。
+  const coreFill = ctx.createLinearGradient(-CORE.r, -CORE.r, CORE.r, CORE.r);
+  coreFill.addColorStop(0, sf('coreA'));
+  coreFill.addColorStop(1, sf('coreB'));
+
+  return {
+    bg, topGlow, coreGlow, room, screenGlow,
+    plotFill, scan, auroraViolet, auroraAccent, band, brandGlow, headerSweep, linkGrads, coreFill,
+  };
 }
 
 type Gradients = ReturnType<typeof buildGradients>;
 
-function drawBackdrop(ctx: CanvasRenderingContext2D, grads: Gradients): void {
+function drawBackdrop(ctx: CanvasRenderingContext2D, grads: Gradients, t: number): void {
   ctx.fillStyle = grads.bg;
   ctx.fillRect(0, 0, VW, VH);
+
+  // 极光柔光：两团低频漂移，给静态网格底下增加缓慢呼吸的空间层次。
+  ctx.save();
+  ctx.globalCompositeOperation = glowBlend();
+  ctx.globalAlpha = 0.85;
+  ctx.translate(430 + Math.sin(t * 0.11) * 130, 40 + Math.cos(t * 0.09) * 46);
+  ctx.fillStyle = grads.auroraViolet;
+  ctx.beginPath();
+  ctx.arc(0, 0, 560, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalCompositeOperation = glowBlend();
+  ctx.globalAlpha = 0.7;
+  ctx.translate(920 + Math.sin(t * 0.13 + 1.4) * 90, 480 + Math.cos(t * 0.1 + 0.8) * 36);
+  ctx.fillStyle = grads.auroraAccent;
+  ctx.beginPath();
+  ctx.arc(0, 0, 480, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
   ctx.strokeStyle = GRID;
   ctx.lineWidth = 1;
@@ -819,14 +903,38 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, grads: Gradients): void {
   }
   ctx.stroke();
 
+  // 横向扫过的柔光带：让底板保持“有数据在流动”的低频动态。
+  ctx.save();
+  ctx.globalCompositeOperation = glowBlend();
+  ctx.globalAlpha = 0.8;
+  ctx.translate((((t * 26) % (VW + 480)) - 240), 0);
+  ctx.fillStyle = grads.band;
+  ctx.fillRect(0, 0, 240, VH);
+  ctx.restore();
+
   ctx.fillStyle = grads.topGlow;
   ctx.fillRect(0, 0, VW, VH);
 }
 
-function drawHeader(ctx: CanvasRenderingContext2D, t: number, ambient: SceneAmbient): void {
+function drawHeader(
+  ctx: CanvasRenderingContext2D,
+  t: number,
+  ambient: SceneAmbient,
+  grads: Gradients,
+): void {
   ctx.save();
 
-  // 品牌标记：旋转菱形
+  // 品牌标记：柔光 + 旋转菱形
+  ctx.save();
+  ctx.globalCompositeOperation = glowBlend();
+  ctx.globalAlpha = 0.5 + 0.22 * Math.sin(t * 1.6);
+  ctx.translate(38, 40);
+  ctx.fillStyle = grads.brandGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 30, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
   ctx.translate(38, 40);
   ctx.rotate((t * 0.35) % (Math.PI * 2));
   ctx.strokeStyle = ACCENT;
@@ -881,6 +989,14 @@ function drawHeader(ctx: CanvasRenderingContext2D, t: number, ambient: SceneAmbi
   ctx.moveTo(26, 66);
   ctx.lineTo(VW - 26, 66);
   ctx.stroke();
+
+  // 分隔线上缓慢流动的高光，弱化“一条死线”的观感。
+  ctx.save();
+  ctx.globalCompositeOperation = glowBlend();
+  ctx.translate((((t * 34) % (VW + 300)) - 150), 65);
+  ctx.fillStyle = grads.headerSweep;
+  ctx.fillRect(0, 0, 150, 2);
+  ctx.restore();
 }
 
 function drawCandles(
@@ -888,6 +1004,8 @@ function drawCandles(
   plot: { x: number; y: number; w: number; h: number },
   t: number,
   data: SceneData,
+  grads: Gradients,
+  flash: number,
 ): { last: Candle; change: number; list: Candle[]; forecast: Candle | null } {
   const { list } = visibleCandles(t, data);
   const forecast = data.forecast;
@@ -910,6 +1028,19 @@ function drawCandles(
     ctx.lineTo(plot.x + plot.w, y);
     ctx.stroke();
   }
+
+  // 收盘价下方的能量带：给折线走势增加“体积”，不新增任何 DOM / 折线元素。
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(plot.x + barW * 0.5, plot.y + plot.h);
+  for (let i = 0; i < list.length; i += 1) {
+    ctx.lineTo(plot.x + barW * (i + 0.5), yOf(list[i].c));
+  }
+  ctx.lineTo(plot.x + barW * (list.length - 0.5), plot.y + plot.h);
+  ctx.closePath();
+  ctx.fillStyle = grads.plotFill;
+  ctx.fill();
+  ctx.restore();
 
   // 蜡烛
   for (let i = 0; i < list.length; i += 1) {
@@ -940,6 +1071,41 @@ function drawCandles(
       ctx.restore();
     }
   }
+
+  const lastX = plot.x + barW * (list.length - 0.5);
+  const lastY = yOf(last.c);
+  const lastColor = last.c >= last.o ? UP : DOWN;
+
+  // 最新价呼吸光斑 + 两圈外扩脉冲：实时数据更新的视觉锚点。
+  ctx.save();
+  ctx.globalCompositeOperation = glowBlend();
+  ctx.globalAlpha = 0.16 + 0.1 * Math.sin(t * 3.4);
+  ctx.fillStyle = lastColor;
+  ctx.beginPath();
+  ctx.arc(lastX, lastY, 16, 0, Math.PI * 2);
+  ctx.fill();
+  for (let k = 0; k < 2; k += 1) {
+    const phase = (t * 0.8 + k * 0.5) % 1;
+    ctx.globalAlpha = 0.4 * (1 - phase);
+    ctx.strokeStyle = lastColor;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 5 + phase * 24, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 最新价参考线：随呼吸节奏明暗变化，替代静态死线。
+  ctx.save();
+  ctx.globalAlpha = 0.24 + 0.12 * Math.sin(t * 2.6);
+  ctx.strokeStyle = tint(lastColor, 0.75);
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(plot.x, lastY);
+  ctx.lineTo(plot.x + plot.w, lastY);
+  ctx.stroke();
+  ctx.restore();
 
   // 次日 OHLC 预测：空心虚线蜡烛 + 预测收盘参考线，和已成交 K 线明确区分
   if (forecast) {
@@ -1001,17 +1167,15 @@ function drawCandles(
   drawMa(ma5, ACCENT);
   drawMa(ma20, AMBER);
 
-  // 扫描线
+  // 扫描线：复用预建渐变，逐帧只平移，避免每帧创建渐变对象。
   const scanX = plot.x + ((t * 0.12) % 1) * plot.w;
-  const scanGrad = ctx.createLinearGradient(scanX - 26, 0, scanX + 26, 0);
-  scanGrad.addColorStop(0, sf('scan0'));
-  scanGrad.addColorStop(0.5, sf('scan1'));
-  scanGrad.addColorStop(1, sf('scan0'));
-  ctx.fillStyle = scanGrad;
-  ctx.fillRect(scanX - 26, plot.y, 52, plot.h);
+  ctx.save();
+  ctx.translate(scanX - 26, plot.y);
+  ctx.fillStyle = grads.scan;
+  ctx.fillRect(0, 0, 52, plot.h);
+  ctx.restore();
 
   // 最新价标签
-  const lastY = yOf(last.c);
   const tagW = 58;
   const tagX = plot.x + plot.w + 4;
   ctx.fillStyle = last.c >= firstClose ? UP : DOWN;
@@ -1023,6 +1187,21 @@ function drawCandles(
   ctx.textBaseline = 'middle';
   ctx.fillText(formatPrice(last.c), tagX + tagW / 2, lastY);
   ctx.textAlign = 'left';
+
+  // 数据刷新闪入：竖光束 + 外扩光环，让“刚更新”这件事在画布上被看见。
+  if (flash > 0) {
+    ctx.save();
+    ctx.globalAlpha = flash * 0.4;
+    ctx.fillStyle = lastColor;
+    ctx.fillRect(lastX - 1.5, plot.y, 3, plot.h);
+    ctx.globalAlpha = flash * 0.85;
+    ctx.strokeStyle = tint(lastColor, 0.9);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 8 + (1 - flash) * 28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   return {
     last,
@@ -1037,6 +1216,7 @@ function drawChartCard(
   t: number,
   grads: Gradients,
   data: SceneData,
+  flash: number,
 ): void {
   const card = CHART_CARD;
   const plot = {
@@ -1045,7 +1225,7 @@ function drawChartCard(
     w: card.w - 16 - 70,
     h: card.h - 64 - 62,
   };
-  const { last, change, list } = drawCandles(ctx, plot, t, data);
+  const { last, change, list } = drawCandles(ctx, plot, t, data, grads, flash);
 
   // 成交量
   const volumeTop = plot.y + plot.h + 12;
@@ -1056,6 +1236,19 @@ function drawChartCard(
     const height = candle.v * volumeHeight;
     ctx.fillStyle = candle.c >= candle.o ? tint(UP, 0.3) : tint(DOWN, 0.3);
     ctx.fillRect(plot.x + barW * (i + 0.18), volumeTop + (volumeHeight - height), barW * 0.64, height);
+  }
+
+  // 最新一根成交量高亮：与价格脉冲同频，强化“正在放量”的观感。
+  if (list.length > 0) {
+    const candle = list[list.length - 1];
+    const height = candle.v * volumeHeight;
+    const vx = plot.x + barW * (list.length - 1 + 0.18);
+    ctx.save();
+    ctx.globalCompositeOperation = glowBlend();
+    ctx.globalAlpha = 0.35 + 0.2 * Math.sin(t * 3.4);
+    ctx.fillStyle = candle.c >= candle.o ? UP : DOWN;
+    ctx.fillRect(vx - 1, volumeTop + (volumeHeight - height), barW * 0.64 + 2, height);
+    ctx.restore();
   }
 
   // 卡片外框
@@ -1137,14 +1330,49 @@ function drawAgentGraph(
   state: SceneState,
   view: SceneAgentView | null,
 ): void {
+  // 每个单元的当前状态先算一遍：连线流动强度与相位都以真实状态为准。
+  const nodeStates: SkillState[] = SKILLS.map(
+    (_, index) => view?.nodes[index]?.state ?? skillStateAt(t, index).state,
+  );
+
   // 连线（先画，压在节点下层）
-  for (const link of LINK_GEOMETRY) {
+  for (let i = 0; i < LINK_GEOMETRY.length; i += 1) {
+    const link = LINK_GEOMETRY[i];
+    const active = nodeStates[i] === 'fetch' || nodeStates[i] === 'reason';
     ctx.strokeStyle = wh('rgba(80,130,190,0.16)');
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(link.x0, link.y0);
     ctx.quadraticCurveTo(link.cx, link.cy, link.x1, link.y1);
     ctx.stroke();
+
+    if (!active) continue;
+    // 活跃连线：方向性渐变 + 流向核心的流动虚线，把“数据在传输”画出来。
+    ctx.save();
+    ctx.strokeStyle = grads.linkGrads[i];
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(link.x0, link.y0);
+    ctx.quadraticCurveTo(link.cx, link.cy, link.x1, link.y1);
+    ctx.stroke();
+    ctx.setLineDash([7, 13]);
+    ctx.lineDashOffset = -t * 46 - i * 7;
+    ctx.strokeStyle = tint(stateColor(nodeStates[i]), 0.7);
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 沿连线滑向核心的数据光点：一眼就能看出“数据在往裁决中心汇”。
+    const phase = (t * 0.32 + i * 0.11) % 1;
+    const mt = 1 - phase;
+    const beadX = mt * mt * link.x0 + 2 * mt * phase * link.cx + phase * phase * link.x1;
+    const beadY = mt * mt * link.y0 + 2 * mt * phase * link.cy + phase * phase * link.y1;
+    ctx.globalAlpha = 0.35 + 0.6 * Math.sin(phase * Math.PI);
+    ctx.fillStyle = stateColor(nodeStates[i]);
+    ctx.beginPath();
+    ctx.arc(beadX, beadY, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   // 共识核心
@@ -1164,16 +1392,34 @@ function drawAgentGraph(
   ctx.beginPath();
   ctx.arc(0, 0, CORE.r + 12, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.restore();
+
+  // 反向虚线环 + 两道反向旋转扫描弧：核心保持持续运转，而不是静态圆。
+  ctx.save();
+  ctx.translate(CORE.x, CORE.y);
+  ctx.strokeStyle = tint(VIOLET, 0.32);
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 9]);
+  ctx.lineDashOffset = t * 26;
+  ctx.beginPath();
+  ctx.arc(0, 0, CORE.r + 24, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.setLineDash([]);
+  ctx.lineDashOffset = 0;
+  for (let k = 0; k < 2; k += 1) {
+    const start = t * 1.1 + k * Math.PI;
+    ctx.strokeStyle = tint(ACCENT, k === 0 ? 0.75 : 0.4);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, CORE.r + 7, start, start + Math.PI * 0.42);
+    ctx.stroke();
+  }
   ctx.restore();
 
   ctx.save();
   ctx.translate(CORE.x, CORE.y);
   ctx.scale(breathe, breathe);
-  const coreFill = ctx.createLinearGradient(-CORE.r, -CORE.r, CORE.r, CORE.r);
-  coreFill.addColorStop(0, sf('coreA'));
-  coreFill.addColorStop(1, sf('coreB'));
-  ctx.fillStyle = coreFill;
+  ctx.fillStyle = grads.coreFill;
   ctx.beginPath();
   ctx.arc(0, 0, CORE.r, 0, Math.PI * 2);
   ctx.fill();
@@ -1251,6 +1497,22 @@ function drawAgentGraph(
       ctx.beginPath();
       ctx.arc(geom.x0, geom.y0, 32, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
       ctx.stroke();
+    }
+
+    // 活跃单元的环绕轨道弧：与进度环错开半径与相位，避免同圈叠加。
+    if (skillState === 'fetch' || skillState === 'reason') {
+      const spin = t * 1.5 + i * 0.7;
+      ctx.save();
+      ctx.strokeStyle = tint(color, 0.8);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(geom.x0, geom.y0, 36, spin, spin + 0.85);
+      ctx.stroke();
+      ctx.globalAlpha = 0.45;
+      ctx.beginPath();
+      ctx.arc(geom.x0, geom.y0, 36, spin + Math.PI, spin + Math.PI + 0.5);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 文字：单元名 + 真实分数（无分数时保留维度说明）
@@ -1376,6 +1638,17 @@ function drawLogStrip(
   ctx.font = `600 9px ${FONT}`;
   ctx.fillStyle = wh('rgba(120,155,195,0.75)');
   ctx.fillText('TOOL CALLS / 推理流水', x + 14, y + 15);
+
+  // 最新一行的高亮底 + 左侧强调条：模拟日志正在写入。
+  const writePulse = 0.5 + 0.5 * Math.sin(((t % 2.3) / 2.3) * Math.PI);
+  ctx.save();
+  ctx.globalAlpha = writePulse * 0.55;
+  ctx.fillStyle = tint(ACCENT, 0.09);
+  roundRect(ctx, x + 8, y + 25, w - 16, 21, 5);
+  ctx.fill();
+  ctx.fillStyle = ACCENT;
+  ctx.fillRect(x + 8, y + 25, 2, 21);
+  ctx.restore();
 
   // 蜘蛛爬虫接入状态：空闲 / 抓取中 / OHLC 已推送 / 失败
   const spiderLabel = ambient.spider === 'ready'
@@ -1511,8 +1784,8 @@ function drawSceneAContent(
   ambient: SceneAmbient,
   view: SceneAgentView | null,
 ): void {
-  drawHeader(ctx, t, ambient);
-  drawChartCard(ctx, t, grads, data);
+  drawHeader(ctx, t, ambient, grads);
+  drawChartCard(ctx, t, grads, data, state.flash);
   drawAgentGraph(ctx, t, grads, state, view);
   drawLogStrip(ctx, t, data, ambient, view);
   drawTicker(ctx, t, data, view);
@@ -1527,7 +1800,7 @@ function drawSceneA(
   ambient: SceneAmbient,
   view: SceneAgentView | null,
 ): void {
-  drawBackdrop(ctx, grads);
+  drawBackdrop(ctx, grads, t);
   drawSceneAContent(ctx, t, grads, state, data, ambient, view);
 }
 
@@ -2077,7 +2350,7 @@ function drawTransition(
   // 大屏底板淡出
   ctx.save();
   ctx.globalAlpha = 1 - smoothstep(0.05, 0.85, p);
-  drawBackdrop(ctx, grads);
+  drawBackdrop(ctx, grads, t);
   ctx.restore();
 
   // 房间淡入
@@ -2204,6 +2477,8 @@ export function AgentTradingScene({
       ringAcc: 0,
       lastStates: SKILLS.map(() => 'idle'),
       lastTimestamp: 0,
+      flash: 0,
+      dataSig: '',
     };
 
     const layout = { scale: 1, offsetX: 0, offsetY: 0, dpr: 1 };
@@ -2299,10 +2574,24 @@ export function AgentTradingScene({
       const push = clamp((cycle - PUSH_START) / (PUSH_END - PUSH_START), 0, 1);
       const p = pull > 0 ? easeInOut(pull) : push > 0 ? 1 - easeInOut(push) : 0;
 
+      const data = sceneDataRef.current;
+      // 数据签名变化才触发闪入：真实行情 / 次日预测更新时闪一次，演示循环不误闪。
+      const sig = [
+        data.code,
+        data.live ? 'live' : 'demo',
+        data.candles.length,
+        data.candles[data.candles.length - 1]?.c ?? 0,
+        data.forecast?.c ?? 0,
+      ].join('|');
+      if (sig !== state.dataSig) {
+        state.dataSig = sig;
+        state.flash = 1;
+      }
+      state.flash = Math.max(0, state.flash - dt * 1.4);
+
       clearCanvas();
       applyBaseTransform();
 
-      const data = sceneDataRef.current;
       if (p <= 0.001) {
         drawSceneA(ctx, cycle, grads, state, data, ambientRef.current, agentViewRef.current);
       } else if (p >= 0.999) {

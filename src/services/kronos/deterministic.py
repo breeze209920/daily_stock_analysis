@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-Kronos 降级预测（确定性引擎 Tier 2 + 最简兜底 Tier 3）
+Kronos 降级预测（确定性引擎为主链路，兼作系统默认兜底）
 =====================================================
 
-预测来源分层（AI 辅助优先，本系统引擎居中，兜底最后）：
+预测来源分层（AI 辅助优先，本系统引擎兜底）：
 - Tier 1  Kronos：AI 大模型时序外推（`src/services/kronos/service.py`，需 torch）
-- Tier 2  本系统引擎：KLinePredictor v3.0（对称多空信号 + 三情景价格外推）
-- Tier 3  最简兜底：EWMA 波动率随机游走（引擎异常/历史数据不足时）
+- Tier 2  本系统引擎：KLinePredictor v3.0（对称多空信号 + 三情景价格外推），**系统默认兜底**
 
 当 Tier 1 不可用（依赖缺失/推理失败）时，本模块保证预测链路永不中断：
 - `engine_forecast`    → Tier 2，model_type="engine-v3"，engine_tier="engine"
-- `fallback_forecast`  → Tier 3，model_type="fallback-v1"，engine_tier="fallback"
-- `deterministic_forecast` 按 Tier 2 → Tier 3 顺序自动降级
+- `deterministic_forecast` 只用 Tier 2；引擎失败即返回失败，不再向下降级
+
+> 2026-10-30：原 Tier 3「最简兜底」（EWMA 随机游走）已从业务链路移除，
+> 本地引擎（Tier 2）成为系统默认兜底。`fallback_forecast` 保留实现仅供历史 A/B
+> 对比与回滚，**业务链路不得调用**。
 
 输出与 ForecastService.forecast_klines 的响应契约对齐，并新增
 engine_tier / degraded_reason 字段供前端标注预测来源。
@@ -36,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # Tier 2：本系统量化引擎标识
 DETERMINISTIC_MODEL_TAG = "engine-v3"
-# Tier 3：最简兜底标识
+# 历史 Tier 3 档位标识（仅兼容旧数据/测试；业务链路已不再产生该档）
 FALLBACK_MODEL_TAG = "fallback-v1"
 
 
@@ -546,7 +548,10 @@ def engine_forecast(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Tier 3：最简兜底（EWMA 波动率随机游走）
+# 已停用的 Tier 3：最简兜底（EWMA 波动率随机游走）
+#
+# 2026-10-30 起业务链路不再调用：本地引擎（Tier 2）是系统默认兜底。
+# 保留实现仅用于历史 A/B 对比与回滚，勿在预测链路中引用。
 # ─────────────────────────────────────────────────────────────────────────────
 def fallback_forecast(
     stock_code: str,
@@ -556,9 +561,10 @@ def fallback_forecast(
     fallback_reason: str = "Kronos 模型依赖缺失（未安装 requirements-ml）。",
 ) -> Dict[str, Any]:
     """
-    Tier 3 兜底预测：EWMA 波动率随机游走。
+    Tier 3 兜底预测（已停用）：EWMA 波动率随机游走。
 
-    仅当 Tier 2 引擎不可用（异常/指标不足）时启用，输出最简可用预测。
+    原逻辑仅在 Tier 2 引擎不可用时启用；现由本地引擎直接承担兜底，
+    本函数仅供历史对比/回滚，业务链路不得调用。
     需要至少 20 条历史数据；无漂移假设（中性），波动率来自 EWMA。
 
     涨跌停：``apply_price_limit`` 为真时按板块上限（主板 ±10% / 创业板·科创板 ±20% /
@@ -686,7 +692,7 @@ def fallback_forecast(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 统一降级入口：Tier 2 → Tier 3
+# 统一降级入口：仅 Tier 2（本地引擎 = 系统默认兜底）
 # ─────────────────────────────────────────────────────────────────────────────
 def deterministic_forecast(
     stock_code: str,
@@ -697,10 +703,10 @@ def deterministic_forecast(
     preset_df: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
-    按 Tier 2（引擎）→ Tier 3（兜底）顺序自动降级，返回与 Kronos 对齐的 dict。
+    直接走本地引擎（Tier 2），返回与 Kronos 对齐的 dict。
 
-    两层均失败时返回引擎层的错误信息（更明确）。``preset_df`` 仅在引擎层生效
-    （兜底层只取 20–120 根，不需要批量预取的数据）。
+    引擎失败即返回引擎层错误，不再降级到已停用的 Tier 3（最简兜底），
+    避免用「EWMA 随机游走」这类无方向能力的预测充数。``preset_df`` 供全量批量复用预取日线。
     """
     result = engine_forecast(
         stock_code=stock_code,
@@ -710,21 +716,9 @@ def deterministic_forecast(
         fallback_reason=fallback_reason,
         preset_df=preset_df,
     )
-    if result.get("success"):
-        return result
-
-    logger.warning(
-        "[deterministic] 引擎层失败 %s，切换最简兜底: %s",
-        stock_code, result.get("error"),
-    )
-    fb = fallback_forecast(
-        stock_code=stock_code,
-        lookback=max(20, min(lookback, 120)),
-        pred_len=pred_len,
-        apply_price_limit=apply_price_limit,
-        fallback_reason=fallback_reason,
-    )
-    if fb.get("success"):
-        return fb
-    # 两层都失败：返回引擎错误（信息更具体）
+    if not result.get("success"):
+        logger.warning(
+            "[deterministic] 本地引擎预测失败 %s（系统默认兜底，不再降级 Tier3）: %s",
+            stock_code, result.get("error"),
+        )
     return result

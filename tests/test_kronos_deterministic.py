@@ -354,11 +354,11 @@ class TestDeterministicForecast:
         assert result["next_trading_date"] == result["predicted_data"][0]["date"]
         assert result["summary"]["next_day_close"] is not None
 
-    def test_falls_back_to_tier3_when_engine_fails(
+    def test_engine_failure_returns_failure_without_tier3(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """本地引擎即系统默认兜底：引擎失败不再降级到已停用的 Tier 3。"""
         det = _monkeypatch_history(monkeypatch, _synthetic_df())
-        # 引擎路径抛异常（如 project_paths 失败）→ 自动落到 Tier 3
         from src.core import kline_predictor as kp_mod
 
         monkeypatch.setattr(
@@ -366,9 +366,9 @@ class TestDeterministicForecast:
             lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("engine boom")),
         )
         result = det.deterministic_forecast("600519", lookback=120, pred_len=5)
-        assert result["success"] is True
-        assert result["engine_tier"] == "fallback"
-        assert result["model_type"] == FALLBACK_MODEL_TAG
+        assert result["success"] is False
+        assert result.get("engine_tier") != "fallback"
+        assert "engine boom" in result["error"]
 
     def test_both_fail_returns_engine_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         det = _monkeypatch_history(monkeypatch, None)

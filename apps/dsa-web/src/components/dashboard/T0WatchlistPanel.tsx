@@ -18,11 +18,19 @@ import { areStockCodesEquivalent } from '../../utils/stockCode';
 import {
   X, Bell, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, ChevronsDownUp, ChevronsUpDown,
   Sparkles, Pin, PinOff, Settings2, ArrowDownAZ, ArrowUpAZ, ShieldCheck, ShieldAlert, Eye,
-  RefreshCw, TriangleAlert, Lock, SlidersHorizontal, Check,
+  RefreshCw, TriangleAlert, Lock, SlidersHorizontal, Check, History,
 } from 'lucide-react';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { motion } from 'framer-motion';
 import { playBeep } from '../../utils/beep';
+import {
+  appendT0HlAlertLog,
+  evaluateT0HlHit,
+  loadT0HlAlertLog,
+  normalizeT0HlCode,
+  type T0HlAlert,
+  type T0HlHit,
+} from '../../utils/t0HlAlerts';
 import { uiText } from '../../i18n/translate';
 
 const StockLockActionModal = lazy(() =>
@@ -203,6 +211,8 @@ const T0_VIEW_MODES: Record<T0ViewMode, T0ViewModeOption> = {
 const T0_VIEW_MODE_ORDER: T0ViewMode[] = ['predLC', 'dayLC', 'hc', 'oc'];
 
 const T0_VIEW_MODE_STORAGE_KEY = 'dsa.t0.viewMode';
+/** 提醒音效开关（持久化，默认开启） */
+const T0_MUTE_STORAGE_KEY = 'dsa.t0.muteAlerts';
 
 interface T0StockCardProps {
   code: string;
@@ -227,6 +237,10 @@ interface T0StockCardProps {
   hasActiveAlert?: boolean;
   /** 该股票生效中的预警规则列表 */
   activeAlertRules?: AlertRuleItem[];
+  /** 未确认的「预测 H/L 触及」提醒（新→旧）；非空时卡片持续高亮闪烁 */
+  hlAlerts?: T0HlAlert[];
+  /** 手动确认清除某条预测 H/L 提醒 */
+  onAcknowledgeHlAlert?: (code: string, tone: T0HlAlert['tone']) => void;
   /** 预警规则变更（增删/禁用）回调 */
   onAlertRuleChanged?: () => void;
   /** 保存单只个股的涨跌%个点离场阈值（code 由父级透传，保证卡片 memo 不因内联闭包失效） */
@@ -310,6 +324,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   exitAlertPct = null,
   hasActiveAlert = false,
   activeAlertRules = [],
+  hlAlerts,
+  onAcknowledgeHlAlert,
   onAlertRuleChanged,
   onSetExitAlertPct,
   onOpenTurnoverSettings,
@@ -593,6 +609,15 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         ? 'border-danger/60 hover:border-danger/80'
         : 'border-success/60 hover:border-success/80';
 
+  // 预测 H/L 触及：优先级最高，持续闪烁直到用户手动确认；确认后由父级移除该提醒。
+  const hlAlert = hlAlerts && hlAlerts.length > 0 ? hlAlerts[0] : null;
+  const hlAlertStyle = hlAlert
+    ? {
+      borderColor: `hsl(var(--${hlAlert.tone === 'high' ? 'danger' : 'success'}))`,
+      animation: `${hlAlert.tone === 'high' ? 'monitorHlHitHigh' : 'monitorHlHitLow'} 0.9s ease-in-out infinite`,
+    }
+    : undefined;
+
   // 换手率区间：>25 超高风险 / 8-25 高活跃 / 3-8 中度 / 1-3 低活跃 / <1 死寂
   const turnoverRate = quote?.turnoverRate ?? 0;
   const turnoverBadgeClass =
@@ -630,6 +655,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       onTouchStart={() => klineApi.prefetchMultiPeriodKLine?.(code, { periods: ['1min', 'day'], withAnnotations: false, fast: true })}
       data-testid="t0-card"
       data-code={code}
+      data-hl-alert={hlAlert?.tone ?? 'idle'}
+      style={hlAlertStyle}
       className={`@container group relative flex flex-col gap-2 p-3.5 rounded-xl bg-surface/60 backdrop-blur-md border
         ${isExitReached ? 'border-danger shadow-[0_0_20px_rgba(239,68,68,0.45)] z-20' :
           turnoverFlash ? 'border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.45)] z-20' :
@@ -646,6 +673,36 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           background: `radial-gradient(150px circle at var(--mouse-x, 0) var(--mouse-y, 0), rgba(168,85,247,0.1), transparent 40%)`
         }}
       ></div>
+
+      {/* 预测 H/L 触及的专属高亮标识：持续保留至用户手动确认，确认后由父级清除。 */}
+      {hlAlert && (
+        <div
+          data-testid={`t0-hl-hit-${code}`}
+          className={`relative z-10 flex items-center gap-1.5 rounded-md px-1.5 py-1 ring-1 ${
+            hlAlert.tone === 'high'
+              ? 'bg-danger/15 text-danger ring-danger/45'
+              : 'bg-success/15 text-success ring-success/45'
+          }`}
+        >
+          <BellRing className="w-3 h-3 shrink-0 animate-pulse" />
+          <span className="shrink-0 text-[10px] font-bold">
+            {uiText('auto.components.2611')}{hlAlert.tone === 'high' ? 'H' : 'L'} {hlAlert.threshold.toFixed(2)}
+          </span>
+          <span className="min-w-0 truncate font-mono text-[9px] opacity-80">
+            {uiText('auto.components.2614')} {hlAlert.price.toFixed(2)}
+          </span>
+          <span className="ml-auto shrink-0 font-mono text-[9px] opacity-70">
+            {new Date(hlAlert.time).toLocaleTimeString('zh-CN', { hour12: false, timeZone: QUOTE_TIME_ZONE })}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onAcknowledgeHlAlert?.(code, hlAlert.tone); }}
+            className="shrink-0 rounded bg-black/15 px-1.5 py-0.5 text-[9px] font-bold hover:bg-black/25 dark:bg-white/15 dark:hover:bg-white/25"
+          >
+            {uiText('auto.components.2612')}
+          </button>
+        </div>
+      )}
 
       {/* 首行：股票名称（左） + 展开/收起 + 股票代码固定在最右边 */}
       <div className="flex items-center justify-between gap-2 min-w-0 relative z-10">
@@ -1248,7 +1305,35 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     turnoverAlertPct, setTurnoverAlertPct,
     getStockExitAlertPct, setStockExitAlertPct,
   } = useT0Store();
-  const [muteAlerts, setMuteAlerts] = useState(false);
+  // 音效开关：默认开启，持久化到 localStorage（关闭后仅静音，不中断提醒与日志）
+  const [muteAlerts, setMuteAlerts] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(T0_MUTE_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(T0_MUTE_STORAGE_KEY, muteAlerts ? '1' : '0');
+    } catch {
+      /* 隐私模式等写入失败：仅影响记忆，不影响本次提醒 */
+    }
+  }, [muteAlerts]);
+  // 未确认的「预测 H/L 触及」提醒（新→旧）：卡片高亮与顶部悬浮层共用同一状态
+  const [hlAlerts, setHlAlerts] = useState<T0HlAlert[]>([]);
+  // 已触发去重键：价格回到区间内才允许再次触发，目标交易日变化视为新一轮
+  const hlTriggeredRef = useRef<Set<string>>(new Set());
+  // 盯盘日志（预测 H/L 触发记录），首屏从 localStorage 恢复，供后续查询
+  const [hlLog, setHlLog] = useState<T0HlHit[]>(() => loadT0HlAlertLog());
+  const [hlLogOpen, setHlLogOpen] = useState(false);
+
+  const acknowledgeHlAlert = useCallback((code: string, tone: T0HlAlert['tone']) => {
+    setHlAlerts((prev) => prev.filter((alert) => !(alert.tone === tone && areStockCodesEquivalent(alert.code, code))));
+  }, []);
+
+  const acknowledgeAllHlAlerts = useCallback(() => setHlAlerts([]), []);
   // 持仓锁定列表（active）：锁定卡片排序优先展示
   const [lockedList, setLockedList] = useState<LockedStock[]>([]);
   const [sortMode, setSortMode] = useState<'locked' | 'alert'>('locked');
@@ -1519,6 +1604,88 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     }
     return map;
   }, [predictionLookup]);
+
+  /**
+   * 预测 H/L 触及检测：行情（WS 推送 / 兜底轮询）一落进 state 就同步判定，
+   * 触发后立即弹悬浮层、卡片高亮、播放提示音并写入盯盘日志。
+   * 去重键按「代码 + 方向 + 目标交易日」：同一次触及只记一条，价格回到区间内才允许再触发。
+   */
+  useEffect(() => {
+    if (effectiveCollapsed || t0Watchlist.length === 0) return;
+    const now = Date.now();
+    const fired: T0HlHit[] = [];
+    t0Watchlist.forEach((code) => {
+      const q = quotesMap.get(code);
+      const price = q?.price;
+      if (price == null || price <= 0) return;
+      const norm = normalizeT0HlCode(code);
+      const item = predictionMap.get(norm);
+      const hit = evaluateT0HlHit(price, item?.prediction);
+      if (!hit) return;
+      const targetDate = item?.prediction?.targetDate ?? null;
+      // 去重键与提醒归属都用盯盘池原始 code（quotesMap 也按该 key），避免 'sh600519' 与 '600519' 互相错位
+      const triggerKey = `${code}:${hit.tone}:${targetDate ?? ''}`;
+      if (hlTriggeredRef.current.has(triggerKey)) return;
+      hlTriggeredRef.current.add(triggerKey);
+      fired.push({
+        code,
+        name: q?.stockName || item?.name || code,
+        tone: hit.tone,
+        threshold: hit.threshold,
+        price,
+        time: now,
+        targetDate,
+      });
+    });
+
+    // 价格回到预测区间内（或目标交易日已切换）：清空触发标记，允许下一轮再次提醒
+    hlTriggeredRef.current.forEach((key) => {
+      const [code, tone, targetDate = ''] = key.split(':');
+      const q = quotesMap.get(code);
+      const pred = predictionMap.get(normalizeT0HlCode(code))?.prediction;
+      if (!q || q.price == null || pred?.high == null || pred?.low == null) {
+        hlTriggeredRef.current.delete(key);
+        return;
+      }
+      const stillOut = tone === 'high' ? q.price >= pred.high : q.price <= pred.low;
+      const sameTarget = (pred.targetDate ?? '') === targetDate;
+      if (!stillOut || !sameTarget) hlTriggeredRef.current.delete(key);
+    });
+
+    if (fired.length === 0) return;
+
+    const alerts: T0HlAlert[] = fired.map((hit) => ({
+      ...hit,
+      id: `${hit.code}-${hit.tone}-${hit.time}`,
+    }));
+    setHlAlerts((prev) => {
+      const next = [...prev];
+      alerts.forEach((alert) => {
+        const index = next.findIndex((item) => item.code === alert.code && item.tone === alert.tone);
+        if (index >= 0) next.splice(index, 1);
+        next.unshift(alert);
+      });
+      return next;
+    });
+    setHlLog(appendT0HlAlertLog(fired));
+    if (!muteAlerts) {
+      const tone = fired[0].tone;
+      playBeep(tone === 'high'
+        ? { frequency: 880, endFrequency: 1320, duration: 0.3 }
+        : { frequency: 660, endFrequency: 330, duration: 0.3 });
+    }
+  }, [quotesMap, predictionMap, t0Watchlist, effectiveCollapsed, muteAlerts]);
+
+  // 卡片按代码分组的未确认提醒（稳定引用，避免无关卡片重渲染）
+  const hlAlertsByCode = useMemo(() => {
+    const map = new Map<string, T0HlAlert[]>();
+    hlAlerts.forEach((alert) => {
+      const list = map.get(alert.code) || [];
+      list.push(alert);
+      map.set(alert.code, list);
+    });
+    return map;
+  }, [hlAlerts]);
 
   // 持仓成本价（active 锁定持仓）：卡片「持股 LC（成本→现价）」口径。
   const costMap = useMemo(() => {
@@ -1927,6 +2094,24 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
               document.body,
             )}
           </div>
+          {/* 盯盘日志：预测 H/L 触发记录查询入口 */}
+          <Tooltip content={uiText('auto.components.2619')}>
+            <button
+              type="button"
+              onClick={() => setHlLogOpen((v) => !v)}
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+                hlLogOpen
+                  ? 'bg-primary/20 text-primary ring-1 ring-primary/35'
+                  : 'bg-surface/60 text-muted-text hover:text-foreground border border-border/40'
+              }`}
+              aria-label={uiText('auto.components.2613')}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">
+                {uiText('auto.components.2613')}{hlLog.length > 0 ? ` ${hlLog.length}` : ''}
+              </span>
+            </button>
+          </Tooltip>
           <button
             onClick={() => setMuteAlerts(!muteAlerts)}
             className={`p-1.5 rounded-lg transition-all duration-300 ${muteAlerts ? 'text-muted-text hover:bg-surface' : 'text-primary bg-primary/10 hover:bg-primary/20 shadow-[0_0_10px_rgba(168,85,247,0.2)]'}`}
@@ -1983,6 +2168,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                           exitAlertPct={getStockExitAlertPct(code)}
                           hasActiveAlert={rules.length > 0}
                           activeAlertRules={rules}
+                          hlAlerts={hlAlertsByCode.get(code)}
+                          onAcknowledgeHlAlert={acknowledgeHlAlert}
                           onAlertRuleChanged={mutateAlertRules}
                           onSetExitAlertPct={setStockExitAlertPct}
                           onOpenTurnoverSettings={openTurnoverSettingsAt}
@@ -2024,6 +2211,113 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           <span>{uiText('auto.components.1328')}{t0Watchlist.length} {uiText('auto.components.1329')}</span>
           <span className="opacity-50">{uiText('auto.components.1330')}</span>
         </div>
+      )}
+
+      {/* 预测 H/L 触及悬浮提醒：portal 到 body，固定屏幕顶层，不被矩阵容器裁切 */}
+      {hlAlerts.length > 0 && createPortal(
+        <div
+          data-testid="t0-hl-overlay"
+          className="pointer-events-none fixed inset-x-0 top-2 z-[10000] flex flex-col items-center gap-1.5 px-3"
+        >
+          {hlAlerts.map((alert) => (
+            <div
+              key={alert.id}
+              data-testid="t0-hl-overlay-entry"
+              role="alert"
+              aria-live="assertive"
+              className={`pointer-events-auto flex w-full max-w-[560px] items-center gap-2 rounded-xl border-2 px-3 py-2 text-white shadow-2xl animate-slide-in-up ${
+                alert.tone === 'high'
+                  ? 'border-red-300 bg-red-600'
+                  : 'border-emerald-300 bg-emerald-600'
+              }`}
+            >
+              <BellRing className="h-5 w-5 shrink-0 animate-pulse" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-bold leading-tight">
+                  <span className="truncate">{alert.name}</span>
+                  <span className="font-mono text-[10px] font-normal opacity-80">{alert.code}</span>
+                  <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-black">
+                    {uiText('auto.components.2611')}{alert.tone === 'high' ? 'H' : 'L'} {alert.threshold.toFixed(2)}
+                  </span>
+                </div>
+                <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] font-mono opacity-95">
+                  <span>{uiText('auto.components.2614')} {alert.price.toFixed(2)}</span>
+                  <span>
+                    {uiText('auto.components.2616')} {new Date(alert.time).toLocaleTimeString('zh-CN', { hour12: false, timeZone: QUOTE_TIME_ZONE })}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => acknowledgeHlAlert(alert.code, alert.tone)}
+                className="shrink-0 rounded-lg bg-white/20 px-2.5 py-1 text-[11px] font-bold hover:bg-white/30"
+              >
+                {uiText('auto.components.2612')}
+              </button>
+            </div>
+          ))}
+          {hlAlerts.length > 1 && (
+            <button
+              type="button"
+              onClick={acknowledgeAllHlAlerts}
+              className="pointer-events-auto rounded-full bg-black/70 px-3 py-1 text-[11px] font-semibold text-white ring-1 ring-white/30 hover:bg-black"
+            >
+              {uiText('auto.components.2618')}
+            </button>
+          )}
+        </div>,
+        document.body,
+      )}
+
+      {/* 盯盘日志：所有预测 H/L 触发记录，供后续查询 */}
+      {hlLogOpen && createPortal(
+        <div
+          data-testid="t0-hl-log"
+          className="fixed right-3 top-14 z-[10000] flex max-h-[70vh] w-[min(380px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-border/50 bg-elevated shadow-2xl"
+        >
+          <div className="flex items-center justify-between border-b border-border/40 px-3 py-2">
+            <span className="flex items-center gap-1 text-[12px] font-bold text-foreground">
+              <History className="h-3.5 w-3.5 text-primary" />
+              {uiText('auto.components.2619')}
+            </span>
+            <button
+              type="button"
+              onClick={() => setHlLogOpen(false)}
+              className="rounded px-1.5 py-0.5 text-[10px] text-muted-text hover:bg-surface hover:text-foreground"
+            >
+              {uiText('auto.components.2620')}
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-2">
+            {hlLog.length === 0 ? (
+              <div className="px-2 py-6 text-center text-[11px] text-muted-text/70">
+                {uiText('auto.components.2617')}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {hlLog.slice(0, 80).map((entry) => (
+                  <div
+                    key={`${entry.code}-${entry.tone}-${entry.time}`}
+                    data-testid="t0-hl-log-entry"
+                    className="flex items-center gap-1.5 rounded-md bg-black/5 px-2 py-1 text-[10px] dark:bg-white/5"
+                  >
+                    <span className={`shrink-0 font-bold ${entry.tone === 'high' ? 'text-danger' : 'text-success'}`}>
+                      {uiText('auto.components.2611')}{entry.tone === 'high' ? 'H' : 'L'}
+                    </span>
+                    <span className="min-w-0 truncate font-semibold text-foreground">{entry.name}</span>
+                    <span className="shrink-0 font-mono text-muted-text">
+                      {uiText('auto.components.2614')} {entry.price.toFixed(2)}
+                    </span>
+                    <span className="ml-auto shrink-0 font-mono text-[9px] text-muted-text/80">
+                      {new Date(entry.time).toLocaleTimeString('zh-CN', { hour12: false, timeZone: QUOTE_TIME_ZONE })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body,
       )}
 
       {lockTarget && (

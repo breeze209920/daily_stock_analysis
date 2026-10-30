@@ -74,6 +74,28 @@ def test_operator_can_switch_and_restore(isolated_policy) -> None:
     assert restored["override_reason"] is None
 
 
+def test_fallback_tier_is_not_selectable(isolated_policy) -> None:
+    """Tier3（fallback）已移除：本地引擎是唯一兜底档，不能再切到 fallback。"""
+    assert engine_policy.ALLOWED_ENGINES == ("kronos", "engine")
+    with pytest.raises(ValueError):
+        engine_policy.switch_engine(target_engine="fallback", reason="legacy tier")
+    assert engine_policy._static_config()["fallback_engine"] == "engine"
+
+
+def test_legacy_fallback_state_maps_to_engine(isolated_policy) -> None:
+    """旧状态文件里的 fallback 档按本地引擎继续，避免升级后无引擎可用。"""
+    import json
+
+    path = Path(engine_policy._state_path())
+    path.write_text(
+        json.dumps({"active_engine": "fallback", "override_reason": "legacy tier3"}),
+        encoding="utf-8",
+    )
+    policy = engine_policy.policy_metadata()
+    assert policy["active_engine"] == "engine"
+    assert policy["fallback_active"] is True
+
+
 @pytest.mark.parametrize(
     ("error", "message", "expected"),
     [

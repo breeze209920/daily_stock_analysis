@@ -19,12 +19,17 @@
 5. **诊断模式不写库**：``KRONOS_NEXT_DAY_LEDGER_DISABLE_WRITE=1`` 时 ``record_forecast``
    直接跳过写入。复现类排查（例如 monkeypatch 历史数据后重跑 ``forecast_klines``）
    必须打开该开关，否则会把不可能在线上出现的记录混进生产留存、污染回测统计。
+6. **入库校验状态**：每条留存行带 ``validation_status``（``passed``/``warning``/
+   ``failed``/``pending``/``skipped``）。写入时按四价静态合规性定 ``passed``/``failed``；
+   盘后回测与 ``validate`` 命令按偏离定级刷新，并产出四价收缩系数建议
+   （:func:`suggest_model_params`，仅建议、不自动改写配置）。
 
 CLI（便于日后核对与调参）::
 
     .venv/bin/python -m src.services.kronos.next_day_ledger verify
     .venv/bin/python -m src.services.kronos.next_day_ledger list --code 600641
     .venv/bin/python -m src.services.kronos.next_day_ledger stats --days 30
+    .venv/bin/python -m src.services.kronos.next_day_ledger validate --days 30
     .venv/bin/python -m src.services.kronos.next_day_ledger export --days 30
     .venv/bin/python -m src.services.kronos.next_day_ledger backtest
     .venv/bin/python -m src.services.kronos.next_day_ledger prune
@@ -44,7 +49,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 from zoneinfo import ZoneInfo
 
 from src.services.kronos.anchor_guard import anchor_guard_enabled, check_anchor
@@ -94,6 +99,43 @@ _GRADE_DEVIATED_PCT = _env_float(
 _GRADE_FLAT_PCT = _env_float(
     "KRONOS_NEXT_DAY_GRADE_FLAT_PCT", 0.05, minimum=0.0, maximum=5.0
 )
+
+# ── 入库校验状态与批量偏离校验（2026-10-30）──────────────────────────────────
+# 每条新写入的预测 OHLC 都带一个校验状态标识（``validation_status``）：
+#   passed   合规：四价齐全/为正、high/low 包络、未越过涨跌停、振幅合理；核对后定级为精准/标准
+#   warning  偏离预警：核对后定级为「偏离」（|收盘偏离| ≤ KRONOS_NEXT_DAY_GRADE_DEVIATED_PCT）
+#   failed   不合规：静态校验失败，或核对后定级为「错误」（超阈值 / 方向反转）
+#   pending  待校验：真实四价尚未回填
+#   skipped  不可核对：停牌/退市（见 ``unavailable_reason``）
+VALIDATION_PASSED = "passed"
+VALIDATION_WARNING = "warning"
+VALIDATION_FAILED = "failed"
+VALIDATION_PENDING = "pending"
+VALIDATION_SKIPPED = "skipped"
+VALIDATION_STATUSES = (
+    VALIDATION_PASSED, VALIDATION_WARNING, VALIDATION_FAILED,
+    VALIDATION_PENDING, VALIDATION_SKIPPED,
+)
+_GRADE_TO_VALIDATION = {
+    "精准": VALIDATION_PASSED,
+    "标准": VALIDATION_PASSED,
+    "偏离": VALIDATION_WARNING,
+    "错误": VALIDATION_FAILED,
+}
+#: 四价振幅上限（%）：与 ``acceptance.checks.MAX_AMPLITUDE_PCT`` 同口径，
+#: 主板 10% / 创业板·科创板 20% / 北交所 30%，留 2.5 个点容差。
+_VALIDATION_MAX_AMPLITUDE_PCT = 22.5
+#: 参数建议准入样本量：与调优文档「n ≥ 20 才允许固化系数」一致。
+_VALIDATION_MIN_SAMPLES = _env_int(
+    "KRONOS_NEXT_DAY_VALIDATION_MIN_SAMPLES", 20, minimum=1, maximum=100000
+)
+#: 收缩系数的环境变量口径（值语义：pred = 锚点 + k × (raw − 锚点)，k 只允许 ≤ 1）。
+_VALIDATION_SHRINK_ENVS = {
+    "open": "KRONOS_NEXT_DAY_OPEN_ANCHOR",
+    "high": "KRONOS_NEXT_DAY_HIGH_SHRINK",
+    "low": "KRONOS_NEXT_DAY_LOW_SHRINK",
+    "close": "KRONOS_NEXT_DAY_SHRINK",
+}
 
 # 自动回测窗口：仓库在 15:35 增量刷新、18:30 重试，故默认 18:40 之后跑。
 _BACKTEST_START_MINUTE = _env_int(
@@ -171,7 +213,8 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     confidence    REAL,
     range_low     REAL, range_high REAL,
     range_risk    TEXT,
-    engine_tier   TEXT,               -- 预测来源层级：kronos / engine(Tier2) / fallback(Tier3)
+    engine_tier   TEXT,               -- 预测来源层级：kronos(Tier1) / engine(Tier2，系统默认兜底)
+    validation_status TEXT,           -- 入库校验状态：passed / warning / failed / pending / skipped
     prob_up       REAL,               -- 次日收涨概率（%，口径见 prob_source）
     prob_source   TEXT,               -- sample-frequency = 采样频率 / model-band = 模型自身区间口径
     prob_sigma_pct REAL,              -- 该概率使用的单日相对 σ（%），供逐日核对与再校准
@@ -237,6 +280,7 @@ _MIGRATION_COLUMNS = {
     "path_calibration_factor": "REAL",
     "regime": "TEXT",
     "engine_tier": "TEXT",
+    "validation_status": "TEXT",
     "unavailable_reason": "TEXT",
     "prob_up": "REAL",
     "prob_source": "TEXT",
@@ -391,6 +435,214 @@ def _round(value: Any, digits: int = 3) -> Optional[float]:
     return round(f, digits)
 
 
+def _compliance_issues(
+    prices: Dict[str, Any], prev_close: Any, code: str
+) -> List[str]:
+    """入库前的静态合规校验（复用 ``ohlc_forecast.validate_ohlc`` 硬约束）。
+
+    校验项：四价齐全、价格为正、high/low 包络 open/close、不越过板块涨跌停，
+    再叠加一条振幅上限（正常交易日不可能出现 22.5% 以上的日内振幅）。
+    ``ohlc_forecast`` 不可用时按「不阻断写入」处理（返回空 = 无违规）。
+    """
+    try:
+        from src.services.ohlc_forecast import price_limit_pct_for, validate_ohlc
+    except Exception:  # noqa: BLE001 - 依赖不可用时不阻断主链路
+        return []
+    issues = list(
+        validate_ohlc({**prices, "prev_close": prev_close}, price_limit_pct=price_limit_pct_for(code))
+    )
+    if issues:
+        return issues
+    try:
+        anchor = float(prev_close)
+        high, low = float(prices.get("high")), float(prices.get("low"))
+    except (TypeError, ValueError):
+        return issues
+    if anchor > 0 and (high - low) / anchor * 100.0 > _VALIDATION_MAX_AMPLITUDE_PCT:
+        issues.append(f"振幅超过 {_VALIDATION_MAX_AMPLITUDE_PCT}%")
+    return issues
+
+
+def _write_validation_status(summary: Dict[str, Any], *, code: str) -> str:
+    """写入时的静态校验结果：合规 → passed，任一硬约束不满足 → failed。
+
+    写入阶段只看「四价本身是否自洽」，不看后期偏离——真实四价还没回填，
+    偏离定级由盘后 :func:`validate_ledger` 统一补齐（会覆盖这里的状态）。
+    """
+    prices = {key: summary.get(f"next_day_{key}") for key in ("open", "high", "low", "close")}
+    issues = _compliance_issues(prices, summary.get("last_close"), code)
+    return VALIDATION_FAILED if issues else VALIDATION_PASSED
+
+
+def validation_status_for_row(row: Dict[str, Any]) -> str:
+    """按预设偏离判定规则算出一条台账行应有的校验状态（幂等，可重复计算）。
+
+    真实四价尚未回填时保留写入阶段的静态合规结论（``passed`` / ``failed``），
+    避免「静态校验失败」被 ``pending`` 掩盖；读到真实四价后一律按偏离定级覆盖。
+    """
+    if not row.get("actual_close"):
+        if row.get("unavailable_reason"):
+            return VALIDATION_SKIPPED
+        current = str(row.get("validation_status") or "")
+        if current in (VALIDATION_PASSED, VALIDATION_FAILED):
+            return current
+        return VALIDATION_PENDING
+    grade = grade_row(row).get("grade")
+    return _GRADE_TO_VALIDATION.get(str(grade), VALIDATION_WARNING)
+
+
+def suggest_model_params(
+    rows: List[Dict[str, Any]], *, min_samples: Optional[int] = None
+) -> Dict[str, Any]:
+    """从已核对的 engine 档样本反推四价收缩系数建议值（只给建议，不改运行配置）。
+
+    口径与 ``scripts/tune_next_day_calibration.py`` 一致：收缩后的预测是
+    ``锚点 + k × (raw − 锚点)``，因此让预测命中真实值的最优 ``k`` 为
+    ``median((actual − 锚点) / (raw − 锚点))``。只用 ``engine`` 档：幅度收缩
+    只作用于确定性引擎，面板档的 raw 与展示不同源。``|raw − 锚点|`` 过小的行
+    无法反推，直接剔除；样本不足 ``min_samples`` 时明确标注 ``insufficient_sample``。
+    """
+    import numpy as np
+
+    need = int(_VALIDATION_MIN_SAMPLES if min_samples is None else min_samples)
+    samples = [
+        row for row in rows
+        if str(row.get("engine_tier") or "") == "engine"
+        and row.get("actual_close") and row.get("anchor_close")
+    ]
+    if len(samples) < need:
+        return {
+            "status": "insufficient_sample",
+            "scope": "engine",
+            "samples": len(samples),
+            "min_samples": need,
+            "suggestions": {},
+        }
+    suggestions: Dict[str, Any] = {}
+    for field, env_name in _VALIDATION_SHRINK_ENVS.items():
+        ratios: List[float] = []
+        for row in samples:
+            raw = row.get(f"raw_{field}")
+            actual = row.get(f"actual_{field}")
+            try:
+                anchor = float(row["anchor_close"])
+                raw_f, actual_f = float(raw), float(actual)
+            except (TypeError, ValueError):
+                continue
+            gap = raw_f - anchor
+            if abs(gap) <= max(abs(anchor) * 5e-5, 1e-6):
+                continue
+            ratios.append((actual_f - anchor) / gap)
+        if len(ratios) < need:
+            suggestions[env_name] = {"status": "insufficient_sample", "samples": len(ratios)}
+            continue
+        # 收缩系数只允许 0~1；>1 会被调用侧夹回，宁可给出可执行范围内的值
+        suggested = round(max(0.0, min(1.0, float(np.median(ratios)))), 3)
+        suggestions[env_name] = {
+            "status": "ok",
+            "samples": len(ratios),
+            "suggested_k": suggested,
+            "current_env": os.getenv(env_name),
+        }
+    return {
+        "status": "ok",
+        "scope": "engine",
+        "samples": len(samples),
+        "min_samples": need,
+        "suggestions": suggestions,
+    }
+
+
+def validate_ledger(
+    *, days: Optional[int] = None, code: Optional[str] = None, with_precision: bool = True
+) -> Dict[str, Any]:
+    """对留存台账执行全量批量偏离度校验，回写 ``validation_status`` 并产出参数建议。
+
+    判定规则直接复用盘后回测的定级口径（:func:`grade_row`）：
+    精准/标准 → ``passed``，偏离 → ``warning``，错误 → ``failed``；
+    未回填真实四价 → ``pending``（停牌/退市 → ``skipped``）。
+    校验结果同时落 ``ledger_meta``（``last_validation_at`` / ``last_validation_summary``），
+    参数建议只是建议值，不自动改写代码或环境变量——与调优脚本的既定口径一致。
+    """
+    statuses: Dict[str, int] = {status: 0 for status in VALIDATION_STATUSES}
+    desired: Dict[int, str] = {}
+    param_rows: List[Dict[str, Any]] = []
+    total = 0
+    # 全量遍历：list_recent 有条数上限，批量校验不能只覆盖最近一段。
+    for row in _iter_ledger_rows(code=code, days=days):
+        total += 1
+        status = row["validation_status"]
+        statuses[status] = statuses.get(status, 0) + 1
+        desired[int(row["id"])] = status
+        if str(row.get("engine_tier") or "") == "engine":
+            # 参数反推只需要锚点 + 四价，避免把全量完整行留在内存里。
+            param_rows.append({
+                "engine_tier": row.get("engine_tier"),
+                "anchor_close": row.get("anchor_close"),
+                "actual_close": row.get("actual_close"),
+                **{
+                    f"raw_{field}": row.get(f"raw_{field}")
+                    for field in ("open", "high", "low", "close")
+                },
+                **{
+                    f"actual_{field}": row.get(f"actual_{field}")
+                    for field in ("open", "high", "low", "close")
+                },
+            })
+
+    # 迭代返回的是「即时计算值」，不能拿它和期望值比较（必然相等）；
+    # 这里回查库里的存量状态，只对真正发生变化的行执行 UPDATE。
+    updates: List[tuple] = []
+    conn = _connect()
+    try:
+        stored: Dict[int, str] = {}
+        ids = list(desired)
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            sql = (
+                "SELECT id, validation_status FROM next_day_forecasts WHERE id IN ("
+                + ", ".join(["?"] * len(chunk)) + ")"
+            )
+            for rid, status in conn.execute(sql, chunk).fetchall():
+                stored[int(rid)] = str(status or "")
+        updates = [
+            (status, rid) for rid, status in desired.items()
+            if stored.get(rid, "") != status
+        ]
+        if updates:
+            conn.executemany(
+                "UPDATE next_day_forecasts SET validation_status = ? WHERE id = ?", updates
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+    checked = total - statuses[VALIDATION_PENDING] - statuses[VALIDATION_SKIPPED]
+    report: Dict[str, Any] = {
+        "validated_at": datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),
+        "rows": total,
+        "checked": checked,
+        "statuses": statuses,
+        "compliance_pct": round(statuses[VALIDATION_PASSED] / checked * 100.0, 2) if checked else None,
+        "updated_rows": len(updates),
+        "param_suggestions": suggest_model_params(param_rows),
+    }
+    if with_precision:
+        report["precision"] = stats(days=days, code=code)
+    _meta_set("last_validation_at", report["validated_at"])
+    _meta_set(
+        "last_validation_summary",
+        json.dumps(
+            {k: v for k, v in report.items() if k != "precision"}, ensure_ascii=False
+        ),
+    )
+    logger.info(
+        "[NDL] 批量偏离校验完成：%d 行（已核对 %d），状态 %s，回写 %d 行",
+        total, checked, statuses, len(updates),
+    )
+    return report
+
+
 def record_forecast(
     *,
     stock_code: str,
@@ -440,7 +692,7 @@ def record_forecast(
         return False
 
     # ── 入库前锚点校验（2026-10-26）─────────────────────────────────────────
-    # 只拦「逐只生成」档位（engine/fallback 批量生成见 _ANCHOR_GUARD_SKIP_TIERS）。
+    # 只拦「逐只生成」档位（engine 由批量任务按仓库日线生成见 _ANCHOR_GUARD_SKIP_TIERS）。
     # 锚点陈旧时分两种：能解析锚点日真实收盘 → 拒写（预测按错锚点生成，无法入库后修正）；
     # 取不到真实收盘 → fail-open 放行（宁可漏拦，不因数据源迟到挡掉正常预测）。
     _guard_tier = (str(engine_tier).strip().lower() or "")
@@ -488,6 +740,9 @@ def record_forecast(
         pred_direction = "down"
     else:
         pred_direction = "flat"
+    # 入库校验状态：写入阶段按四价静态合规性定 passed / failed，
+    # 盘后回测与 validate 命令再按偏离定级刷新为 passed / warning / failed。
+    validation_status = _write_validation_status(summary, code=code)
     row = (
         code,
         stock_name,
@@ -532,6 +787,7 @@ def record_forecast(
         summary.get("next_day_range_risk"),
         (str(engine_tier).strip().lower() or None),
         pred_direction,
+        validation_status,
         _round(summary.get("next_day_prob_up"), 2),
         (str(summary.get("next_day_prob_up_source") or "").strip() or None),
         _round(summary.get("next_day_prob_sigma_pct"), 3),
@@ -567,6 +823,7 @@ def record_forecast(
                 model_raw_gap_pct, model_raw_amplitude_pct, model_raw_first_bar_dispersion_pct,
                 consensus_score, path_calibration_factor, regime,
                 confidence, range_low, range_high, range_risk, engine_tier, pred_direction,
+                validation_status,
                 prob_up, prob_source, prob_sigma_pct, prob_market_prior,
                 sample_high, sample_low, sample_band_n, created_at
             ) VALUES (""" + ", ".join(["?"] * len(row)) + """)
@@ -704,10 +961,11 @@ def _load_actual(code: str, target_day: str) -> Optional[Dict[str, float]]:
 # 背景：869 条可解析记录里 54 条（6.2%）锚点与锚点日真实收盘不符，这些行收盘 MAPE
 # 9.92%、方向命中仅 34.8%；剔除后 Kronos 收盘 MAPE 5.23% → 4.87%。台账保留首条且
 # 不可修改，脏行会永久污染统计，故写入前比对锚点与真实收盘（见 anchor_guard）。
-# 只校验「逐只生成」的档位：engine/fallback 由全市场批量任务按仓库日线生成，锚点与
+# 只校验「逐只生成」的档位：engine 由全市场批量任务按仓库日线生成，锚点与
 # 核对源同源，逐只再查一遍等于对几千只重复开库/打行情源，收益为零。
 # listing-prior（新股统计先验）同样是批量任务按仓库日线生成的降级档，同源校验无增益；
 # 它的锚点就是仓库最后一根 bar，若被拦下会让新股全量四价重新出现空洞。
+# ``fallback`` 为历史档（Tier3 已移除），仅保留兼容旧数据的判定。
 _ANCHOR_GUARD_SKIP_TIERS = frozenset({"engine", "fallback", "listing-prior"})
 _ANCHOR_ACTUAL_CACHE_SECONDS = 600
 _ANCHOR_ACTUAL_CACHE_MAX_ENTRIES = 4096
@@ -1053,7 +1311,7 @@ def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection]
 #
 # 「预测 vs 实际」的**基准**一律取「面板四价」（评分快照的融合输出，也就是详情页
 # 卡片与列表页显示的那一套）；只有没入选评分池、拿不到面板档的标的，才退回本行
-# 自身留存的口径（engine_tier: kronos / engine / fallback）。
+# 自身留存的口径（engine_tier: kronos / engine / listing-prior；``fallback`` 为历史档）。
 #
 # 为什么必须统一：留存在先、展示在后。同一 (标的, 目标日) 上完全可能是「每夜全盘
 # 留存的 Tier 2 引擎行」先落库，而评分快照（Kronos 面板）后生成——它不会覆盖旧行
@@ -1101,6 +1359,39 @@ def _apply_baseline(row: Dict[str, Any], shown: Optional[Dict[str, Any]]) -> Non
     )
 
 
+def _display_by_target_map(days: int) -> Dict[str, Any]:
+    """融合台账的「展示口径四价」映射；不可用时返回空表，不阻断台账读取。"""
+    try:
+        from src.services.quant.next_day_fusion_ledger import display_by_target
+
+        return display_by_target(days=max(int(days), _LEDGER_KEEP_DAYS))
+    except Exception as exc:  # noqa: BLE001 - 融合台账不可用时按无展示口径处理
+        logger.info("[NDL] 展示口径四价不可用: %s", exc)
+        return {}
+
+
+def _enrich_row(row: Dict[str, Any], display: Dict[str, Any]) -> Dict[str, Any]:
+    """补齐单行的来源档、展示口径四价、基准偏离、定级与校验状态（幂等）。"""
+    # engine_tier 列是后加的：旧行（列还不存在时写入）都来自 Kronos 主链路，
+    # 这里补成 kronos，回测按来源分组时不会出现一个空的「未知」桶。
+    if not row.get("engine_tier"):
+        row["engine_tier"] = "kronos"
+    key = f"{str(row.get('stock_code') or '').strip().upper().split('.')[0]}|{str(row.get('target_date'))[:10]}"
+    shown = display.get(key)
+    row["display_open"] = shown.get("open") if shown else None
+    row["display_high"] = shown.get("high") if shown else None
+    row["display_low"] = shown.get("low") if shown else None
+    row["display_close"] = shown.get("close") if shown else None
+    row["display_source"] = "fusion" if shown else None
+    # 基准口径（面板优先）定下来之后，偏离/最大偏离字段/定级都跟着走
+    _apply_baseline(row, shown)
+    row["max_dev_field"] = _max_dev_field(row)
+    row["grade"] = grade_row(row)["grade"]
+    # 校验状态：有真实四价时按偏离定级，未核对时保留写入阶段的静态合规结论
+    row["validation_status"] = validation_status_for_row(row)
+    return row
+
+
 def list_recent(
     *, code: Optional[str] = None, days: Optional[int] = None, limit: int = 200
 ) -> List[Dict[str, Any]]:
@@ -1127,31 +1418,42 @@ def list_recent(
     # 展示口径四价（融合后）：面板/卡片显示的就是这一套，可能 ≠ 本台账留存的
     # 收缩后(pred_*)/模型原始(model_raw_*)值。这里并列透出，让「历史留存」与
     # 「当前展示」在同一行可对照，而不是让用户看到两个莫名其妙的数字。
-    display = {}
+    display = _display_by_target_map(days)
+    return [_enrich_row(r, display) for r in rows]
+
+
+def _iter_ledger_rows(
+    *, code: Optional[str] = None, days: Optional[int] = None, batch: int = 1000
+) -> Iterator[Dict[str, Any]]:
+    """按 ``id`` 升序分批遍历窗口内的**全部**留存行，供批量校验用。
+
+    ``list_recent`` 有条数上限（界面分页语义），批量校验必须覆盖全量：
+    全市场每天数千条、保留 30 天时，按条数截断只会校验最近一小段。
+    """
+    days = _LEDGER_KEEP_DAYS if days is None else int(days)
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    display = _display_by_target_map(days)
+    conn = _connect()
     try:
-        from src.services.quant.next_day_fusion_ledger import display_by_target
-
-        display = display_by_target(days=max(days, _LEDGER_KEEP_DAYS))
-    except Exception as exc:  # noqa: BLE001 - 融合台账不可用时按无展示口径处理
-        logger.info("[NDL] 展示口径四价不可用: %s", exc)
-
-    for r in rows:
-        # engine_tier 列是后加的：旧行（列还不存在时写入）都来自 Kronos 主链路，
-        # 这里补成 kronos，回测按来源分组时不会出现一个空的「未知」桶。
-        if not r.get("engine_tier"):
-            r["engine_tier"] = "kronos"
-        key = f"{str(r.get('stock_code') or '').strip().upper().split('.')[0]}|{str(r.get('target_date'))[:10]}"
-        shown = display.get(key)
-        r["display_open"] = shown.get("open") if shown else None
-        r["display_high"] = shown.get("high") if shown else None
-        r["display_low"] = shown.get("low") if shown else None
-        r["display_close"] = shown.get("close") if shown else None
-        r["display_source"] = "fusion" if shown else None
-        # 基准口径（面板优先）定下来之后，偏离/最大偏离字段/定级都跟着走
-        _apply_baseline(r, shown)
-        r["max_dev_field"] = _max_dev_field(r)
-        r["grade"] = grade_row(r)["grade"]
-    return rows
+        last_id = 0
+        while True:
+            sql = "SELECT * FROM next_day_forecasts WHERE as_of_date >= ? AND id > ?"
+            params: List[Any] = [cutoff, last_id]
+            if code:
+                sql += " AND stock_code = ?"
+                params.append(str(code).strip().upper())
+            sql += " ORDER BY id ASC LIMIT ?"
+            params.append(int(batch))
+            rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+            if not rows:
+                break
+            for row in rows:
+                last_id = int(row["id"])
+                yield _enrich_row(row, display)
+            if len(rows) < batch:
+                break
+    finally:
+        conn.close()
 
 
 def _max_dev_field(row: Dict[str, Any]) -> Optional[str]:
@@ -1420,7 +1722,7 @@ _CSV_COLUMNS = [
     "range_low", "range_high", "range_risk",
     "actual_open", "actual_high", "actual_low", "actual_close",
     "dev_open_pct", "dev_high_pct", "dev_low_pct", "dev_close_pct", "dev_close_abs",
-    "grade", "max_dev_field", "predicted_at", "verified_at",
+    "grade", "max_dev_field", "predicted_at", "verified_at", "validation_status",
 ]
 
 
@@ -1584,7 +1886,9 @@ def run_daily_backtest(
 
     filled = verify_pending()
     summary = stats()
-    out: Dict[str, Any] = {"filled": filled, "stats": summary}
+    # 回填后立刻按偏离定级刷新每条留存的校验状态（含参数建议），让口径与 stats 同源。
+    validation = validate_ledger(with_precision=False)
+    out: Dict[str, Any] = {"filled": filled, "stats": summary, "validation": validation}
     if export:
         try:
             today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
@@ -1868,7 +2172,7 @@ def start_backtest_scheduler(interval_seconds: Optional[int] = None) -> "threadi
 
 def _main() -> int:
     ap = argparse.ArgumentParser(description="下一交易日预测历史留存台账")
-    ap.add_argument("cmd", choices=["verify", "prune", "list", "stats", "export", "backtest", "market"])
+    ap.add_argument("cmd", choices=["verify", "prune", "list", "stats", "export", "backtest", "market", "validate"])
     ap.add_argument("--code", default="")
     ap.add_argument("--days", type=int, default=None)
     ap.add_argument("--limit", type=int, default=0,
@@ -1889,6 +2193,13 @@ def _main() -> int:
         print(f"已导出 {info['rows']} 行 -> {info['path']}")
     elif args.cmd == "backtest":
         print(json.dumps(run_daily_backtest(export=False), ensure_ascii=False, indent=2))
+    elif args.cmd == "validate":
+        # 全量批量偏离校验：重算并回写 validation_status，同时给出四价收缩系数建议值
+        print(json.dumps(
+            validate_ledger(days=args.days, code=args.code or None),
+            ensure_ascii=False,
+            indent=2,
+        ))
     elif args.cmd == "market":
         # 全盘留存（Tier 2 引擎）：默认全市场，--limit 截断、--min-amount-yi 过滤。
         print(json.dumps(

@@ -2133,11 +2133,11 @@ async def forecast_klines(
                     ),
                 )
 
-        # ── 依赖缺失 / 推理失败 / 浏览态 fast_only 时的降级（AI → 本系统引擎 → 最简兜底）──
+        # ── 依赖缺失 / 推理失败 / 浏览态 fast_only 时的降级（AI → 本系统引擎）──
         # 无 torch（未装 requirements-ml）、模型加载失败，或前端只要秒级结果（fast_only）时，
-        # 不再直接返回错误，而是按 deterministic_forecast 内部顺序自动降级：
+        # 不再直接返回错误，而是降级到 deterministic_forecast（本地引擎即系统默认兜底）：
         #   Tier 2 本系统引擎 KLinePredictor v3.0（engine-v3）
-        #   Tier 3 最简 EWMA 兜底（fallback-v1）
+        # 原 Tier 3 最简 EWMA 兜底（fallback-v1）已移除；引擎失败直接返回错误。
         # 并在 ai_judgment / model_type / engine_tier 中明确标注预测来源。
         if not result.get("success") and (
             request.fast_only or _is_kronos_dependency_missing(result.get("error", ""))
