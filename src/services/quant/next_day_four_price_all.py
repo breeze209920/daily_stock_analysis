@@ -135,6 +135,9 @@ def record_items_to_ledger(
             "next_day_raw_low": low_px,
             "next_day_raw_close": close_px,
             "next_day_model_raw_close": item.get("model_raw_close"),
+            # 带宽口径留痕：加宽前宽度与生效加宽表（未加宽的档位为空）。
+            "next_day_band_mode": item.get("band_mode"),
+            "next_day_band_width_pre_pct": item.get("band_width_pre_pct"),
         }
         ok = record_forecast(
             stock_code=code,
@@ -237,6 +240,9 @@ def build_all(
                 "as_of_date": pred.get("as_of_date"),
                 "target_date": pred.get("target_date"),
                 "regime": pred.get("regime"),
+                # 带宽口径留痕（供台账 walk-forward 复核，不再从最终四价多解反推）
+                "band_mode": pred.get("band_mode"),
+                "band_width_pre_pct": pred.get("band_width_pre_pct"),
             }
             # 降级（新股统计先验）才带这两个字段，正常档位保持原有形状，避免给下游
             # 每个消费方都塞一份空 prior_meta。

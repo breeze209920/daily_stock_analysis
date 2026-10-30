@@ -73,10 +73,24 @@ def test_load_actual_prefers_warehouse(monkeypatch):
 def test_load_actual_falls_back_to_quote_on_latest_closed_session(monkeypatch):
     monkeypatch.setattr(ndl, "_load_actual_from_warehouse", lambda code, day: None)
     monkeypatch.setattr(ndl, "_is_latest_closed_session", lambda code, day: True)
+    monkeypatch.setattr(ndl, "_live_quote_session_day", lambda code: _TODAY)
     monkeypatch.setattr(ndl, "_fetch_live_actual", lambda code: dict(_QUOTE))
     ndl._live_actual_cache.clear()
 
     assert ndl._load_actual("002805", _TODAY) == _QUOTE
+
+
+def test_load_actual_rejects_quote_when_session_is_a_later_day(monkeypatch):
+    """盘中快照属于「今天」，套到昨天那行就是错日回填（2026-10-29 事故根因）。"""
+    monkeypatch.setattr(ndl, "_load_actual_from_warehouse", lambda code, day: None)
+    monkeypatch.setattr(ndl, "_is_latest_closed_session", lambda code, day: True)
+    monkeypatch.setattr(ndl, "_live_quote_session_day", lambda code: _TODAY)
+    called = []
+    monkeypatch.setattr(ndl, "_fetch_live_actual", lambda code: called.append(code))
+    ndl._live_actual_cache.clear()
+
+    assert ndl._load_actual("002805", _PREV) is None
+    assert called == []
 
 
 def test_load_actual_ignores_quote_for_an_older_target_day(monkeypatch):
@@ -142,6 +156,7 @@ def test_verify_one_backfills_once_and_stays_idempotent(tmp_path, monkeypatch):
     _seed_ledger(tmp_path / "ledger.db", monkeypatch)
     monkeypatch.setattr(ndl, "_load_actual_from_warehouse", lambda code, day: None)
     monkeypatch.setattr(ndl, "_is_latest_closed_session", lambda code, day: True)
+    monkeypatch.setattr(ndl, "_live_quote_session_day", lambda code: _TODAY)
     monkeypatch.setattr(ndl, "_fetch_live_actual", lambda code: dict(_QUOTE))
 
     assert ndl.verify_one("002805", _TODAY) is True
@@ -175,6 +190,7 @@ def test_record_forecast_backfills_the_anchor_day_row(tmp_path, monkeypatch):
     _seed_ledger(db, monkeypatch, target=_TODAY, as_of=_PREV)
     monkeypatch.setattr(ndl, "_load_actual_from_warehouse", lambda code, day: None)
     monkeypatch.setattr(ndl, "_is_latest_closed_session", lambda code, day: True)
+    monkeypatch.setattr(ndl, "_live_quote_session_day", lambda code: _TODAY)
     monkeypatch.setattr(ndl, "_fetch_live_actual", lambda code: dict(_QUOTE))
 
     assert ndl.record_forecast(

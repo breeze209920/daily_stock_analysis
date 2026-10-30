@@ -67,9 +67,10 @@ GOLDEN = {
     'direction_revised': False,
     'next_day_action_label': '震荡观望',
     # §6/§6.1 名称与涨跌停、区间宽度校正的输出（第四刀要搬的那段）
-    # 区间上下沿在 horizon 校准调整后收紧：同一份合成样本的宽度由 1.87% 变为 1.45%，
-    # 此处按当前实现刷新快照（其余口径字段未变）。
-    'interval_width_pct': 1.45,
+    # 区间上下沿在 horizon 校准调整后曾收紧到 1.45%；2026-10-30 起默认
+    # `KRONOS_NEXT_DAY_BAND_MODE=v3`（高低非对称分档加宽），同一份合成样本的
+    # 展示宽度变为 1.87%，此处按当前实现刷新快照（其余口径字段未变）。
+    'interval_width_pct': 1.87,
     'next_day_model_raw_limit_clipped': False,
     'next_day_model_raw_physical_invalid': False,
     'next_day_raw_open': 6.57,
@@ -221,7 +222,7 @@ def test_preprocessing_outputs_are_pinned(stub_env):
     assert summary['next_day_model_raw_limit_clipped'] is False
     assert summary['next_day_model_raw_physical_invalid'] is False
     assert summary['next_day_raw_open'] == pytest.approx(6.57, abs=1e-6)
-    assert summary['interval_width_pct'] == pytest.approx(1.45, abs=1e-6)
+    assert summary['interval_width_pct'] == pytest.approx(1.87, abs=1e-6)
 
 
 def test_output_is_deterministic(stub_env):

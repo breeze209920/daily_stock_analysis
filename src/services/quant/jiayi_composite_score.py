@@ -630,36 +630,61 @@ def _cached_universe_name(code: str, ttl_seconds: float = 600.0) -> str:
     return str(names.get(str(code).strip()) or "")
 
 
-#: 振幅分档加宽的 k 值表（按「预测区间宽度占昨收的百分比」分桶）。
-#: legacy = 2026-10-16 台账实测（<3% → ×2.0，3–6% → ×1.5，>6% → ×1.5，线上默认）；
-#: v2 = 2026-10-29 首次调优实验的 D4 建议（<3% ×1.20、3~5% ×1.15、5~7% ×1.10、>7% ×1.00），
-#: 目的是先修低振幅日的宽度冗余（实测 <2% 振幅时带宽比 2.58x），同时不再给高振幅日加宽。
-_AMPLITUDE_BUCKET_K = ((3.0, 2.0), (6.0, 1.5), (float("inf"), 1.5))
+#: 振幅分档加宽表：``(宽度上界%, 高点倍数, 低点倍数)``，按「加宽前预测带宽占昨收的百分比」分桶。
+#: 为什么用加宽前的宽度：表中倍数会乘进高低点，用最终宽度分桶会自指（桶随倍数漂移）。
+#:
+#: legacy = 2026-10-16 台账实测（<3% ×2.0，3–6% ×1.5，>6% ×1.5），线上旧默认；
+#: v2 = 2026-10-29 D4 建议（<3% ×1.20、3~5% ×1.15、5~7% ×1.10、>7% ×1.00），
+#:      只修低振幅宽度冗余，未做 A/B（台账无法还原加宽前输入）；
+#: v3 = 2026-10-30 用全量干净台账反推（n=6,692 引擎档已核对行，剔除除权/错日回填与
+#:      面板档；按 legacy 反推加宽前宽度）。非对称：实测高点系统性不足（包住 54.7%）
+#:      远多于低点（69.3%），故高点倍数显著更大。系数取「逐行带宽比中位数 ≤ 2.0」
+#:      约束下包住率最优的组合。同一批样本 v3 vs legacy：
+#:        高低全包 24.6% → 44.1%，高点包住 56.4% → 76.0%，低点 65.0% → 67.1%，
+#:        预测带宽均值 5.13% → 7.49%（实际振幅 4.29%，带宽比 1.20 → 1.75）。
+#:      ⚠️ 80% 高低全包在可行带宽内不可达：窄带档即使高点拉到 5x 也只有 72.2%，
+#:      继续加宽会把区间撑到接近涨跌停带、失去信息量（详见
+#:      ``docs/agent-dashboard/kronos-ohlc-accuracy-tuning.md`` D4 一节）。
 _BAND_K_TABLES = {
-    "legacy": _AMPLITUDE_BUCKET_K,
-    "v2": ((3.0, 1.20), (5.0, 1.15), (7.0, 1.10), (float("inf"), 1.00)),
+    "legacy": ((3.0, 2.0, 2.0), (6.0, 1.5, 1.5), (float("inf"), 1.5, 1.5)),
+    "v2": ((3.0, 1.20, 1.20), (5.0, 1.15, 1.15), (7.0, 1.10, 1.10), (float("inf"), 1.00, 1.00)),
+    "v3": ((3.0, 5.0, 2.5), (5.0, 4.5, 1.5), (7.0, 3.5, 1.5), (float("inf"), 2.5, 1.8)),
 }
+#: 默认口径（回滚：``KRONOS_NEXT_DAY_BAND_MODE=legacy``）。
+_DEFAULT_BAND_MODE = "v3"
 
 
 def _band_mode() -> str:
-    """分档加宽口径：``legacy``（默认，现状）/ ``v2``（D4 建议，A/B 用）。"""
-    mode = (os.getenv("KRONOS_NEXT_DAY_BAND_MODE", "legacy") or "legacy").strip().lower()
-    return mode if mode in _BAND_K_TABLES else "legacy"
+    """分档加宽口径：``v3``（默认，2026-10-30 标定）/ ``legacy`` / ``v2``（回滚 / A-B）。"""
+    mode = (os.getenv("KRONOS_NEXT_DAY_BAND_MODE", _DEFAULT_BAND_MODE) or "").strip().lower()
+    return mode if mode in _BAND_K_TABLES else _DEFAULT_BAND_MODE
 
 
-def _amplitude_bucket_k(width_pct: float, mode: Optional[str] = None) -> float:
-    """按预测区间宽度给加宽倍数；``mode`` 缺省读 ``KRONOS_NEXT_DAY_BAND_MODE``。"""
+def _amplitude_bucket_ks(
+    width_pct: float, mode: Optional[str] = None
+) -> Tuple[float, float]:
+    """按预测区间宽度返回 ``(高点倍数, 低点倍数)``；``mode`` 缺省读环境变量。
+
+    加宽前的宽度非法 / 非正时回中性 ``(1.0, 1.0)``，保证不扩也不缩。
+    """
     try:
         value = float(width_pct)
     except (TypeError, ValueError):
-        return 1.0
+        return 1.0, 1.0
     if value <= 0:
-        return 1.0
-    table = _BAND_K_TABLES.get((mode or _band_mode()).strip().lower(), _AMPLITUDE_BUCKET_K)
-    for upper, k in table:
+        return 1.0, 1.0
+    table = _BAND_K_TABLES.get(
+        (mode or _band_mode()).strip().lower(), _BAND_K_TABLES[_DEFAULT_BAND_MODE]
+    )
+    for upper, k_high, k_low in table:
         if value < upper:
-            return k
-    return 1.0
+            return k_high, k_low
+    return 1.0, 1.0
+
+
+def _amplitude_bucket_k(width_pct: float, mode: Optional[str] = None) -> float:
+    """按预测区间宽度给**高点**加宽倍数（保留旧签名；对称档位高低相同）。"""
+    return _amplitude_bucket_ks(width_pct, mode)[0]
 
 
 def _close_mode() -> str:
@@ -684,6 +709,7 @@ def _finalize_display_prices(
     name: str = "",
     band_calibration: bool = True,
     skip_price_limit: bool = False,
+    band_meta_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
     """四价"出库前"的最后一道精度护栏：tick 网格 / 高低收缩 / 涨跌停包络 / 高低包络。
 
@@ -708,6 +734,12 @@ def _finalize_display_prices(
 
     ``skip_price_limit=True`` 时跳过涨跌停裁剪：新股上市初期（创业板/科创板前 5 个交易日、
     北交所首日）本就没有涨跌幅限制，按板块 ±20%/±30% 裁剪会把先验四价压成失真值。
+
+    ``band_meta_out``：可选出参。记录**加宽前**的带宽（占锚点 %）与实际生效的带宽口径
+    （``v3``/``legacy``/``v2``/``override``）。为什么必须留痕：加宽倍数会乘进高低点，
+    事后从最终四价反推加宽前宽度是**多解**的（legacy 对称表在带宽 4.5%~6% 区间有 2 组解，
+    2026-10-30 实测 3,282/6,692 行命中），无法用于精确的 walk-forward 复核；
+    未做加宽（面板档/新股先验档/``raw`` 模式）时不出这两个键，落库即为 NULL。
     """
     try:
         floats = [float(open_), float(high), float(low), float(close)]
@@ -746,21 +778,31 @@ def _finalize_display_prices(
         )
         if close_bias_pct:
             snapped[3] = _snap_to_tick(snapped[3] + close_bias_pct / 100.0 * anchor, tick)
-        # 区间分档加宽（2026-10-16 台账实测的「覆盖增益 ÷ 宽度代价」最优组合）：
-        #   <3% → ×2.0（覆盖 51/42% → 62/60%，半宽 1.17% → 2.34%）
-        #   3–6% → ×1.5（34/39% → 46/55%，半宽 2.34% → 3.52%）
-        #   >6%  → ×1.5（37/43% → 55/61%，半宽 4.02% → 6.03%）
-        # 不追 80% 覆盖：>6% 档按 k80 要到半宽 12%，那已接近整条涨跌停带、区间失去信息量。
+        # 区间分档加宽（2026-10-16 首次标定，2026-10-30 按全量干净台账重标为 v3）：
+        # v3 默认档位（加宽前宽度 → 高/低倍数）：
+        #   <3%  → 5.0 / 2.5；3–5% → 4.5 / 1.5；5–7% → 3.5 / 1.5；>7% → 2.5 / 1.8
+        # 实测（n=6,692 引擎档已核对行）：高低全包 24.6%→44.1%、高点包住 56.4%→76.0%，
+        # 预测带宽均值 5.13%→7.49%，带宽比 1.20→1.75。高点倍数显著大于低点，
+        # 因为模型高点系统性偏低（包住 54.7% 对 69.3%）。
+        # 不追 80% 全包：>7% 档按 k80 要 5x 以上，半宽已接近整条涨跌停带，区间失去信息量。
         # `KRONOS_NEXT_DAY_BAND_K=1.0` 即逐位回到旧口径（可回滚）；
-        # `KRONOS_NEXT_DAY_BAND_MODE=v2` 切到 2026-10-29 的分档建议表（D4，A/B 用）。
+        # `KRONOS_NEXT_DAY_BAND_MODE=legacy` 回 2026-10-16 表，`=v2` 回 10-29 建议表。
         band_k_override = _env_float(
             "KRONOS_NEXT_DAY_BAND_K", 0.0, minimum=0.0, maximum=10.0
         )
         width_pct = (snapped[1] - snapped[2]) / anchor * 100.0 if snapped[1] and snapped[2] else 0.0
-        band_k = band_k_override if band_k_override > 0 else _amplitude_bucket_k(width_pct)
-        if band_k != 1.0:
-            snapped[1] = _snap_to_tick(anchor + band_k * (snapped[1] - anchor), tick)
-            snapped[2] = _snap_to_tick(anchor + band_k * (snapped[2] - anchor), tick)
+        if band_k_override > 0:
+            k_high = k_low = band_k_override
+        else:
+            k_high, k_low = _amplitude_bucket_ks(width_pct)
+        # 加宽前宽度必须在这里留痕（下一行起 snapped 就被改写，事后只能从最终值多解反推）。
+        if band_meta_out is not None:
+            band_meta_out["band_mode"] = "override" if band_k_override > 0 else _band_mode()
+            band_meta_out["band_width_pre_pct"] = round(width_pct, 4)
+        if k_high != 1.0:
+            snapped[1] = _snap_to_tick(anchor + k_high * (snapped[1] - anchor), tick)
+        if k_low != 1.0:
+            snapped[2] = _snap_to_tick(anchor + k_low * (snapped[2] - anchor), tick)
         # 高低「振幅地板」（2026-10-29 首次调优实验，D2）：最终高/低至少撑开到
         # 昨收 ± floor%。实测预测最高系统性偏低约 1.25pp（预测 +1.07% vs 实际 +2.32%），
         # high floor +2.0% 可把 high 包住率 37.5% → 60.2%、高低全包 26.0% → 49.4%，
@@ -851,6 +893,9 @@ def predict_ohlc(
     degraded = False
     # 新股上市初期无涨跌幅窗口：窗口内不做涨跌停裁剪（按 ±20%/±30% 裁剪会把先验压失真）
     prior_no_limit = False
+    # 带宽口径留痕（见 ``_finalize_display_prices`` 的 ``band_meta_out``）：只有真正做过
+    # 分档加宽的档位才填，空字典 = 未加宽（面板档 / 新股先验 / raw 口径）。
+    band_meta: Dict[str, Any] = {}
 
     if tier == "panel":
         try:
@@ -1001,6 +1046,7 @@ def predict_ohlc(
                 source not in ("panel", "listing-prior") or NEXT_DAY_BAND_SCOPE_ALL
             ),
             skip_price_limit=prior_no_limit,
+            band_meta_out=band_meta,
         )
     prev_close = _num("last_close")
     display_change_pct = (
@@ -1046,6 +1092,10 @@ def predict_ohlc(
         "prior_meta": prior_meta,
         # 透出 regime（连板数/波动档/板块），供融合层做 regime 基准选择。
         "regime": summary.get("next_day_regime"),
+        # 带宽口径留痕：实际生效的加宽表 + 加宽前带宽（占锚点 %）。
+        # 台账落库时用它们做 walk-forward 复核，避免从最终四价多解反推。
+        "band_mode": band_meta.get("band_mode"),
+        "band_width_pre_pct": band_meta.get("band_width_pre_pct"),
         # 锚点日 = 四价所依据的最后交易日收盘；目标日 = 四价所预测的交易日。
         # 前端据此渲染「数据截至 / 预测」两个标签，与四价同源，避免口径混装。
         "as_of_date": anchor_day,

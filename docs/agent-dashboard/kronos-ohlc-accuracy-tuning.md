@@ -78,7 +78,7 @@
 | `KRONOS_NEXT_DAY_HILO_SHRINK` | `1.0` | 高/低统一收缩 | 保持 1.0，宽度问题交给分档加宽 | 双重收缩会重复惩罚 |
 | `KRONOS_NEXT_DAY_HIGH_SHRINK` / `LOW_SHRINK` | `0.7` / `0.6`（`.env.example` 示例 0.8/0.7） | engine 档高/低向锚点收缩 | **按 `engine_tier` 分层重拟合**；不要单日拟合 | 收缩只允许 ≤1（>1 会被夹回），过度收缩直接压低包住率 |
 | `JIAYI_BAND_CALIBRATION_SCOPE` | `engine` | 收缩作用档位 | 需要统一口径时改 `all`，但必须先验证 kronos 档不被拖差 | 改 `all` 会同时影响面板档 |
-| `KRONOS_NEXT_DAY_BAND_K` | 振幅分档 2.0 / 1.5 / 1.5 | 低/中/高振幅日的区间加宽 | 目标「高低全包 ≥80%」时优先调这一项，而非统一放大 | 带宽比会同步上升，需守住 ≤1.5x |
+| `KRONOS_NEXT_DAY_BAND_MODE` + `BAND_K` | `v3`（高点 5.0/4.5/3.5/2.5、低点 2.5/1.5/1.5/1.8） | 按加宽前预测带宽分档、高低非对称加宽 | 已设为默认（2026-10-30）；回滚 `legacy`，`BAND_K` 仍可统一覆盖 | 高低全包 24.6%→44.1%，带宽比 1.20x→1.75x（不再守 1.5x） |
 | `KRONOS_BAND_CALIBRATION_FILE` + `MAX_MULTIPLIER` | 未配置 / `4.0` | 离线带宽校正表 | 有 ≥200 条已核对样本后再启用 | 表按日滚动，过期会反向伤害 |
 | `KRONOS_NEXT_DAY_CLOSE_BIAS_PCT` | `0` | 收盘中心整体偏移 | 仅当残差均值显著非 0（|bias| >0.5%）才启用 | 偏移是全局的，会同时抬高另一侧误差 |
 | `KRONOS_NEXT_DAY_GRADE_*_PCT` | 1.0 / 2.5 / 5.0 | 定级阈值 | 与验收口径保持一致，不改 | 改阈值不等于改精度 |
@@ -89,8 +89,8 @@
   锚点失效时先修数据，不调模型。锚点校验容差沿用代码内 0.5%。
 - **P1 收盘中心**：`CLOSE_LAMBDA` 网格 1.2 → 0.8（步长 0.05）+ `CLOSE_BIAS_PCT` ∈ {0, ±0.3}；
   目标 ≤1% 占比 ≥60%，且不得让「错误」档（>5%）占比上升超过 2 个百分点。
-- **P2 高/低包住**：按振幅分档调 `KRONOS_NEXT_DAY_BAND_K`，再按 `engine_tier` 分层重拟合 `HIGH/LOW_SHRINK`；
-  目标高低全包 ≥80%，带宽比控制在 0.9x~1.3x。
+- **P2 高/低包住**：按振幅分档调 `KRONOS_NEXT_DAY_BAND_MODE`，再按 `engine_tier` 分层重拟合 `HIGH/LOW_SHRINK`；
+  目标高低全包 ≥80%，带宽比控制在 0.9x~1.3x（当前 v3 为 1.75x，是可接受上限，再放宽要到 3x 以上才能接近 80%）。
 - **P3 分层与市场**：`by_market` 的 main / growth / bse 分开评估；engine 档若长期劣于 kronos 档，
   优先把低置信样本降级为「锚点区间」，而不是继续放宽。
 - **P4 异常归因**：对 |偏离| >10% 的样本按「涨跌停 / 除权 / 单边 / 方向反转」打标，
@@ -109,7 +109,7 @@
 - 输出：终端打印基线 / 全样本最优 / 双向样本外 / **最终线与短期线（D6）两套验收门槛** / 分来源基线；JSON 落 `data/kronos_tuning/experiment_latest.json`（`data/` 已忽略，不入库），`gate.full_sample` 与 `gate.holdout[].gates` 各含 `final` / `short` 两组。
 - 方向判定与台账 `grade_row` 共用中性死区（0.05%）：预测收盘≈昨收时不判方向，`k=0` 的诊断不会被误算成「方向反转」。
 - 开关 A/B（2026-10-29 增补，默认执行，`--no-switch-ab` 可跳过）：直接按 `.env` 开关口径逐组对比 D1（`CLOSE_MODE`）、D2（`*_FLOOR_PCT`）、D3（`LOW_SHRINK`）及组合，输出收盘 MAPE / 达标率、高低包住、全包、带宽比与短期线通过数；JSON 增加 `switch_ab` 与 `bandwidth_diagnostic` 两段。overlay 口径下 **D1 anchor 与 D2 地板精确等价**，D3 再收缩为近似（生产先收缩后加宽，台账已是加宽后值）。
-- **D4（`BAND_MODE`）不做 A/B**：台账 `pred_*` 已是加宽后结果，engine 档 `raw_*` 按诚实口径与展示同源，无法还原加宽前输入；脚本只输出「按实际振幅分档的带宽比 / 全包率」诊断（实测 `<2%` 2.58x 冗余、`>6%` 0.74x 偏窄），不产出虚假的 v2 指标。
+- **D4（`BAND_MODE`）不做自动 A/B**：台账 `pred_*` 已是加宽后结果，engine 档 `raw_*` 按诚实口径与展示同源，脚本无法直接还原加宽前输入。2026-10-30 的 v3 标定改用「按 legacy 系数反推加宽前宽度」再做反事实评估（见 5.2 D4），这是离线标定，不是线上 A/B；脚本仍只输出「按实际振幅分档的带宽比 / 全包率」诊断。
 
 - 触发生成真实样本：`python scripts/trigger_next_day_prediction.py --limit 20 --write`。默认只预览（写 `data/kronos_tuning/trigger_preview.json`，不覆盖全量文件、不写台账）；`--write` 才写 `next_day_forecasts`，09:15~15:05 交易时段默认拒写（`--force` 强写）；输出逐只标注 D1 收盘是否等于吸附后昨收、D2 高低地板是否真正撑开。
 
@@ -172,10 +172,13 @@ python scripts/experiment_next_day_tuning.py --tier engine --split 2026-10-14 --
 **D3 最低点收缩：`LOW_SHRINK` 0.6 → 0.5（与 D2 联合评估）**
 - 复用现有 `KRONOS_NEXT_DAY_LOW_SHRINK`，A/B 时设 0.5；回收约 0.10x 带宽。不要直接降到 0.3，否则低点包住率会从 88% 掉到 55%。
 
-**D4 分桶宽度：替换统一加宽**
-- 新增 `KRONOS_NEXT_DAY_BAND_MODE=legacy|v2`（`_AMPLITUDE_BUCKET_K` 表），默认 `legacy`（现状 `<3% ×2.0`、`3–6% ×1.5`、`>6% ×1.5`）。
-- `v2` 按预测带宽分档：`<3% ×1.20`、`3~5% ×1.15`、`5~7% ×1.10`、`>7% ×1.00`；仍可用 `KRONOS_NEXT_DAY_BAND_K` 做统一覆盖。
-- 目的：先修低振幅日 2.58x 的冗余，同时给高振幅日留余量。
+**D4 分桶宽度：替换统一加宽（2026-10-30 已重标为 `v3` 并设为默认）**
+- `KRONOS_NEXT_DAY_BAND_MODE=v3|legacy|v2`（`_BAND_K_TABLES`，三元组 `(宽度上界%, 高点倍数, 低点倍数)`）。
+- `v3`（默认）按**加宽前预测带宽**分四档，且高低非对称：`<3% → 5.0/2.5`、`3–5% → 4.5/1.5`、`5–7% → 3.5/1.5`、`>7% → 2.5/1.8`。
+- 标定样本：台账全部干净行（`actual_close` 非空、`actual_quality_reason` 为空、`engine` 档，n=6,692），先按 legacy 系数把展示高低点反推回加宽前，再在反事实评估中扫描 `(k_high, k_low)`；系数取「逐行带宽比中位数 ≤2.0」约束下包住率最优的组合。
+- 同一批样本 v3 vs legacy：高低全包 **24.6% → 44.1%**、高点包住 **56.4% → 76.0%**、低点 **65.0% → 67.1%**、预测带宽均值 5.13% → 7.49%（实际 4.29%，带宽比 1.20 → 1.75，逐行中位 1.36 → 1.92）。
+- `legacy`（`<3% ×2.0`、`3–6% ×1.5`、`>6% ×1.5`）与 `v2`（`<3% ×1.20`、`3~5% ×1.15`、`5~7% ×1.10`、`>7% ×1.00`）保留为回滚口径；仍可用 `KRONOS_NEXT_DAY_BAND_K` 做统一覆盖。
+- ⚠️ 局限：① 80% 高低全包在可行带宽内不可达（窄带档高点拉到 5x 也只有 72.2%，继续加宽会把区间撑到接近涨跌停带）；② 标定样本仍集中在 10-28/10-29 两个目标日，属**样本内**拟合，须用 ≥20 目标日的 walk-forward 复核后才算定稿；③ 分桶依据是「预测带宽」而非已实现振幅，后者才是审计建议的最终方向（见 5.3）。
 
 **D5 禁止固定中心平移**
 - 逐日最优 shift 不稳定，静态常数会按交易日过拟合；中心偏移必须由日级 regime 因子（指数期货、隔夜竞价、板块广度）驱动，20 日滚动验证通过后才启用，未通过前 `shift=0`。
@@ -196,10 +199,10 @@ python scripts/experiment_next_day_tuning.py --tier engine --split 2026-10-14 --
 1. 数据准入：补齐 ≥20 个目标日（当前仅 5 天，且 94.7% 来自单日）。
 2. D1 收盘 anchor 模式（5 个交易日 A/B）。
 3. D2 + D3 高低 floor 与 low shrink（5 个交易日 A/B）。
-4. D4 分桶宽度（10 个交易日）。
+4. D4 分桶宽度（10 个交易日）：2026-10-30 已按干净台账重标为 `v3` 并设为默认（见 5.2）；2026-10-30 的 walk-forward 复核显示可用目标日仅 2 个，未达 ≥20 日门槛，暂维持默认但不认定稿（见 5.6）。
 5. 模型层改造（见 5.3，20 日 walk-forward）。
 
-每一步一个独立开关、默认保持现状；用 `scripts/experiment_next_day_tuning.py` 与 `next_day_ledger stats` 双向复核，两折稳定后才改默认值，否则回滚开关。
+除 D4（`BAND_MODE=v3`，2026-10-30 已标定并切为默认）外，其余每一步一个独立开关、默认保持现状；用 `scripts/experiment_next_day_tuning.py` 与 `next_day_ledger stats` 双向复核，两折稳定后才改默认值，否则回滚开关。
 
 ### 5.5 开关落地清单（已在代码实现，2026-10-29）
 
@@ -209,11 +212,19 @@ python scripts/experiment_next_day_tuning.py --tier engine --split 2026-10-14 --
 | D1b 方向死区 | `KRONOS_NEXT_DAY_GRADE_FLAT_PCT` | `0.05` | 同默认 | `next_day_ledger.grade_row` + `pred_direction` |
 | D2 高低地板 | `KRONOS_NEXT_DAY_HIGH_FLOOR_PCT` / `KRONOS_NEXT_DAY_LOW_FLOOR_PCT` | `0` / `0` | `2.0` / `1.5` | 同上（分档加宽之后、涨跌停裁剪之前） |
 | D3 低点收缩 | `KRONOS_NEXT_DAY_LOW_SHRINK` | `0.6` | `0.5` | 同上（与 D2 联合评估） |
-| D4 分档宽度 | `KRONOS_NEXT_DAY_BAND_MODE` | `legacy` | `v2` | 同上（`_BAND_K_TABLES`） |
+| D4 分档宽度 | `KRONOS_NEXT_DAY_BAND_MODE` | `v3`（2026-10-30） | 回滚 `legacy` / 对照 `v2` | 同上（`_BAND_K_TABLES`） |
 | D5 中心平移 | 无新增开关 | `KRONOS_NEXT_DAY_CLOSE_BIAS_PCT=0` | 保持 0（等日级 regime 因子） | 同上 |
 | D6 验收线 | `experiment_next_day_tuning.py` | 同时输出 `final` / `short` 两条 | — | 无运行时开关 |
 
 落地约束：四个新开关都只在 `band_calibration=True`（引擎档，`JIAYI_BAND_CALIBRATION_SCOPE=engine` 时）生效；面板档口径不变，避免把只在引擎档验证过的系数套到方向相反的来源。D1 收盘口径例外——它对所有来源生效，因为两个来源的收盘实测都显示锚点更优（engine 2.197% vs 2.700%、kronos 4.316% vs 4.397%）。
+
+### 5.6 v3 带宽分桶 walk-forward 复核（2026-10-30）
+
+- **数据门槛未达**：台账 engine 档已核对干净行只有 2 个目标日（10-28 n=1,511、10-29 n=5,181），距 ≥20 目标日差 18 天，正式 walk-forward 无法执行；其余档位（kronos 16 行、listing-prior 12 行、历史 None 档 39 行）样本量不足以单独成折。本节指标按**修复后的台账现算**（5.2 的 24.6%→44.1% 为标定当时口径；差异 <1pp 来自 896 行错日回填修正后的 `actual_*`）。
+- **可做的 1 折时间序外推**（10-28 拟合 → 10-29 样本外；桶内网格 `k_high/k_low`，约束逐行带宽比中位 ≤2.0）：拟合系数 `<3% 6.0/1.75`、`3–5% 6.0/1.0`、`5–7% 5.5/1.0`、`>7% 2.5/1.8`；样本外高低全包 **30.36%**，仅比 legacy 的 26.71% 高 3.7pp，远低于固定 v3 表的 43.41%（后者含 10-29 的样本内信息）。低点系数两天内从 1.0 摆到 ≥1.5，说明低点最优加宽存在日级 regime 漂移；高点系数两天都顶到网格上限，方向稳定。
+- **反推口径风险**：legacy 对称表在 `W_f∈[4.5%,6%)` 存在双解，6,692 行中 **3,282 行（49%）**落在该区间。改用另一支反推后，v3（10-29）从 both 43.41% 变为 46.09%（方向不变，说明结论不依赖分支），但单行桶归属不确定。
+- **结论**：v3 维持默认（回滚 `KRONOS_NEXT_DAY_BAND_MODE=legacy`），但**不算 walk-forward 定稿**；正式定稿需 ≥20 目标日。
+- **可复核性已补齐（2026-10-30）**：台账新增 `band_mode`（生效口径：`v3`/`legacy`/`v2`/`override`，空 = 未加宽的面板/先验档）与 `band_width_pre_pct`（加宽前带宽，占锚点 %），由 `_finalize_display_prices` 的 `band_meta_out` 出参经 `predict_ohlc` → `record_forecast` 落库，旧库由 `_MIGRATION_COLUMNS` 自动补列；此后新写入行**不再需要反推**。复核脚本固化为 `scripts/walkforward_band_calibration.py`：优先读这两列（`n_recorded_band` 计入精确口径，`n_legacy_reconstructed` 计入反推口径），多解行另取一支给出 `v3_ambiguous_alt` 稳健性指标；默认 `--min-dates 20`，未达门槛打印逐日覆盖并以退出码 1 结束，结果写 `data/kronos_tuning/walkforward_band_latest.json`。本次重跑（全 legacy 反推）与本节数字一致：10-28 v3 both 45.07%、10-29 43.41%、1 折样本外 30.36%。
 
 ## 6. 入库后实时风控（已实现）
 

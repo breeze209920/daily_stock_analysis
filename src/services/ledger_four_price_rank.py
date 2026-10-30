@@ -8,6 +8,9 @@
       避免拿旧批次的价格去排名；
     · 涨幅 = `(pred_close − anchor_close) / anchor_close × 100`（用**已校准**的 pred_close）；
     · 过滤：`anchor_close > 0`、`pred_close > 0`、`unavailable_reason IS NULL`；
+    · 再剔除 `actual_quality_reason` 非空的行：回填阶段已判定「真实值与预测不同口径」
+      （除权/行情错位，见 `next_day_ledger._is_quality_excluded`），其 dev_* 不是预测误差，
+      留在榜面/导出里会误导事后核验；
     · 输出：涨幅前 N 与跌幅前 N（默认 5），每行带开/高/低/收、振幅、概率、目标日与写入时间，
       若已有实际值则附 `dev_*`（让榜单**自带事后可核验**的偏差）。
 """
@@ -36,7 +39,7 @@ _SNAPSHOT_LOCK = threading.Lock()
 _SNAPSHOT_MAX_ENTRIES = 4
 
 #: 榜单/导出口径，写在一处（前端与 CSV 都直接引用这句，避免各写一套说法）
-CALIBER = "每只票取最新一次写入；涨幅=(预测收盘−锚定价)/锚定价；已剔除不可用行"
+CALIBER = "每只票取最新一次写入；涨幅=(预测收盘−锚定价)/锚定价；已剔除不可用行与除权/行情错位行"
 
 #: 候选代码形态：**裸 6 位数字**（沪深京个股/北交所都是 6 位）。
 #:
@@ -319,9 +322,13 @@ def _self_check(
     为什么需要：本榜口径是"每只票只取最新一次写入 + 剔除不可用行"。若某次全量写入只跑了一半、
     混进隔夜批次、或字段大量缺失，排名照样会输出（只是悄悄不可信）。这里把前置条件写死在
     服务端（面板不另算一套），逐条给出 ok / warn / fail 与可读细节。
+
+    口径补充：所有聚合都剔除 `actual_quality_reason` 非空的行（除权/行情错位），
+    保证 `cohort_size` 与 `rank()` 的样本完全同一口径；因此 ``raw_rows`` 是
+    「可参与分析的行数」而非库内全量行数。
     """
     row = conn.execute(
-        """
+        f"""
         SELECT COUNT(*) AS raw_rows,
                COUNT(DISTINCT stock_code) AS codes,
                COUNT(DISTINCT CASE WHEN unavailable_reason IS NULL
@@ -355,6 +362,7 @@ def _self_check(
                , SUM(CASE WHEN unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
                           AND (pred_low IS NULL OR pred_low <= 0) THEN 1 ELSE 0 END) AS missing_low
         FROM next_day_forecasts WHERE target_date = ? AND stock_code GLOB ?
+          {_quality_exclusion_sql(conn, "")}
         """,
         (target_date, STOCK_CODE_GLOB),
     ).fetchone()
@@ -367,9 +375,10 @@ def _self_check(
     prev_cohort = None
     if prev_date:
         prev_cohort = conn.execute(
-            """SELECT COUNT(DISTINCT stock_code) AS c FROM next_day_forecasts
+            f"""SELECT COUNT(DISTINCT stock_code) AS c FROM next_day_forecasts
                WHERE target_date = ? AND unavailable_reason IS NULL
-                 AND anchor_close > 0 AND pred_close > 0 AND stock_code GLOB ?""",
+                 AND anchor_close > 0 AND pred_close > 0 AND stock_code GLOB ?
+                 {_quality_exclusion_sql(conn, "")}""",
             (prev_date, STOCK_CODE_GLOB),
         ).fetchone()["c"]
 
@@ -561,22 +570,40 @@ def _resolve_target_date(conn: sqlite3.Connection, target_date: Optional[str]) -
     return row["target_date"] if row else None
 
 
+def _quality_exclusion_sql(conn: sqlite3.Connection, alias: str = "t") -> str:
+    """``actual_quality_reason IS NULL`` 的 SQL 片段（老库缺列时返回空串）。
+
+    只读接口不跑迁移（``mode=ro``），少数尚未升级的老库可能没有这一列；
+    探测列是否存在后再决定追加条件，避免直接抛 ``no such column`` 让整张榜失败。
+    """
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(next_day_forecasts)")}
+    except sqlite3.DatabaseError:
+        return ""
+    if "actual_quality_reason" not in columns:
+        return ""
+    prefix = f"{alias}." if alias else ""
+    return f" AND COALESCE({prefix}actual_quality_reason, '') = ''"
+
+
 def _load_usable_rows(
     conn: sqlite3.Connection,
     target_date: str,
     tier: str = "all",
 ) -> List[sqlite3.Row]:
-    """该目标日的**可用行**：每只票只取最新一次写入，剔除非可用与零价行。
+    """该目标日的**可用行**：每只票只取最新一次写入，剔除非可用、零价与已判残行。
 
     `rank()` 与 `export_rows()` 共用这一段，保证"榜单前 5"和"导出的全量"永远是同一口径。
     ``tier='strict'`` 时只要引擎/面板两档（兜底/未标档不进榜）。
 
     任何档位都剔除 ``listing-prior``：新股统计先验是「日线不足 20 根」的降级档，
     混进强弱榜会把统计中位数当成当日方向信号，也让 cohort_size 与引擎覆盖口径不一致。
+    除权/行情错位的行（``actual_quality_reason`` 非空）同样剔除：它们的实际值不可比。
     """
     tier_clause = f" AND {_EXCLUDE_PRIOR_TIER_SQL}"
     if _normalize_tier(tier) == "strict":
         tier_clause += f" AND {_STRICT_TIER_SQL}"
+    quality_clause = _quality_exclusion_sql(conn)
     return conn.execute(
         f"""
         SELECT t.* FROM next_day_forecasts t
@@ -590,6 +617,7 @@ def _load_usable_rows(
           AND t.unavailable_reason IS NULL
           AND t.anchor_close > 0 AND t.pred_close > 0
           AND t.stock_code GLOB ?
+          {quality_clause}
           {tier_clause}
         """,
         (target_date, target_date, STOCK_CODE_GLOB),
@@ -623,6 +651,7 @@ def _count_fallback_rows(conn: sqlite3.Connection, target_date: str) -> int:
           AND t.unavailable_reason IS NULL
           AND t.anchor_close > 0 AND t.pred_close > 0
           AND t.stock_code GLOB ?
+          {_quality_exclusion_sql(conn)}
           AND {_FALLBACK_TIER_SQL}
         """,
         (target_date, target_date, STOCK_CODE_GLOB),

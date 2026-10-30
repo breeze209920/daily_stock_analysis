@@ -12,6 +12,8 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from src.services.kronos import next_day_ledger as ledger
 
 
@@ -205,6 +207,76 @@ def test_alias_guard_keeps_genuine_index_row(monkeypatch, tmp_path):
     ) is True
 
 
+def test_record_forecast_persists_band_metadata(monkeypatch, tmp_path):
+    """加宽前带宽与生效口径必须落库：这是 walk-forward 复核唯一无歧义的输入。
+
+    背景：加宽倍数会乘进高低点，从最终四价反推加宽前宽度是多解的
+    （legacy 表在 4.5%~6% 区间有 2 组解，实测 3,282/6,692 行命中）。
+    """
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(ledger, "_load_actual", _fixed_actual)
+
+    summary = dict(_summary())
+    summary.update({"next_day_band_mode": "v3", "next_day_band_width_pre_pct": 2.3456})
+    assert ledger.record_forecast(
+        stock_code="600623", stock_name="华谊集团",
+        as_of_date="2026-10-28", target_date="2026-10-29",
+        summary=summary, market="cn", engine_tier="engine",
+        verify_on_record=False, now="2026-10-28",
+    ) is True
+
+    row = ledger.list_recent(days=30, limit=10)[0]
+    assert row["band_mode"] == "v3"
+    assert row["band_width_pre_pct"] == pytest.approx(2.346)   # 落库保留 3 位小数
+    # 未加宽的档位（面板/先验）不臆造口径：不传就留空
+    assert ledger.record_forecast(
+        stock_code="600624", stock_name="测试标的",
+        as_of_date="2026-10-28", target_date="2026-10-29",
+        summary=_summary(), market="cn", engine_tier="kronos",
+        verify_on_record=False, now="2026-10-28",
+    ) is True
+    conn = ledger._connect()
+    try:
+        empty = conn.execute(
+            "SELECT band_mode, band_width_pre_pct FROM next_day_forecasts "
+            "WHERE stock_code = '600624'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert tuple(empty) == (None, None)
+
+
+def test_migration_adds_band_columns_and_csv_export(monkeypatch, tmp_path):
+    """老库升级自动补列，且 CSV 导出带上新列（顺序固定供离线脚本消费）。"""
+    path = _use_tmp_ledger(monkeypatch, tmp_path)
+    conn = ledger._connect()
+    try:
+        conn.execute("ALTER TABLE next_day_forecasts DROP COLUMN band_mode")
+        conn.execute("ALTER TABLE next_day_forecasts DROP COLUMN band_width_pre_pct")
+        conn.execute(
+            "INSERT INTO next_day_forecasts (stock_code, stock_name, as_of_date, target_date,"
+            " predicted_at, market, anchor_close, shrink_k, pred_close, created_at)"
+            " VALUES ('600623', '华谊集团', '2026-10-28', '2026-10-29',"
+            " '2026-10-28T15:00:00', 'cn', 10.0, 1.0, 10.0, '2026-10-28T15:00:00')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 模拟老库：删列后重新连接应自动补齐
+    ledger.ensure_schema()
+    conn = ledger._connect()
+    try:
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(next_day_forecasts)")}
+    finally:
+        conn.close()
+    assert {"band_mode", "band_width_pre_pct"} <= columns
+
+    header = ledger.render_csv(days=30).splitlines()[0]
+    assert "band_mode" in header and "band_width_pre_pct" in header
+    assert path.exists()
+
+
 def test_pred_direction_is_written(monkeypatch, tmp_path):
     """pred_direction 此前是恒为空的孤列，现在按 pred_close 相对锚点写入。"""
     _use_tmp_ledger(monkeypatch, tmp_path)
@@ -287,3 +359,136 @@ def test_grade_row_still_flags_real_reversal(monkeypatch):
 
     assert out["direction_ok"] is False
     assert out["grade"] == "错误"
+
+
+# ---------------- 历史错日回填修复（2026-10-30） ----------------
+def _insert_verified(conn, code: str, target: str, *,
+                     actual: tuple[float, float, float, float],
+                     verified_at: str, pred_close: float = 10.0) -> None:
+    actual_open, actual_high, actual_low, actual_close = actual
+    conn.execute(
+        "INSERT OR IGNORE INTO next_day_forecasts ("
+        "stock_code, stock_name, as_of_date, target_date, predicted_at, market,"
+        "anchor_close, shrink_k, pred_open, pred_high, pred_low, pred_close, created_at,"
+        "actual_open, actual_high, actual_low, actual_close, dev_close_pct, verified_at"
+        ") VALUES (?, ?, ?, ?, ?, 'cn', 10.0, 1.0, 10.0, 10.2, 9.8, ?, ?,"
+        " ?, ?, ?, ?, ?, ?)",
+        (code, code, "2026-10-27", target, "2026-10-27T15:00:00", pred_close,
+         "2026-10-27T15:00:00", actual_open, actual_high, actual_low, actual_close,
+         round((pred_close - actual_close) / actual_close * 100.0, 3), verified_at),
+    )
+
+
+def _warehouse_bars(bars):
+    return lambda days: {(str(code), day): bar for code, day, bar in bars}
+
+
+def test_repair_verified_rewrites_wrong_day_actual(monkeypatch, tmp_path):
+    """10-29 盘中快照被写成 10-28 实际值：仓库有真值时必须重写且幂等。"""
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        ledger, "_warehouse_bars_for_days",
+        _warehouse_bars([("002062", "2026-10-28",
+                          {"open": 8.20, "high": 8.30, "low": 8.10, "close": 8.23})]),
+    )
+    conn = ledger._connect()
+    try:
+        _insert_verified(conn, "002062", "2026-10-28", actual=(8.05, 8.05, 8.05, 8.05),
+                         verified_at="2026-10-29T10:19:36")
+        conn.commit()
+    finally:
+        conn.close()
+
+    out = ledger.repair_verified(days=30)
+    assert out["repaired"] == 1 and out["cleared"] == 0
+
+    conn = ledger._connect()
+    try:
+        row = conn.execute(
+            "SELECT actual_close, dev_close_pct FROM next_day_forecasts WHERE stock_code = '002062'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row["actual_close"] == 8.23
+    assert row["dev_close_pct"] == round((10.0 - 8.23) / 8.23 * 100.0, 3)
+    # 幂等：再跑一次不再改写
+    assert ledger.repair_verified(days=30)["repaired"] == 0
+
+
+def test_repair_verified_keeps_matching_actual(monkeypatch, tmp_path):
+    """与仓库真值一致的行（含除权行：实际值本身正确）不应被打扰。"""
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        ledger, "_warehouse_bars_for_days",
+        _warehouse_bars([("600519", "2026-10-28",
+                          {"open": 10.0, "high": 10.2, "low": 9.8, "close": 10.0})]),
+    )
+    conn = ledger._connect()
+    try:
+        _insert_verified(conn, "600519", "2026-10-28", actual=(10.0, 10.2, 9.8, 10.0),
+                         verified_at="2026-10-29T21:40:00")
+        conn.commit()
+    finally:
+        conn.close()
+
+    out = ledger.repair_verified(days=30)
+    assert out["ok"] == 1 and out["repaired"] == 0
+
+
+def test_repair_verified_clears_wrong_day_without_truth(monkeypatch, tmp_path):
+    """仓库还没有目标日日线时，盘中核对的行只能回到待核对，不能留着错值。"""
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(ledger, "_warehouse_bars_for_days", lambda days: {})
+    monkeypatch.setattr(ledger, "_verified_in_later_session", lambda *a, **k: True)
+    conn = ledger._connect()
+    try:
+        _insert_verified(conn, "002805", "2026-10-28", actual=(9.66, 9.66, 9.66, 9.66),
+                         verified_at="2026-10-29T10:19:36")
+        conn.commit()
+    finally:
+        conn.close()
+
+    out = ledger.repair_verified(days=30)
+    assert out["cleared"] == 1
+    rows = ledger.list_recent(days=30, limit=10)
+    assert rows[0]["actual_close"] is None and rows[0]["verified_at"] is None
+    # 清空后不再属于「已核对」样本，再跑扫描为 0
+    assert ledger.repair_verified(days=30)["scanned"] == 0
+
+
+def test_repair_verified_dry_run_does_not_write(monkeypatch, tmp_path):
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        ledger, "_warehouse_bars_for_days",
+        _warehouse_bars([("002805", "2026-10-28",
+                          {"open": 8.2, "high": 8.4, "low": 8.0, "close": 8.3})]),
+    )
+    conn = ledger._connect()
+    try:
+        _insert_verified(conn, "002805", "2026-10-28", actual=(9.66, 9.66, 9.66, 9.66),
+                         verified_at="2026-10-29T10:19:36")
+        conn.commit()
+    finally:
+        conn.close()
+
+    out = ledger.repair_verified(days=30, dry_run=True)
+    assert out["dry_run"] is True and out["repaired"] == 1
+    conn = ledger._connect()
+    try:
+        close = conn.execute(
+            "SELECT actual_close FROM next_day_forecasts WHERE stock_code = '002805'"
+        ).fetchone()["actual_close"]
+    finally:
+        conn.close()
+    assert close == 9.66
+
+
+def test_cli_repair_help_renders_literal_percent(monkeypatch, capsys):
+    """argparse 会把 help 文本当 %-模板格式化，字面 ``%`` 必须转义成 ``%%``。"""
+    monkeypatch.setattr("sys.argv", ["next_day_ledger.py", "repair", "--help"])
+    with pytest.raises(SystemExit) as exc:
+        ledger._main()
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "--tolerance-pct" in out and "1.0%" in out
+

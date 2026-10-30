@@ -265,20 +265,86 @@ def test_finalize_floor_keeps_off_tick_and_limit_ordering(monkeypatch):
     assert high_st <= 10.50 + 1e-9 and low_st >= 9.50 - 1e-9
 
 
-def test_band_mode_v2_bucket_table(monkeypatch):
-    """D4：v2 分档表按预测带宽给倍数；legacy 保持线上现状。"""
-    from src.services.quant.jiayi_composite_score import _amplitude_bucket_k
+def test_band_mode_bucket_tables(monkeypatch):
+    """D4：v3 为默认口径（非对称），legacy / v2 可回滚。"""
+    from src.services.quant.jiayi_composite_score import (
+        _amplitude_bucket_k,
+        _amplitude_bucket_ks,
+    )
 
     assert _amplitude_bucket_k(2.5, "legacy") == pytest.approx(2.0)
     assert _amplitude_bucket_k(2.5, "v2") == pytest.approx(1.20)
     assert _amplitude_bucket_k(4.0, "v2") == pytest.approx(1.15)
-    assert _amplitude_bucket_k(6.0, "v2") == pytest.approx(1.10)
     assert _amplitude_bucket_k(8.0, "v2") == pytest.approx(1.0)
-    # 环境变量切口径；非法值回退 legacy
-    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "v2")
-    assert _amplitude_bucket_k(2.5) == pytest.approx(1.20)
+    # v3：按加宽前宽度分四档，高点倍数大于低点（模型高点系统性偏低）
+    assert _amplitude_bucket_ks(2.5, "v3") == (5.0, 2.5)
+    assert _amplitude_bucket_ks(4.0, "v3") == (4.5, 1.5)
+    assert _amplitude_bucket_ks(6.0, "v3") == (3.5, 1.5)
+    assert _amplitude_bucket_ks(8.0, "v3") == (2.5, 1.8)
+    # 非法宽度回中性值
+    assert _amplitude_bucket_ks(0, "v3") == (1.0, 1.0)
+    assert _amplitude_bucket_ks("bad", "v3") == (1.0, 1.0)
+    # 环境变量切口径；非法值回默认 v3
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "legacy")
+    assert _amplitude_bucket_ks(2.5) == (2.0, 2.0)
     monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "unknown")
-    assert _amplitude_bucket_k(2.5) == pytest.approx(2.0)
+    assert _amplitude_bucket_ks(2.5) == (5.0, 2.5)
+
+
+def test_finalize_v3_widens_high_more_than_low(monkeypatch):
+    """v3 非对称加宽落地：同一输入下高点比低点扩得更多，且比 legacy 更宽。"""
+    from src.services.quant.jiayi_composite_score import _finalize_display_prices
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_SHRINK", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "1")
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "legacy")
+    _o1, high_legacy, low_legacy, _c1 = _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.95, 10.0, prev_close=10.0)
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "v3")
+    _o2, high_v3, low_v3, _c2 = _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.95, 10.0, prev_close=10.0)
+
+    assert high_v3 > high_legacy > 10.0
+    assert low_v3 < low_legacy < 10.0
+    # 高点扩 5x、低点扩 2.5x（加宽前宽度 1% < 3% 档）
+    assert high_v3 == pytest.approx(10.25, abs=0.01)
+    assert low_v3 == pytest.approx(9.88, abs=0.02)
+
+
+def test_finalize_records_pre_band_meta(monkeypatch):
+    """出库时必须把「加宽前宽度 + 生效口径」透出，供台账落库与 walk-forward 复核。"""
+    from src.services.quant.jiayi_composite_score import _finalize_display_prices
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_SHRINK", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "v3")
+    meta: dict = {}
+    _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.95, 10.0, prev_close=10.0, band_meta_out=meta,
+    )
+    # 加宽前幅度 1%（<3% 档），口径为当前生效表
+    assert meta["band_mode"] == "v3"
+    assert meta["band_width_pre_pct"] == pytest.approx(1.0, abs=0.02)
+
+    # 单一倍数覆盖口径要如实标注 override
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_K", "2.0")
+    meta_override: dict = {}
+    _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.95, 10.0, prev_close=10.0, band_meta_out=meta_override,
+    )
+    assert meta_override["band_mode"] == "override"
+    assert meta_override["band_width_pre_pct"] == pytest.approx(1.0, abs=0.02)
+
+    # 未做加宽（面板档 / 新股先验）不写口径，落库即为 NULL
+    monkeypatch.delenv("KRONOS_NEXT_DAY_BAND_K", raising=False)
+    meta_panel: dict = {}
+    _finalize_display_prices(
+        "000001", 10.0, 10.05, 9.95, 10.0, prev_close=10.0,
+        band_calibration=False, band_meta_out=meta_panel,
+    )
+    assert meta_panel == {}
 
 
 # ----------------------------------------------------------------------
@@ -329,9 +395,9 @@ def test_predict_ohlc_prefers_calibrated_and_stays_tradable(monkeypatch):
     assert out is not None
     assert out["open"] == pytest.approx(11.26, abs=1e-9)
     # 高/低先按默认系数(0.7/0.6)向昨收 11.27 收缩 → 11.31 / 11.19；
-    # 收缩后区间宽度 1.06% (<3%) → 再按分档 ×2.0 加宽 → 11.35 / 11.11
-    assert out["high"] == pytest.approx(11.35, abs=1e-9)
-    assert out["low"] == pytest.approx(11.11, abs=1e-9)
+    # 收缩后区间宽度 1.06% (<3%) → 再按 v3 分档高点 ×5.0 / 低点 ×2.5 → 11.47 / 11.07
+    assert out["high"] == pytest.approx(11.47, abs=1e-9)
+    assert out["low"] == pytest.approx(11.07, abs=1e-9)
     assert out["close"] == pytest.approx(11.25, abs=1e-9)
     for key in ("open", "high", "low", "close"):
         assert _snap_to_tick(out[key], 0.01) == pytest.approx(out[key], abs=1e-9), key
@@ -403,9 +469,9 @@ def test_predict_ohlc_panel_tier_skips_band_calibration(monkeypatch):
     # 面板档：高/低保持原值（仅吸附到 0.01 网格），不向昨收收缩
     assert out["high"] == pytest.approx(11.33, abs=1e-9)
     assert out["low"] == pytest.approx(11.13, abs=1e-9)
-    # 与引擎档口径对照：同一份输入，引擎档先收缩(11.31 / 11.19)再按分档加宽(11.35 / 11.11)
+    # 与引擎档口径对照：同一份输入，引擎档先收缩(11.31 / 11.19)再按 v3 分档加宽(11.47 / 11.07)
     engine_out = predict_ohlc("000001", tier="engine")
     assert engine_out is not None
     assert engine_out["source"] != "panel"
-    assert engine_out["high"] == pytest.approx(11.35, abs=1e-9)
-    assert engine_out["low"] == pytest.approx(11.11, abs=1e-9)
+    assert engine_out["high"] == pytest.approx(11.47, abs=1e-9)
+    assert engine_out["low"] == pytest.approx(11.07, abs=1e-9)

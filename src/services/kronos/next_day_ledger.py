@@ -222,6 +222,8 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     sample_high   REAL,               -- 样本分位口径的次日最高（采样档才有），仅留痕对照
     sample_low    REAL,               -- 样本分位口径的次日最低（采样档才有），仅留痕对照
     sample_band_n INTEGER,            -- 参与分位计算的采样路径条数
+    band_mode     TEXT,               -- 出库带宽口径：v3 / legacy / v2 / override；空 = 未加宽（面板/先验档）
+    band_width_pre_pct REAL,          -- 加宽前预测带宽（占锚点 %）；空 = 未加宽或旧行
     actual_open   REAL, actual_high REAL, actual_low REAL, actual_close REAL,
     dev_open_pct  REAL, dev_high_pct REAL, dev_low_pct REAL, dev_close_pct REAL,
     dev_close_abs REAL,
@@ -294,6 +296,10 @@ _MIGRATION_COLUMNS = {
     # 现在收进正式 schema，由写入/核对路径自己维护。
     "pred_direction": "TEXT",
     "actual_quality_reason": "TEXT",
+    # 2026-10-30：加宽前带宽与生效口径。此前只能从最终四价按 legacy 表反推，而该表在
+    # 带宽 4.5%~6% 区间存在两组解（实测 3,282/6,692 行），walk-forward 复核有歧义。
+    "band_mode": "TEXT",
+    "band_width_pre_pct": "REAL",
 }
 
 
@@ -337,6 +343,11 @@ _ALIAS_ANCHOR_TOLERANCE = 0.0005
 _ACTUAL_DEVIATION_REASON = "价格连续性异常（除权/行情错位待核）"
 _ACTUAL_DEVIATION_LIMIT_PCT = _env_float(
     "KRONOS_NEXT_DAY_ACTUAL_DEVIATION_LIMIT", 25.0, minimum=5.0, maximum=200.0
+)
+# 历史核对修复（repair_verified）的容差：与仓库当日 bar 的相对偏差超过它才重写。
+# 1% 足够吃掉不同数据源的舍入差异，又能抓住「写成了另一天」这类量级明显不符的值。
+_REPAIR_TOLERANCE_PCT = _env_float(
+    "KRONOS_NEXT_DAY_REPAIR_TOLERANCE_PCT", 1.0, minimum=0.1, maximum=20.0
 )
 
 
@@ -487,6 +498,9 @@ def validation_status_for_row(row: Dict[str, Any]) -> str:
         if current in (VALIDATION_PASSED, VALIDATION_FAILED):
             return current
         return VALIDATION_PENDING
+    if _is_quality_excluded(row):
+        # 真实值不可比（除权/行情错位）：不参与合规率统计，标为 skipped 而非 warning。
+        return VALIDATION_SKIPPED
     grade = grade_row(row).get("grade")
     return _GRADE_TO_VALIDATION.get(str(grade), VALIDATION_WARNING)
 
@@ -509,6 +523,7 @@ def suggest_model_params(
         row for row in rows
         if str(row.get("engine_tier") or "") == "engine"
         and row.get("actual_close") and row.get("anchor_close")
+        and not _is_quality_excluded(row)
     ]
     if len(samples) < need:
         return {
@@ -798,6 +813,8 @@ def record_forecast(
             int(summary["next_day_sample_band_n"])
             if summary.get("next_day_sample_band_n") is not None else None
         ),
+        (str(summary.get("next_day_band_mode") or "").strip() or None),
+        _round(summary.get("next_day_band_width_pre_pct"), 3),
         predicted_at,
     )
 
@@ -825,7 +842,8 @@ def record_forecast(
                 confidence, range_low, range_high, range_risk, engine_tier, pred_direction,
                 validation_status,
                 prob_up, prob_source, prob_sigma_pct, prob_market_prior,
-                sample_high, sample_low, sample_band_n, created_at
+                sample_high, sample_low, sample_band_n,
+                band_mode, band_width_pre_pct, created_at
             ) VALUES (""" + ", ".join(["?"] * len(row)) + """)
             """,
             row,
@@ -926,9 +944,43 @@ def _fetch_live_actual(code: str) -> Optional[Dict[str, float]]:
     return {"open": open_, "high": high, "low": low, "close": close}
 
 
+def _live_quote_session_day(code: str) -> Optional[str]:
+    """行情快照**实际代表**的交易日：盘中=今天，盘前/非交易日=最近一个已收盘交易日。
+
+    为什么必须区分（2026-10-30 错日回填事故）：``_is_latest_closed_session`` 只回答
+    「target_day 是不是最近一个已收盘交易日」，但在**下一交易日盘中**它同样为真
+    （10-29 盘中时最近已收盘交易日就是 10-28），于是把 10-29 的盘中快照当成 10-28 的
+    真实四价写进台账（实测 1,029 行）。行情快照永远只代表「当前正在推送的那一天」，
+    所以真正的护栏是「快照所属交易日 == target_day」，日历不可用时一律不兜底。
+    """
+    try:
+        from src.core.trading_calendar import (
+            get_effective_trading_date,
+            get_market_for_stock,
+            get_market_now,
+            is_market_open,
+        )
+
+        market = get_market_for_stock(code) or "cn"
+        latest_closed = str(get_effective_trading_date(market))[:10]
+        market_now = get_market_now(market)
+    except Exception as exc:  # noqa: BLE001 - 日历不可用时绝不猜日期
+        logger.debug("[NDL] 交易日历不可用，无法判断快照所属交易日 %s: %s", code, exc)
+        return None
+    if latest_closed == market_now.date().isoformat():
+        return latest_closed
+    # 今天尚未收盘：若今天是交易日，行情源推送的就是今天的盘中数据；否则仍是上一交易日。
+    if is_market_open(market, market_now.date()) and market_now.hour * 60 + market_now.minute >= 9 * 60 + 15:
+        return market_now.date().isoformat()
+    return latest_closed
+
+
 def _load_actual_live(code: str, target_day: str) -> Optional[Dict[str, float]]:
-    """行情快照兜底（带进程内缓存），只在「最近一个已收盘交易日」这一格生效。"""
+    """行情快照兜底（带进程内缓存），只在「最近一个已收盘交易日」且快照确属该日时生效。"""
     if not _LIVE_ACTUAL_ENABLED or not _is_latest_closed_session(code, target_day):
+        return None
+    # 盘中拿到的快照属于「今天」，套到昨天那行就是错日回填；必须同日才允许兜底。
+    if _live_quote_session_day(code) != str(target_day)[:10]:
         return None
 
     key = f"{code}|{target_day}"
@@ -1290,6 +1342,201 @@ def verify_pending(*, limit: int = 500, max_rounds: int = 0) -> int:
         conn.close()
 
 
+def _warehouse_bars_for_days(days: List[str]) -> Optional[Dict[tuple, Dict[str, float]]]:
+    """一次连接取回这些交易日的全部日线，返回 ``{(code, day): {open,high,low,close}}``。
+
+    修复历史行要逐条比对，若复用 :func:`_load_actual_from_warehouse` 会为每行开一次
+    DuckDB 连接（全市场数千行），因此这里批量取。
+    """
+    if not days:
+        return {}
+    path = _warehouse_path()
+    if not path.is_file():
+        return None
+    try:
+        con = open_duckdb_readonly(str(path))
+        try:
+            marks = ",".join(["?"] * len(days))
+            fetched = con.execute(
+                "SELECT code, CAST(trade_date AS VARCHAR), open, high, low, close FROM daily_bars "
+                f"WHERE CAST(trade_date AS VARCHAR) IN ({marks})",
+                list(days),
+            ).fetchall()
+        finally:
+            con.close()
+    except Exception as exc:  # noqa: BLE001 - 仓库被写锁占用等，本次不修
+        logger.debug("[NDL] 批量读取仓库日线失败: %s", exc)
+        return None
+    bars: Dict[tuple, Dict[str, float]] = {}
+    for code, day, open_, high, low, close in fetched:
+        if close is None or not day:
+            continue
+        bars[(str(code).upper(), str(day)[:10])] = {
+            "open": _round(open_), "high": _round(high), "low": _round(low), "close": _round(close),
+        }
+    return bars
+
+
+#: 「错日」判定用的交易时段（服务器本地时间与沪深港市场时间一致）。
+_SESSION_WINDOWS = {"cn": (9 * 60 + 30, 15 * 60), "hk": (9 * 60 + 30, 16 * 60)}
+
+
+def _verified_in_later_session(verified_at: Any, target_day: str, code: str) -> bool:
+    """该行是否在「目标日之后的某个交易日盘中」核对。
+
+    这类时点拿到的行情快照代表的是当天盘中价，不可能是目标日收盘——2026-10-29
+    写作 10-28 实际值的事故正是由此产生。只对 A 股/港股按时段判定，其它市场返回
+    ``False``（宁可漏判，不可误清）。
+    """
+    try:
+        stamp = datetime.fromisoformat(str(verified_at or "").strip().replace("T", " ")[:19])
+    except ValueError:
+        return False
+    try:
+        target = date.fromisoformat(str(target_day)[:10])
+    except ValueError:
+        return False
+    if stamp.date() <= target:
+        return False
+    try:
+        from src.core.trading_calendar import get_market_for_stock, is_market_open
+
+        market = get_market_for_stock(code) or "cn"
+        window = _SESSION_WINDOWS.get(market)
+        if window is None or not is_market_open(market, stamp.date()):
+            return False
+        minutes = stamp.hour * 60 + stamp.minute
+        return window[0] <= minutes <= window[1]
+    except Exception as exc:  # noqa: BLE001 - 日历不可用时不判定
+        logger.debug("[NDL] 日历不可用，跳过错日判定 %s %s: %s", code, target_day, exc)
+        return False
+
+
+def repair_verified(
+    *,
+    days: Optional[int] = None,
+    target_date: Optional[str] = None,
+    tolerance_pct: Optional[float] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """重新核对窗口内**已核对**的行，修掉历史错日回填（幂等，可重复执行）。
+
+    背景（2026-10-30 审计）：10-29 盘中跑核对时，仓库还没有 10-28 的日线，
+    ``_load_actual_live`` 用当天盘中快照兜底，把 10-29 的盘中价写成了 10-28 的实际四价。
+    护栏已在取数侧补上（见 :func:`_live_quote_session_day`），这里修历史数据。
+
+    逐行判定：
+      1. **仓库有目标日日线**：与现存 actual 四价对比，任一字段相对偏差超过
+         ``tolerance_pct``（默认 ``KRONOS_NEXT_DAY_REPAIR_TOLERANCE_PCT``=1%）→ 用仓库真值
+         重写 ``actual_*`` / ``dev_*`` 与自动质量标记；容差内视为一致，保持不动。
+      2. **仓库没有目标日日线**：若该行是在「目标日之后的交易日盘中」核对的，实际值必然
+         来自当天盘中快照 → 清空 ``actual_*/dev_*/verified_at`` 回到待核对（仓库补齐后由
+         正常核对流程回填）；其它情况无法判定，保持原样。
+    """
+    days = _LEDGER_KEEP_DAYS if days is None else int(days)
+    tol = float(_REPAIR_TOLERANCE_PCT if tolerance_pct is None else tolerance_pct)
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    result: Dict[str, Any] = {
+        "scanned": 0, "repaired": 0, "cleared": 0, "ok": 0, "no_truth": 0,
+        "dry_run": bool(dry_run), "tolerance_pct": tol,
+    }
+    conn = _connect()
+    try:
+        sql = (
+            "SELECT id, stock_code, target_date, pred_open, pred_high, pred_low, pred_close,"
+            " actual_open, actual_high, actual_low, actual_close, verified_at, actual_quality_reason"
+            " FROM next_day_forecasts WHERE actual_close IS NOT NULL AND target_date >= ?"
+        )
+        params: List[Any] = [cutoff]
+        if target_date:
+            sql += " AND target_date = ?"
+            params.append(str(target_date)[:10])
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        result["scanned"] = len(rows)
+        if not rows:
+            return result
+
+        bars = _warehouse_bars_for_days(sorted({r["target_date"] for r in rows}))
+        if bars is None:
+            # 仓库读不到时不做任何改写：宁可不修，也不能拿旧值当新值。
+            result["warehouse_unavailable"] = True
+            return result
+
+        for row in rows:
+            code = str(row["stock_code"] or "").strip().upper()
+            target = str(row["target_date"])[:10]
+            bar = bars.get((code, target))
+            if bar is None:
+                if _verified_in_later_session(row["verified_at"], target, code):
+                    result["cleared"] += 1
+                    if not dry_run:
+                        conn.execute(
+                            "UPDATE next_day_forecasts SET actual_open = NULL, actual_high = NULL,"
+                            " actual_low = NULL, actual_close = NULL, dev_open_pct = NULL,"
+                            " dev_high_pct = NULL, dev_low_pct = NULL, dev_close_pct = NULL,"
+                            " dev_close_abs = NULL, verified_at = NULL, actual_quality_reason = NULL"
+                            " WHERE id = ?",
+                            (row["id"],),
+                        )
+                else:
+                    result["no_truth"] += 1
+                continue
+
+            worst = 0.0
+            for key, col in (("open", "actual_open"), ("high", "actual_high"),
+                             ("low", "actual_low"), ("close", "actual_close")):
+                stored, truth = row[col], bar.get(key)
+                if truth:
+                    if stored is None:
+                        worst = float("inf")
+                        break
+                    worst = max(worst, abs(float(stored) - float(truth)) / float(truth) * 100.0)
+            if worst <= tol:
+                result["ok"] += 1
+                continue
+
+            devs: Dict[str, Optional[float]] = {}
+            for key, col in (("open", "pred_open"), ("high", "pred_high"),
+                             ("low", "pred_low"), ("close", "pred_close")):
+                pred, act = row[col], bar.get(key)
+                devs[f"dev_{key}_pct"] = (
+                    round((pred - act) / act * 100.0, 3) if (pred is not None and act) else None
+                )
+            dev_close_abs = (
+                round(row["pred_close"] - bar["close"], 3)
+                if (row["pred_close"] is not None and bar.get("close")) else None
+            )
+            reason = str(row.get("actual_quality_reason") or "").strip()
+            if not reason and devs["dev_close_pct"] is not None \
+                    and abs(devs["dev_close_pct"]) > _ACTUAL_DEVIATION_LIMIT_PCT:
+                reason = _ACTUAL_DEVIATION_REASON
+            result["repaired"] += 1
+            if not dry_run:
+                conn.execute(
+                    "UPDATE next_day_forecasts SET actual_open = ?, actual_high = ?,"
+                    " actual_low = ?, actual_close = ?, dev_open_pct = ?, dev_high_pct = ?,"
+                    " dev_low_pct = ?, dev_close_pct = ?, dev_close_abs = ?, verified_at = ?,"
+                    " actual_quality_reason = ? WHERE id = ?",
+                    (
+                        bar.get("open"), bar.get("high"), bar.get("low"), bar.get("close"),
+                        devs["dev_open_pct"], devs["dev_high_pct"], devs["dev_low_pct"],
+                        devs["dev_close_pct"], dev_close_abs,
+                        datetime.now().isoformat(timespec="seconds"),
+                        reason or None, row["id"],
+                    ),
+                )
+        if not dry_run:
+            conn.commit()
+        if result["repaired"] or result["cleared"]:
+            logger.info(
+                "[NDL] 历史核对修复：重写 %d 条、清空 %d 条（容差 %.2f%%）",
+                result["repaired"], result["cleared"], tol,
+            )
+        return result
+    finally:
+        conn.close()
+
+
 def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection] = None) -> int:
     """删除 ``as_of_date`` 早于 N 天的记录（默认 30 天）。返回删除条数。"""
     days = _LEDGER_KEEP_DAYS if keep_days is None else int(keep_days)
@@ -1357,6 +1604,17 @@ def _apply_baseline(row: Dict[str, Any], shown: Optional[Dict[str, Any]]) -> Non
         round(float(base_close) - float(actual_close), 3)
         if (base_close is not None and actual_close is not None) else None
     )
+
+
+def _is_quality_excluded(row: Dict[str, Any]) -> bool:
+    """该行是否因真实四价不可比（除权/行情错位）而必须从精度统计中剔除。
+
+    ``actual_quality_reason`` 非空 = 回填阶段已判定「真实值与预测不同口径」：
+    最典型的是除权（复权前的锚点价 vs 复权后的真实价，比值 0.44~1.95），
+    把这种行计入 MAPE/命中率/覆盖率/榜单，得到的误差不是模型能力而是复权噪声。
+    预测值本身一字不改，仍保留在台账里可追溯；只是不参与统计与排名。
+    """
+    return bool(str(row.get("actual_quality_reason") or "").strip())
 
 
 def _display_by_target_map(days: int) -> Dict[str, Any]:
@@ -1486,6 +1744,13 @@ def grade_row(row: Dict[str, Any]) -> Dict[str, Any]:
     dev = row.get("dev_close_pct")
     if dev is None:
         return {"grade": None, "direction_ok": None, "reason": "未核对"}
+    if _is_quality_excluded(row):
+        # 除权/行情错位：真实值与预测不同口径，定级无意义（见 _is_quality_excluded）。
+        return {
+            "grade": None,
+            "direction_ok": None,
+            "reason": str(row.get("actual_quality_reason") or _ACTUAL_DEVIATION_REASON),
+        }
     anchor = row.get("anchor_close")
     actual = row.get("actual_close")
     # 方向判定跟着基准口径走（面板优先，见 _apply_baseline）
@@ -1534,6 +1799,7 @@ def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         samples = [
             r for r in rows
             if _baseline_price(r, key) is not None and r.get(actual_col)
+            and not _is_quality_excluded(r)
         ]
         n = len(samples)
         if not n:
@@ -1583,6 +1849,7 @@ def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         r for r in rows
         if _baseline_price(r, "high") and _baseline_price(r, "low")
         and r.get("actual_high") and r.get("actual_low") and r.get("anchor_close")
+        and not _is_quality_excluded(r)
     ]
     if band_rows:
         pred_width = [
@@ -1644,10 +1911,16 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
     必须与表格里的同一只股票对齐，否则会出现「表里只有这只股、表头却是全市场」。
     """
     unavailable = _unavailable_count(days=days, code=code)
-    rows = [r for r in list_recent(code=code, days=days, limit=5000) if r.get("actual_close")]
+    # 必须遍历窗口内**全部**行：``list_recent`` 按目标日倒序截断（默认 5000 条），
+    # 单日全盘写入 5,576 行时最新一批就把上限占满，旧批次永远读不到 → verified 恒为 0。
+    verified_rows = [r for r in _iter_ledger_rows(code=code, days=days) if r.get("actual_close")]
+    # 除权/行情错位的行仍算「已核对」，但真实值不可比 → 不参与精度口径，单独计数便于解释。
+    excluded = sum(1 for r in verified_rows if _is_quality_excluded(r))
+    rows = [r for r in verified_rows if not _is_quality_excluded(r)]
     if not rows:
         return {
             "verified": 0,
+            "excluded_quality": excluded,
             "unavailable": unavailable,
             "grades": {},
             "field_thresholds_pct": {"hit_1pct": 1.0, "hit_25pct": 2.5},
@@ -1678,6 +1951,7 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
             covered += int(r["range_low"] <= r["actual_close"] <= r["range_high"])
     result = {
         "verified": len(rows),
+        "excluded_quality": excluded,
         "unavailable": unavailable,
         "mape_mean_pct": round(float(np.mean(ape)), 3),
         "mape_median_pct": round(float(np.median(ape)), 3),
@@ -1719,22 +1993,30 @@ _CSV_COLUMNS = [
     "prob_up", "prob_source", "prob_sigma_pct",
     "prob_market_prior",
     "sample_high", "sample_low", "sample_band_n",
+    "band_mode", "band_width_pre_pct",
     "range_low", "range_high", "range_risk",
     "actual_open", "actual_high", "actual_low", "actual_close",
     "dev_open_pct", "dev_high_pct", "dev_low_pct", "dev_close_pct", "dev_close_abs",
     "grade", "max_dev_field", "predicted_at", "verified_at", "validation_status",
+    # 除权/行情错位的行不参与精度统计（见 _is_quality_excluded），导出时带出原因，
+    # 便于离线核对「为什么这行被剔除」而不是让人怀疑数据丢失。
+    "actual_quality_reason",
 ]
 
 
 def render_csv(*, days: Optional[int] = None, code: Optional[str] = None) -> str:
-    """把留存台账渲染成 CSV 文本（utf-8-sig BOM 由调用方决定是否加）。"""
+    """把留存台账渲染成 CSV 文本（utf-8-sig BOM 由调用方决定是否加）。
+
+    覆盖窗口内**全部**行（``_iter_ledger_rows``），不再受 ``list_recent`` 的 5000 条上限
+    截断——单日全市场写入 5,576 行时，最新一批就会把上限占满，导出会悄悄丢历史行。
+    """
     import csv
     import io
 
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=_CSV_COLUMNS, extrasaction="ignore")
     w.writeheader()
-    for r in list_recent(code=code, days=days, limit=5000):
+    for r in _iter_ledger_rows(code=code, days=days):
         w.writerow({**r, "grade": r.get("grade")})
     return buf.getvalue()
 
@@ -1746,10 +2028,10 @@ def export_csv(*, path: Optional[str] = None, days: Optional[int] = None,
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         path = str(_ledger_path().parent / f"kronos_next_day_ledger_{stamp}.csv")
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    rows = list_recent(code=code, days=days, limit=5000)
+    rows = sum(1 for _ in _iter_ledger_rows(code=code, days=days))
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         f.write(render_csv(days=days, code=code))
-    return {"path": path, "rows": len(rows)}
+    return {"path": path, "rows": rows}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1966,7 +2248,12 @@ def run_market_retention(
     progress_every: int = 200,
     now: Any = None,
 ) -> Dict[str, Any]:
-    """跑一遍全市场（Tier 2 引擎）并写入台账；可重入，已存在的目标日自动跳过。"""
+    """跑一遍全市场（Tier 2 引擎）并写入台账；可重入，已存在的目标日自动跳过。
+
+    ⚠️ 口径提示：本路径直接用引擎四价，**不经过** ``_finalize_display_prices`` 分档加宽，
+    因此写入行的 ``band_mode`` / ``band_width_pre_pct`` 为空（语义 = 未加宽），
+    与 ``next_day_four_price_all`` 的全量路径不同；离线复核需按「未加宽」处理这些行。
+    """
     codes = _market_codes(limit=limit, min_amount_yi=min_amount_yi)
     if not codes:
         return {"success": False, "message": "仓库不可用或没有可用代码", "total": 0}
@@ -2172,12 +2459,16 @@ def start_backtest_scheduler(interval_seconds: Optional[int] = None) -> "threadi
 
 def _main() -> int:
     ap = argparse.ArgumentParser(description="下一交易日预测历史留存台账")
-    ap.add_argument("cmd", choices=["verify", "prune", "list", "stats", "export", "backtest", "market", "validate"])
+    ap.add_argument("cmd", choices=["verify", "repair", "prune", "list", "stats", "export", "backtest", "market", "validate"])
     ap.add_argument("--code", default="")
     ap.add_argument("--days", type=int, default=None)
     ap.add_argument("--limit", type=int, default=0,
                     help="0=默认（list 缺省 200 条；verify 只作页大小、缺省 500，扫描不设上限）")
     ap.add_argument("--out", default="", help="export 的输出路径（缺省自动命名）")
+    ap.add_argument("--target-date", default="", help="repair：只修该目标日（缺省修窗口内全部）")
+    ap.add_argument("--tolerance-pct", type=float, default=None,
+                    help=f"repair：与仓库日线的容差（缺省 {_REPAIR_TOLERANCE_PCT}%%）")
+    ap.add_argument("--dry-run", action="store_true", help="repair：只统计不写库")
     ap.add_argument("--min-amount-yi", type=float, default=0.0,
                     help="market：只留存当日成交额不低于该值（亿元）的标的，0=全盘")
     args = ap.parse_args()
@@ -2186,6 +2477,17 @@ def _main() -> int:
         # verify_pending 现在会**按页扫完**所有待核对行（最老优先）；--limit 只决定页大小，
         # 0（未传）时用默认页。手工补跑不再只扫最近若干条。
         print(f"回填 {verify_pending(limit=args.limit or 500)} 条")
+    elif args.cmd == "repair":
+        print(json.dumps(
+            repair_verified(
+                days=args.days,
+                target_date=args.target_date or None,
+                tolerance_pct=args.tolerance_pct,
+                dry_run=args.dry_run,
+            ),
+            ensure_ascii=False,
+            indent=2,
+        ))
     elif args.cmd == "prune":
         print(f"清理 {prune(keep_days=args.days)} 条")
     elif args.cmd == "export":
