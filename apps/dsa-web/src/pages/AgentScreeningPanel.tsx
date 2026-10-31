@@ -992,8 +992,8 @@ export const AgentScreeningPanel: React.FC = () => {
         <TrackedPredictionsPanel />
 
         {/* 控制台 */}
-        <div className="border border-border/50 bg-card rounded-2xl p-5 shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
+        <div className="rounded-2xl border border-border/50 bg-card p-3.5 shadow-sm md:p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-2 md:mb-5 md:gap-4">
             <div>
               <h2 className="text-base font-bold text-foreground flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary" /> {uiText('auto.pages.11')}
@@ -1062,7 +1062,7 @@ export const AgentScreeningPanel: React.FC = () => {
           </div>
 
           {/* 用户自定义价格筛选条件 */}
-          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/50 bg-surface/30 px-4 py-3">
+          <div className="mb-3 flex flex-wrap items-center gap-2.5 rounded-xl border border-border/50 bg-surface/30 px-3 py-2 md:mb-4 md:gap-3 md:px-4 md:py-3">
             <div className="flex items-center gap-1.5 text-xs text-secondary-text">
               <TrendingUp className="h-3.5 w-3.5 text-primary" />
               <span>{uiText('auto.pages.16')}</span>
@@ -1105,7 +1105,7 @@ export const AgentScreeningPanel: React.FC = () => {
           </div>
 
           {/* 用户自定义筛选指令（对接「策略方向总纲」D 方向） */}
-          <div className="mb-4 rounded-xl border border-border/50 bg-surface/30 px-4 py-3">
+          <div className="mb-3 rounded-xl border border-border/50 bg-surface/30 px-3 py-2 md:mb-4 md:px-4 md:py-3">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-1.5 text-xs text-secondary-text">
                 <FileJson className="h-3.5 w-3.5 text-amber-400" />
@@ -1198,7 +1198,7 @@ export const AgentScreeningPanel: React.FC = () => {
           </div>
 
           {/* 自动留存开关 */}
-          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/50 bg-surface/30 px-4 py-3">
+          <div className="mb-3 flex flex-wrap items-center gap-2.5 rounded-xl border border-border/50 bg-surface/30 px-3 py-2 md:mb-4 md:gap-3 md:px-4 md:py-3">
             <label className="flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
