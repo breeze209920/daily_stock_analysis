@@ -40,10 +40,13 @@ vi.mock('../../../api/youzi', () => ({
 
 // 可见行预热只负责"把可见的卡喂给行情预取"，预取本身的节流/去重在 quotePrefetch 用例里守
 const { prefetchQuotesMock } = vi.hoisted(() => ({ prefetchQuotesMock: vi.fn() }));
+const { getStocksMock } = vi.hoisted(() => ({
+  getStocksMock: vi.fn().mockResolvedValue({ items: {}, missing: [], meta: null }),
+}));
 vi.mock('../../../utils/quotePrefetch', () => ({ prefetchQuotes: prefetchQuotesMock }));
 vi.mock('../../../api/jiayiScore', () => ({
   jiayiScoreApi: {
-    getStocks: vi.fn().mockResolvedValue({ items: {}, missing: [], meta: null }),
+    getStocks: getStocksMock,
     getMeta: vi.fn().mockResolvedValue(null),
   },
 }));
@@ -117,23 +120,36 @@ const items: StockBarItemType[] = [
 const mockedGetAssessments = vi.mocked(valueAssessmentApi.getValueAssessments);
 const mockedGetLinkedStocks = vi.mocked(newsLinkApi.getLinkedStocks);
 
-// 放在文件靠前执行：LC 排序断言依赖行情 map 的纯净初始态，避免先前用例残留的全局 mock 影响顺序
+// 放在文件靠前执行：LC 排序断言依赖评分快照 mock 的纯净初始态
 describe('StockBar LC 排序', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    getStocksMock.mockResolvedValue({ items: {}, missing: [], meta: null });
     vi.mocked(screeningApi.getLatestTask).mockReset();
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
     getEngineSignalsMock.mockReset();
     getEngineSignalsMock.mockResolvedValue({ items: [], cached: false });
   });
 
-  it('默认按 LC（低→收）降序排列，缺失 LC 的卡片沉底', async () => {
-    // 今LC =（现价 - 今日最低）/ 今日最低：茅台 +20% > 宁德 +10% > 平安 +5%；比亚迪无行情 → 沉底
+  afterEach(() => {
+    getStocksMock.mockResolvedValue({ items: {}, missing: [], meta: null });
+  });
+
+  it('严格按预测 OHLC 的预LC 降序排列，无预测的卡片沉底（实时 LC 不参与排名）', async () => {
+    // 预LC =（预测收盘 - 预测最低）/ 预测最低：茅台 +20% > 宁德 +10% > 平安 +5%
+    getStocksMock.mockResolvedValue({
+      items: {
+        '600519': { prediction: { low: 10, close: 12 } },
+        '300750': { prediction: { low: 10, close: 11 } },
+        '000001': { prediction: { low: 10, close: 10.5 } },
+      },
+      missing: [],
+      meta: null,
+    });
+    // 比亚迪没有预测四价，但实时 LC 高达 +50% —— 仍必须沉底
     mockQuotes = new Map([
-      ['600519', { stockCode: '600519', price: 12, low: 10, changePct: 3 }],
-      ['000001', { stockCode: '000001', price: 10.5, low: 10, changePct: 1 }],
-      ['300750', { stockCode: '300750', price: 11, low: 10, changePct: 2 }],
+      ['002594', { stockCode: '002594', price: 15, low: 10, changePct: 5 }],
     ]);
     render(
       <SWRConfig value={{ provider: () => new Map() }}>
@@ -143,6 +159,7 @@ describe('StockBar LC 排序', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
     await waitFor(
       () => {
+        expect(getStocksMock).toHaveBeenCalled();
         const buttons = screen.getAllByRole('button', { name: /历史记录$/ });
         const names = buttons.map((b) => b.getAttribute('aria-label') || '');
         const idx = (code: string) => names.findIndex((n) => n.includes(code));

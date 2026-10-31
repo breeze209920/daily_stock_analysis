@@ -101,27 +101,20 @@ const STOCK_BAR_TABS: { key: StockBarTab; label: string; dot: string; Icon: Reac
 type StockBarSortMode = 'lc' | 'value' | 'engine' | 'pct';
 
 const STOCK_BAR_SORTS: { key: StockBarSortMode; label: string; title: string; badge?: string }[] = [
-  { key: 'lc', label: 'LC', title: '按 LC（低→收）预测涨幅降序：预LC 优先，缺失回落实时LC，均缺失沉底' },
+  { key: 'lc', label: 'LC', title: '按预测 OHLC 的 LC（预测最低→预测收盘）涨幅降序；无预测四价的卡片沉底' },
   { key: 'value', label: '价值', title: '按时效价值分与红利权益优先排序' },
   { key: 'engine', label: '引擎', title: '按智能引擎多周期综合评分降序（≥62 看多 / ≤38 看空）' },
   { key: 'pct', label: '涨幅', title: '预测未来3天上涨趋势与涨幅降序（展示预测数据与依据）' },
 ];
 
 /**
- * 排名用 LC（低→收）涨幅：
- * 1. 预LC =（预测最低价 → 预测收盘）/ 预测最低价；
- * 2. 无预测四价时回落实时 LC =（今日最低 → 最新价）/ 今日最低；
- * 3. 两者都缺失返回 null（排序沉底）。
+ * 排名用 LC：严格取预测 OHLC 的预LC =（预测收盘 - 预测最低）/ 预测最低。
+ * 没有预测四价（或最低/收盘缺失）的卡片返回 null，排序时沉底。
+ * 注意：按用户口径，排名不参与实时 LC 兜底——实时 LC 只用于卡片展示。
  */
-function computeRankLcPct(
-  prediction: JiayiPrediction | null | undefined,
-  quote: { low?: number | null; price?: number | null } | undefined,
-): number | null {
+function computeForecastLcPct(prediction: JiayiPrediction | null | undefined): number | null {
   if (prediction?.low != null && prediction.low > 0 && prediction.close != null) {
     return ((prediction.close - prediction.low) / prediction.low) * 100;
-  }
-  if (quote?.low != null && quote.low > 0 && quote.price != null) {
-    return ((quote.price - quote.low) / quote.low) * 100;
   }
   return null;
 }
@@ -1004,10 +997,10 @@ export const StockBar: React.FC<StockBarProps> = ({
       if (isAPinned && !isBPinned) return -1;
       if (!isAPinned && isBPinned) return 1;
 
-      // 0. LC 视角（默认）：预LC 优先、缺失回落实时 LC，降序；两边都缺失时按实时涨幅兜底
+      // 0. LC 视角（默认）：严格按预测四价的预LC 降序，无预测的卡片一律沉底
       if (sortMode === 'lc') {
-        const aLc = computeRankLcPct(predictionsByCode.get(a.stockCode), quotes.get(a.stockCode));
-        const bLc = computeRankLcPct(predictionsByCode.get(b.stockCode), quotes.get(b.stockCode));
+        const aLc = computeForecastLcPct(predictionsByCode.get(a.stockCode));
+        const bLc = computeForecastLcPct(predictionsByCode.get(b.stockCode));
         if (aLc !== null && bLc === null) return -1;
         if (aLc === null && bLc !== null) return 1;
         if (aLc !== null && bLc !== null && aLc !== bLc) return bLc - aLc;

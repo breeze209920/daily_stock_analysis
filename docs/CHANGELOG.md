@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
-- [改进] **个股栏 OHLC 卡片 LC 换行显示 + 全栏按 LC 降序排名**（`apps/dsa-web/src/components/history/StockBar.tsx`、`StockBarItem.tsx`）：LC（低→收）涨幅单独换行并右对齐，四价格子不再被 LC 挤压导致数字截断；新增「LC」排序并设为默认——预LC 优先、无预测时回落实时 LC，降序排列，缺失 LC 的卡片沉底，页签/筛选结构保持不变。
+- [改进] **个股栏 OHLC 卡片 LC 换行显示 + 全栏按预测 LC 降序排名**（`apps/dsa-web/src/components/history/StockBar.tsx`、`StockBarItem.tsx`）：LC（低→收）涨幅单独换行并右对齐，四价格子不再被 LC 挤压导致数字截断；新增「LC」排序并设为默认——严格按预测 OHLC 的预LC（预测最低→预测收盘）降序，无预测四价的卡片一律沉底，实时 LC 只用于展示不参与排名。
 - [新功能] **个股栏卡片价格下方新增「预测 / 实时 OHLC + LC」**（`apps/dsa-web/src/components/history/StockBarItem.tsx`、`StockBar.tsx`）：按「T+0 实时监控矩阵」口径展示下一交易日固定预测四价（O/H/L/C，涨红跌绿以上一昨收为基准）与实时四价（盘中「收」为最新价），并计算两条 LC（低→收）幅度：预LC = 预测最低价→预测收盘，今LC = 今日最低→现价；预测四价由个股栏批量取评分快照（与 T+0 矩阵同源），无预测/无行情时整块隐藏。
 - [新功能] **个股栏卡片新增「监」按钮**（`apps/dsa-web/src/components/history/StockBarItem.tsx`）：名称+代码后加一个小号「监」开关，点击即加入/移出「T+0 实时监控矩阵」；加入后会请求首页滚动定位到矩阵，已加入时按钮高亮（琥珀色）并支持再次点击移出，市场阶段卡片不显示该按钮。
 - [修复] **个股栏卡片股票名称被状态标签挤截断**（`apps/dsa-web/src/components/history/StockBarItem.tsx`）：标题行只保留名称 + 代码，CES 决策徽标（条件入场 / 暂缓等）移到价格行右对齐，大盘卡片的「大盘」徽标移到下方 meta 行（与市场阶段同一组），「照搬 | 重跑」、评级升降箭头与「数据陈旧」等辅助标签统一下移到独立一行并允许换行，窄栏下名称与代码不再被挤压显示为省略号。
