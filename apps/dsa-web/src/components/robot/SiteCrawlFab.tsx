@@ -12,10 +12,11 @@ const pickRunningJob = (items: SiteCrawlJob[]): SiteCrawlJob | null =>
   items.find((item) => ACTIVE_STATUSES.has(item.status)) ?? null;
 
 /**
- * 全站抓取的悬浮入口：空闲时是「全站爬虫」圆形按钮，有任务在跑时展开为
+ * 全站抓取的悬浮入口：空闲时是「全站爬虫」按钮，有任务在跑时展开为
  * 「全页自动采集中 · N/M 页」，点击进入 `/site-crawler` 查看详情与结果分析。
  *
- * 只在桌面端显示，移动端入口由导航抽屉承载，避免压住底部常驻导航。
+ * 移动端与桌面端都显示：移动端上移到 `8rem`，避开底部常驻浮标横排；
+ * 桌面端维持 `20rem`，位于既有蜘蛛 / 助手浮标上方。
  */
 export const SiteCrawlFab: React.FC = () => {
   const [job, setJob] = useState<SiteCrawlJob | null>(null);
@@ -47,10 +48,7 @@ export const SiteCrawlFab: React.FC = () => {
   const maxPages = job?.request?.max_pages ?? 0;
 
   return (
-    <div
-      className="fixed right-6 z-[92] hidden flex-col items-end gap-2 lg:flex"
-      style={{ bottom: 'calc(20rem + env(safe-area-inset-bottom))' }}
-    >
+    <div className="fixed right-6 z-[92] flex flex-col items-end gap-2 bottom-[calc(8rem+env(safe-area-inset-bottom))] lg:bottom-[calc(20rem+env(safe-area-inset-bottom))]">
       {job ? (
         <button
           type="button"
@@ -75,13 +73,14 @@ export const SiteCrawlFab: React.FC = () => {
         onClick={() => navigate('/site-crawler')}
         aria-label={uiText('siteCrawler.fab.idle')}
         title={uiText('siteCrawler.fab.idle')}
-        className="flex h-9 w-9 items-center justify-center rounded-full border border-border/60 bg-background/95 text-foreground shadow-lg backdrop-blur transition-transform hover:scale-105 hover:border-primary/50"
+        className="flex items-center gap-2 rounded-full border border-border/60 bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur transition-transform hover:scale-[1.02] hover:border-primary/50"
       >
         {job ? (
           <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
         ) : (
           <Bug className="h-4 w-4 text-primary" strokeWidth={1.8} />
         )}
+        <span>{uiText('siteCrawler.fab.idle')}</span>
       </button>
     </div>
   );
