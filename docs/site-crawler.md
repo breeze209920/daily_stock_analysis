@@ -50,7 +50,7 @@ print(summary["runDir"], summary["stats"]["pages_crawled"])
 3. 点击「开始抓取」后任务在后台运行，页面每 2 秒轮询状态与实时统计；
 4. 任务成功后点「下载结果 zip」即可获取 `pages.jsonl` / `structured.jsonl` / `pages.csv` / `links.csv` / `manifest.json`；
 5. 成功任务下方自动展示「结果分析」：页面总数、有内容页数、平均 / 最长字数、页面类型分布，以及页面清单（标题、类型、字数、深度，标题可直接打开原页）；
-6. 桌面端右侧另有蜘蛛悬浮入口（`apps/dsa-web/src/components/robot/SiteCrawlFab.tsx`）：空闲时是「全站爬虫」圆形按钮，有任务运行时展开为「全页自动采集中 · N/M 页」，点击进入本页；
+6. 首页与各内容页右侧常驻「全站爬虫」悬浮入口（`apps/dsa-web/src/components/robot/SiteCrawlFab.tsx`，桌面与移动端均显示）：空闲时显示为「全站爬虫」胶囊按钮，有任务运行时展开为「全页自动采集中 · N/M 页」，点击进入本页；移动端上移到 8rem 避开底部浮标横排，桌面端位于既有蜘蛛 / 助手浮标上方；
 7. 下方「最近任务」列出当前进程内的历史任务，点击可查看统计、重新下载或查看结果分析。
 
 ## HTTP 接口
