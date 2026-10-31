@@ -25,7 +25,7 @@ interface T0State {
 }
 
 /** T0 盯盘统一以「剥离交易所前后缀」的裸码为 key（含北交所 BJ）。 */
-function normalizeT0Code(code: string): string {
+export function normalizeT0Code(code: string): string {
   return code.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, '');
 }
 

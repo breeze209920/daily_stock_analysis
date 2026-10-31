@@ -1,9 +1,11 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { StockBarItemComponent } from '../StockBarItem';
 import type { StockBarItem } from '../../../types/analysis';
 import type { RealtimeQuote } from '../../../api/kline';
 import type { YouziOverviewItem } from '../../../api/youzi';
+import { useT0Store } from '../../../stores/t0Store';
+import { useStockPoolStore } from '../../../stores/stockPoolStore';
 
 vi.mock('../../charts/IntradayMiniChart', () => ({
   IntradayMiniChart: () => <div data-testid="intraday-mini" />,
@@ -159,6 +161,78 @@ describe('StockBarItemComponent', () => {
     expect(within(meta).getByTestId('history-card-badge')).toBeInTheDocument();
     expect(within(badge).getByText('大盘')).toBeInTheDocument();
     expect(within(meta).getByText('CN · 非交易日')).toBeVisible();
+  });
+
+  it('「监」按钮把个股加入 T+0 监控矩阵，再次点击移出', () => {
+    useT0Store.setState({ t0Watchlist: [] });
+    useStockPoolStore.setState({ t0NavSeq: 0 });
+
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    const button = screen.getByTestId('stock-bar-t0-toggle');
+    expect(button).toHaveTextContent('监');
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(button);
+    expect(useT0Store.getState().t0Watchlist).toContain('600519');
+    // 加入后请求首页滚动定位到 T+0 监控矩阵
+    expect(useStockPoolStore.getState().t0NavSeq).toBe(1);
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(button);
+    expect(useT0Store.getState().t0Watchlist).not.toContain('600519');
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('价格下方展示预测/实时 OHLC 与 LC（低→收）', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        quote={{
+          stockCode: '600519',
+          price: 10.9,
+          open: 10.5,
+          high: 11.0,
+          low: 10.2,
+          prevClose: 10.4,
+          changePct: 4.81,
+        }}
+        prediction={{
+          open: 10.6,
+          high: 11.2,
+          low: 10.0,
+          close: 11.0,
+          prevClose: 10.4,
+          confidence: 0.6,
+          probUp: 0.7,
+          changePct: 5.77,
+          source: 'panel',
+          targetDate: '2026-11-02',
+          rawOpen: 10.6,
+          rawHigh: 11.2,
+          rawLow: 10.0,
+          rawClose: 11.0,
+        }}
+      />,
+    );
+
+    const predRow = screen.getByTestId('stock-bar-pred-ohlc');
+    expect(within(predRow).getByText('11.00')).toBeInTheDocument();
+    // 预LC =（预测收 11.0 - 预测低 10.0）/ 10.0 = +10.00%
+    expect(screen.getByTestId('stock-bar-pred-lc')).toHaveTextContent('LC +10.00%');
+
+    const dayRow = screen.getByTestId('stock-bar-day-ohlc');
+    expect(within(dayRow).getByText('10.90')).toBeInTheDocument();
+    // 今LC =（现价 10.9 - 今日低 10.2）/ 10.2 ≈ +6.86%
+    expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent('LC +6.86%');
   });
 
   it('shows timing score and five-factor breakdown as the assessment basis', () => {

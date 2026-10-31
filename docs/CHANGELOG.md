@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [新功能] **个股栏卡片价格下方新增「预测 / 实时 OHLC + LC」**（`apps/dsa-web/src/components/history/StockBarItem.tsx`、`StockBar.tsx`）：按「T+0 实时监控矩阵」口径展示下一交易日固定预测四价（O/H/L/C，涨红跌绿以上一昨收为基准）与实时四价（盘中「收」为最新价），并计算两条 LC（低→收）幅度：预LC = 预测最低价→预测收盘，今LC = 今日最低→现价；预测四价由个股栏批量取评分快照（与 T+0 矩阵同源），无预测/无行情时整块隐藏。
+- [新功能] **个股栏卡片新增「监」按钮**（`apps/dsa-web/src/components/history/StockBarItem.tsx`）：名称+代码后加一个小号「监」开关，点击即加入/移出「T+0 实时监控矩阵」；加入后会请求首页滚动定位到矩阵，已加入时按钮高亮（琥珀色）并支持再次点击移出，市场阶段卡片不显示该按钮。
 - [修复] **个股栏卡片股票名称被状态标签挤截断**（`apps/dsa-web/src/components/history/StockBarItem.tsx`）：标题行只保留名称 + 代码，CES 决策徽标（条件入场 / 暂缓等）移到价格行右对齐，大盘卡片的「大盘」徽标移到下方 meta 行（与市场阶段同一组），「照搬 | 重跑」、评级升降箭头与「数据陈旧」等辅助标签统一下移到独立一行并允许换行，窄栏下名称与代码不再被挤压显示为省略号。
 - [修复] **页面快照分片覆盖导致采集数据丢失**（`api/v1/endpoints/crawler.py`）：落库原先每次用当前分片覆盖 `items`，后一片会抹掉前一片。现按 `itemKey` 幂等合并分片，按 `page_key` 维护多页账本（`pages`/`pageCount`/全 run `itemCount`），补齐字段截断、非法条目拒绝与 `itemsTruncated`/`itemsRejected` 反馈，并兼容迁移旧的单页快照格式。
 - [改进] **页面快照写入原子化与异常隔离**（`api/v1/endpoints/crawler.py`）：改为临时文件 + `fsync` + `os.replace` 原子写，失败时清理临时文件并保留旧账本；损坏 JSON 隔离为 `.corrupt-*` 后跳过；新增 `DSA_CRAWLER_MAX_PAGE_ITEMS` / `DSA_CRAWLER_MAX_SITE_PAGES` 上限，落库异常由接口返回 HTTP 500 而不是静默丢数据。

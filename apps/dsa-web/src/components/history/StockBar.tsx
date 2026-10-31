@@ -22,6 +22,7 @@ import useSWR from 'swr';
 import { LayoutGroup, motion } from 'framer-motion';
 import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { valueAssessmentApi, type ValueAssessment } from '../../api/valueAssessment';
+import { jiayiScoreApi, type JiayiPrediction } from '../../api/jiayiScore';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
 import {
   stockForecastApi,
@@ -778,6 +779,34 @@ export const StockBar: React.FC<StockBarProps> = ({
     return map;
   }, [forecastData]);
 
+  // 2.1 下一交易日固定预测四价：与「T+0 实时监控矩阵」「四价强弱榜」同源（评分快照只读）
+  const { data: fourPriceData } = useSWR(
+    assessmentCodesKey ? ['stock-bar-four-price', assessmentCodesKey] : null,
+    () => jiayiScoreApi.getStocks(barStockCodes),
+    {
+      refreshInterval: 10 * 60_000,
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+      shouldRetryOnError: false,
+    },
+  );
+
+  const predictionsByCode = useMemo(() => {
+    const map = new Map<string, JiayiPrediction>();
+    if (fourPriceData?.items) {
+      Object.entries(fourPriceData.items).forEach(([key, value]) => {
+        if (!value?.prediction) return;
+        const upper = key.toUpperCase();
+        map.set(upper, value.prediction);
+        map.set(
+          upper.replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, ''),
+          value.prediction,
+        );
+      });
+    }
+    return map;
+  }, [fourPriceData]);
+
   // 3. 分红红利机会与权益获取条件
   const { data: dividendData, mutate: mutateDividends } = useSWR(
     assessmentCodesKey ? `/api/v1/stocks/dividend-opportunities?codes=${assessmentCodesKey}` : null,
@@ -1253,6 +1282,7 @@ export const StockBar: React.FC<StockBarProps> = ({
           assessment={assessmentsByCode.get(code) || null}
           engineSignal={engineSignalsByCode.get(code)}
           forecast={forecastsByCode.get(code) || null}
+          prediction={predictionsByCode.get(code) ?? null}
           dividend={dividendsByCode.get(code) || null}
           strategy={strategyByCode.get(code) ?? null}
           chip={chipByCode.get(code)}
@@ -1280,6 +1310,7 @@ export const StockBar: React.FC<StockBarProps> = ({
     isQuotesLoading,
     assessmentsByCode,
     forecastsByCode,
+    predictionsByCode,
     dividendsByCode,
     isMarketReview,
     lockedInfoOf,
