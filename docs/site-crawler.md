@@ -41,6 +41,16 @@ summary = SiteCrawler(config).crawl()
 print(summary["runDir"], summary["stats"]["pages_crawled"])
 ```
 
+## Web 入口
+
+登录后从「系统 → 全站爬虫」进入（路由 `/site-crawler`），页面提供与接口一致的配置项：
+
+1. 填写起始 URL、页数与深度，选择 `http` / `browser` 导航模式与 LLM 模式；
+2. 可调整请求间隔、分页序列上限、robots / sitemap / 同站开关，以及 URL 白名单 / 黑名单；
+3. 点击「开始抓取」后任务在后台运行，页面每 2 秒轮询状态与实时统计；
+4. 任务成功后点「下载结果 zip」即可获取 `pages.jsonl` / `structured.jsonl` / `pages.csv` / `links.csv` / `manifest.json`；
+5. 下方「最近任务」列出当前进程内的历史任务，点击可查看统计或重新下载。
+
 ## HTTP 接口
 
 服务端启动后（`python main.py --serve` 或 `uvicorn server:app`）可通过 `/api/v1/site-crawler` 发起异步任务。

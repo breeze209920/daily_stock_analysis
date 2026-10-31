@@ -7,6 +7,7 @@ import {
   BriefcaseBusiness,
   Coins,
   Grid3x3,
+  Globe,
   Home,
   Landmark,
   MessageSquareQuote,
@@ -95,6 +96,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     items: [
       { key: 'tools', labelKey: 'layout.nav.tools', to: '/tools', icon: Wrench },
       { key: 'settings', labelKey: 'layout.nav.settings', to: '/settings', icon: Settings2 },
+      { key: 'site-crawler', labelKey: 'layout.nav.siteCrawler', to: '/site-crawler', icon: Globe, tag: 'ops' },
       { key: 'server-files', labelKey: 'layout.nav.serverFiles', to: '/server-files', icon: Server, tag: 'ops' },
       { key: 'trading-platform', labelKey: 'layout.nav.tradingPlatform', to: '/trading-platform', icon: Landmark, tag: 'ops' },
     ],
