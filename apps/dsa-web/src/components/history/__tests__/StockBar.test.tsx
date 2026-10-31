@@ -71,9 +71,18 @@ vi.mock('../../../api/lockedStocks', () => ({
   },
 }));
 
-vi.mock('../../../stores/t0Store', () => ({
-  useT0Store: { getState: () => ({ ensureT0: vi.fn() }) },
-}));
+vi.mock('../../../stores/t0Store', () => {
+  const state = { t0Watchlist: [] as string[], toggleT0: vi.fn(), ensureT0: vi.fn() };
+  const useT0Store = Object.assign(
+    (selector: (snapshot: typeof state) => unknown) => selector(state),
+    { getState: () => state },
+  );
+  return {
+    useT0Store,
+    normalizeT0Code: (code: string) =>
+      code.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, ''),
+  };
+});
 
 // 做T信号尾盘纪律（北京时间 14:40 后强制平仓）会让全天任意时段跑测试产生时间依赖，
 // 固定为非尾盘时段，保证用例在任何运行时间稳定通过

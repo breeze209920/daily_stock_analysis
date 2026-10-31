@@ -33,9 +33,18 @@ vi.mock('../../../api/lockedStocks', () => ({
   lockedStocksApi: { getLockedStocks: getLockedStocksMock },
 }));
 
-vi.mock('../../../stores/t0Store', () => ({
-  useT0Store: { getState: () => ({ ensureT0: vi.fn() }) },
-}));
+vi.mock('../../../stores/t0Store', () => {
+  const state = { t0Watchlist: [] as string[], toggleT0: vi.fn(), ensureT0: vi.fn() };
+  const useT0Store = Object.assign(
+    (selector: (snapshot: typeof state) => unknown) => selector(state),
+    { getState: () => state },
+  );
+  return {
+    useT0Store,
+    normalizeT0Code: (code: string) =>
+      code.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, ''),
+  };
+});
 
 vi.mock('../../../hooks/usePriceAlert', () => ({
   getStockPriceAlerts: getStockPriceAlertsMock,

@@ -23,13 +23,37 @@ import { resolveStockCategoryTag } from '../../utils/stockCategoryHelper';
 import { CallAuctionBadge } from '../auction/CallAuctionBadge';
 import type { CallAuctionEvaluation } from '../../types/callAuction';
 import type { YouziOverviewItem } from '../../api/youzi';
+import type { JiayiPrediction } from '../../api/jiayiScore';
 import { StockBarPeopleSignal } from './StockBarPeopleSignal';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
+import { normalizeT0Code, useT0Store } from '../../stores/t0Store';
 import { uiText } from '../../i18n/translate';
 
 /** 五维评估因子说明：评分 = 五维加权（趋势25%/动量20%/位置20%/量能15%/市场20%） */
 const FACTOR_KEYS = ['trend', 'momentum', 'position', 'volume', 'market'] as const;
 type FactorKey = typeof FACTOR_KEYS[number];
+
+/** OHLC 单元格红绿：以昨收为基准（A 股口径：涨红跌绿），与 T+0 监控矩阵一致。 */
+function ohlcPointTone(value: number | null | undefined, base: number | null | undefined): string {
+  if (value == null || base == null || base <= 0) return 'text-foreground';
+  if (value > base) return 'text-danger';
+  if (value < base) return 'text-success';
+  return 'text-muted-text';
+}
+
+/** LC（低→收）百分比文案：正值带 + 号，缺失显示 --。 */
+function formatLcPct(pct: number | null): string {
+  if (pct == null) return '--';
+  return `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`;
+}
+
+/** LC（低→收）百分比颜色：涨红跌绿，缺失弱化。 */
+function lcTone(pct: number | null): string {
+  if (pct == null) return 'text-muted-text/60';
+  if (pct > 0) return 'text-danger';
+  if (pct < 0) return 'text-success';
+  return 'text-muted-text';
+}
 
 const FACTOR_META: Record<FactorKey, { label: string; desc: string }> = {
   trend: { label: '趋势', desc: '均线多头排列、价格站上关键均线（权重 25%）' },
@@ -86,6 +110,8 @@ interface StockBarItemProps {
   engineSignal?: EngineSignalItem;
   /** 未来 3 天上涨趋势与期望涨幅预测 */
   forecast?: TrendForecastItem | null;
+  /** 下一交易日固定预测四价（与「T+0 实时监控矩阵」同源，用于卡面预测 OHLC + 预LC） */
+  prediction?: JiayiPrediction | null;
   /** 分红红利机会与权益获取条件 */
   dividend?: DividendOpportunityItem | null;
   /** MA5 五大规则策略结果（解决"无技术数据"：由父组件批量预取后传入） */
@@ -130,6 +156,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   assessment = null,
   engineSignal,
   forecast = null,
+  prediction = null,
   dividend = null,
   strategy = null,
   chip = undefined,
@@ -143,6 +170,65 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 }) => {
 
   const { language, t } = useUiLanguage();
+  // T+0 盯盘开关：加入/移出监控矩阵，加入时顺带把首页矩阵滚动到可视区
+  const t0Watchlist = useT0Store((state) => state.t0Watchlist);
+  const toggleT0 = useT0Store((state) => state.toggleT0);
+  const markT0Nav = useStockPoolStore((state) => state.markT0Nav);
+  const t0Watched = React.useMemo(
+    () => t0Watchlist.includes(normalizeT0Code(item.stockCode)),
+    [item.stockCode, t0Watchlist],
+  );
+  const handleT0Toggle = React.useCallback(() => {
+    toggleT0(item.stockCode);
+    if (!t0Watched) {
+      markT0Nav();
+    }
+  }, [item.stockCode, markT0Nav, t0Watched, toggleT0]);
+
+  // 预测 / 实时 OHLC + LC（低→收）：与「T+0 实时监控矩阵」同一口径。
+  // 预测取下一交易日固定评分快照；实时「收」盘中为最新价，收盘后为当日收盘。
+  const predOhlcPoints = [
+    { key: 'open', label: 'O', value: prediction?.open ?? null },
+    { key: 'high', label: 'H', value: prediction?.high ?? null },
+    { key: 'low', label: 'L', value: prediction?.low ?? null },
+    { key: 'close', label: 'C', value: prediction?.close ?? null },
+  ];
+  const hasPredOhlc = predOhlcPoints.some((point) => point.value != null && point.value > 0);
+  const predLcPct = prediction?.low != null && prediction.low > 0 && prediction.close != null
+    ? ((prediction.close - prediction.low) / prediction.low) * 100
+    : null;
+  const dayOhlcPoints = [
+    { key: 'open', label: 'O', value: quote?.open ?? null },
+    { key: 'high', label: 'H', value: quote?.high ?? null },
+    { key: 'low', label: 'L', value: quote?.low ?? null },
+    { key: 'close', label: 'C', value: quote?.price ?? null },
+  ];
+  const hasDayOhlc = dayOhlcPoints.some((point) => point.value != null && point.value > 0);
+  const dayLcPct = quote?.low != null && quote.low > 0 && quote.price != null
+    ? ((quote.price - quote.low) / quote.low) * 100
+    : null;
+  const ohlcRows = [
+    {
+      key: 'pred',
+      label: uiText('stockBar.ohlcPred'),
+      hint: `${uiText('stockBar.ohlcPredHint')}${prediction?.targetDate ? ` · ${prediction.targetDate}` : ''}`,
+      points: predOhlcPoints,
+      base: prediction?.prevClose ?? null,
+      pct: predLcPct,
+      accent: true,
+      visible: hasPredOhlc,
+    },
+    {
+      key: 'day',
+      label: uiText('stockBar.ohlcDay'),
+      hint: uiText('stockBar.ohlcDayHint'),
+      points: dayOhlcPoints,
+      base: quote?.prevClose ?? null,
+      pct: dayLcPct,
+      accent: false,
+      visible: hasDayOhlc,
+    },
+  ];
   // 悬停预取：池条目预取公共池那份报告（按代码），本账户记录预取历史详情（按 recordId）
   const prefetchItem = React.useCallback(() => {
     const store = useStockPoolStore.getState();
@@ -479,6 +565,31 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               <span className="shrink-0 text-xs font-mono font-medium text-secondary-text">
                 {item.stockCode}
               </span>
+              {/* 「监」：一键加入/移出 T+0 实时监控矩阵，加入后自动定位到矩阵 */}
+              {!isMarketReview ? (
+                <Tooltip
+                  content={t0Watched ? uiText('stockBar.t0Remove') : uiText('stockBar.t0Add')}
+                  className="shrink-0"
+                >
+                  <button
+                    type="button"
+                    data-testid="stock-bar-t0-toggle"
+                    aria-label={t0Watched ? uiText('stockBar.t0Remove') : uiText('stockBar.t0Add')}
+                    aria-pressed={t0Watched}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleT0Toggle();
+                    }}
+                    className={`rounded-sm border px-1 py-px text-[9px] font-bold leading-none transition-colors ${
+                      t0Watched
+                        ? 'border-amber-400/40 bg-amber-400/15 text-amber-400'
+                        : 'border-white/15 bg-white/5 text-muted-text hover:border-amber-400/40 hover:text-amber-400'
+                    }`}
+                  >
+                    {uiText('stockBar.t0Button')}
+                  </button>
+                </Tooltip>
+              ) : null}
               {item.poolOnly ? (
                 <Tooltip content={uiText('auto.components.1514')}>
                   <span
@@ -630,6 +741,45 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               <div className="relative z-10 ml-auto shrink-0" data-testid="history-card-badge">
                 {decisionBadge}
               </div>
+            </div>
+          )}
+
+          {/* 预测 / 实时 OHLC + LC（低→收）：照搬「T+0 实时监控矩阵」的展示口径，紧贴价格行下方 */}
+          {!isMarketReview && (hasPredOhlc || hasDayOhlc) && (
+            <div className="mt-1 flex flex-col gap-0.5" data-testid="stock-bar-ohlc">
+              {ohlcRows.filter((row) => row.visible).map((row) => (
+                <Tooltip key={row.key} content={row.hint} className="w-full">
+                  <div
+                    className="flex w-full items-center gap-1 font-mono text-[9px] leading-none tabular-nums"
+                    data-testid={`stock-bar-${row.key}-ohlc`}
+                  >
+                    <span className={`shrink-0 text-[9px] font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
+                      {row.label}
+                    </span>
+                    <div className="grid min-w-0 flex-1 grid-cols-4 gap-0.5">
+                      {row.points.map((point) => (
+                        <span
+                          key={point.key}
+                          className={`flex min-w-0 items-center justify-between gap-0.5 rounded px-0.5 py-0.5 ${
+                            row.accent
+                              ? 'border border-primary/25 bg-primary/5'
+                              : 'border border-border/35 bg-black/10 dark:bg-white/5'
+                          }`}
+                        >
+                          <span className="shrink-0 text-muted-text">{point.label}</span>
+                          <span className={`truncate font-semibold ${ohlcPointTone(point.value, row.base)}`}>
+                            {point.value != null ? point.value.toFixed(2) : '--'}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                    <span className="shrink-0 font-semibold" data-testid={`stock-bar-${row.key}-lc`}>
+                      <span className="text-muted-text">LC </span>
+                      <span className={lcTone(row.pct)}>{formatLcPct(row.pct)}</span>
+                    </span>
+                  </div>
+                </Tooltip>
+              ))}
             </div>
           )}
 
