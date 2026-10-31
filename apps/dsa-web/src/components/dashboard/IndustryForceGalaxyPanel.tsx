@@ -822,7 +822,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
               : uiText('auto.components.333')}
           </span>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+        <div className="no-scrollbar flex w-full shrink-0 flex-nowrap items-center justify-end gap-1 overflow-x-auto md:w-auto md:flex-wrap md:overflow-visible">
           <button
             type="button"
             onClick={() => zoomBy(1.25)}

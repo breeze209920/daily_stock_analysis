@@ -438,22 +438,47 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   };
 
   return (
-    <div className={cn('dashboard-card p-3', className)} data-testid="four-price-rank-panel">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-sm font-bold text-foreground">{uiText('auto.components.655')}</span>
-        <span className="rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-text">
+    <div className={cn('dashboard-card p-2.5 md:p-3', className)} data-testid="four-price-rank-panel">
+      {/* 头两行：第一行标题 + 目标日 + 右侧图标；样本/覆盖/时间放第二行。
+          窄屏下如果全塞一行，时间串会把下载/刷新图标挤到下一行左侧，看起来像浮着一颗圆点。 */}
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 truncate text-sm font-bold text-foreground">{uiText('auto.components.655')}</span>
+        <span className="shrink-0 rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-text">
           {uiText('auto.components.289')} {data?.targetDate ?? '--'}
         </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Tooltip content={uiText('auto.components.661')}>
+            <a
+              href={fourPriceRankCsvUrl(data?.targetDate, tierFilter)}
+              download
+              data-testid="four-price-rank-csv"
+              aria-label={uiText('auto.components.662')}
+              className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
+            >
+              <Download className="h-3 w-3" />
+            </a>
+          </Tooltip>
+          <button
+            type="button"
+            onClick={() => void mutate()}
+            aria-label={uiText('auto.components.663')}
+            className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
+          >
+            <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} />
+          </button>
+        </div>
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] text-muted-text">
         <Tooltip content={uiText('auto.components.656')}>
-          <span className="font-mono text-[10px] text-muted-text">
+          <span>
             {uiText('auto.components.657')} {data?.cohortSize ?? 0} {uiText('auto.components.292')}
             {typeof data?.rankedSize === 'number' ? ` · 排名 ${data.rankedSize} 只` : ''}
-            {' · '}{uiText('auto.components.658')} {data?.asOf ? data.asOf.slice(5, 16).replace('T', ' ') : '--'}
+            {/* 台账写入时刻在窄屏收起：字数太长，会把「样本 / 排名」本身挤断 */}
+            <span className="hidden sm:inline">
+              {' · '}{uiText('auto.components.658')} {data?.asOf ? data.asOf.slice(5, 16).replace('T', ' ') : '--'}
+            </span>
           </span>
         </Tooltip>
-        <span className="rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 text-[10px] font-bold text-foreground/80">
-          {uiText('auto.components.659')}
-        </span>
         {poolStats?.universeSize ? (
           <Tooltip
             content={
@@ -472,25 +497,6 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </span>
           </Tooltip>
         ) : null}
-        <Tooltip content={uiText('auto.components.661')}>
-          <a
-            href={fourPriceRankCsvUrl(data?.targetDate, tierFilter)}
-            download
-            data-testid="four-price-rank-csv"
-            aria-label={uiText('auto.components.662')}
-            className="ml-auto rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
-          >
-            <Download className="h-3 w-3" />
-          </a>
-        </Tooltip>
-        <button
-          type="button"
-          onClick={() => void mutate()}
-          aria-label={uiText('auto.components.663')}
-          className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
-        >
-          <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} />
-        </button>
       </div>
 
       {/* 样本 / 台账自检：把"这张榜凭什么可信"显示出来（悬停看 9 项明细，有问题的直接铺在行内） */}

@@ -230,7 +230,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
       data-testid="industry-heatmap-panel"
       className="overflow-hidden rounded-xl border border-border/40 bg-background/35"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/30 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/30 px-2.5 py-2 md:px-3 md:py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-sky-500/15 text-sky-500">
             {view === 'force' ? <Network className="h-3.5 w-3.5" /> : <LayoutGrid className="h-3.5 w-3.5" />}
@@ -254,7 +254,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <div className="no-scrollbar flex w-full shrink-0 flex-nowrap items-center justify-end gap-1 overflow-x-auto md:w-auto md:flex-wrap md:gap-1.5 md:overflow-visible">
           <div className="flex items-center rounded-full border border-border/50 bg-elevated p-0.5">
             {([
               { key: 'force' as const, label: '势力图', Icon: Network },

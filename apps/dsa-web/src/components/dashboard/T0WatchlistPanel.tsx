@@ -1890,7 +1890,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           </span>
         </div>
         
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+        {/* 窄屏：工具图标独占一行横向滚动（不再换行成两排、也不会被卡片右边缘裁掉）；桌面端恢复换行 */}
+        <div className="no-scrollbar flex w-full shrink-0 flex-nowrap items-center justify-end gap-1 overflow-x-auto md:w-auto md:flex-wrap md:gap-1.5 md:overflow-visible">
           {/* 行情刷新状态：最后更新时刻 + 手动刷新 + 断流提示（旧写法失败时完全静默） */}
           {lastQuoteLabel && (
             <Tooltip content={uiText('auto.components.1304')}>

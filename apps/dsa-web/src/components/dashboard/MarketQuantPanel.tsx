@@ -315,7 +315,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
 
   return (
     <section className="overflow-hidden rounded-xl border border-border/60 bg-background/65">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/50 px-4 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/50 px-2.5 py-2 md:gap-3 md:px-4 md:py-3">
         <div className="flex min-w-0 items-start gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
             <Radar className="h-4.5 w-4.5" />
@@ -343,7 +343,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <div className="no-scrollbar flex w-full shrink-0 flex-nowrap items-center justify-end gap-1 overflow-x-auto md:w-auto md:flex-wrap md:gap-1.5 md:overflow-visible">
           <select
             value={pricePreset}
             onChange={(event) => setPricePreset(event.target.value as PricePreset)}
