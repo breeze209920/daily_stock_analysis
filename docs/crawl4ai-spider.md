@@ -104,3 +104,22 @@ Crawl4AI 作为真实抓取引擎，并将以下真实阶段映射为蜘蛛事�
 
 事件状态来自实际抓取结果，不使用虚构分数或虚假的任务进度。MIT 许可全文和上游
 署名保存在仓库根目录 `THIRD_PARTY_NOTICES.md`。
+
+## 页面快照落库
+
+`POST /api/v1/crawler/page-snapshot` 负责把一页的采集结果写入账本：
+
+- 前端按 500 条切分，后端按 `itemKey` 幂等合并；后到的分片只追加或更新同 key 条目，
+  不会覆盖前序分片，重复上传/网络重放也不会产生重复数据；
+- 每个 run 一份账本（`data/crawler_page_snapshots/{stockCode}__{runId}.json`），
+  `pages` 按 `page_key` 记录每页状态、深度、链接与条目数；顶层保留最新页字段以兼容旧读取方；
+- 写入采用临时文件 + `fsync` + `os.replace` 原子替换；解析失败的账本隔离为 `.corrupt-*`；
+- 条目上限由 `DSA_CRAWLER_MAX_PAGE_ITEMS`（默认 20000）控制，超出返回
+  `itemsTruncated=true`；非法条目计入 `itemsRejected`；文本、属性与容器深度按边界截断；
+- 接口返回 `storedItems`、`pageItemCount`、`itemCount`、`pageCount`；落库异常返回 HTTP 500，
+  旧账本保持不变。
+
+相关接口：
+
+- `POST /api/v1/crawler/page-snapshot`
+- `GET /api/v1/crawler/page-snapshot/latest/{stock_code}`

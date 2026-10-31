@@ -13,6 +13,13 @@
     python scripts/pool_report_warmup.py --budget-seconds 1000     # 按时间预算跑满这一跳
     python scripts/pool_report_warmup.py --limit 2                 # 只按条数
     python scripts/pool_report_warmup.py --codes 600000,000001     # 指定代码
+    python scripts/pool_report_warmup.py --gaps-only --limit 0     # 一次性全市场回填（只补池内缺口）
+
+全市场口径（2026-10-31 用户诉求：全市场，而非小部分）：
+    候选分母走 ``pool.warmup_priority_codes()``，其台账部分已改为与「四价强弱榜」同一条
+    「全市场覆盖优先」解析（跳过盘中监控小批次）。``--gaps-only`` 只补「池里完全没有」的票，
+    配合 ``--limit 0``（不限条数）就是一次性全市场回填；之后不带 ``--gaps-only`` 的常规
+    定时任务负责滚动刷新过期报告。
 
 为什么用"时间预算"而不是拍一个条数（2026-10-17 用户诉求 ①）：
     实测单只深度分析 147s~418s（差距很大，取决于数据缓存命中），固定 `--limit 2` 有时
@@ -62,8 +69,18 @@ def _risk_blocked_codes() -> set:
     return blocked
 
 
-def _candidates(limit: int, codes: List[str], max_age_hours: float) -> List[str]:
-    """候选：显式代码按给定顺序；否则走与 API 同一条优先级（最近点开过 → 榜单 → 选股 → 自选 → 台账）。"""
+def _candidates(
+    limit: int,
+    codes: List[str],
+    max_age_hours: float,
+    *,
+    gaps_only: bool = False,
+) -> List[str]:
+    """候选：显式代码按给定顺序；否则走与 API 同一条优先级（最近点开过 → 榜单 → 选股 → 自选 → 台账）。
+
+    ``limit <= 0`` 表示不限条数（一次性全市场回填用）；``gaps_only`` 只补池内缺口，
+    跳过「已过期待刷新」的票。
+    """
     from src.services import pool_analysis_cache as pool
     from src.storage import DatabaseManager, pool_code_key
 
@@ -96,8 +113,28 @@ def _candidates(limit: int, codes: List[str], max_age_hours: float) -> List[str]
                     f"[pool-ext] 缺口优先：待补 {len(missing)} 只 / 待刷新 {len(present)} 只",
                     flush=True,
                 )
-            stale = missing + present
+            stale = missing if gaps_only else missing + present
+        elif gaps_only:
+            print("[pool-ext] 池内代码读不到，--gaps-only 无法区分缺口，按全量 stale 继续", flush=True)
+    if int(limit) <= 0:
+        return stale
     return stale[: max(1, int(limit))]
+
+
+def _print_coverage(tag: str) -> None:
+    """打印池内覆盖：分母是全市场口径（与四价强弱榜同一条目标日解析）。"""
+    from src.services import pool_analysis_cache as pool
+
+    try:
+        snap = pool._coverage_snapshot()
+    except Exception as exc:  # noqa: BLE001 - 覆盖率打不出来不该中断预热
+        print(f"[pool-ext] {tag}：覆盖率不可用（{exc}）", flush=True)
+        return
+    print(
+        f"[pool-ext] {tag}：池内 {snap['matched_total']}/{snap['universe_size']}"
+        f"（{snap['coverage_pct']}%）",
+        flush=True,
+    )
 
 
 def _analyze_one(code: str, *, query_source: str) -> bool:
@@ -120,7 +157,17 @@ def _analyze_one(code: str, *, query_source: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="公共池报告预热（独立进程）")
-    ap.add_argument("--limit", type=int, default=2, help="本轮最多跑几只（硬上限）")
+    ap.add_argument(
+        "--limit",
+        type=int,
+        default=2,
+        help="本轮最多跑几只（硬上限）；0=不限条数（配合 --gaps-only 做一次性全市场回填）",
+    )
+    ap.add_argument(
+        "--gaps-only",
+        action="store_true",
+        help="只补「池里完全没有」的票，跳过已过期的刷新（一次性全市场回填用）",
+    )
     ap.add_argument(
         "--budget-seconds",
         type=float,
@@ -141,7 +188,13 @@ def main() -> int:
 
     from src.services import pool_analysis_cache as pool
 
-    codes = _candidates(args.limit, [c for c in args.codes.split(",") if c], args.max_age_hours)
+    _print_coverage("开始前")
+    codes = _candidates(
+        args.limit,
+        [c for c in args.codes.split(",") if c],
+        args.max_age_hours,
+        gaps_only=bool(args.gaps_only),
+    )
     if not codes:
         print("[pool-ext] 无需预热（候选都还新鲜）")
         return 0
@@ -283,6 +336,7 @@ def main() -> int:
         "elapsed_s": round(time.time() - started, 1),
         "avg_task_s": round(sum(durations) / len(durations), 1) if durations else None,
     }
+    _print_coverage("完成后")
     # 带上时间戳：巡检脚本要靠它判断"独立预热还活着吗"（stdout 直写日志文件，没有行前缀）
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
     print(f"[pool-ext] {stamp} 完成：{summary}", flush=True)

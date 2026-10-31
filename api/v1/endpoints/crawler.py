@@ -20,12 +20,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException
@@ -52,6 +53,15 @@ CACHE_TTL_SECONDS = int(os.getenv("DSA_CRAWLER_CACHE_TTL_SECONDS", "300") or 300
 AUTO_TTL_SECONDS = int(os.getenv("DSA_CRAWLER_AUTO_TTL_SECONDS", "1800") or 1800)
 DOM_ARTIFACT_KEEP = int(os.getenv("DSA_CRAWLER_DOM_ARTIFACT_KEEP", "3") or 3)
 DOM_ARTIFACT_MAX_BYTES = int(os.getenv("DSA_CRAWLER_DOM_ARTIFACT_MAX_BYTES", "4000000") or 4000000)
+# 页面采集账本的边界：单页条目、单 run 页面数、单条目字段长度。
+# 这些上限只用于拒绝异常/恶意载荷，正常多页采集（数十页、每页数千节点）不会触发。
+MAX_PAGE_ITEMS = max(100, int(os.getenv("DSA_CRAWLER_MAX_PAGE_ITEMS", "20000") or 20000))
+MAX_SITE_PAGES = max(1, int(os.getenv("DSA_CRAWLER_MAX_SITE_PAGES", "200") or 200))
+MAX_PAGE_LINKS = 200
+MAX_ITEM_TEXT = 2000
+MAX_ITEM_ATTRIBUTES = 16
+MAX_ITEM_CLASSES = 16
+MAX_JSON_STRING = 4000
 _LOCK = threading.Lock()
 # 采集闸门：同一时刻只允许一次「取数 + 渲染」。拿不到闸门就复用缓存，绝不排队占线程。
 _BUILD_SLOT = threading.BoundedSemaphore(
@@ -195,16 +205,39 @@ def _build_dynamic_channels(code: str, render, live_snapshot: Dict[str, Any]) ->
 
 
 def _read_json(path: Path) -> Optional[Dict[str, Any]]:
+    """读取 JSON；缺失返回 None，损坏文件隔离为 ``.corrupt-*`` 后返回 None。
+
+    隔离而不是直接删除：保留现场便于排查，同时避免损坏内容被下一次写入覆盖。
+    """
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - 损坏/缺失都按「没有」处理
+    except FileNotFoundError:
+        return None
+    except Exception:  # noqa: BLE001 - 任何解析失败都视为损坏
+        logger.warning("[crawler] 检测到损坏快照，已隔离: %s", path)
+        try:
+            stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+            path.replace(path.with_name(f"{path.name}.corrupt-{stamp}"))
+        except OSError:
+            pass
         return None
 
 
 def _write_json_atomic(path: Path, payload: Dict[str, Any]) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    """临时文件 + fsync + 原子替换；失败时清理临时文件，旧文件保持不变。"""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _cached_age_seconds(payload: Optional[Dict[str, Any]]) -> Optional[float]:
@@ -521,8 +554,8 @@ def cached_payload(stock_code: str, *, allow_stale: bool = True) -> Optional[Dic
 class PageSnapshotUpload(BaseModel):
     stock_code: str = Field(..., min_length=1, max_length=32)
     run_id: str = Field(..., min_length=1, max_length=64)
-    page_url: str = ""
-    page_title: Optional[str] = None
+    page_url: str = Field("", max_length=2048)
+    page_title: Optional[str] = Field(None, max_length=512)
     round: int = 0
     progress: float = 0.0
     complete: bool = False
@@ -530,7 +563,18 @@ class PageSnapshotUpload(BaseModel):
     visited_segments: int = 0
     total_segments: int = 0
     coverage: Dict[str, Any] = Field(default_factory=dict)
-    items: List[Dict[str, Any]] = Field(default_factory=list)
+    # 单次请求最多 5000 条；前端按 500 条分片，避免大页面一次性打满网关。
+    items: List[Dict[str, Any]] = Field(default_factory=list, max_length=5000)
+    # 全站遍历扩展字段（缺省时退化为原来的单页行为）：
+    page_key: str = Field("", max_length=1024)
+    depth: int = Field(0, ge=0, le=16)
+    link_count: int = Field(0, ge=0)
+    links: List[str] = Field(default_factory=list, max_length=MAX_PAGE_LINKS)
+    status: Literal["ok", "error", "skipped"] = "ok"
+    error: Optional[str] = Field(None, max_length=512)
+    chunk_index: int = Field(0, ge=0)
+    total_chunks: int = Field(1, ge=1)
+    final_chunk: bool = True
 
 
 def _snapshot_path(stock_code: str, run_id: str) -> Path:
@@ -539,33 +583,282 @@ def _snapshot_path(stock_code: str, run_id: str) -> Path:
     return _snapshot_dir() / f"{safe_code}__{safe_run}.json"
 
 
+def _bounded_text(value: Any, limit: int) -> Optional[str]:
+    if value is None:
+        return None
+    if not isinstance(value, (str, int, float, bool)):
+        return None
+    return str(value)[:limit]
+
+
+def _sanitize_json(value: Any, *, depth: int = 0) -> Any:
+    """把不可控的采集载荷压到可序列化、可存储的边界内。
+
+    只保留 JSON 原生类型；超长字符串截断、超深/超大容器裁剪、NaN/Inf 归零，
+    避免异常载荷写坏账本或把文件无限放大。
+    """
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return value[:MAX_JSON_STRING]
+    if depth >= 5:
+        return None
+    if isinstance(value, list):
+        return [_sanitize_json(item, depth=depth + 1) for item in value[:MAX_PAGE_LINKS]]
+    if isinstance(value, dict):
+        bounded: Dict[str, Any] = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= 80 or not isinstance(key, str):
+                break
+            bounded[key[:120]] = _sanitize_json(item, depth=depth + 1)
+        return bounded
+    return None
+
+
+def _item_key(item: Dict[str, Any]) -> str:
+    for field in ("itemKey", "item_key", "id", "key"):
+        value = item.get(field)
+        text = _bounded_text(value, 512)
+        if text and text.strip():
+            return text.strip()
+    point = item.get("point")
+    if isinstance(point, dict):
+        x = point.get("x")
+        y = point.get("y")
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            return f"point:{round(x)}:{round(y)}"
+    return ""
+
+
+def _sanitize_item(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    item = _sanitize_json(raw)
+    if not isinstance(item, dict):
+        return None
+    key = _item_key(item)
+    if not key:
+        return None
+    item["itemKey"] = key
+    element = item.get("element")
+    if isinstance(element, dict):
+        if "text" in element:
+            element["text"] = _bounded_text(element.get("text"), MAX_ITEM_TEXT) or ""
+        class_names = element.get("classNames")
+        if isinstance(class_names, list):
+            element["classNames"] = [
+                text for text in (_bounded_text(name, 120) for name in class_names[:MAX_ITEM_CLASSES])
+                if text
+            ]
+        attributes = element.get("attributes")
+        if isinstance(attributes, dict):
+            bounded_attributes: Dict[str, str] = {}
+            for name, value in list(attributes.items())[:MAX_ITEM_ATTRIBUTES]:
+                text = _bounded_text(value, 240)
+                if text:
+                    bounded_attributes[str(name)[:120]] = text
+            element["attributes"] = bounded_attributes
+    return item
+
+
+def _merge_page_items(
+    existing: Any,
+    incoming: List[Dict[str, Any]],
+) -> tuple[List[Dict[str, Any]], int, int, bool]:
+    """按 itemKey 合并条目：分片/重试幂等，已落库条目永远不会被后续分片覆盖丢失。"""
+    merged: List[Dict[str, Any]] = []
+    index_by_key: Dict[str, int] = {}
+    rejected = 0
+    for position, raw in enumerate(existing if isinstance(existing, list) else []):
+        if not isinstance(raw, dict):
+            rejected += 1
+            continue
+        key = _item_key(raw)
+        if not key:
+            # 旧版快照可能缺少 itemKey：按位置补稳定 key，迁移时保留而不是丢弃。
+            key = f"legacy:{position}"
+        if key in index_by_key:
+            continue
+        index_by_key[key] = len(merged)
+        merged.append(raw)
+    added = 0
+    for raw in incoming:
+        item = _sanitize_item(raw)
+        if item is None:
+            rejected += 1
+            continue
+        key = _item_key(item)
+        if key in index_by_key:
+            merged[index_by_key[key]] = item
+        elif len(merged) < MAX_PAGE_ITEMS:
+            index_by_key[key] = len(merged)
+            merged.append(item)
+            added += 1
+        else:
+            rejected += 1
+    return merged, added, rejected, len(merged) >= MAX_PAGE_ITEMS
+
+
+def _page_key_of(upload: PageSnapshotUpload) -> str:
+    raw = upload.page_key or upload.page_url or "__page__"
+    return raw.strip()[:1024] or "__page__"
+
+
+def _legacy_pages(previous: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    pages = previous.get("pages")
+    if isinstance(pages, dict) and pages:
+        return {
+            str(key): value
+            for key, value in pages.items()
+            if isinstance(value, dict)
+        }
+    # 迁移旧格式（items 平铺在顶层）为单页账本，避免升级后历史数据不可见。
+    if previous.get("items"):
+        key = str(previous.get("pageUrl") or "__page__")[:1024]
+        pages = {
+            key: {
+                "pageKey": key,
+                "pageUrl": previous.get("pageUrl") or "",
+                "pageTitle": previous.get("pageTitle"),
+                "depth": 0,
+                "status": "ok",
+                "items": previous.get("items") or [],
+                "scanRound": previous.get("scanRound", 0),
+                "progress": previous.get("progress", 0.0),
+                "complete": previous.get("complete", False),
+                "candidateCount": previous.get("candidateCount", 0),
+                "visitedSegments": previous.get("visitedSegments", 0),
+                "totalSegments": previous.get("totalSegments", 0),
+                "coverage": previous.get("coverage") or {},
+                "startedAt": previous.get("startedAt") or previous.get("updatedAt"),
+                "updatedAt": previous.get("updatedAt"),
+            }
+        }
+        return pages
+    return {}
+
+
+def _pages_summary(pages: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    rows = []
+    for key, page in pages.items():
+        items = page.get("items") if isinstance(page.get("items"), list) else []
+        rows.append({
+            "pageKey": page.get("pageKey") or key,
+            "pageUrl": page.get("pageUrl") or "",
+            "pageTitle": page.get("pageTitle") or "",
+            "depth": int(page.get("depth") or 0),
+            "status": page.get("status") or "ok",
+            "error": page.get("error"),
+            "itemCount": len(items),
+            "progress": page.get("progress") or 0.0,
+            "complete": bool(page.get("complete")),
+            "updatedAt": page.get("updatedAt"),
+        })
+    rows.sort(key=lambda row: (row["depth"], row["pageUrl"]))
+    return rows
+
+
 def save_page_snapshot(upload: PageSnapshotUpload) -> Dict[str, Any]:
     path = _snapshot_path(upload.stock_code, upload.run_id)
     now = _now_iso()
     previous = _read_json(path) or {}
     started_at = previous.get("startedAt") or now
-    # 同一 run 的后续轮次只增不丢：以 run_id 为单位覆盖进度与条目
+    pages = _legacy_pages(previous)
+    page_key = _page_key_of(upload)
+    page = dict(pages.get(page_key) or {})
+    merged_items, added, rejected, truncated = _merge_page_items(page.get("items"), upload.items)
+    page.update(
+        {
+            "pageKey": page_key,
+            "pageUrl": upload.page_url,
+            "pageTitle": upload.page_title or "",
+            "depth": int(upload.depth),
+            "status": upload.status,
+            "error": upload.error or None,
+            "scanRound": int(upload.round),
+            "progress": round(float(upload.progress or 0.0), 4),
+            "complete": bool(upload.complete),
+            "candidateCount": int(upload.candidate_count or 0),
+            "visitedSegments": int(upload.visited_segments or 0),
+            "totalSegments": int(upload.total_segments or 0),
+            "coverage": _sanitize_json(upload.coverage or {}),
+            "links": [text for text in (_bounded_text(url, 2048) for url in upload.links) if text][
+                :MAX_PAGE_LINKS
+            ],
+            "linkCount": max(int(upload.link_count or 0), len(upload.links)),
+            "chunkIndex": int(upload.chunk_index),
+            "totalChunks": int(upload.total_chunks),
+            "finalChunk": bool(upload.final_chunk),
+            "items": merged_items,
+            "itemCount": len(merged_items),
+            "itemsRejected": int(page.get("itemsRejected") or 0) + rejected,
+            "itemsTruncated": truncated,
+            "startedAt": page.get("startedAt") or now,
+            "updatedAt": now,
+        }
+    )
+    pruned = 0
+    if page_key in pages or len(pages) < MAX_SITE_PAGES:
+        pages[page_key] = page
+    else:
+        # 超过 run 的页面上限：优先淘汰最早更新的已完成页，保留当前页。
+        finished = sorted(
+            (
+                (str(value.get("updatedAt") or ""), key)
+                for key, value in pages.items()
+                if bool(value.get("complete"))
+            ),
+        )
+        if finished:
+            pages.pop(finished[0][1], None)
+            pages[page_key] = page
+            pruned += 1
+        else:
+            pages[page_key] = page
+            pruned = 1
+
+    total_items = sum(
+        len(value.get("items") or []) for value in pages.values() if isinstance(value, dict)
+    )
     stored = {
+        # 顶层字段保持旧契约（最新页），供既有前端与导出脚本继续读取。
         "runId": upload.run_id,
         "stockCode": _normalize_code(upload.stock_code),
-        "pageUrl": upload.page_url,
-        "pageTitle": upload.page_title,
-        "scanRound": upload.round,
-        "progress": round(float(upload.progress or 0.0), 4),
-        "complete": bool(upload.complete),
-        "candidateCount": int(upload.candidate_count or 0),
-        "visitedSegments": int(upload.visited_segments or 0),
-        "totalSegments": int(upload.total_segments or 0),
-        "coverage": upload.coverage or {},
+        "pageKey": page_key,
+        "pageUrl": page["pageUrl"],
+        "pageTitle": page["pageTitle"],
+        "scanRound": page["scanRound"],
+        "progress": page["progress"],
+        "complete": page["complete"],
+        "candidateCount": page["candidateCount"],
+        "visitedSegments": page["visitedSegments"],
+        "totalSegments": page["totalSegments"],
+        "coverage": page["coverage"],
+        "links": page["links"],
+        "linkCount": page["linkCount"],
+        "status": page["status"],
+        "error": page["error"],
         "startedAt": started_at,
         "updatedAt": now,
-        "items": upload.items,
+        "items": merged_items,
+        "pages": pages,
+        "pageCount": len(pages),
+        "itemCount": total_items,
+        "pagesPruned": pruned,
     }
     _write_json_atomic(path, stored)
     return {
         "runId": upload.run_id,
-        "storedItems": len(upload.items),
-        "itemCount": len(upload.items),
+        "storedItems": added,
+        "pageItemCount": len(merged_items),
+        "itemCount": total_items,
+        "pageCount": len(pages),
+        "itemsRejected": rejected,
+        "itemsTruncated": truncated,
         "progress": stored["progress"],
         "complete": stored["complete"],
         "updatedAt": now,
@@ -579,18 +872,26 @@ def latest_page_snapshot(stock_code: str, *, max_items: int = 500) -> Optional[D
         key=lambda item: item.stat().st_mtime,
         reverse=True,
     )
-    if not candidates:
-        return None
-    stored = _read_json(candidates[0])
-    if stored is None:
-        return None
-    items = stored.get("items") or []
-    return {
-        **{key: value for key, value in stored.items() if key != "items"},
-        "itemCount": len(items),
-        "items": items[:max_items],
-        "itemsTruncated": len(items) > max_items,
-    }
+    for candidate in candidates:
+        stored = _read_json(candidate)
+        if stored is None:
+            continue
+        pages = _legacy_pages(stored)
+        items = stored.get("items")
+        if not isinstance(items, list):
+            items = pages.get(str(stored.get("pageKey") or ""), {}).get("items") or []
+        total_items = sum(
+            len(value.get("items") or []) for value in pages.values() if isinstance(value, dict)
+        )
+        return {
+            **{key: value for key, value in stored.items() if key != "items"},
+            "itemCount": max(total_items, len(items)),
+            "items": items[:max_items],
+            "itemsTruncated": len(items) > max_items,
+            "pages": _pages_summary(pages),
+            "pageCount": len(pages),
+        }
+    return None
 
 
 def _enabled() -> bool:
@@ -685,10 +986,14 @@ async def run_crawler(body: CrawlerRunRequest, actor=Depends(require_platform_us
     return {"success": True, "data": payload}
 
 
-@router.post("/page-snapshot", summary="全页采集结果落库（按 run 幂等覆盖）")
+@router.post("/page-snapshot", summary="全页采集结果落库（分片幂等合并 / 多页账本）")
 def post_page_snapshot(body: PageSnapshotUpload, actor=Depends(require_platform_user)) -> Dict[str, Any]:
-    with _LOCK:
-        result = save_page_snapshot(body)
+    try:
+        with _LOCK:
+            result = save_page_snapshot(body)
+    except Exception as exc:  # noqa: BLE001 - 落库失败要明确回传，不能静默丢数据
+        logger.exception("[crawler] %s 页面快照落库失败", body.stock_code)
+        raise HTTPException(status_code=500, detail=f"页面快照落库失败: {exc}") from exc
     return {"success": True, "data": result}
 
 

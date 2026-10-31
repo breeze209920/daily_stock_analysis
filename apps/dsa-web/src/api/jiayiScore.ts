@@ -141,6 +141,14 @@ export interface FourPriceRank {
   rankedSize?: number | null;
   /** 该目标日里被 strict 口径排除掉的只数（兜底 + 未标档） */
   excludedFallback?: number | null;
+  /** 全市场分母（全量四价文件声明的 universe）；文件缺失时为 0 */
+  universeSize?: number | null;
+  /** 合并样本 / universe 的覆盖率（%）；universe 未知时为 null */
+  coveragePct?: number | null;
+  /** 台账里最新的目标日（可能只是盘中监控小批次） */
+  latestLedgerTargetDate?: string | null;
+  /** 默认目标日是否因最新批次样本不足而回退到最近的全市场批次 */
+  targetDateFallback?: boolean | null;
   gainers: FourPriceRankItem[];
   losers: FourPriceRankItem[];
   caliber?: string;
@@ -161,7 +169,8 @@ export type FourPriceRankBasis = 'prev_close' | 'open_to_close';
  * 「四价强弱榜」：从生产台账里取四价最优涨幅 / 最差跌幅前 N。
  *
  * 榜单名固定为「四价强弱榜」（替代原先通用的"台账选股"）。数据只读台账，
- * 每只票只取最新一次写入；默认取台账最新目标日，可显式传 targetDate 回看。
+ * 每只票只取最新一次写入；默认取最近一个达到全市场覆盖的目标日（跳过盘中监控小批次），
+ * 可显式传 targetDate 回看。
  */
 export const getFourPriceRank = async (
   params: {

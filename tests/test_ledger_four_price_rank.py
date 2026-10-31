@@ -589,3 +589,107 @@ def test_rank_without_full_file_keeps_ledger_only_cohort(ledger):
     assert out["file_cohort_size"] == 0
     assert out["cohort_size"] == 4
     assert "coverage" not in {c["key"] for c in out["self_check"]["checks"]}
+
+
+def test_default_target_skips_partial_monitor_batch_for_full_market(ledger, monkeypatch, tmp_path):
+    """默认目标日必须优先全市场覆盖，不能被盘中监控写入的小批次带偏。
+
+    线上场景（2026-10-31）：台账最新目标日 11-02 只有 28 只盘中监控标的，
+    而全量四价文件覆盖的是上一个完整批次；若默认取 MAX(target_date)，榜单就从
+    5000+ 只缩成 28 只，TOP5 实际只是在监控池里排名。
+    """
+    import json
+    import sqlite3
+
+    # 追加一个更新的目标日，但只有 1 只（模拟盘中监控小批次）
+    conn = sqlite3.connect(ledger)
+    conn.execute(
+        "INSERT INTO next_day_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("600020", "监控票", "2026-10-20", "2026-10-19T20:31:00",
+         10.0, 10.0, 10.4, 9.8, 10.2, 3.0, 70.0, "engine", None, None, None, None),
+    )
+    conn.commit()
+    conn.close()
+
+    full = tmp_path / "four_price_all.json"
+    items = {
+        code: {
+            "code": code, "name": f"全量{code}", "open": 10.0, "high": 10.4,
+            "low": 9.8, "close": 10.2, "prev_close": 10.0, "source": "engine",
+            "target_date": "2026-10-19", "as_of_date": "2026-10-16",
+        }
+        for code in ("600001", "600002", "600003", "600004", "600010")
+    }
+    full.write_text(json.dumps({
+        "generated_at": "2026-10-16T20:35:00",
+        "coverage": {"universe": 5},
+        "items": items,
+    }, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("NEXT_DAY_FOUR_PRICE_ALL_PATH", str(full))
+
+    out = rank_mod.rank(limit=10)
+
+    # 跳过 10-20 的 1 只小批次，回到 10-19 的全市场批次
+    assert out["target_date"] == "2026-10-19"
+    assert out["latest_ledger_target_date"] == "2026-10-20"
+    assert out["target_date_fallback"] is True
+    assert out["universe_size"] == 5
+    assert out["coverage_pct"] == 100.0
+    assert out["cohort_size"] == 5           # 台账 4 只 + 文件补齐 1 只
+    universe = {c["key"]: c for c in out["self_check"]["checks"]}["universe"]
+    assert universe["level"] == "ok"
+
+    exported = rank_mod.export_rows()
+    assert exported["target_date"] == "2026-10-19"
+    assert exported["target_date_fallback"] is True
+    assert exported["coverage_pct"] == 100.0
+
+
+def test_resolve_universe_shares_full_market_target_with_rank(ledger, monkeypatch, tmp_path):
+    """公共池分母必须与榜单同一口径：跳过盘中监控小批次，并合并全量文件代码。
+
+    回归点（2026-10-31）：池覆盖率原先取台账 ``MAX(target_date)`` 的全部代码，
+    盘中只写几十只时分母跟着缩水 —— 覆盖率虚高，且预热候选只剩监控池。
+    """
+    import json
+    import sqlite3
+
+    conn = sqlite3.connect(ledger)
+    conn.execute(
+        "INSERT INTO next_day_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("600020", "监控票", "2026-10-20", "2026-10-19T20:31:00",
+         10.0, 10.0, 10.4, 9.8, 10.2, 3.0, 70.0, "engine", None, None, None, None),
+    )
+    conn.commit()
+    conn.close()
+
+    full = tmp_path / "four_price_all.json"
+    items = {
+        code: {
+            "code": code, "name": f"全量{code}", "open": 10.0, "high": 10.4,
+            "low": 9.8, "close": 10.2, "prev_close": 10.0, "source": "engine",
+            "target_date": "2026-10-19", "as_of_date": "2026-10-16",
+        }
+        for code in ("600001", "600002", "600003", "600004", "600010")
+    }
+    full.write_text(json.dumps({
+        "generated_at": "2026-10-16T20:35:00",
+        "coverage": {"universe": 5},
+        "items": items,
+    }, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("NEXT_DAY_FOUR_PRICE_ALL_PATH", str(full))
+
+    out = rank_mod.resolve_universe()
+
+    assert out["target_date"] == "2026-10-19"       # 与 rank() 的默认目标日一致
+    assert out["universe_size"] == 5
+    assert out["codes"] == ["600001", "600002", "600003", "600004", "600010"]
+    assert "600020" not in out["codes"]             # 监控小批次不进候选池
+    assert rank_mod.rank()["target_date"] == out["target_date"]
+
+
+def test_resolve_universe_reports_missing_ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "missing.db"))
+    out = rank_mod.resolve_universe()
+    assert out["error"] == rank_mod.LEDGER_MISSING
+    assert out["codes"] == [] and out["universe_size"] == 0

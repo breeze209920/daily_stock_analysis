@@ -14,19 +14,19 @@ import {
   capturePageContentAt,
   collectVisiblePageCapturePoints,
   createSpiderPageSnapshot,
-  scanPageContent,
+  SpiderPageContentScanner,
   spiderPageContentSignature,
   type SpiderPageCapture,
   type SpiderPageSnapshot,
 } from './spiderPageCapture';
-import { SpiderAutoTraversal } from './spiderAutoTraversal';
+import { SpiderAutoTraversal, type SpiderTraversalPosition } from './spiderAutoTraversal';
+import { persistSpiderSnapshot } from './spiderPersistence';
 import {
   spiderTelemetryBus,
   type SpiderTelemetryEvent,
   type SpiderTelemetryPayload,
 } from './spiderTelemetry';
 import { useCrawlerStore } from '../../stores/crawlerStore';
-import { crawlerApi } from '../../api/crawler';
 import { uiText } from '../../i18n/translate';
 
 export interface PromptSpiderCanvasProps {
@@ -166,51 +166,32 @@ export const PromptSpiderCanvas: React.FC<PromptSpiderCanvasProps> = ({
         storageState: 'saving',
         storageError: null,
       });
-      const chunks: SpiderPageCapture[][] = [];
-      for (let index = 0; index < newItems.length; index += 250) {
-        chunks.push(newItems.slice(index, index + 250));
-      }
-      if (!chunks.length) chunks.push([]);
-      let persisted = 0;
       try {
-        for (let index = 0; index < chunks.length; index += 1) {
-          const finalChunk = index === chunks.length - 1;
-          let stored: Awaited<ReturnType<typeof crawlerApi.savePageSnapshot>> | null = null;
-          let lastError: unknown = null;
-          for (let attempt = 0; attempt < 3; attempt += 1) {
-            try {
-              stored = await crawlerApi.savePageSnapshot({
-                stock_code: code,
-                run_id: snapshot.runId || snapshot.id,
-                page_url: snapshot.pageUrl,
-                page_title: snapshot.pageTitle,
-                round: snapshot.round,
-                progress: snapshot.progress,
-                complete: snapshot.complete && finalChunk,
-                candidate_count: snapshot.candidateCount,
-                visited_segments: snapshot.segmentIndex + 1,
-                total_segments: snapshot.totalSegments,
-                coverage: snapshot.coverage ?? {},
-                items: chunks[index] as unknown as Array<Record<string, unknown>>,
-              });
-              break;
-            } catch (error) {
-              lastError = error;
-              if (attempt < 2) {
-                await new Promise((resolve) => window.setTimeout(resolve, 220 * (attempt + 1)));
-              }
-            }
-          }
-          if (!stored) throw lastError || new Error('page snapshot persistence failed');
-          persisted = stored.itemCount;
-          useCrawlerStore.getState().setPagePersistence(code, {
-            persistedItems: persisted,
-            storageState: 'saving',
-            storageError: null,
-          });
-        }
+        // 后端按 itemKey 合并分片；这里按 500 条切分，避免大页面单请求过重。
+        const outcome = await persistSpiderSnapshot({
+          stock_code: code,
+          run_id: snapshot.runId || snapshot.id,
+          page_url: snapshot.pageUrl,
+          page_title: snapshot.pageTitle,
+          round: snapshot.round,
+          progress: snapshot.progress,
+          complete: snapshot.complete,
+          candidate_count: snapshot.candidateCount,
+          visited_segments: snapshot.segmentIndex + 1,
+          total_segments: snapshot.totalSegments,
+          coverage: snapshot.coverage ?? {},
+          items: newItems as unknown as Array<Record<string, unknown>>,
+          page_key: snapshot.pageUrl || '__page__',
+          depth: 0,
+          link_count: 0,
+          status: 'ok',
+        }, {
+          chunkSize: 500,
+          attempts: 4,
+          baseDelayMs: 400,
+        });
         useCrawlerStore.getState().setPagePersistence(code, {
-          persistedItems: persisted,
+          persistedItems: outcome.itemCount,
           storageState: 'saved',
           storageError: null,
           complete: snapshot.complete,
@@ -242,6 +223,11 @@ export const PromptSpiderCanvas: React.FC<PromptSpiderCanvasProps> = ({
     let lastCaptureTargetScan = -Infinity;
     let captureTargets: Array<{ x: number; y: number }> = [];
     let autoTraversal: SpiderAutoTraversal | null = null;
+    // 全页扫描按帧切片推进；未完成时不再 consume 新的滚动目标，避免重复扫描。
+    let pendingScan: {
+      scanner: SpiderPageContentScanner;
+      traversal: SpiderTraversalPosition;
+    } | null = null;
     const traversalRound = 1;
     let traversalRunId = '';
     let completionDispatched = false;
@@ -299,74 +285,88 @@ export const PromptSpiderCanvas: React.FC<PromptSpiderCanvasProps> = ({
             autoTraversal.begin(now);
           }
           autoTraversal?.setCrawlSpeed(configRef.current.crawlSpeed);
-          const traversal = autoTraversal?.consume(now);
-          if (traversal) {
-            const scan = scanPageContent(document, 20000);
-            const newItems: SpiderPageCapture[] = [];
-            for (const capture of scan.items) {
-              const itemKey = capture.itemKey || capture.id;
-              const previous = collectedPageItems.get(itemKey);
-              const comparable = JSON.stringify({
-                text: capture.element?.text,
-                ariaLabel: capture.element?.ariaLabel,
-                testId: capture.element?.testId,
-                attributes: capture.element?.attributes,
-              });
-              const previousComparable = previous
-                ? JSON.stringify({
-                  text: previous.element?.text,
-                  ariaLabel: previous.element?.ariaLabel,
-                  testId: previous.element?.testId,
-                  attributes: previous.element?.attributes,
-                })
-                : '';
-              if (previous && previousComparable === comparable) continue;
-              collectedPageItems.set(itemKey, capture);
-              newItems.push(capture);
+          if (!pendingScan) {
+            const traversal = autoTraversal?.consume(now);
+            if (traversal) {
+              pendingScan = {
+                scanner: new SpiderPageContentScanner(document, 20000),
+                traversal,
+              };
             }
-            const contentSignature = spiderPageContentSignature(
-              [...collectedPageItems.values()],
-            );
-            const advanced = autoTraversal?.advance(now, contentSignature);
-            const position = advanced ?? autoTraversal?.position(traversal.complete) ?? traversal;
-            const snapshot = createSpiderPageSnapshot({
-              runId: traversalRunId,
-              items: newItems,
-              itemCount: collectedPageItems.size,
-              candidateCount: Math.max(scan.candidateCount, collectedPageItems.size),
-              complete: position.complete,
-              progress: position.progress,
-              segmentIndex: traversal.index,
-              totalSegments: position.total,
-              round: traversalRound,
-              doc: document,
-              coverage: {
-                ...position.coverage,
-                rootsScanned: scan.rootsScanned,
-                shadowRoots: scan.shadowRoots,
-                sameOriginFrames: scan.sameOriginFrames,
-                scanTruncated: scan.truncated,
-              },
-              truncated: scan.truncated,
-              rootsScanned: scan.rootsScanned,
-            });
-            emitPageSnapshot(snapshot);
-            queuePageSnapshotPersistence(snapshot, newItems, (stored) => {
-              if (!position.complete || completionDispatched) return;
-              if (!stored) return;
-              completionDispatched = true;
-              autoTraversal?.restore();
-              const persistedItems = useCrawlerStore
-                .getState()
-                .pageProgressByCode[stockCodeRef.current || 'global']?.persistedItems ?? 0;
-              window.dispatchEvent(new CustomEvent('dsa:spider-traversal-complete', {
-                detail: {
-                  stockCode: stockCodeRef.current,
-                  itemCount: persistedItems,
-                  progress: 100,
+          }
+          if (pendingScan) {
+            const finished = pendingScan.scanner.runBatch(6, 800);
+            if (finished) {
+              const { scanner, traversal } = pendingScan;
+              pendingScan = null;
+              const scan = scanner.result();
+              const newItems: SpiderPageCapture[] = [];
+              for (const capture of scan.items) {
+                const itemKey = capture.itemKey || capture.id;
+                const previous = collectedPageItems.get(itemKey);
+                const comparable = JSON.stringify({
+                  text: capture.element?.text,
+                  ariaLabel: capture.element?.ariaLabel,
+                  testId: capture.element?.testId,
+                  attributes: capture.element?.attributes,
+                });
+                const previousComparable = previous
+                  ? JSON.stringify({
+                    text: previous.element?.text,
+                    ariaLabel: previous.element?.ariaLabel,
+                    testId: previous.element?.testId,
+                    attributes: previous.element?.attributes,
+                  })
+                  : '';
+                if (previous && previousComparable === comparable) continue;
+                collectedPageItems.set(itemKey, capture);
+                newItems.push(capture);
+              }
+              const contentSignature = spiderPageContentSignature(
+                [...collectedPageItems.values()],
+              );
+              const advanced = autoTraversal?.advance(now, contentSignature);
+              const position = advanced ?? autoTraversal?.position(traversal.complete) ?? traversal;
+              const snapshot = createSpiderPageSnapshot({
+                runId: traversalRunId,
+                items: newItems,
+                itemCount: collectedPageItems.size,
+                candidateCount: Math.max(scan.candidateCount, collectedPageItems.size),
+                complete: position.complete,
+                progress: position.progress,
+                segmentIndex: traversal.index,
+                totalSegments: position.total,
+                round: traversalRound,
+                doc: document,
+                coverage: {
+                  ...position.coverage,
+                  rootsScanned: scan.rootsScanned,
+                  shadowRoots: scan.shadowRoots,
+                  sameOriginFrames: scan.sameOriginFrames,
+                  scanTruncated: scan.truncated,
                 },
-              }));
-            });
+                truncated: scan.truncated,
+                rootsScanned: scan.rootsScanned,
+              });
+              emitPageSnapshot(snapshot);
+              queuePageSnapshotPersistence(snapshot, newItems, (stored) => {
+                if (!position.complete || completionDispatched) return;
+                if (!stored) return;
+                completionDispatched = true;
+                autoTraversal?.restore();
+                const persistedItems = useCrawlerStore
+                  .getState()
+                  .pageProgressByCode[stockCodeRef.current || 'global']?.persistedItems ?? 0;
+                window.dispatchEvent(new CustomEvent('dsa:spider-traversal-complete', {
+                  detail: {
+                    stockCode: stockCodeRef.current,
+                    itemCount: persistedItems,
+                    progress: 100,
+                  },
+                }));
+              });
+            }
+            // !finished：扫描未完，先把当前帧交还给渲染循环，下一帧继续。
           }
         }
         if (
