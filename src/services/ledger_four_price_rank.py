@@ -310,6 +310,36 @@ def _count_trading_days_between(start_day: date, end_day: date) -> Optional[int]
         return None
 
 
+def _anchor_groups(conn: sqlite3.Connection, target_date: str) -> Optional[List[sqlite3.Row]]:
+    """该目标日**可用行**按锚点日（``as_of_date``）分组；库缺该列时返回 ``None``。
+
+    为什么单独查：写入跨度不能只看时间。引擎档（晚间全盘留存）与面板档（收盘后或隔天
+    再触发分析）是两条独立链路，同一目标日横跨十几小时是常态；真正该告警的是同一目标日
+    混入不同锚点日——那说明部分行基于旧收盘价，排名基准不一致。
+    """
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(next_day_forecasts)")}
+    except sqlite3.DatabaseError:
+        return None
+    if "as_of_date" not in columns:
+        return None
+    return conn.execute(
+        f"""
+        SELECT as_of_date, COUNT(*) AS n,
+               MIN(predicted_at) AS first_at, MAX(predicted_at) AS last_at
+        FROM next_day_forecasts t
+        WHERE target_date = ? AND stock_code GLOB ?
+          AND as_of_date IS NOT NULL
+          AND unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
+          AND {_EXCLUDE_PRIOR_TIER_SQL}
+          {_quality_exclusion_sql(conn, "")}
+        GROUP BY as_of_date
+        ORDER BY n DESC
+        """,
+        (target_date, STOCK_CODE_GLOB),
+    ).fetchall()
+
+
 def _self_check(
     conn: sqlite3.Connection,
     target_date: str,
@@ -459,8 +489,27 @@ def _self_check(
     else:
         add("freshness", "新鲜度", "fail", f"最新写入已 {hours:.1f} 小时前，台账可能未刷新")
 
-    # 4) 写入跨度（混批次嫌疑）
-    if last_at and first_at:
+    # 4) 写入跨度（批次一致性）
+    # 只看时间跨度会误报：引擎档（晚间全盘留存）与面板档（收盘后 / 隔天再触发分析）是两条
+    # 独立写入链路，同一目标日横跨十几小时是常态（线上 2026-10-30→10-31 实测 19.1h）。
+    # 真正的"混批次"风险是同一目标日混入**不同锚点日**：部分行基于旧收盘价，排名基准不一致。
+    anchors = _anchor_groups(conn, target_date)
+    if anchors is not None and anchors:
+        anchor_days = [str(r["as_of_date"]) for r in anchors]
+        firsts = [t for t in (_parse_at(r["first_at"]) for r in anchors) if t]
+        lasts = [t for t in (_parse_at(r["last_at"]) for r in anchors) if t]
+        if len(anchor_days) > 1:
+            parts = "、".join(
+                f"{r['as_of_date']}（{int(r['n'])} 只）" for r in anchors[:3]
+            )
+            add("span", "写入跨度", "warn",
+                f"同一目标日混入 {len(anchor_days)} 个锚点日：{parts}，疑似不同批次，排名基准不一致")
+        elif firsts and lasts:
+            span = (max(lasts) - min(firsts)).total_seconds() / 3600.0
+            add("span", "写入跨度", "ok",
+                f"写入跨度 {span:.1f} 小时（多链路分批写入，锚点日一致 {anchor_days[0]}）")
+    elif last_at and first_at:
+        # 老库没有 as_of_date 列：退回纯时间跨度口径（阈值仅作为兜底提示）
         span = (last_at - first_at).total_seconds() / 3600.0
         if span > WRITE_SPAN_WARN_HOURS:
             add("span", "写入跨度", "warn",

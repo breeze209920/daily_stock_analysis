@@ -242,6 +242,65 @@ def test_self_check_freshness_ignores_weekend_gap(ledger, monkeypatch):
     assert "跨非交易日" in freshness["detail"]
 
 
+def _anchor_ledger(tmp_path, monkeypatch, rows):
+    """带 ``as_of_date`` 的台账 fixture：写入跨度判定需要锚点日。"""
+    path = tmp_path / "anchor.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE next_day_forecasts (
+            stock_code TEXT, stock_name TEXT, as_of_date TEXT, target_date TEXT,
+            predicted_at TEXT, anchor_close REAL, pred_open REAL, pred_high REAL,
+            pred_low REAL, pred_close REAL, model_raw_amplitude_pct REAL, prob_up REAL,
+            engine_tier TEXT, unavailable_reason TEXT, dev_close_pct REAL, dev_high_pct REAL,
+            dev_low_pct REAL
+        );
+        """
+    )
+    conn.executemany(
+        "INSERT INTO next_day_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+
+
+def test_self_check_write_span_tolerates_two_pipelines_with_same_anchor(tmp_path, monkeypatch):
+    """引擎档晚间写入 + 面板档隔天上午写入：相隔 19.1h，但锚点日一致 → 不应告警。
+
+    线上 2026-10-30→10-31 的「写入跨度 19.1 小时」就是这种正常的多链路分批写入。
+    """
+    import datetime as dt
+
+    _anchor_ledger(tmp_path, monkeypatch, [
+        ("600101", "面板甲", "2026-10-30", "2026-11-02", "2026-10-30T15:03:00",
+         10.0, 10.1, 10.4, 9.8, 10.6, 3.0, 70.0, "kronos", None, None, None, None),
+        ("600102", "引擎乙", "2026-10-30", "2026-11-02", "2026-10-31T10:07:00",
+         12.0, 12.1, 12.4, 11.8, 12.3, 3.0, None, "engine", None, None, None, None),
+    ])
+    monkeypatch.setattr(rank_mod, "_now", lambda: dt.datetime(2026, 10, 31, 11, 37, 0))
+
+    span = {c["key"]: c for c in rank_mod.rank()["self_check"]["checks"]}["span"]
+    assert span["level"] == "ok"
+    assert "19.1 小时" in span["detail"]
+    assert "锚点日一致 2026-10-30" in span["detail"]
+
+
+def test_self_check_write_span_warns_on_mixed_anchor_days(tmp_path, monkeypatch):
+    """同一目标日混入两个锚点日 → 排名基准不一致，必须告警。"""
+    _anchor_ledger(tmp_path, monkeypatch, [
+        ("600201", "新锚甲", "2026-10-30", "2026-11-02", "2026-10-30T19:10:00",
+         10.0, 10.1, 10.4, 9.8, 10.6, 3.0, None, "engine", None, None, None, None),
+        ("600202", "旧锚乙", "2026-10-29", "2026-11-02", "2026-10-30T15:09:41",
+         20.0, 20.1, 20.4, 19.8, 20.6, 3.0, 60.0, "kronos", None, None, None, None),
+    ])
+
+    span = {c["key"]: c for c in rank_mod.rank()["self_check"]["checks"]}["span"]
+    assert span["level"] == "warn"
+    assert "混入 2 个锚点日" in span["detail"]
+    assert "2026-10-30（1 只）、2026-10-29（1 只）" in span["detail"]
+
+
 def test_self_check_field_completeness_is_tier_aware(tmp_path, monkeypatch):
     """概率/振幅只有面板档(kronos)会写：缺失率必须在"应该有的那一档"里算。
 
