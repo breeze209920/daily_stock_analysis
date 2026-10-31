@@ -41,6 +41,59 @@ summary = SiteCrawler(config).crawl()
 print(summary["runDir"], summary["stats"]["pages_crawled"])
 ```
 
+## HTTP 接口
+
+服务端启动后（`python main.py --serve` 或 `uvicorn server:app`）可通过 `/api/v1/site-crawler` 发起异步任务。
+接口复用平台登录鉴权（`require_platform_user`），未登录返回 401；任务在后台线程执行，同一时刻只跑
+`DSA_SITE_CRAWLER_API_CONCURRENCY`（默认 1）个任务，已有任务在跑时返回 409。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /api/v1/site-crawler/jobs` | 创建任务，返回 `jobId`、`status`、规范化后的 `request` |
+| `GET /api/v1/site-crawler/jobs` | 列出最近 50 条任务（新的在前） |
+| `GET /api/v1/site-crawler/jobs/{job_id}` | 查询状态、实时统计（`running` 时也可读） |
+| `GET /api/v1/site-crawler/jobs/{job_id}/download` | 下载结果 zip（仅 `succeeded` 可下载，否则 409） |
+
+请求体字段与 CLI 对应（`max_pages` 上限 200、`max_depth` 上限 5）：
+
+```json
+{
+  "url": "https://example.com",
+  "max_pages": 20,
+  "max_depth": 2,
+  "navigation_mode": "http",
+  "llm_mode": "off",
+  "respect_robots": true,
+  "follow_sitemaps": true,
+  "same_site_only": true,
+  "max_pagination_pages": 10,
+  "request_interval": 0.5,
+  "include_patterns": [],
+  "exclude_patterns": [],
+  "inline_html": false
+}
+```
+
+```bash
+# 创建任务
+curl -X POST http://127.0.0.1:8000/api/v1/site-crawler/jobs \
+  -H 'Content-Type: application/json' \
+  -b 'session=...' \
+  -d '{"url":"https://quotes.toscrape.com","max_pages":10,"max_depth":1}'
+
+# 查询状态
+curl http://127.0.0.1:8000/api/v1/site-crawler/jobs/<jobId> -b 'session=...'
+
+# 下载 zip
+curl -OJ http://127.0.0.1:8000/api/v1/site-crawler/jobs/<jobId>/download -b 'session=...'
+```
+
+安全与生命周期说明：
+
+- 起始 URL 仅接受 http(s)，并拒绝 `localhost` / `127.` / `10.` / `192.168.` / `169.254.` 等本机与内网地址（防 SSRF）。
+- 任务记录保存在进程内存，重启后历史任务查询会返回 404，但已导出的 `data/crawler_runs/<run>/` 目录仍在。
+- 并发数、页数与深度上限均为保护线上小机器的硬约束；提高并发前请评估 Chromium 内存占用。
+
 ## CLI 参数
 
 | 参数 | 默认 | 说明 |

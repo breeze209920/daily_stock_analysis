@@ -77,6 +77,7 @@ from api.v1.endpoints import (
     short_term_review,
     sim,
     sim_execution,
+    site_crawler,
     stock_categories,
     stocks,
     system_cache,
@@ -138,6 +139,12 @@ router.include_router(
     crawler.router,
     prefix="/crawler",
     tags=["Crawler"],
+)
+
+router.include_router(
+    site_crawler.router,
+    prefix="/site-crawler",
+    tags=["Site Crawler"],
 )
 
 router.include_router(
