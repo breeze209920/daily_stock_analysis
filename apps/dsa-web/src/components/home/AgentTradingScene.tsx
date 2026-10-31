@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useTheme } from 'next-themes';
 
 import { klineApi, type KLineBar } from '../../api/kline';
@@ -421,6 +421,16 @@ function statusTextOf(status: AgentStatus): string {
   return '异常';
 }
 
+/** 单元页里状态圆点：与 AgentSkillConsole 的语义一致，只是这里不引入组件依赖。 */
+const AGENT_STATUS_DOT: Record<AgentStatus, string> = {
+  ok: 'bg-emerald-500',
+  insufficient: 'bg-amber-500',
+  skipped: 'bg-slate-400',
+  error: 'bg-rose-500',
+  timeout: 'bg-orange-500',
+  tripped: 'bg-fuchsia-500',
+};
+
 function logNoteOf(
   key: string,
   status: AgentStatus,
@@ -520,6 +530,37 @@ const LINK_GEOMETRY = SKILLS.map((_, index) => {
   const cy = (y0 + CORE.y) / 2 + Math.sin(angle + Math.PI / 2) * 18;
   return { x0, y0, cx, cy, x1: CORE.x, y1: CORE.y, angle };
 });
+
+/**
+ * 点击命中的 Agent 节点半径（画布虚拟坐标，节点本体半径 27）。
+ * 取 42 让文字标签也算可点，同时避免相邻节点互相抢点击。
+ */
+const AGENT_HIT_RADIUS = 42;
+
+/**
+ * 把鼠标坐标换算回 1280×560 的画布虚拟坐标，返回命中的 Agent 下标。
+ * 只在场景 A（镜头未拉远）调用，此时节点就画在固定坐标上。
+ */
+function agentIndexAt(
+  clientX: number,
+  clientY: number,
+  canvas: HTMLCanvasElement,
+): number | null {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const vx = ((clientX - rect.left) / rect.width) * VW;
+  const vy = ((clientY - rect.top) / rect.height) * VH;
+  let best: number | null = null;
+  let bestDistance = AGENT_HIT_RADIUS;
+  LINK_GEOMETRY.forEach((geom, index) => {
+    const distance = Math.hypot(vx - geom.x0, vy - geom.y0);
+    if (distance <= bestDistance) {
+      best = index;
+      bestDistance = distance;
+    }
+  });
+  return best;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -2415,6 +2456,13 @@ export function AgentTradingScene({
   const [wrapRef, inView] = useInViewport<HTMLDivElement>({ rootMargin: '240px' });
   /** 工作台默认收起：只露一行状态，点开后才展开中枢/天气、系统控制与两个控制台。 */
   const [dockerOpen, setDockerOpen] = useState(false);
+  /**
+   * 画布上的「单元页」：点中某个 Agent 节点后，就地切换到该单元详情页；
+   * null 表示停留在交易大屏首页。页面始终在大屏画布内，不向外延伸。
+   */
+  const [agentPage, setAgentPage] = useState<string | null>(null);
+  /** 当前 rAF 循环时间（秒），供点击命中判断是否处于可点的场景 A。 */
+  const sceneClockRef = useRef(6.2);
   /** 亮/暗主题：canvas 内所有颜色由 `applySceneTheme` 统一切换。 */
   const { resolvedTheme } = useTheme();
   const isLight = resolvedTheme === 'light';
@@ -2525,6 +2573,7 @@ export function AgentTradingScene({
     const drawStaticFrame = () => {
       clearCanvas();
       applyBaseTransform();
+      sceneClockRef.current = 6.2;
       drawSceneA(ctx, 6.2, grads, state, sceneDataRef.current, ambientRef.current, agentViewRef.current);
       paintVignette();
     };
@@ -2553,6 +2602,7 @@ export function AgentTradingScene({
 
     const render = (timestamp: number) => {
       const cycle = (timestamp / 1000) % LOOP_SECONDS;
+      sceneClockRef.current = cycle;
       const dt = state.lastTimestamp
         ? Math.min(0.06, (timestamp - state.lastTimestamp) / 1000)
         : 0.016;
@@ -2699,6 +2749,39 @@ export function AgentTradingScene({
     else setDockerOpen((prev) => !prev);
   };
 
+  /** 单元页数据：描述取注册表，结果取当前链路输出；缺失时页面显示待运行提示。 */
+  const focusedSkill = agentPage
+    ? SKILLS.find((skill) => skill.key === agentPage) ?? null
+    : null;
+  const focusedOutput = agentPage
+    ? agents.run?.agents.find((output) => output.key === agentPage) ?? null
+    : null;
+  const focusedDescriptor = agentPage
+    ? agents.run?.registry.find((item) => item.key === agentPage) ?? null
+    : null;
+  const focusedEnabled = focusedDescriptor?.enabled ?? focusedOutput?.status !== 'skipped';
+  const focusedFeatures = focusedOutput
+    ? Object.entries(focusedOutput.features).filter(([, value]) => (
+        typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean'
+      ))
+    : [];
+
+  /** 过渡段与场景 B 的节点已随镜头移动，只在场景 A 允许点击命中。 */
+  const nodesClickable = () => sceneClockRef.current < PULL_START;
+  const handleCanvasClick = (event: MouseEvent<HTMLCanvasElement>) => {
+    if (!nodesClickable()) return;
+    const index = agentIndexAt(event.clientX, event.clientY, event.currentTarget);
+    if (index == null) return;
+    setAgentPage(SKILLS[index].key);
+  };
+  /** 悬停到节点上给出手型光标，让「节点可点开单元页」有直观暗示。 */
+  const handleCanvasMove = (event: MouseEvent<HTMLCanvasElement>) => {
+    const hit = nodesClickable()
+      ? agentIndexAt(event.clientX, event.clientY, event.currentTarget)
+      : null;
+    event.currentTarget.style.cursor = hit == null ? '' : 'pointer';
+  };
+
   return (
     <div
       ref={wrapRef}
@@ -2712,6 +2795,11 @@ export function AgentTradingScene({
           role="img"
           aria-label={uiText('auto.components.1583')}
           className="block aspect-[1280/560] max-h-[560px] w-full"
+          onClick={handleCanvasClick}
+          onMouseMove={handleCanvasMove}
+          onMouseLeave={(event) => {
+            event.currentTarget.style.cursor = '';
+          }}
         />
 
         {/* 常驻叠层只留一个「推理中枢 · 状态」胶囊：账号铭牌由人物头顶的 canvas 铭牌承担，
@@ -2753,67 +2841,194 @@ export function AgentTradingScene({
             </span>
           </button>
         </div>
-      </div>
+        {/* 工作台展开态：不往下撑开页面，而是就地铺满同一块画布区域，
+            相当于把这块大屏「切换」成控制台画面——中枢/天气、系统控制中心、
+            Agent 控制台与模块验收都在画布内滚动操作。
+            常驻挂载、仅用透明度切换，避免每次展开都重新拉取数据。 */}
+        <div
+          data-testid="scene-workbench-panel"
+          className={`absolute inset-0 z-20 flex flex-col overflow-hidden text-xs transition-opacity duration-200 ${
+            workbenchVisible
+              ? 'visible bg-background/95 opacity-100 backdrop-blur-md'
+              : 'pointer-events-none invisible opacity-0'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/50 bg-card/60 px-3 py-1.5">
+            <button
+              type="button"
+              data-testid="scene-workbench-close"
+              aria-expanded={workbenchVisible}
+              onClick={toggleWorkbench}
+              className="group inline-flex items-center gap-1.5 font-semibold text-foreground"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
+              盯盘工作台
+              <span className="font-normal text-muted-foreground">
+                {hubStatusText} · {agentHeadline}
+              </span>
+              <span
+                aria-hidden
+                className="text-[10px] text-muted-foreground transition-transform duration-300 group-hover:-translate-y-0.5"
+              >
+                ▲
+              </span>
+              <span className="text-[10px] font-normal text-muted-foreground">返回大屏</span>
+            </button>
+            <span className="ml-auto hidden text-[10px] text-muted-foreground sm:inline">
+              中枢/天气 · 系统控制 · Agent 单元 · 模块验收
+            </span>
+          </div>
 
-      {/* 工作台展开态：TAB 条上方原先散落的模块（实时推理中枢 + 天气、系统控制中心）
-          连同大屏自带的 Agent 控制台、模块自动验收，统一收进这张大屏卡片。
-          展开由 grid 行高 + 透明度过渡驱动，收起时不占高度、也不卸载，功能一个不减。 */}
-      <div
-        className={`grid text-xs transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
-          workbenchVisible
-            ? 'visible grid-rows-[1fr] opacity-100'
-            : 'invisible grid-rows-[0fr] opacity-0'
-        }`}
-      >
-        <div className="min-h-0 overflow-hidden">
-          <div className="border-t border-border/50 bg-card/60">
-            {workbenchVisible ? (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
-                <button
-                  type="button"
-                  data-testid="scene-workbench-close"
-                  aria-expanded
-                  onClick={toggleWorkbench}
-                  className="group inline-flex items-center gap-1.5 font-semibold text-foreground"
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
-                  盯盘工作台
-                  <span className="font-normal text-muted-foreground">
-                    {hubStatusText} · {agentHeadline}
-                  </span>
-                  <span aria-hidden className="text-[10px] text-muted-foreground transition-transform duration-300 group-hover:translate-y-0.5">
-                    ▼
-                  </span>
-                  <span className="text-[10px] font-normal text-muted-foreground">收起</span>
-                </button>
-                <span className="ml-auto hidden text-[10px] text-muted-foreground sm:inline">
-                  中枢/天气 · 系统控制 · Agent 单元 · 模块验收
-                </span>
-              </div>
-            ) : null}
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-2 py-1.5">
+            {workbench ? <div className="pt-1">{workbench}</div> : null}
 
-            <div className="max-h-[70vh] space-y-1 overflow-y-auto overscroll-contain px-2 pb-1.5">
-              {workbench ? <div className="pt-1">{workbench}</div> : null}
+            {/* 10 个 Agent 单元的独立启停与调试入口。 */}
+            <AgentSkillConsole
+              run={agents.run}
+              debug={agents.debug}
+              loading={agents.loading}
+              debugLoading={agents.debugLoading}
+              error={agents.error}
+              disabled={agents.disabled}
+              onRefresh={(force) => void agents.refresh(force)}
+              onToggle={(key, enabled) => void agents.toggleAgent(key, enabled)}
+              onDebug={(key) => void agents.debugAgent(key)}
+              onClearDebug={agents.clearDebug}
+            />
 
-              {/* 10 个 Agent 单元的独立启停与调试入口。 */}
-              <AgentSkillConsole
-                run={agents.run}
-                debug={agents.debug}
-                loading={agents.loading}
-                debugLoading={agents.debugLoading}
-                error={agents.error}
-                disabled={agents.disabled}
-                onRefresh={(force) => void agents.refresh(force)}
-                onToggle={(key, enabled) => void agents.toggleAgent(key, enabled)}
-                onDebug={(key) => void agents.debugAgent(key)}
-                onClearDebug={agents.clearDebug}
-              />
-
-              {/* 两个数据模块（全市场台账 / 下一交易日预测）的自动验收闭环状态。 */}
-              <AcceptanceConsole />
-            </div>
+            {/* 两个数据模块（全市场台账 / 下一交易日预测）的自动验收闭环状态。 */}
+            <AcceptanceConsole />
           </div>
         </div>
+
+        {/* Agent 单元页：点中画布节点后在同一块画布内切换的独立页，
+            不是向外弹出的新模块。页头可返回大屏，页内可运行单元 / 启停单元。 */}
+        {agentPage ? (
+          <div
+            data-testid="scene-agent-page"
+            className="absolute inset-0 z-30 flex flex-col overflow-hidden bg-background/95 text-xs backdrop-blur-md"
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/50 bg-card/60 px-3 py-1.5">
+              <button
+                type="button"
+                data-testid="scene-agent-back"
+                onClick={() => setAgentPage(null)}
+                className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                ← 返回大屏
+              </button>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    focusedOutput ? AGENT_STATUS_DOT[focusedOutput.status] : 'bg-slate-400'
+                  }`}
+                />
+                {focusedSkill?.label ?? agentPage}
+                <span className="font-mono text-[10px] text-muted-foreground">{agentPage}</span>
+              </span>
+              <span className="text-[10px] text-muted-foreground">
+                {focusedSkill?.sub ?? ''}
+                {' · '}
+                {focusedOutput ? statusTextOf(focusedOutput.status) : '暂无结果'}
+              </span>
+              <span className="ml-auto inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="scene-agent-run"
+                  disabled={agents.disabled || agents.loading}
+                  onClick={() => void agents.debugAgent(agentPage)}
+                  className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+                >
+                  运行该单元
+                </button>
+                <button
+                  type="button"
+                  disabled={agents.disabled}
+                  onClick={() => void agents.toggleAgent(agentPage, !focusedEnabled)}
+                  className={`rounded px-1.5 py-0.5 text-[10px] transition-colors disabled:opacity-40 ${
+                    focusedEnabled
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {focusedEnabled ? '停用' : '启用'}
+                </button>
+              </span>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-2">
+              {focusedOutput ? (
+                <>
+                  <p className="text-[10px] text-muted-foreground">
+                    {focusedDescriptor?.description ?? focusedSkill?.sub ?? ''}
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
+                      <p className="text-[10px] text-muted-foreground">分数</p>
+                      <p className="font-mono text-sm font-semibold text-foreground">
+                        {focusedOutput.score == null ? '—' : focusedOutput.score.toFixed(0)}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
+                      <p className="text-[10px] text-muted-foreground">方向</p>
+                      <p className="text-sm font-semibold text-foreground">
+                        {BIAS_CHAR[focusedOutput.bias] ?? focusedOutput.bias}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
+                      <p className="text-[10px] text-muted-foreground">置信度</p>
+                      <p className="font-mono text-sm font-semibold text-foreground">
+                        {focusedOutput.confidence.toFixed(2)}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
+                      <p className="text-[10px] text-muted-foreground">耗时</p>
+                      <p className="font-mono text-sm font-semibold text-foreground">
+                        {focusedOutput.elapsedMs.toFixed(0)}ms
+                      </p>
+                    </div>
+                  </div>
+
+                  {focusedOutput.notes.filter(Boolean).length > 0 ? (
+                    <ul className="space-y-0.5 text-[10px] text-muted-foreground">
+                      {focusedOutput.notes.filter(Boolean).slice(0, 5).map((note) => (
+                        <li key={note}>· {note}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+
+                  {focusedOutput.error ? (
+                    <p className="text-[10px] text-rose-500">异常：{focusedOutput.error}</p>
+                  ) : null}
+
+                  {focusedFeatures.length > 0 ? (
+                    <div>
+                      <p className="mb-1 text-[10px] font-semibold text-muted-foreground">特征</p>
+                      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-3">
+                        {focusedFeatures.map(([key, value]) => (
+                          <div
+                            key={key}
+                            className="flex items-baseline justify-between gap-2 border-b border-border/40 pb-0.5"
+                          >
+                            <dt className="truncate text-[10px] text-muted-foreground">{key}</dt>
+                            <dd className="font-mono text-[10px] text-foreground">
+                              {typeof value === 'number' ? Number(value.toFixed(4)) : String(value)}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  该单元暂无链路结果，点右上角「运行该单元」先跑一次（会自动带上游依赖）。
+                </p>
+              )}
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

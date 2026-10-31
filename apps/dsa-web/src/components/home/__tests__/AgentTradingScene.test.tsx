@@ -239,7 +239,7 @@ describe('AgentTradingScene', () => {
     expect(screen.getByText('校验')).toBeInTheDocument();
   });
 
-  it('folds every module into one canvas HUD until the user opens it', async () => {
+  it('folds every module into one canvas panel until the user opens it', async () => {
     render(
       <AgentTradingScene
         workbench={<div data-testid="scene-workbench-content">中枢与系统控制</div>}
@@ -247,27 +247,58 @@ describe('AgentTradingScene', () => {
     );
     await settle();
 
-    // 默认收拢：工作台只在画布左下角露出一枚 HUD 胶囊，模块不占首屏高度。
+    // 默认收拢：工作台只在画布右下角露出一枚 HUD 胶囊，面板常驻但不占位。
     const openEntry = screen.getByTestId('scene-workbench-open');
+    const panel = screen.getByTestId('scene-workbench-panel');
+    const closeEntry = screen.getByTestId('scene-workbench-close');
     expect(openEntry).toHaveAttribute('aria-expanded', 'false');
+    expect(closeEntry).toHaveAttribute('aria-expanded', 'false');
     await waitFor(() => expect(openEntry).toHaveTextContent('Agent 10/10 正常'));
-    expect(screen.queryByTestId('scene-workbench-close')).toBeNull();
     expect(screen.getByTestId('scene-workbench-content')).toBeInTheDocument();
+    expect(panel).toHaveClass('absolute', 'inset-0');
 
     fireEvent.click(openEntry);
 
-    const closeEntry = screen.getByTestId('scene-workbench-close');
-    expect(closeEntry).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
 
-    fireEvent.click(closeEntry);
-    expect(screen.queryByTestId('scene-workbench-close')).toBeNull();
+    fireEvent.click(screen.getByTestId('scene-workbench-close'));
+    expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('honours a page-controlled expand state', async () => {
     render(<AgentTradingScene workbench={<div>中枢</div>} workbenchOpen />);
 
     expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('scene-workbench-panel')).toHaveClass('visible');
     await settle();
+  });
+
+  it('opens an agent page inside the same canvas when a node is clicked', async () => {
+    render(<AgentTradingScene />);
+    await settle();
+
+    const canvas = screen.getByRole('img');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      width: 1280,
+      height: 560,
+      left: 0,
+      top: 0,
+      right: 1280,
+      bottom: 560,
+      x: 0,
+      y: 0,
+      toJSON: () => '',
+    } as DOMRect);
+
+    // 环上第一个节点「大盘」位于虚拟坐标 (1000, 140)。
+    fireEvent.click(canvas, { clientX: 1000, clientY: 140 });
+
+    const page = screen.getByTestId('scene-agent-page');
+    expect(page).toBeInTheDocument();
+    expect(page).toHaveTextContent('大盘');
+
+    fireEvent.click(screen.getByTestId('scene-agent-back'));
+    expect(screen.queryByTestId('scene-agent-page')).toBeNull();
   });
 
   it('toggles a single agent without touching the others', async () => {
