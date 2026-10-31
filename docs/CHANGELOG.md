@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [修复] **全站爬虫无法读取通道级 LLM Key**：`get_api_keys_for_model` 只读通用 `DEEPSEEK_API_KEY` 等字段，使用 `LLM_CHANNELS` + `LLM_<PROVIDER>_API_KEY` 配置时会把空 key 传给 litellm（`Bearer ` 报错）。现在回退读取 `LLM_<PROVIDER>_API_KEY(S)`，再回退通用 provider key，并新增单元测试覆盖。
+- [新功能] **全站智能爬虫**（`src/services/site_crawler/`）：新增独立全站抓取模块，入口 `python -m src.services.site_crawler <URL>`。BFS 自动发现同站链接并按 `max_depth` / `max_pages` 封顶；读取 robots.txt（含 crawl-delay）与 sitemap（含 sitemap index），同 host 限速 + 抖动 + 指数退避重试，429/403/验证码识别后按白名单动作加重延时或轮换 UA。分页自动识别并按组跟进（`max_pagination_pages`），无「下一页」链接时按 `?page=N` 兜底；动态加载在 `browser` 模式下由 Playwright 滚动、点击「加载更多」并收集 XHR，失败自动回退 HTTP。
+- [新功能] **爬虫 LLM 辅助与确定性降级**（`src/services/site_crawler/llm.py`、`extractor.py`）：复用项目 `LITELLM_MODEL` / API Key 配置，LLM 输出页面类型、内容优先级、CSS 抽取规则与结构化字段（摘要 / 要点 / 分节 / 实体 / 关键词），反爬时给出 `slow_down` / `rotate_user_agent` / `use_browser` / `stop` 白名单建议。未配置模型、调用失败或超过 `llm_max_pages` 时自动退回确定性规则，不阻断整站任务。
+- [新功能] **爬取结果增量导出**（`src/services/site_crawler/exporter.py`）：每次运行输出到 `data/crawler_runs/<site>_<timestamp>/`，含 `pages.jsonl`（原始 HTML + 解析 + LLM 结果）、`structured.jsonl`（结构化数据）、`pages.csv`、`links.csv` 与 `manifest.json`（配置、统计、失败列表、robots/sitemap/反爬事件）；逐页写入，任务中断不丢已完成页面。
+- [文档] **全站智能爬虫使用说明**（`docs/site-crawler.md`、`.env.example`）：新增 CLI 参数、`DSA_SITE_CRAWLER_*` 配置表、输出字段契约、LLM / 浏览器可选依赖与合规说明；`.env.example` 补齐全部配置项，未配置即可运行。
+- [测试] **全站爬虫回归**（`tests/test_site_crawler_unit.py`、`tests/test_site_crawler_integration.py`）：覆盖 URL 规范化 / 同站判定、分页推导、页面抽取与规则解释、LLM JSON 解析与 off 降级、增量导出，以及本地 HTTP 服务下的 robots 禁止、sitemap、深度上限、分页上限、跨站不抓与产物完整性。
 - [修复] **资金画像非方向性指标被误标涨跌色**（`apps/dsa-web/src/components/dashboard/MarketForceContextHeader.tsx`）：明细行原先对所有数值统一套「涨红跌绿」，导致「公募/私募 2.60%」这类持仓占比恒为红色、「融资盘 1.45 亿」这类余额按净买方向着色（数值与颜色语义不一致）。现只为净流入 / 净买 / 变动金额等方向性指标着色，持仓占比与融资余额改为中性前景色。
 - [改进] **中控台窄屏页眉换行与资金画像页眉放大**（`apps/dsa-web/src/pages/home/SelectedReportWorkspace.tsx`、`apps/dsa-web/src/components/dashboard/MarketForceContextHeader.tsx`）：窄屏下「正在浏览 + 名称 + 代码」与四个图标动作独占一行，市场阶段 / 竞价 / 多维度问股等 meta chips 换行到第二行，不再挤压重叠（`sm` 及以上仍单行）；资金画像页眉的个股名称升至 `text-base sm:text-lg`、现价 `text-3xl sm:text-4xl`、涨跌幅 `text-lg sm:text-xl`，迷你涨幅走势图 `h-9 w-24 → sm:h-10 sm:w-32`。
 - [修复] **四价强弱榜自检「写入跨度」误报**（`src/services/ledger_four_price_rank.py`）：该检查按同一目标日的 `MIN/MAX(predicted_at)` 直接比较，引擎档（晚间全盘留存）与面板档（收盘后 / 隔天再触发分析）是两条独立写入链路，天然横跨十几小时（线上 10-30→10-31 实测 19.1h），导致榜单明明可用却天天告警。现改为按**锚点日**判定：同一目标日混入多个 `as_of_date`（排名基准不一致）才告警；锚点日一致时把跨度作为信息项展示。老库缺 `as_of_date` 列时退回原时间跨度口径。
