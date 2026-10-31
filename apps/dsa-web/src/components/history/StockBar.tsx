@@ -97,14 +97,34 @@ const STOCK_BAR_TABS: { key: StockBarTab; label: string; dot: string; Icon: Reac
   { key: 'news', label: '资讯信号', dot: 'bg-sky-400', Icon: Newspaper },
 ];
 
-/** 个股栏排序模式：价值（时效评分+红利权益）/ 引擎（多周期综合评分）/ 涨幅（未来3天预测期望涨幅） */
-type StockBarSortMode = 'value' | 'engine' | 'pct';
+/** 个股栏排序模式：LC（低→收预测涨幅）/ 价值（时效评分+红利权益）/ 引擎（多周期综合评分）/ 涨幅（未来3天预测期望涨幅） */
+type StockBarSortMode = 'lc' | 'value' | 'engine' | 'pct';
 
 const STOCK_BAR_SORTS: { key: StockBarSortMode; label: string; title: string; badge?: string }[] = [
+  { key: 'lc', label: 'LC', title: '按 LC（低→收）预测涨幅降序：预LC 优先，缺失回落实时LC，均缺失沉底' },
   { key: 'value', label: '价值', title: '按时效价值分与红利权益优先排序' },
   { key: 'engine', label: '引擎', title: '按智能引擎多周期综合评分降序（≥62 看多 / ≤38 看空）' },
   { key: 'pct', label: '涨幅', title: '预测未来3天上涨趋势与涨幅降序（展示预测数据与依据）' },
 ];
+
+/**
+ * 排名用 LC（低→收）涨幅：
+ * 1. 预LC =（预测最低价 → 预测收盘）/ 预测最低价；
+ * 2. 无预测四价时回落实时 LC =（今日最低 → 最新价）/ 今日最低；
+ * 3. 两者都缺失返回 null（排序沉底）。
+ */
+function computeRankLcPct(
+  prediction: JiayiPrediction | null | undefined,
+  quote: { low?: number | null; price?: number | null } | undefined,
+): number | null {
+  if (prediction?.low != null && prediction.low > 0 && prediction.close != null) {
+    return ((prediction.close - prediction.low) / prediction.low) * 100;
+  }
+  if (quote?.low != null && quote.low > 0 && quote.price != null) {
+    return ((quote.price - quote.low) / quote.low) * 100;
+  }
+  return null;
+}
 
 const FALLBACK_TAB_ORDER: StockBarTab[] = ['today', 'high', 'medium', 'low', 'pending', 'holdings', 'people', 'all'];
 
@@ -723,8 +743,8 @@ export const StockBar: React.FC<StockBarProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onOpenStockConsole 为父级内联箭头函数，身份随父级渲染变化，监听会导致提醒扫描频繁重跑
   }, [quotes, items, isMarketReview, lockedDetails, addAlertLog, alertPrefs.stopLossPct, engineSignalsByCode]);
 
-  // 排序模式：价值（默认）/ 引擎评分 / 实时涨幅
-  const [sortMode, setSortMode] = useState<StockBarSortMode>('value');
+  // 排序模式：LC（默认）/ 价值 / 引擎评分 / 3天涨幅预测
+  const [sortMode, setSortMode] = useState<StockBarSortMode>('lc');
 
   // ── 个股价值时效评估数据源（先于排序，供价值视角排序使用） ──────
   // 只用个股栏代码（items.stockCode）作为 key，不混入推荐/扫描股，避免 SWR key 不稳定
@@ -984,8 +1004,16 @@ export const StockBar: React.FC<StockBarProps> = ({
       if (isAPinned && !isBPinned) return -1;
       if (!isAPinned && isBPinned) return 1;
 
+      // 0. LC 视角（默认）：预LC 优先、缺失回落实时 LC，降序；两边都缺失时按实时涨幅兜底
+      if (sortMode === 'lc') {
+        const aLc = computeRankLcPct(predictionsByCode.get(a.stockCode), quotes.get(a.stockCode));
+        const bLc = computeRankLcPct(predictionsByCode.get(b.stockCode), quotes.get(b.stockCode));
+        if (aLc !== null && bLc === null) return -1;
+        if (aLc === null && bLc !== null) return 1;
+        if (aLc !== null && bLc !== null && aLc !== bLc) return bLc - aLc;
+      }
       // 1. 引擎评分视角：引擎综合评分高者在前（≥62看多/≤38看空）
-      if (sortMode === 'engine') {
+      else if (sortMode === 'engine') {
         const aEngine = engineSignalsByCode.get(a.stockCode)?.score ?? -1;
         const bEngine = engineSignalsByCode.get(b.stockCode)?.score ?? -1;
         if (aEngine !== bEngine) return bEngine - aEngine;
@@ -1025,7 +1053,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       const bPct = bQuote?.changePct !== undefined ? bQuote.changePct : -999;
       return bPct - aPct;
     });
-  }, [items, quotes, isMarketReview, assessmentsByCode, engineSignalsByCode, forecastsByCode, dividendsByCode, sortMode, pinnedStocks]);
+  }, [items, quotes, isMarketReview, assessmentsByCode, engineSignalsByCode, forecastsByCode, predictionsByCode, dividendsByCode, sortMode, pinnedStocks]);
 
   // ── 分类筛选与计数 ──
   const categoryCounts = useMemo(() => {
