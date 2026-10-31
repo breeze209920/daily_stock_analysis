@@ -4,6 +4,7 @@ import { Download, Globe, Loader2, Play, RefreshCw } from 'lucide-react';
 import { AppPage, PageHeader } from '../components/common';
 import {
   siteCrawlerApi,
+  type SiteCrawlAnalysis,
   type SiteCrawlJob,
   type SiteCrawlJobStatus,
   type SiteCrawlRequest,
@@ -100,6 +101,8 @@ export const SiteCrawlerPage: React.FC = () => {
   const [creating, setCreating] = useState(false);
   const [loadingJobs, setLoadingJobs] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [analysis, setAnalysis] = useState<SiteCrawlAnalysis | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refreshJobs = async () => {
@@ -156,6 +159,29 @@ export const SiteCrawlerPage: React.FC = () => {
       if (timer) window.clearInterval(timer);
     };
   }, [activeJobId]);
+
+  useEffect(() => {
+    if (!activeJob || activeJob.status !== 'succeeded') {
+      setAnalysis(null);
+      return undefined;
+    }
+    let cancelled = false;
+    setAnalysisLoading(true);
+    siteCrawlerApi
+      .analyzeJob(activeJob.jobId)
+      .then((result) => {
+        if (!cancelled) setAnalysis(result);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(toApiErrorMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setAnalysisLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeJob]);
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -450,6 +476,91 @@ export const SiteCrawlerPage: React.FC = () => {
           {activeJob.runDir ? (
             <div className="truncate text-[11px] text-secondary-text font-mono">{uiText('auto.pages.725')}{activeJob.runDir}</div>
           ) : null}
+        </section>
+      ) : null}
+
+      {activeJob?.status === 'succeeded' ? (
+        <section className="rounded-xl border border-border/60 bg-card/60">
+          <div className="flex items-center justify-between gap-2 border-b border-border/40 px-4 py-2.5">
+            <span className="text-sm font-semibold text-foreground">{uiText('siteCrawler.analysis.title')}</span>
+            {analysisLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> : null}
+          </div>
+          {analysis ? (
+            <div className="space-y-3 p-4">
+              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                <div className="rounded-lg bg-surface/60 px-3 py-2">
+                  <div className="text-secondary-text">{uiText('siteCrawler.analysis.totalPages')}</div>
+                  <div className="text-base font-semibold text-foreground">{analysis.insights.totalPages ?? 0}</div>
+                </div>
+                <div className="rounded-lg bg-surface/60 px-3 py-2">
+                  <div className="text-secondary-text">{uiText('siteCrawler.analysis.pagesWithContent')}</div>
+                  <div className="text-base font-semibold text-foreground">{analysis.insights.pagesWithContent ?? 0}</div>
+                </div>
+                <div className="rounded-lg bg-surface/60 px-3 py-2">
+                  <div className="text-secondary-text">{uiText('siteCrawler.analysis.avgWords')}</div>
+                  <div className="text-base font-semibold text-foreground">{analysis.insights.avgWordCount ?? 0}</div>
+                </div>
+                <div className="rounded-lg bg-surface/60 px-3 py-2">
+                  <div className="text-secondary-text">{uiText('siteCrawler.analysis.maxWords')}</div>
+                  <div className="text-base font-semibold text-foreground">{analysis.insights.maxWordCount ?? 0}</div>
+                </div>
+              </div>
+
+              {analysis.insights.pageTypes && Object.keys(analysis.insights.pageTypes).length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-secondary-text">
+                  <span className="text-foreground">{uiText('siteCrawler.analysis.pageTypes')}</span>
+                  {Object.entries(analysis.insights.pageTypes).map(([type, count]) => (
+                    <span key={type} className="rounded-full border border-border/60 px-2 py-0.5">
+                      {type} · {count}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-xs text-secondary-text">
+                      <th className="px-3 py-2 text-left font-medium">{uiText('siteCrawler.analysis.pageTitle')}</th>
+                      <th className="px-3 py-2 text-left font-medium">{uiText('siteCrawler.analysis.pageType')}</th>
+                      <th className="px-3 py-2 text-left font-medium">{uiText('siteCrawler.analysis.words')}</th>
+                      <th className="px-3 py-2 text-left font-medium">{uiText('siteCrawler.analysis.depth')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analysis.pages.map((page) => (
+                      <tr key={page.url} className="border-t border-border/30">
+                        <td className="max-w-[24rem] truncate px-3 py-2 text-xs">
+                          <a
+                            href={page.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-primary hover:underline"
+                          >
+                            {page.title || page.url}
+                          </a>
+                        </td>
+                        <td className="px-3 py-2 text-xs text-secondary-text">{page.pageType ?? '—'}</td>
+                        <td className="px-3 py-2 text-xs text-secondary-text">{page.wordCount ?? 0}</td>
+                        <td className="px-3 py-2 text-xs text-secondary-text">{page.depth ?? 0}</td>
+                      </tr>
+                    ))}
+                    {analysis.pages.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-8 text-center text-sm text-secondary-text">
+                          {uiText('siteCrawler.analysis.empty')}
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="px-4 py-8 text-center text-sm text-secondary-text">
+              {analysisLoading ? uiText('siteCrawler.analysis.loading') : uiText('siteCrawler.analysis.empty')}
+            </div>
+          )}
         </section>
       ) : null}
 

@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [新功能] **爬取结果增量导出**（`src/services/site_crawler/exporter.py`）：每次运行输出到 `data/crawler_runs/<site>_<timestamp>/`，含 `pages.jsonl`（原始 HTML + 解析 + LLM 结果）、`structured.jsonl`（结构化数据）、`pages.csv`、`links.csv` 与 `manifest.json`（配置、统计、失败列表、robots/sitemap/反爬事件）；逐页写入，任务中断不丢已完成页面。
 - [文档] **全站智能爬虫使用说明**（`docs/site-crawler.md`、`.env.example`）：新增 CLI 参数、`DSA_SITE_CRAWLER_*` 配置表、输出字段契约、LLM / 浏览器可选依赖与合规说明；`.env.example` 补齐全部配置项，未配置即可运行。
 - [新功能] **全站爬虫 Web 入口**（`apps/dsa-web/src/pages/SiteCrawlerPage.tsx`、`api/siteCrawler.ts`）：系统域新增「全站爬虫」页（`/site-crawler`），可在页面填写起始 URL / 页数 / 深度 / 导航模式 / LLM 模式 / 限速 / 白名单黑名单并发起任务，轮询任务状态与实时统计，完成后一键下载 zip 结果集，并展示最近任务列表。
+- [新功能] **全站爬虫悬浮入口与运行状态**（`apps/dsa-web/src/components/robot/SiteCrawlFab.tsx`）：桌面端右侧新增蜘蛛悬浮按钮，空闲显示「全站爬虫」，有任务运行时展开为「全页自动采集中 · N/M 页」并每 10 秒刷新，点击直达 `/site-crawler`；移动端入口仍走导航抽屉。
+- [新功能] **爬取结果分析与页面清单**（`api/v1/endpoints/site_crawler.py`、`apps/dsa-web/src/pages/SiteCrawlerPage.tsx`）：新增 `GET /api/v1/site-crawler/jobs/{job_id}/analysis`，读取 `structured.jsonl` / `pages.jsonl` 返回页面标题、类型、字数、深度、摘要与确定性洞察（总页数、有内容页、平均/最长字数、页面类型分布）；页面在任务成功后自动加载「结果分析」区。
 - [新功能] **全站爬虫 HTTP 异步任务接口**（`api/v1/endpoints/site_crawler.py`）：新增 `/api/v1/site-crawler/jobs` 创建任务、`GET /jobs` 列表、`GET /jobs/{id}` 状态与实时统计、`GET /jobs/{id}/download` 下载 zip 结果集，复用平台登录鉴权；任务在后台线程执行并限制并发（`DSA_SITE_CRAWLER_API_CONCURRENCY`，默认 1，超出返回 409），进程内保留最近 50 条记录（重启丢失记录但产物目录保留），并拒绝 localhost / 内网起始 URL 防 SSRF；新增 `tests/test_site_crawler_api.py` 覆盖任务生命周期、下载、鉴权前置与安全校验。
 - [测试] **全站爬虫回归**（`tests/test_site_crawler_unit.py`、`tests/test_site_crawler_integration.py`）：覆盖 URL 规范化 / 同站判定、分页推导、页面抽取与规则解释、LLM JSON 解析与 off 降级、增量导出，以及本地 HTTP 服务下的 robots 禁止、sitemap、深度上限、分页上限、跨站不抓与产物完整性。
 - [修复] **资金画像非方向性指标被误标涨跌色**（`apps/dsa-web/src/components/dashboard/MarketForceContextHeader.tsx`）：明细行原先对所有数值统一套「涨红跌绿」，导致「公募/私募 2.60%」这类持仓占比恒为红色、「融资盘 1.45 亿」这类余额按净买方向着色（数值与颜色语义不一致）。现只为净流入 / 净买 / 变动金额等方向性指标着色，持仓占比与融资余额改为中性前景色。
@@ -1143,6 +1145,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [修复] **全市场台账四价补齐分档加宽，`band_mode` 不再全空**（`src/services/kronos/next_day_ledger.py`）：`run_market_retention` 写入前新增 `_apply_band_calibration`，复用面板档同一张 `_BAND_K_TABLES` 与 `_amplitude_bucket_ks`，按加宽前带宽分档、高低非对称加宽，并受涨跌停包络与 OHLC 一致性约束；已带 `next_day_band_mode` 的面板 / 新股先验行原样返回、不二次加宽，`record_forecast` 仍保持「原样落库」的审计语义。成因：该路径此前直接用引擎四价、不经过 `_finalize_display_prices`，线上 69,026 行 `band_mode` 全 NULL、带宽比仅 1.056x，v3 校准只标定不生效。
 - [chore] **运行期日志与 PID 文件不再入库**（`.gitignore`）：`server.log` 由根目录直接跑 uvicorn/FastAPI 时生成，含堆栈与绝对路径；新增 `/server.log`、`/server.log.*`、`/server.pid` 与通用 `*.log`、`*.pid` 忽略规则，并把已跟踪的 `server.log` / `server.pid` 从索引移除（工作区文件保留）。
 - [改进] **CORS 默认策略文档化并在生产收紧**（`.env.example`）：明确 `CORS_ALLOW_ALL=true` 仅适用于内网演示，且会强制关闭跨域凭据（Cookie 不随跨域请求发送）；生产应保持 `false` 并把真实站点写入 `CORS_ORIGINS`。生产 `.env` 已改为 `CORS_ALLOW_ALL=false` + `CORS_ORIGINS=https://stock.jiayiai.vip`；站点为同源部署（前端由同一 FastAPI 托管），实测白名单 Origin 预检 200 并回显该 Origin，非白名单 Origin 预检 400 且不回显。
+- [改进] **四价强弱榜补充覆盖边界说明**（`apps/dsa-web/src/components/dashboard/FourPriceRankPanel.tsx`、`apps/dsa-web/src/i18n/uiText.ts`）：榜单只聚合台账 / 全量预测文件里已有预测记录的标的（当前样本数动态展示），不是 A 股全部个股的台账聚合，未写入台账的个股不在榜内，不代表已对全量个股逐只完成分析或台账预测；同时点明 T+0 监控中的 13%~15% 为「低→收（预LC）」口径，本榜默认按「开→收」排序，两者不可直接对比。同步修正样本量悬停文案「全部可用个股」的表述。
 
 ## [3.25.0] - 2026-07-03
 

@@ -23,7 +23,18 @@ class _FakeCrawler:
     def crawl(self) -> dict:
         run_dir = self.run_root / "run"
         run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / "pages.jsonl").write_text('{"url": "https://example.com"}\n', encoding="utf-8")
+        (run_dir / "pages.jsonl").write_text(
+            '{"url": "https://example.com", "ok": true, "extracted": {"word_count": 120}}\n'
+            '{"url": "https://example.com/about", "ok": true, "extracted": {"word_count": 30}}\n',
+            encoding="utf-8",
+        )
+        (run_dir / "structured.jsonl").write_text(
+            '{"url": "https://example.com", "title": "Home", "depth": 0, "pageType": "landing",'
+            ' "priority": "high", "structured": {"summary": "首页"}}\n'
+            '{"url": "https://example.com/about", "title": "About", "depth": 1, "pageType": "about",'
+            ' "priority": "low", "structured": {"summary": "关于"}}\n',
+            encoding="utf-8",
+        )
         return {"runDir": str(run_dir), "stats": self.stats.to_dict()}
 
 
@@ -99,6 +110,27 @@ def test_concurrent_jobs_rejected() -> None:
         assert exc.value.status_code == 409
     finally:
         api._SLOT.release()
+
+
+def test_analysis_summarizes_pages(monkeypatch) -> None:
+    _patch_crawler(monkeypatch)
+    result = api.create_job(api.SiteCrawlRequest(url="https://example.com"), actor=None)
+    analysis = api.analyze_job(result["jobId"], limit=20, actor=None)
+    insights = analysis["insights"]
+    assert insights["totalPages"] == 2
+    assert insights["avgWordCount"] == 75
+    assert insights["pageTypes"] == {"landing": 1, "about": 1}
+    assert insights["longestPages"][0]["wordCount"] == 120
+    assert [page["depth"] for page in analysis["pages"]] == [0, 1]
+
+
+def test_analysis_requires_success(monkeypatch) -> None:
+    result = api.create_job(api.SiteCrawlRequest(url="https://example.com"), actor=None)
+    job = api._JOBS[result["jobId"]]
+    job["status"] = "running"
+    with pytest.raises(HTTPException) as exc:
+        api.analyze_job(result["jobId"], limit=20, actor=None)
+    assert exc.value.status_code == 409
 
 
 def test_unknown_job_returns_404() -> None:

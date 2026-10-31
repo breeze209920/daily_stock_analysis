@@ -49,7 +49,9 @@ print(summary["runDir"], summary["stats"]["pages_crawled"])
 2. 可调整请求间隔、分页序列上限、robots / sitemap / 同站开关，以及 URL 白名单 / 黑名单；
 3. 点击「开始抓取」后任务在后台运行，页面每 2 秒轮询状态与实时统计；
 4. 任务成功后点「下载结果 zip」即可获取 `pages.jsonl` / `structured.jsonl` / `pages.csv` / `links.csv` / `manifest.json`；
-5. 下方「最近任务」列出当前进程内的历史任务，点击可查看统计或重新下载。
+5. 成功任务下方自动展示「结果分析」：页面总数、有内容页数、平均 / 最长字数、页面类型分布，以及页面清单（标题、类型、字数、深度，标题可直接打开原页）；
+6. 桌面端右侧另有蜘蛛悬浮入口（`apps/dsa-web/src/components/robot/SiteCrawlFab.tsx`）：空闲时是「全站爬虫」圆形按钮，有任务运行时展开为「全页自动采集中 · N/M 页」，点击进入本页；
+7. 下方「最近任务」列出当前进程内的历史任务，点击可查看统计、重新下载或查看结果分析。
 
 ## HTTP 接口
 
@@ -62,6 +64,7 @@ print(summary["runDir"], summary["stats"]["pages_crawled"])
 | `POST /api/v1/site-crawler/jobs` | 创建任务，返回 `jobId`、`status`、规范化后的 `request` |
 | `GET /api/v1/site-crawler/jobs` | 列出最近 50 条任务（新的在前） |
 | `GET /api/v1/site-crawler/jobs/{job_id}` | 查询状态、实时统计（`running` 时也可读） |
+| `GET /api/v1/site-crawler/jobs/{job_id}/analysis?limit=20` | 分析结果：页面清单（标题 / 类型 / 字数 / 深度 / 摘要）与确定性洞察（总页数、平均字数、类型分布） |
 | `GET /api/v1/site-crawler/jobs/{job_id}/download` | 下载结果 zip（仅 `succeeded` 可下载，否则 409） |
 
 请求体字段与 CLI 对应（`max_pages` 上限 200、`max_depth` 上限 5）：
