@@ -556,16 +556,13 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
         <div className="flex-1 min-w-0">
           {/* 第1行：股票名称 + 代码。名称/代码优先占满整行，状态类标签全部下移，避免被挤截断 */}
           <div className="flex min-w-0 items-center gap-2 transition-all">
-            <div className="flex min-w-0 flex-1 items-baseline gap-2">
-              <Tooltip content={stockName} className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Tooltip content={stockName} className="min-w-0">
                 <span className="block truncate text-[15px] font-bold text-foreground tracking-tight">
                   {stockName}
                 </span>
               </Tooltip>
-              <span className="shrink-0 text-xs font-mono font-medium text-secondary-text">
-                {item.stockCode}
-              </span>
-              {/* 「监」：一键加入/移出 T+0 实时监控矩阵，加入后自动定位到矩阵 */}
+              {/* 「监」：固定紧跟股票名称，一键加入/移出 T+0 实时监控矩阵，加入后自动定位到矩阵 */}
               {!isMarketReview ? (
                 <Tooltip
                   content={t0Watched ? uiText('stockBar.t0Remove') : uiText('stockBar.t0Add')}
@@ -590,6 +587,9 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   </button>
                 </Tooltip>
               ) : null}
+              <span className="shrink-0 text-xs font-mono font-medium text-secondary-text">
+                {item.stockCode}
+              </span>
               {item.poolOnly ? (
                 <Tooltip content={uiText('auto.components.1514')}>
                   <span
@@ -619,7 +619,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           ) : null}
           
           {/* 操作区：右上悬浮，悬停时才出现，不再常驻占用股票名称宽度 */}
-          <div className="pointer-events-none absolute right-0 top-0 z-20 flex flex-row items-center justify-end gap-0.5 rounded-lg border border-white/10 bg-background/85 px-1 py-0.5 opacity-0 shadow-lg shadow-black/5 backdrop-blur-md transition-opacity hover:border-white/25 hover:bg-background group-hover/item:pointer-events-auto group-hover/item:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+          <div className="pointer-events-none absolute bottom-0 right-0 z-20 flex flex-row items-center justify-end gap-0.5 rounded-lg border border-white/10 bg-background/85 px-1 py-0.5 opacity-0 shadow-lg shadow-black/5 backdrop-blur-md transition-opacity hover:border-white/25 hover:bg-background group-hover/item:pointer-events-auto group-hover/item:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
 
               {onPin && !isMarketReview && (
                 <Tooltip content={isPinned ? uiText('auto.components.2064') : uiText('auto.components.2555')}>
