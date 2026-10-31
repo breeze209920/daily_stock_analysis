@@ -66,6 +66,7 @@ const ShadowTradingPage = lazyPage(PAGE_LOADERS['/shadow-trading']);
 const RobotDashboardPage = lazyPage(PAGE_LOADERS['/robot-dashboard']);
 const GridStrategyPage = lazyPage(PAGE_LOADERS['/grid']);
 const ServerFilesPage = lazyPage(PAGE_LOADERS['/server-files']);
+const SiteCrawlerPage = lazyPage(PAGE_LOADERS['/site-crawler']);
 const TradingPlatformPage = lazyPage(PAGE_LOADERS['/trading-platform']);
 const SimTradingPage = lazyPage(PAGE_LOADERS['/sim']);
 const ToolsPage = lazyPage(PAGE_LOADERS['/tools']);
@@ -169,6 +170,7 @@ const AppContent: React.FC = () => {
           <Route path="/shadow-trading" element={<ShadowTradingPage />} />
           <Route path="/robot-dashboard" element={<RobotDashboardPage />} />
           <Route path="/server-files" element={<ServerFilesPage />} />
+          <Route path="/site-crawler" element={<SiteCrawlerPage />} />
           <Route path="/trading-platform" element={<TradingPlatformPage />} />
           <Route path="/sim" element={<SimTradingPage />} />
           <Route path="/tools" element={<ToolsPage />} />
