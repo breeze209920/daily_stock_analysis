@@ -482,10 +482,11 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         {poolStats?.universeSize ? (
           <Tooltip
             content={
-              `公共池已铺 ${poolMatched} 只 / 台账样本 ${poolStats.universeSize} 只`
-              + `（已按去后缀去重、并与样本对齐；池表共 ${poolStats.total} 行`
+              `全市场口径：台账 ∪ 全量四价同目标日共 ${poolStats.universeSize} 只（已按去后缀去重），`
+              + `公共池已铺 ${poolMatched} 只`
+              + `（池表共 ${poolStats.total} 行`
               + `${poolOutsideSample > 0 ? `，另有 ${poolOutsideSample} 只不在本次样本` : ''}）`
-              + '；池里有的票点开直接看报告，不用等分析'
+              + '；池里有的票点开直接看报告，不用等分析；其余按「一次性全量回填 + 滚动刷新」补齐'
             }
           >
             <span
@@ -567,6 +568,34 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           {uiText('auto.components.665')}
         </span>
       </div>
+
+      {/* 全市场口径说明（2026-10-31 升级）：合并台账 + 全量四价文件后按 universe 报覆盖率；
+          默认目标日会自动跳过盘中监控小批次，回退到最近的全市场批次。
+          同时点明与 T+0「低→收 / 预LC」涨幅并非同一口径，避免把 13%~15% 误读成榜单漏排。 */}
+      {data?.cohortSize ? (
+        <div
+          data-testid="four-price-scope-note"
+          className="mt-1.5 space-y-0.5 rounded-md border border-border/50 bg-surface/40 px-2 py-1 text-[10px] leading-snug text-muted-text"
+        >
+          <div>
+            {data.universeSize
+              ? uiText('dashboard.fourPrice.scopeFull', {
+                  count: data.cohortSize,
+                  universe: data.universeSize,
+                  pct: data.coveragePct != null ? data.coveragePct.toFixed(2) : '—',
+                })
+              : uiText('dashboard.fourPrice.scopePartial', { count: data.cohortSize })}
+          </div>
+          {data.targetDateFallback && data.latestLedgerTargetDate ? (
+            <div className="text-amber-500/90">
+              {uiText('dashboard.fourPrice.scopeFallback', {
+                date: data.targetDate ?? '—',
+                latest: data.latestLedgerTargetDate,
+              })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {error || data?.error ? (
         <div className="mt-2 rounded-md border border-danger/30 bg-danger/5 px-2 py-1.5 text-[10px] text-danger">

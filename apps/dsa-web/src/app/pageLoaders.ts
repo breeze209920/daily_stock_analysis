@@ -27,7 +27,6 @@ export const PAGE_LOADERS = {
   '/shadow-trading': () => import('../pages/ShadowTradingPage'),
   '/robot-dashboard': namedDefault(() => import('../pages/RobotDashboardPage'), 'RobotDashboardPage'),
   '/server-files': namedDefault(() => import('../pages/ServerFilesPage'), 'ServerFilesPage'),
-  '/site-crawler': namedDefault(() => import('../pages/SiteCrawlerPage'), 'SiteCrawlerPage'),
   '/trading-platform': () => import('../pages/TradingPlatformPage'),
   '/sim': () => import('../pages/SimTradingPage'),
   '/tools': () => import('../pages/ToolsPage'),

@@ -3,7 +3,8 @@
 
 口径（写死在这里，避免前端另算一套）
     · 数据源：`data/kronos_next_day_ledger.db → next_day_forecasts`（**只读**，与全量四价同源）；
-    · 目标交易日：默认取台账里**最新的 target_date**（可显式指定，用于回看）；
+    · 目标交易日：默认取**最近一个达到全市场覆盖**的批次（见 `_resolve_target_date`），
+      跳过盘中监控写入的小批次；可显式指定，用于回看；
     · 同一只票可能有多次写入（盘中重算）→ **每只票只取 `MAX(predicted_at)` 那一行**，
       避免拿旧批次的价格去排名；
     · 涨幅 = `(pred_close − anchor_close) / anchor_close × 100`（用**已校准**的 pred_close）；
@@ -67,6 +68,9 @@ _BASIS_FIELDS = {
 
 # Sample / ledger self-check thresholds (see _self_check docstring).
 MIN_COHORT_ABS = 4000
+#: 全市场口径门槛：默认目标日合并后的样本量必须达到全市场 universe 的该比例，
+#: 否则视为「盘中监控小批次」，回退到最近一个达到全市场覆盖的目标日。
+UNIVERSE_MIN_RATIO = 0.90
 COHORT_MOM_WARN_RATIO = 0.9
 FRESH_OK_HOURS = 36.0
 FRESH_WARN_HOURS = 72.0
@@ -346,6 +350,7 @@ def _self_check(
     *,
     merged_codes: int = 0,
     file_generated_at: Optional[str] = None,
+    universe_size: int = 0,
 ) -> Dict[str, Any]:
     """样本 / 台账自检：把"这张榜凭什么可信"逐条量化回传。
 
@@ -363,6 +368,7 @@ def _self_check(
                COUNT(DISTINCT stock_code) AS codes,
                COUNT(DISTINCT CASE WHEN unavailable_reason IS NULL
                                     AND anchor_close > 0 AND pred_close > 0
+                                    AND LOWER(COALESCE(engine_tier, '')) <> 'listing-prior'
                                    THEN stock_code END) AS usable_codes,
                MIN(predicted_at) AS first_at,
                MAX(predicted_at) AS last_at,
@@ -408,6 +414,7 @@ def _self_check(
             f"""SELECT COUNT(DISTINCT stock_code) AS c FROM next_day_forecasts
                WHERE target_date = ? AND unavailable_reason IS NULL
                  AND anchor_close > 0 AND pred_close > 0 AND stock_code GLOB ?
+                 AND LOWER(COALESCE(engine_tier, '')) <> 'listing-prior'
                  {_quality_exclusion_sql(conn, "")}""",
             (prev_date, STOCK_CODE_GLOB),
         ).fetchone()["c"]
@@ -421,6 +428,12 @@ def _self_check(
     # 会误判"本次写入明显不全"，但榜单其实是完整的。基数用可用票（与 rank 的 cohort 同义），
     # 否则不可用行会被算成样本，自检数字与榜面 cohort_size 对不上。
     combined = usable_codes + max(0, int(merged_codes or 0))
+    # 样本量下限：universe 已知时用「universe × 90%」，避免小 universe 被 4000 绝对线误杀；
+    # universe 未知（全量文件缺失）时仍用 4000。
+    cohort_floor = (
+        min(MIN_COHORT_ABS, int(universe_size * UNIVERSE_MIN_RATIO))
+        if universe_size > 0 else MIN_COHORT_ABS
+    )
     checks: List[Dict[str, Any]] = []
 
     def add(key: str, label: str, level: str, detail: str) -> None:
@@ -429,9 +442,9 @@ def _self_check(
     # 1) 样本量
     if combined <= 0:
         add("cohort", "样本量", "fail", "该目标日没有任何台账行")
-    elif combined < MIN_COHORT_ABS:
+    elif combined < cohort_floor:
         add("cohort", "样本量", "fail",
-            f"{combined} 只，低于下限 {MIN_COHORT_ABS}（本次写入明显不全）")
+            f"{combined} 只，低于下限 {cohort_floor}（本次写入明显不全）")
     elif prev_cohort and combined < prev_cohort * COHORT_MOM_WARN_RATIO:
         add("cohort", "样本量", "warn",
             f"{combined} 只，比上一目标日 {prev_date} 的 {prev_cohort} 只少 "
@@ -445,6 +458,24 @@ def _self_check(
         add("coverage", "全量覆盖", "ok",
             f"台账 {usable_codes} 只不足，已并入全量四价文件 {int(merged_codes)} 只"
             f"（目标日 {target_date}，文件生成 {file_generated_at or '未知'}）；台账行优先")
+
+    # 1.2) 全市场覆盖：合并样本 / 全量四价的 universe。
+    #     只看绝对样本量会把「5000 只但 universe 是 5576」当成 ok；这里按比例判定，
+    #     让「全市场口径」成为可验收指标，而不是文案承诺。
+    if universe_size > 0:
+        ratio = combined / universe_size
+        pct = f"{ratio * 100:.2f}%"
+        if ratio >= 0.98:
+            add("universe", "全市场覆盖", "ok",
+                f"全市场 {universe_size} 只，榜单合并后 {combined} 只（{pct}）")
+        elif ratio >= UNIVERSE_MIN_RATIO:
+            add("universe", "全市场覆盖", "warn",
+                f"全市场 {universe_size} 只，榜单合并后 {combined} 只（{pct}），"
+                f"低于 98% 已覆盖阈值")
+        else:
+            add("universe", "全市场覆盖", "fail",
+                f"全市场 {universe_size} 只，榜单合并后仅 {combined} 只（{pct}），"
+                f"未达全市场口径（需 ≥{int(UNIVERSE_MIN_RATIO * 100)}%）")
 
     # 2) 写入时序（最新写入必须早于目标日）
     last_at = _parse_at(row["last_at"])
@@ -609,14 +640,129 @@ def _self_check(
     }
 
 
-def _resolve_target_date(conn: sqlite3.Connection, target_date: Optional[str]) -> Optional[str]:
-    """目标交易日：显式给了就用它，否则取台账里最新的那个。"""
-    if target_date:
-        return str(target_date)
+def _latest_ledger_target_date(conn: sqlite3.Connection) -> Optional[str]:
+    """台账里最新的目标交易日（可能只是盘中监控写入的小批次）。"""
     row = conn.execute(
         "SELECT target_date FROM next_day_forecasts ORDER BY target_date DESC LIMIT 1"
     ).fetchone()
     return row["target_date"] if row else None
+
+
+def _ledger_usable_codes(conn: sqlite3.Connection, target_date: str) -> set:
+    """该目标日台账里可参与排名的股票代码集合（与 _load_usable_rows 同口径）。"""
+    quality_clause = _quality_exclusion_sql(conn, alias="")
+    rows = conn.execute(
+        f"""
+        SELECT DISTINCT stock_code FROM next_day_forecasts
+        WHERE target_date = ?
+          AND unavailable_reason IS NULL
+          AND anchor_close > 0 AND pred_close > 0
+          AND stock_code GLOB ?
+          AND LOWER(COALESCE(engine_tier, '')) <> 'listing-prior'
+          {quality_clause}
+        """,
+        (target_date, STOCK_CODE_GLOB),
+    ).fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def _full_file_codes_by_date() -> tuple:
+    """全量四价文件里按目标日分组的代码集合；返回 ``(codes_by_date, universe)``。
+
+    用于默认目标日选择：只有「台账 + 全量文件」合并后达到全市场覆盖的日期才配当默认，
+    否则 11-02 这种只写了 28 只盘中监控批次的日期会把榜单缩成小样本。
+    """
+    try:
+        from src.services.quant.next_day_four_price_all import load_payload
+
+        payload = load_payload()
+    except Exception as exc:  # noqa: BLE001 - 文件缺失/读坏时退回纯台账口径
+        logger.debug("[four-price-rank] 全量四价不可用: %s", exc)
+        return {}, 0
+    raw_items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(raw_items, dict):
+        return {}, int((payload.get("coverage") or {}).get("universe") or 0) if isinstance(payload, dict) else 0
+    codes_by_date: Dict[str, set] = {}
+    for code, raw in raw_items.items():
+        if not isinstance(raw, dict):
+            continue
+        if str(raw.get("source") or "").lower() == "listing-prior":
+            continue
+        day = str(raw.get("target_date") or "")[:10]
+        if not day:
+            continue
+        codes_by_date.setdefault(day, set()).add(str(code))
+    universe = 0
+    if isinstance(payload, dict):
+        universe = int((payload.get("coverage") or {}).get("universe") or 0)
+    return codes_by_date, universe
+
+
+def _resolve_target_date(conn: sqlite3.Connection, target_date: Optional[str]) -> Optional[str]:
+    """默认目标日：优先选「达到全市场覆盖」的最近批次，而不是台账最新日期。
+
+    背景（2026-10-31）：盘中 T+0 监控会为少量标的（如 28 只）写入下一目标日，
+    而全量四价文件覆盖的是上一个完整批次。若默认只取 ``MAX(target_date)``，
+    榜单就从 5000+ 只的全市场样本缩成 28 只的「监控小批次」，与全市场口径不符。
+
+    规则：
+      · 显式 ``target_date`` 一律尊重（回测/回看场景）；
+      · 候选日 = 台账目标日 ∪ 全量文件目标日，按日期倒序；
+      · 取第一个「台账可用代码 ∪ 文件代码」达到门槛（≈ universe 90%，且不低于
+        ``MIN_COHORT_ABS``）的日期；全都不达标才退回台账最新日期。
+    """
+    if target_date:
+        return str(target_date)
+    latest = _latest_ledger_target_date(conn)
+    file_codes, universe = _full_file_codes_by_date()
+    candidates = set(file_codes)
+    if latest:
+        candidates.add(str(latest))
+    if not candidates:
+        return latest
+    # universe 已知时按比例判「全市场覆盖」；未知时退回绝对下限。
+    # 不能用 max(MIN_COHORT_ABS, universe*ratio)：小 universe（测试/局部批次）会被
+    # 4000 的死线永久判死，永远回退不了。
+    threshold = (
+        int(universe * UNIVERSE_MIN_RATIO) if universe > 0 else MIN_COHORT_ABS
+    )
+    for day in sorted(candidates, reverse=True):
+        merged = _ledger_usable_codes(conn, day) | file_codes.get(day, set())
+        if len(merged) >= threshold:
+            return day
+    return str(latest) if latest else max(candidates)
+
+
+def resolve_universe(target_date: Optional[str] = None) -> Dict[str, Any]:
+    """全市场口径的「目标日 + 合并代码」，榜单与公共池共用这一条解析。
+
+    为什么必须共用：公共池的覆盖率分母原先取台账 ``MAX(target_date)`` 的全部代码，
+    盘中 T+0 监控只写了几十只时，分母会跟着缩成几十只（覆盖率虚高），预热也跟着
+    只围监控池转。这里让池子和榜单用同一个「全市场覆盖优先」的结果。
+
+    返回 ``{"target_date", "codes", "universe_size", "error"}``：
+      · ``codes`` = 台账可用代码 ∪ 全量四价文件同目标日代码（剔除 ``listing-prior``）；
+      · ``universe_size`` = 全量四价文件 ``coverage.universe``（文件缺失时为 0）。
+    """
+    path = _ledger_path()
+    try:
+        conn = _open_ledger(path)
+    except Exception as exc:  # noqa: BLE001 - 台账不可用时由调用方降级
+        return {"target_date": None, "codes": [], "universe_size": 0,
+                "error": _classify_ledger_error(exc)}
+    try:
+        resolved = _resolve_target_date(conn, target_date)
+        if not resolved:
+            return {"target_date": None, "codes": [], "universe_size": 0, "error": LEDGER_MISSING}
+        file_codes, universe = _full_file_codes_by_date()
+        codes = _ledger_usable_codes(conn, str(resolved)) | file_codes.get(str(resolved), set())
+        return {
+            "target_date": str(resolved),
+            "codes": sorted(codes),
+            "universe_size": int(universe or 0),
+        }
+    finally:
+        conn.close()
 
 
 def _quality_exclusion_sql(conn: sqlite3.Connection, alias: str = "t") -> str:
@@ -754,6 +900,8 @@ def _load_snapshot(
         excluded_fallback = _count_fallback_rows(conn, target_date)
         ledger_items = [_row_to_item(r) for r in rows]
         file_items, file_generated_at = _full_file_items(target_date, tier_filter)
+        # 全市场分母：全量四价文件声明的 universe（文件缺失时退回 0，自检跳过比例项）。
+        _, universe_size = _full_file_codes_by_date()
         seen = {str(it["stock_code"]) for it in ledger_items}
         merged: List[Dict[str, Any]] = list(ledger_items)
         for item in file_items:
@@ -768,6 +916,7 @@ def _load_snapshot(
             target_date,
             merged_codes=file_cohort,
             file_generated_at=file_generated_at,
+            universe_size=universe_size,
         )
     finally:
         conn.close()
@@ -777,6 +926,7 @@ def _load_snapshot(
         "excluded_fallback": excluded_fallback,
         "self_check": self_check,
         "file_cohort": file_cohort,
+        "universe_size": universe_size,
     }
     with _SNAPSHOT_LOCK:
         if len(_SNAPSHOT_CACHE) >= _SNAPSHOT_MAX_ENTRIES:
@@ -804,9 +954,12 @@ def rank(
     size = max(1, min(int(limit or DEFAULT_LIMIT), 50))
     tier_filter = _normalize_tier(tier)
     path = _ledger_path()
+    auto_target = target_date is None
+    latest_ledger_target = None
     try:
         conn = _open_ledger(path)
         try:
+            latest_ledger_target = _latest_ledger_target_date(conn)
             target_date = _resolve_target_date(conn, target_date)
         finally:
             conn.close()
@@ -853,6 +1006,21 @@ def rank(
         # 样本来源：台账不足时已并入全量四价文件；前端据此说明"为什么样本变全了"
         "cohort_source": "ledger+full" if snapshot.get("file_cohort") else "ledger",
         "file_cohort_size": int(snapshot.get("file_cohort") or 0),
+        # 全市场口径：universe 来自全量四价文件；coverage 是合并样本对 universe 的占比。
+        "universe_size": int(snapshot.get("universe_size") or 0),
+        "coverage_pct": (
+            round(len(items) / snapshot["universe_size"] * 100.0, 2)
+            if int(snapshot.get("universe_size") or 0) > 0 else None
+        ),
+        # 默认目标日若跳过了台账里更小的批次（如盘中监控仅 28 只），显式回传原因，
+        # 避免前端把「目标日不是最新」误读成数据陈旧。
+        "latest_ledger_target_date": latest_ledger_target,
+        "target_date_source": "explicit" if not auto_target else "auto",
+        "target_date_fallback": bool(
+            auto_target
+            and latest_ledger_target
+            and str(target_date) != str(latest_ledger_target)
+        ),
         "self_check": self_check,
     }
 
@@ -888,9 +1056,11 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
     """
     tier_filter = _normalize_tier(tier)
     path = _ledger_path()
+    latest_ledger_target = None
     try:
         conn = _open_ledger(path)
         try:
+            latest_ledger_target = _latest_ledger_target_date(conn)
             resolved = _resolve_target_date(conn, target_date)
         finally:
             conn.close()
@@ -918,4 +1088,15 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
         "tier": tier_filter,
         "cohort_source": "ledger+full" if snapshot.get("file_cohort") else "ledger",
         "file_cohort_size": int(snapshot.get("file_cohort") or 0),
+        "universe_size": int(snapshot.get("universe_size") or 0),
+        "coverage_pct": (
+            round(len(items) / snapshot["universe_size"] * 100.0, 2)
+            if int(snapshot.get("universe_size") or 0) > 0 else None
+        ),
+        "latest_ledger_target_date": latest_ledger_target,
+        "target_date_fallback": bool(
+            target_date is None
+            and latest_ledger_target
+            and str(resolved) != str(latest_ledger_target)
+        ),
     }

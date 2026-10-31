@@ -59,6 +59,12 @@ def _isolated_writeback_ledger(tmp_path, monkeypatch):
     monkeypatch.setenv("POOL_ANALYSIS_WRITEBACK_LEDGER", str(tmp_path / "pool_writeback_failures.json"))
 
 
+@pytest.fixture(autouse=True)
+def _isolated_full_price_file(tmp_path, monkeypatch):
+    """候选池现在会合并全量四价文件（全市场口径），单测必须隔离本机真实文件。"""
+    monkeypatch.setenv("NEXT_DAY_FOUR_PRICE_ALL_PATH", str(tmp_path / "missing_four_price.json"))
+
+
 def _seeded_ledger(tmp_path, monkeypatch, codes):
     path = tmp_path / "ledger.db"
     conn = sqlite3.connect(path)
@@ -631,6 +637,29 @@ def test_backfill_moves_existing_reports_into_pool(monkeypatch, pool_db):
     assert pool.get_pool_report("600036") is not None
     assert pool.get_pool_report("601988") is not None
     assert pool.get_pool_report("MARKET") is None     # 非个股记录被规则挡掉
+
+
+def test_pool_universe_uses_full_market_resolution(monkeypatch):
+    """公共池分母与四价强弱榜共用「全市场覆盖优先」解析，不再取 MAX(target_date)。"""
+    from src.services import ledger_four_price_rank as rank_mod
+
+    monkeypatch.setattr(rank_mod, "resolve_universe", lambda target_date=None: {
+        "target_date": "2026-10-19",
+        "codes": ["600001", "600002", "600010"],
+        "universe_size": 3,
+    })
+    pool._UNIVERSE_CACHE.update({"at": 0.0, "size": 0, "codes": []})
+    assert pool._ledger_universe_codes() == ["600001", "600002", "600010"]
+
+    # 台账不可用 → 空候选（调用方退回"无候选"，而不是抛出）
+    monkeypatch.setattr(
+        rank_mod,
+        "resolve_universe",
+        lambda target_date=None: {
+            "target_date": None, "codes": [], "universe_size": 0, "error": "ledger_missing"
+        },
+    )
+    assert pool._ledger_universe_codes() == []
 
 
 def test_pool_stats_reports_coverage(tmp_path, monkeypatch, pool_db):

@@ -171,7 +171,10 @@ async def get_live_monitor(
 
 @router.get("/four-price-rank")
 def get_four_price_rank(
-    target_date: Optional[str] = Query(default=None, description="目标交易日，缺省取台账最新"),
+    target_date: Optional[str] = Query(
+        default=None,
+        description="目标交易日，缺省取最近一个达到全市场覆盖的目标日（跳过盘中监控小批次）",
+    ),
     limit: int = Query(default=5, ge=1, le=50),
     tier: str = Query(
         default="all",
@@ -187,7 +190,7 @@ def get_four_price_rank(
     """「四价强弱榜」：从生产台账里挑出四价最优涨幅 / 最差跌幅的前 N 只（只读）。
 
     数据源是 `next_day_forecasts`（与「全量四价」同一份台账），口径全部收敛在
-    `src/services/ledger_four_price_rank.py`：默认最新目标日、每只票只取最新一次写入、
+    `src/services/ledger_four_price_rank.py`：默认最近的全市场覆盖目标日（跳过盘中监控小批次）、每只票只取最新一次写入、
     剔除 `unavailable_reason` 与零价行；历史目标日会顺带返回事后偏差（`dev_*`）。
     `tier=strict` 时剔除兜底/未标档（没有全市场量化快照的那批，精度最低）。
     `basis` 决定排名依据，必须与前端展示的列一致（开→收 榜单不能按前收→收 排序）。
@@ -204,9 +207,12 @@ def get_four_price_rank(
     return result
 
 
-@router.get("/four-price-rank.csv", summary="导出四价强弱榜全量（台账最新目标日）")
+@router.get("/four-price-rank.csv", summary="导出四价强弱榜全量（最近全市场覆盖目标日）")
 async def export_four_price_rank_csv(
-    target_date: Optional[str] = Query(default=None, description="目标交易日，缺省取台账最新"),
+    target_date: Optional[str] = Query(
+        default=None,
+        description="目标交易日，缺省取最近一个达到全市场覆盖的目标日（跳过盘中监控小批次）",
+    ),
     tier: str = Query(
         default="all",
         pattern="^(all|strict)$",

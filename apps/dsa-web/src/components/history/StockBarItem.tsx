@@ -382,6 +382,14 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     });
   }, [isMarketReview, item.stockCode, stockName, displayIndustry, categoryTag, categories]);
 
+  // 辅助标签（照搬/重跑、评级变化、数据陈旧）单独成行，避免挤占名称与代码的宽度
+  const hasAuxTags = !isMarketReview && (
+    (!item.poolOnly && !!item.poolNewerAt)
+    || assessment?.change_direction === 'upgrade'
+    || assessment?.change_direction === 'downgrade'
+    || !!(assessment?.stale && assessment.rating)
+  );
+
   const decisionBadge = isMarketReview ? (
     <Badge
       variant="default"
@@ -460,15 +468,15 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           <div className="w-1 h-8 rounded-full flex-shrink-0 bg-subtle" />
         )}
         <div className="flex-1 min-w-0">
-          {/* 第1行：股票名称与代码（极简展示，板块类别已移至下方空白处） */}
+          {/* 第1行：股票名称 + 代码。名称/代码优先占满整行，状态类标签全部下移，避免被挤截断 */}
           <div className="flex min-w-0 items-center gap-2 transition-all">
-            <div className="flex items-baseline gap-2 min-w-0 flex-1">
+            <div className="flex min-w-0 flex-1 items-baseline gap-2">
               <Tooltip content={stockName} className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-bold text-foreground tracking-tight">
                   {stockName}
                 </span>
               </Tooltip>
-              <span className="text-xs text-secondary-text font-mono font-medium shrink-0">
+              <span className="shrink-0 text-xs font-mono font-medium text-secondary-text">
                 {item.stockCode}
               </span>
               {item.poolOnly ? (
@@ -481,60 +489,6 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   </span>
                 </Tooltip>
               ) : null}
-              {!item.poolOnly && item.poolNewerAt ? (
-                <span
-                  data-testid="stock-bar-pool-newer"
-                  className="inline-flex shrink-0 items-center gap-px rounded-sm border border-amber-400/30 bg-amber-400/10 px-px py-px"
-                >
-                  {/* 两个动作，口径不同：照搬=秒回不烧模型；重跑=在本账户跑一份新的（烧模型） */}
-                  <Tooltip content={uiText('auto.components.1516')}>
-                    <button
-                      type="button"
-                      data-testid="stock-bar-pool-import"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onImportPoolNewer?.(item.stockCode);
-                      }}
-                      className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
-                    >
-                      {uiText('auto.components.1517')}
-                    </button>
-                  </Tooltip>
-                  <span className="text-[9px] leading-none text-amber-400/40">|</span>
-                  <Tooltip content={uiText('auto.components.1518')}>
-                    <button
-                      type="button"
-                      data-testid="stock-bar-pool-rerun"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onReanalyze?.(item.stockCode, item.stockName || item.stockCode);
-                      }}
-                      className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
-                    >
-                      {uiText('auto.components.1519')}
-                    </button>
-                  </Tooltip>
-                </span>
-              ) : null}
-              {assessment?.change_direction === 'upgrade' || assessment?.change_direction === 'downgrade' ? (
-                <Tooltip content={assessment.change_direction === 'upgrade' ? uiText('auto.components.2553') : uiText('auto.components.2554')}>
-                  <span
-                    className={`shrink-0 text-[10px] font-bold leading-none ${
-                      assessment.change_direction === 'upgrade' ? 'text-emerald-400' : 'text-red-400'
-                    }`}
-                  >
-                    {assessment.change_direction === 'upgrade' ? '↑' : '↓'}
-                  </span>
-                </Tooltip>
-              ) : null}
-              {assessment?.stale && assessment.rating ? (
-                <span className="shrink-0 text-[9px] font-medium leading-none text-muted-text/50">
-                  {uiText('auto.components.1520')}
-                </span>
-              ) : null}
-            </div>
-            <div className="relative z-10 shrink-0" data-testid="history-card-badge">
-              {decisionBadge}
             </div>
           </div>
 
@@ -672,6 +626,67 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   </span>
                 </Tooltip>
               )}
+              {/* 决策徽标跟随价格行右对齐，不再与股票名称争抢标题行宽度 */}
+              <div className="relative z-10 ml-auto shrink-0" data-testid="history-card-badge">
+                {decisionBadge}
+              </div>
+            </div>
+          )}
+
+          {/* 第2.5行：照搬/重跑、评级变化、数据陈旧等辅助标签单独成行，避免遮挡名称与代码 */}
+          {hasAuxTags && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              {!item.poolOnly && item.poolNewerAt ? (
+                <span
+                  data-testid="stock-bar-pool-newer"
+                  className="inline-flex shrink-0 items-center gap-px rounded-sm border border-amber-400/30 bg-amber-400/10 px-1 py-px"
+                >
+                  {/* 两个动作，口径不同：照搬=秒回不烧模型；重跑=在本账户跑一份新的（烧模型） */}
+                  <Tooltip content={uiText('auto.components.1516')}>
+                    <button
+                      type="button"
+                      data-testid="stock-bar-pool-import"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onImportPoolNewer?.(item.stockCode);
+                      }}
+                      className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
+                    >
+                      {uiText('auto.components.1517')}
+                    </button>
+                  </Tooltip>
+                  <span className="text-[9px] leading-none text-amber-400/40">|</span>
+                  <Tooltip content={uiText('auto.components.1518')}>
+                    <button
+                      type="button"
+                      data-testid="stock-bar-pool-rerun"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onReanalyze?.(item.stockCode, item.stockName || item.stockCode);
+                      }}
+                      className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
+                    >
+                      {uiText('auto.components.1519')}
+                    </button>
+                  </Tooltip>
+                </span>
+              ) : null}
+              {assessment?.change_direction === 'upgrade' || assessment?.change_direction === 'downgrade' ? (
+                <Tooltip content={assessment.change_direction === 'upgrade' ? uiText('auto.components.2553') : uiText('auto.components.2554')}>
+                  <span
+                    className={`shrink-0 text-[10px] font-bold leading-none ${
+                      assessment.change_direction === 'upgrade' ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    {assessment.change_direction === 'upgrade' ? '↑' : '↓'}
+                  </span>
+                </Tooltip>
+              ) : null}
+              {assessment?.stale && assessment.rating ? (
+                <span className="shrink-0 text-[9px] font-medium leading-none text-muted-text/50">
+                  {uiText('auto.components.1520')}
+                </span>
+              ) : null}
             </div>
           )}
 
@@ -994,11 +1009,19 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   className="min-w-0 max-w-[calc(100%-64px)]"
                 />
               )}
-              {phaseLabel ? (
-                <Badge variant="default" size="sm" className="ml-auto shrink-0 whitespace-nowrap px-1 py-0.5 text-[9px] leading-none shadow-none">
-                  {phaseLabel}
-                </Badge>
-              ) : null}
+              {/* 右侧徽标组：大盘卡片把「大盘」徽标与市场阶段一起放在 meta 行，标题行只留名称与代码 */}
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                {isMarketReview ? (
+                  <div className="relative z-10" data-testid="history-card-badge">
+                    {decisionBadge}
+                  </div>
+                ) : null}
+                {phaseLabel ? (
+                  <Badge variant="default" size="sm" className="shrink-0 whitespace-nowrap px-1 py-0.5 text-[9px] leading-none shadow-none">
+                    {phaseLabel}
+                  </Badge>
+                ) : null}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text/80">

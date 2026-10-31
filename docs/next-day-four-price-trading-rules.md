@@ -138,6 +138,26 @@ KPI（n=3，§8 有样本量声明）：
 - **榜单样本**（`src/services/ledger_four_price_rank.py`）= 台账可用票（每票最新一次写入）
   \+ 全量四价文件里 `target_date` **完全一致**的行，按代码去重、**台账优先**（台账带校准值与写入时间）。
   台账某次只写了零头时，榜单仍基于全市场样本排名，响应用 `cohort_source` / `file_cohort_size` 标明来源。
+- **默认目标日必须全市场口径（2026-10-31）**：候选日 = 台账目标日 ∪ 全量文件目标日，按日期倒序取第一个
+  「台账可用代码 ∪ 文件代码」达到 `universe × 90%` 的日期；全都不达标才退回台账最新日。
+  这样盘中 T+0 监控为少量标的（如 28 只）写入的下一目标日，不会再把 5000+ 只的榜单缩成监控池小样本。
+  响应新增 `universe_size` / `coverage_pct` / `latest_ledger_target_date` / `target_date_fallback`，
+  自检新增「全市场覆盖」项（合并样本 / universe，≥98% 为 ok、≥90% 为 warn、否则 fail）。
+  显式传 `target_date` 时仍严格按该日排名，不做回退。
+- **公共池（深度报告）与榜单共用同一条全市场口径（2026-10-31）**：
+  `pool_analysis_cache._ledger_universe_codes` 复用 `ledger_four_price_rank.resolve_universe`
+  （台账可用代码 ∪ 全量四价文件同目标日代码，剔除 `listing-prior`），不再取台账
+  `MAX(target_date)` 的全部代码。否则盘中 T+0 监控只写几十只时，公共池覆盖率的分母会跟着
+  缩成几十只（覆盖率虚高「已铺满」），预热候选也只剩监控池。
+  - 一次性全市场回填：`python scripts/pool_report_warmup.py --gaps-only --limit 0 --workers N`
+    只补「池里完全没有」的标的、不限条数；之后由常规定时任务（每跳小批量、用户分析优先）
+    滚动刷新过期报告。
+  - 脚本每轮开始 / 结束都会打印 `池内 X/Y（Z%）`，分母即上面这条全市场口径，可直接验收。
+  - 吞吐现实：单只深度分析实测 147~418s，5000+ 只在 `--workers 1` 下需要数十小时；
+    `--workers` 放大并行是唯一有效的加速手段（LLM 调用量同比例增加）。
+    回填完成后报告会按 `POOL_ANALYSIS_MAX_AGE_HOURS`（默认 12h）过期，池表行数不会减少
+    （覆盖率不回退，只是逐份报告变「已过期」）；若要全市场报告都保持新鲜，
+    需要把该窗口放宽到 72~168h，否则 12h 一轮的刷新总量远超机器吞吐。
 - **未分析个股的本交易日四价**：`GET /analysis/forecast` 的 `today_prediction` 依次取全量四价文件、
   次日预测台账，且只在 `target_date == 今天` 时采用；取不到就继续按 `anchorUnfinishedToday`
   显示「今日尚未收盘」提示，**不做外推**。

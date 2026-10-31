@@ -142,6 +142,25 @@ describe('StockBarItemComponent', () => {
     ).toBeInTheDocument();
   });
 
+  it('大盘卡片的「大盘」徽标跟随市场阶段放在 meta 行', () => {
+    render(
+      <StockBarItemComponent
+        item={{ ...issue1600Item, stockCode: 'MARKET', stockName: '大盘复盘' }}
+        isViewing={false}
+        onClick={vi.fn()}
+        isMarketReview={true}
+      />,
+    );
+
+    const meta = screen.getByTestId('history-card-meta');
+    const badge = screen.getByTestId('history-card-badge');
+
+    // 标题行不再放徽标：徽标随市场阶段一起落在 meta 行，避免挤压「大盘复盘」与 MARKET 代码
+    expect(within(meta).getByTestId('history-card-badge')).toBeInTheDocument();
+    expect(within(badge).getByText('大盘')).toBeInTheDocument();
+    expect(within(meta).getByText('CN · 非交易日')).toBeVisible();
+  });
+
   it('shows timing score and five-factor breakdown as the assessment basis', () => {
     render(
       <StockBarItemComponent

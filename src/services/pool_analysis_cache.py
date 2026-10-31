@@ -22,7 +22,6 @@ import logging
 import os
 import re
 import json
-import sqlite3
 import time
 from collections import deque
 from datetime import datetime
@@ -630,39 +629,23 @@ def backfill_from_existing(*, max_codes: int = 400, per_db_limit: int = 400) -> 
     return result
 
 
-def _ledger_stock_code_glob() -> str:
-    """台账候选池的代码形态：与「四价强弱榜」共用同一条规则（指数代码不算候选）。"""
-    try:
-        from src.services.ledger_four_price_rank import STOCK_CODE_GLOB
-
-        return STOCK_CODE_GLOB
-    except Exception:  # noqa: BLE001 - 拿不到就退回同一条字面量，行为不变
-        return "[0-9][0-9][0-9][0-9][0-9][0-9]"
-
-
 def _ledger_universe_codes() -> List[str]:
-    """候选池：四价台账最新目标日的全部代码（就是"公共池"里那批样本）。"""
-    try:
-        from src.services.kronos.next_day_ledger import ledger_db_path
+    """候选池：**全市场口径**目标日的全部代码（与「四价强弱榜」同一条解析）。
 
-        path = os.getenv("KRONOS_NEXT_DAY_LEDGER_PATH") or str(ledger_db_path())
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        try:
-            row = conn.execute(
-                "SELECT target_date FROM next_day_forecasts ORDER BY target_date DESC LIMIT 1"
-            ).fetchone()
-            if not row:
-                return []
-            rows = conn.execute(
-                """SELECT DISTINCT stock_code FROM next_day_forecasts
-                   WHERE target_date = ? AND unavailable_reason IS NULL
-                     AND anchor_close > 0 AND pred_close > 0
-                     AND stock_code GLOB ?""",
-                (row[0], _ledger_stock_code_glob()),
-            ).fetchall()
-        finally:
-            conn.close()
-        return [str(r[0]).strip().upper() for r in rows if r and r[0]]
+    背景（2026-10-31 用户诉求：全市场口径而非小部分）：旧实现取台账
+    ``MAX(target_date)`` 的全部代码。盘中 T+0 监控只写了几十只时，分母会跟着缩成
+    几十只 —— 覆盖率虚高到「已铺满」，而真正的全市场大部分票根本没有预热候选。
+    现在复用 ``ledger_four_price_rank.resolve_universe``：先选最近一个达到全市场覆盖的
+    目标日，再合并全量四价文件同目标日的代码。
+    """
+    try:
+        from src.services.ledger_four_price_rank import resolve_universe
+
+        resolved = resolve_universe()
+        codes = [str(c).strip().upper() for c in (resolved.get("codes") or []) if str(c or "").strip()]
+        if not codes:
+            logger.warning("[pool] 全市场候选池为空：%s", resolved.get("error") or resolved.get("target_date"))
+        return codes
     except Exception as exc:  # noqa: BLE001
         logger.warning("[pool] 读取台账候选池失败: %s", exc)
         return []

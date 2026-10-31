@@ -120,15 +120,42 @@ export interface SpiderPageSnapshotUpload {
   total_segments: number;
   coverage: Record<string, unknown>;
   items: Array<Record<string, unknown>>;
+  /** 全站遍历扩展字段；缺省时后端按原来的单页快照处理。 */
+  page_key?: string;
+  depth?: number;
+  link_count?: number;
+  links?: string[];
+  status?: 'ok' | 'error' | 'skipped';
+  error?: string | null;
+  chunk_index?: number;
+  total_chunks?: number;
+  final_chunk?: boolean;
 }
 
 export interface SpiderPageSnapshotStored {
   runId: string;
   storedItems: number;
   itemCount: number;
+  pageItemCount?: number;
+  pageCount?: number;
+  itemsRejected?: number;
+  itemsTruncated?: boolean;
   progress: number;
   complete: boolean;
   updatedAt: string;
+}
+
+export interface SpiderPageLedgerPage {
+  pageKey: string;
+  pageUrl: string;
+  pageTitle: string;
+  depth: number;
+  status: 'ok' | 'error' | 'skipped';
+  error: string | null;
+  itemCount: number;
+  progress: number;
+  complete: boolean;
+  updatedAt: string | null;
 }
 
 export interface SpiderPageLedgerSnapshot {
@@ -148,6 +175,8 @@ export interface SpiderPageLedgerSnapshot {
   updatedAt: string;
   items: Array<Record<string, unknown>>;
   itemsTruncated: boolean;
+  pages?: SpiderPageLedgerPage[];
+  pageCount?: number;
 }
 
 export const crawlerApi = {
@@ -180,7 +209,8 @@ export const crawlerApi = {
     const response = await apiClient.post<Record<string, unknown>>(
       '/api/v1/crawler/page-snapshot',
       payload,
-      { silent: true },
+      // 分片按 itemKey 幂等合并，允许安全地重放网络失败的 POST。
+      { silent: true, retryOnNetworkError: true },
     );
     const parsed = toCamelCase<{ data: SpiderPageSnapshotStored }>(response.data);
     return parsed.data;
