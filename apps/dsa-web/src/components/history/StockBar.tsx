@@ -22,7 +22,7 @@ import useSWR from 'swr';
 import { LayoutGroup, motion } from 'framer-motion';
 import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { valueAssessmentApi, type ValueAssessment } from '../../api/valueAssessment';
-import { jiayiScoreApi, type JiayiPrediction } from '../../api/jiayiScore';
+import { jiayiScoreApi, type JiayiPrediction, type JiayiScoreItem } from '../../api/jiayiScore';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
 import {
   stockForecastApi,
@@ -793,9 +793,25 @@ export const StockBar: React.FC<StockBarProps> = ({
   }, [forecastData]);
 
   // 2.1 下一交易日固定预测四价：与「T+0 实时监控矩阵」「四价强弱榜」同源（评分快照只读）
+  // 注意：这里的取数范围必须是「全部个股栏代码」而不是分批的 barStockCodes——
+  // LC 默认排序要求每张卡都有预测四价，若只取前 12 只再慢慢追加，未覆盖的卡片
+  // 会因缺预测被误判为 null 而沉底，导致「全部」页签的 LC 排名看起来是乱的。
+  const allBarCodesKey = useMemo(() => allBarStockCodes.join(','), [allBarStockCodes]);
   const { data: fourPriceData } = useSWR(
-    assessmentCodesKey ? ['stock-bar-four-price', assessmentCodesKey] : null,
-    () => jiayiScoreApi.getStocks(barStockCodes),
+    allBarCodesKey ? ['stock-bar-four-price', allBarCodesKey] : null,
+    async () => {
+      // 代码多时按 200 一组并发取，避免超长 URL；结果合并成一份 items 供 LC 排名使用
+      const chunks: string[][] = [];
+      for (let i = 0; i < allBarStockCodes.length; i += 200) {
+        chunks.push(allBarStockCodes.slice(i, i + 200));
+      }
+      const results = await Promise.all(chunks.map((codes) => jiayiScoreApi.getStocks(codes)));
+      return {
+        items: Object.assign({}, ...results.map((r) => r.items)) as Record<string, JiayiScoreItem>,
+        missing: results.flatMap((r) => r.missing),
+        meta: results[0]?.meta ?? null,
+      };
+    },
     {
       refreshInterval: 10 * 60_000,
       keepPreviousData: true,
