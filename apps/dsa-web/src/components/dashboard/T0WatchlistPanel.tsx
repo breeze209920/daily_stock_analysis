@@ -1428,15 +1428,9 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
   const turnoverSettingsRef = useRef<HTMLDivElement>(null);
   const turnoverPopupRef = useRef<HTMLDivElement>(null);
 
-  // 窄屏（手机）默认折叠，避免矩阵挡住下方操作区；用户手动切换后记住选择。
-  // 跟随 resize：早先只在挂载时取一次宽度，手机横竖屏切换或桌面改窗口后折叠默认值就错位了。
-  const [isNarrow, setIsNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
-  useEffect(() => {
-    const onResize = () => setIsNarrow(window.innerWidth < 768);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  const collapsed = t0Collapsed ?? isNarrow;
+  // 默认全展开（含手机）：矩阵本身就是 T+0 盯盘的主内容，不该再点一次才看见。
+  // 用户手动收起后仍按 t0Collapsed 记住选择。
+  const collapsed = t0Collapsed ?? false;
 
   // 内容折叠状态：父级隐藏（滚动/锁定）时视为折叠，同时停用行情轮询
   const effectiveCollapsed = collapsed || !visible;

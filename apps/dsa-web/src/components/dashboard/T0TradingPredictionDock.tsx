@@ -234,34 +234,36 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 md:gap-2">
           <span className="text-[10px] text-muted-text font-mono hidden sm:inline">
             {uiText('auto.components.1163')} {lastUpdated || '--:--:--'}
           </span>
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-all active:scale-95"
+            className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2 py-1.5 text-[11px] font-semibold text-emerald-400 transition-all active:scale-95 hover:bg-emerald-500/25 md:px-2.5"
             aria-label={uiText('auto.components.1164')}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{uiText('auto.components.1165')}</span>
+            <span className="md:hidden">添加</span>
+            <span className="hidden md:inline">{uiText('auto.components.1165')}</span>
           </button>
           <button
             type="button"
             onClick={handleClearAll}
             disabled={isClearingAll}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-danger/10 text-danger border border-danger/30 hover:bg-danger/20 transition-all active:scale-95 disabled:opacity-50"
+            className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-danger/30 bg-danger/10 px-2 py-1.5 text-[11px] font-medium text-danger transition-all active:scale-95 hover:bg-danger/20 disabled:opacity-50 md:px-2.5"
             aria-label={uiText('auto.components.1166')}
           >
             <Trash2 className={`w-3.5 h-3.5 ${isClearingAll ? 'animate-pulse' : ''}`} />
-            <span>{isClearingAll ? uiText('auto.components.1167') : uiText('auto.components.1168')}</span>
+            <span className="md:hidden">{isClearingAll ? '清空…' : '清空'}</span>
+            <span className="hidden md:inline">{isClearingAll ? uiText('auto.components.1167') : uiText('auto.components.1168')}</span>
           </button>
           <button
             type="button"
             onClick={handleRefresh}
             disabled={isPredLoading}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-surface hover:bg-surface/80 border border-border/50 text-foreground transition-all active:scale-95"
+            className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-border/50 bg-surface px-2 py-1.5 text-[11px] font-medium text-foreground transition-all active:scale-95 hover:bg-surface/80 md:px-2.5"
             aria-label={uiText('auto.components.1169')}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isPredLoading ? 'animate-spin text-primary' : ''}`} />
@@ -271,11 +273,12 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
             type="button"
             onClick={handleTriggerSettle}
             disabled={isSettling}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-primary-gradient text-white shadow-md hover:brightness-110 transition-all active:scale-95 disabled:opacity-50"
+            className="flex items-center gap-1 whitespace-nowrap rounded-lg bg-primary-gradient px-2 py-1.5 text-[11px] font-semibold text-white shadow-md transition-all active:scale-95 hover:brightness-110 disabled:opacity-50 md:px-2.5"
             aria-label={uiText('auto.components.1170')}
           >
             <Sparkles className={`w-3.5 h-3.5 ${isSettling ? 'animate-spin' : ''}`} />
-            <span>{isSettling ? uiText('auto.components.1171') : uiText('auto.components.1172')}</span>
+            <span className="md:hidden">{isSettling ? '结算…' : '结算'}</span>
+            <span className="hidden md:inline">{isSettling ? uiText('auto.components.1171') : uiText('auto.components.1172')}</span>
           </button>
         </div>
       </div>
@@ -340,44 +343,47 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
       </div>
 
       {/* ── 功能页签 Navigation Tabs ── */}
-      <div className="flex items-center gap-1 border-b border-border/30 pb-1">
+      <div className="-mx-0.5 flex items-center gap-1 overflow-x-auto border-b border-border/30 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           type="button"
           onClick={() => setActiveTab('signals')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+          className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold transition-all md:gap-1.5 md:px-3 ${
             activeTab === 'signals'
               ? 'bg-primary/20 text-primary border border-primary/30 shadow-sm'
               : 'text-muted-text hover:text-foreground hover:bg-surface/60'
           }`}
         >
           <Activity className="w-3.5 h-3.5" />
-          <span>{uiText('auto.components.1179')}{predictions.length})</span>
+          <span className="md:hidden">🎯 预测 ({predictions.length})</span>
+          <span className="hidden md:inline">{uiText('auto.components.1179')}{predictions.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('analytics')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+          className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold transition-all md:gap-1.5 md:px-3 ${
             activeTab === 'analytics'
               ? 'bg-primary/20 text-primary border border-primary/30 shadow-sm'
               : 'text-muted-text hover:text-foreground hover:bg-surface/60'
           }`}
         >
           <BarChart3 className="w-3.5 h-3.5" />
-          <span>{uiText('auto.components.1180')}</span>
+          <span className="md:hidden">📊 盈亏</span>
+          <span className="hidden md:inline">{uiText('auto.components.1180')}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('history')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+          className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold transition-all md:gap-1.5 md:px-3 ${
             activeTab === 'history'
               ? 'bg-primary/20 text-primary border border-primary/30 shadow-sm'
               : 'text-muted-text hover:text-foreground hover:bg-surface/60'
           }`}
         >
           <Calendar className="w-3.5 h-3.5" />
-          <span>{uiText('auto.components.1181')}{filteredTrades.length})</span>
+          <span className="md:hidden">📜 复盘 ({filteredTrades.length})</span>
+          <span className="hidden md:inline">{uiText('auto.components.1181')}{filteredTrades.length})</span>
         </button>
       </div>
 

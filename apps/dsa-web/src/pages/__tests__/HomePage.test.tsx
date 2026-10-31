@@ -2653,7 +2653,8 @@ describe('HomePage', () => {
     );
 
     const tabs = await screen.findAllByRole('tab');
-    const labels = tabs.map((tab) => tab.textContent?.trim() || '');
+    // 窄屏会把文案换成 emoji + 缩写（如「👁盯盘」），完整名称由 aria-label 承载
+    const labels = tabs.map((tab) => tab.getAttribute('aria-label') ?? '');
     expect(labels).toContain('多股盯盘');
     expect(labels).not.toContain('多股同屏盯盘');
     expect(labels).not.toContain('T+0预测');

@@ -237,7 +237,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           )}
         >
           {expanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          {expanded ? uiText('auto.components.649') : uiText('auto.components.650')}
+          <span className="md:hidden">{expanded ? '📋TOP5' : '📋TOP10'}</span>
+          <span className="hidden md:inline">{expanded ? uiText('auto.components.649') : uiText('auto.components.650')}</span>
         </button>
       </Tooltip>
       <div
@@ -247,10 +248,11 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         aria-label={uiText('auto.components.651')}
       >
         {[
-          { value: 'all' as FourPriceTier, label: '同时全部', tip: '引擎 / 面板 / 兜底同时展示（兜底行带徽标）' },
+          { value: 'all' as FourPriceTier, label: '同时全部', short: '全部', tip: '引擎 / 面板 / 兜底同时展示（兜底行带徽标）' },
           {
             value: 'strict' as FourPriceTier,
             label: '引擎+面板',
+            short: '双档',
             tip: `只收引擎与面板两档${
               excludedFallback > 0 ? `，剔除兜底/未标档 ${excludedFallback} 只` : ''
             }`,
@@ -263,13 +265,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               data-testid={`four-price-tier-${option.value}`}
               onClick={() => setTierFilter(option.value)}
               className={cn(
-                'px-1.5 py-0.5 text-[10px] font-bold transition-colors',
+                'whitespace-nowrap px-1.5 py-0.5 text-[10px] font-bold transition-colors',
                 tierFilter === option.value
                   ? 'bg-primary/15 text-primary'
                   : 'text-muted-text hover:text-foreground',
               )}
             >
-              {option.label}
+              <span className="md:hidden">{option.short}</span>
+              <span className="hidden md:inline">{option.label}</span>
             </button>
           </Tooltip>
         ))}
@@ -284,11 +287,13 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           {
             value: 'day-ohlc' as GainDisplayMode,
             label: '日内 开→收 / 低→收',
+            short: '📈开→收',
             tip: '日内交易口径：按预测开盘到预测收盘的全市场涨幅排序；最低到收盘仅展示回升幅度',
           },
           {
             value: 'prev-close' as GainDisplayMode,
             label: '持仓 前收→收盘',
+            short: '💼前收→收',
             tip: '持仓口径：按锚定前收到预测收盘的全市场涨幅排序，用于持仓盈亏判断',
           },
         ]).map((option) => (
@@ -299,13 +304,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               data-testid={`four-price-gain-${option.value}`}
               onClick={() => setGainMode(option.value)}
               className={cn(
-                'px-1.5 py-0.5 text-[10px] font-bold transition-colors',
+                'whitespace-nowrap px-1.5 py-0.5 text-[10px] font-bold transition-colors',
                 gainMode === option.value
                   ? 'bg-primary/15 text-primary'
                   : 'text-muted-text hover:text-foreground',
               )}
             >
-              {option.label}
+              <span className="md:hidden">{option.short}</span>
+              <span className="hidden md:inline">{option.label}</span>
             </button>
           </Tooltip>
         ))}

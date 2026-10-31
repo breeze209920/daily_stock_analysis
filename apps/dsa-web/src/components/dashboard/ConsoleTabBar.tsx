@@ -8,6 +8,8 @@ export interface ConsoleTab {
   id: string;
   /** TAB 文案（由调用方传入，便于统一走 i18n） */
   label: string;
+  /** 窄屏缩写（emoji + 极简词，如「⏱T+0」）；缺省时退回 label */
+  shortLabel?: string;
   /** 是否禁用：无权限或数据未就绪时置灰，不参与键盘循环 */
   disabled?: boolean;
   /** 徽标数字（例如待办条数），0 或省略时不显示 */
@@ -107,6 +109,7 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
               type="button"
               role="tab"
               id={`${panelIdPrefix}-tab-${tab.id}`}
+              aria-label={tab.label}
               aria-selected={active}
               aria-controls={`${panelIdPrefix}-${tab.id}`}
               data-console-tab-active={active ? 'true' : 'false'}
@@ -118,7 +121,7 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
               onTouchStart={() => onPrefetch?.(tab.id)}
               onFocus={() => onPrefetch?.(tab.id)}
               className={cn(
-                'relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs transition-colors duration-200',
+                'relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-xs transition-colors duration-200 md:px-3',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 active
                   ? 'border-primary/60 bg-hover font-semibold text-primary'
@@ -126,7 +129,9 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
                 tab.disabled && 'cursor-not-allowed opacity-45 hover:bg-transparent hover:text-muted-text',
               )}
             >
-              <span className="whitespace-nowrap">{tab.label}</span>
+              {/* 窄屏用 emoji + 缩写，避免 6 个 TAB 挤成两行或被裁掉；桌面端保留完整名称 */}
+              <span className="whitespace-nowrap md:hidden">{tab.shortLabel ?? tab.label}</span>
+              <span className="hidden whitespace-nowrap md:inline">{tab.label}</span>
               {typeof tab.badge === 'number' && tab.badge > 0 ? (
                 <span className="rounded-full bg-primary/15 px-1.5 font-mono text-[10px] leading-4 text-primary">
                   {tab.badge > 99 ? '99+' : tab.badge}
