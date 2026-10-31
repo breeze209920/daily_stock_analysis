@@ -5,6 +5,7 @@
 - ``POST /jobs`` 创建任务（同一时刻只跑一个，避免 2 核机器被 Chromium 拖垮）；
 - ``GET  /jobs`` 列出最近任务；
 - ``GET  /jobs/{job_id}`` 查询状态与实时统计；
+- ``GET  /jobs/{job_id}/analysis`` 汇总已抓页面，返回页面清单与确定性洞察；
 - ``GET  /jobs/{job_id}/download`` 下载 zip 结果集（原始内容 + 结构化数据 + manifest）。
 
 任务在进程内后台线程执行，进程重启后历史任务记录丢失，但已导出的结果目录仍保留在
@@ -13,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -23,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -39,6 +41,7 @@ router = APIRouter()
 
 MAX_PAGES_LIMIT = 200
 MAX_DEPTH_LIMIT = 5
+MAX_ANALYSIS_PAGES = 200
 _MAX_JOBS = 50
 _PRIVATE_HOST_PREFIXES = ("127.", "10.", "192.168.", "169.254.", "localhost")
 
@@ -206,20 +209,128 @@ def get_job(job_id: str, actor=Depends(require_platform_user)) -> Dict[str, Any]
     return _snapshot(job_id, job)
 
 
+def _resolve_run_dir(job: Dict[str, Any]) -> Path:
+    if job.get("status") != "succeeded":
+        raise HTTPException(status_code=409, detail="任务尚未成功完成")
+    run_dir_value = job.get("runDir")
+    if not run_dir_value:
+        raise HTTPException(status_code=404, detail="任务没有可用的产物")
+    run_dir = Path(run_dir_value)
+    if not run_dir.is_dir():
+        raise HTTPException(status_code=404, detail="结果目录已被清理")
+    return run_dir
+
+
+def _read_jsonl(path: Path, limit: int) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    if not path.is_file() or limit <= 0:
+        return rows
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                parsed = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(parsed, dict):
+                rows.append(parsed)
+            if len(rows) >= limit:
+                break
+    return rows
+
+
+def _count_by(rows: List[Dict[str, Any]], key: str) -> Dict[str, int]:
+    counts: Dict[str, int] = {}
+    for row in rows:
+        value = row.get(key)
+        if not value:
+            continue
+        label = str(value)
+        counts[label] = counts.get(label, 0) + 1
+    return dict(sorted(counts.items(), key=lambda item: item[1], reverse=True))
+
+
+def _build_analysis(job_id: str, run_dir: Path, limit: int) -> Dict[str, Any]:
+    structured_rows = _read_jsonl(run_dir / "structured.jsonl", MAX_ANALYSIS_PAGES)
+    raw_rows = _read_jsonl(run_dir / "pages.jsonl", MAX_ANALYSIS_PAGES)
+    if not structured_rows:
+        raise HTTPException(status_code=404, detail="任务没有可分析的结构化数据")
+
+    page_rows: List[Dict[str, Any]] = []
+    for index, structured in enumerate(structured_rows):
+        raw = raw_rows[index] if index < len(raw_rows) else {}
+        extract = raw.get("extracted") or {}
+        summary = (structured.get("structured") or {}).get("summary") or ""
+        page_rows.append(
+            {
+                "url": structured.get("url") or "",
+                "title": structured.get("title") or "",
+                "depth": structured.get("depth"),
+                "pageType": structured.get("pageType"),
+                "priority": structured.get("priority"),
+                "wordCount": int(extract.get("word_count") or 0),
+                "summary": str(summary)[:300],
+                "ok": bool(raw.get("ok", True)),
+                "error": raw.get("error"),
+            }
+        )
+
+    word_counts = [row["wordCount"] for row in page_rows if row["wordCount"] > 0]
+    avg_words = round(sum(word_counts) / len(word_counts)) if word_counts else 0
+    longest = sorted(
+        (row for row in page_rows if row["wordCount"] > 0),
+        key=lambda row: row["wordCount"],
+        reverse=True,
+    )[:5]
+    ordered_pages = sorted(
+        page_rows,
+        key=lambda row: (int(row["depth"] or 0), -row["wordCount"]),
+    )[:limit]
+
+    insights = {
+        "totalPages": len(page_rows),
+        "pagesWithContent": len(word_counts),
+        "avgWordCount": avg_words,
+        "maxWordCount": max(word_counts) if word_counts else 0,
+        "pageTypes": _count_by(page_rows, "pageType"),
+        "priorities": _count_by(page_rows, "priority"),
+        "longestPages": [
+            {"title": row["title"], "url": row["url"], "wordCount": row["wordCount"]}
+            for row in longest
+        ],
+    }
+
+    return {
+        "jobId": job_id,
+        "runDir": str(run_dir),
+        "generatedAt": now_iso(),
+        "insights": insights,
+        "pages": ordered_pages,
+    }
+
+
+@router.get("/jobs/{job_id}/analysis", summary="分析任务抓取结果")
+def analyze_job(
+    job_id: str,
+    limit: int = Query(20, ge=1, le=MAX_ANALYSIS_PAGES),
+    actor=Depends(require_platform_user),
+) -> Dict[str, Any]:
+    del actor
+    job = _JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return _build_analysis(job_id, _resolve_run_dir(job), limit)
+
+
 @router.get("/jobs/{job_id}/download", summary="下载任务结果 zip")
 def download_job(job_id: str, actor=Depends(require_platform_user)) -> FileResponse:
     del actor
     job = _JOBS.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
-    if job.get("status") != "succeeded":
-        raise HTTPException(status_code=409, detail="任务尚未成功完成")
-    run_dir_value = job.get("runDir")
-    if not run_dir_value:
-        raise HTTPException(status_code=404, detail="任务没有可下载的产物")
-    run_dir = Path(run_dir_value)
-    if not run_dir.is_dir():
-        raise HTTPException(status_code=404, detail="结果目录已被清理")
+    run_dir = _resolve_run_dir(job)
     temp_dir = tempfile.mkdtemp(prefix="dsa_site_crawl_")
     archive_base = str(Path(temp_dir) / f"site-crawl-{job_id}")
     archive_path = shutil.make_archive(archive_base, "zip", root_dir=str(run_dir))

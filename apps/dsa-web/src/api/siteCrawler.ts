@@ -64,6 +64,36 @@ export interface SiteCrawlJobList {
   limit?: number;
 }
 
+export interface SiteCrawlAnalysisPage {
+  url: string;
+  title: string;
+  depth?: number | null;
+  pageType?: string | null;
+  priority?: string | null;
+  wordCount?: number;
+  summary?: string;
+  ok?: boolean;
+  error?: string | null;
+}
+
+export interface SiteCrawlAnalysisInsights {
+  totalPages?: number;
+  pagesWithContent?: number;
+  avgWordCount?: number;
+  maxWordCount?: number;
+  pageTypes?: Record<string, number>;
+  priorities?: Record<string, number>;
+  longestPages?: Array<{ title?: string; url?: string; wordCount?: number }>;
+}
+
+export interface SiteCrawlAnalysis {
+  jobId: string;
+  runDir?: string;
+  generatedAt?: string;
+  insights: SiteCrawlAnalysisInsights;
+  pages: SiteCrawlAnalysisPage[];
+}
+
 export const siteCrawlerApi = {
   createJob: async (payload: SiteCrawlRequest): Promise<SiteCrawlJob> => {
     const response = await apiClient.post<SiteCrawlJob>(
@@ -94,6 +124,14 @@ export const siteCrawlerApi = {
     const response = await apiClient.get<Blob>(
       `/api/v1/site-crawler/jobs/${encodeURIComponent(jobId)}/download`,
       { responseType: 'blob', silent: true },
+    );
+    return response.data;
+  },
+
+  analyzeJob: async (jobId: string, limit = 20): Promise<SiteCrawlAnalysis> => {
+    const response = await apiClient.get<SiteCrawlAnalysis>(
+      `/api/v1/site-crawler/jobs/${encodeURIComponent(jobId)}/analysis`,
+      { params: { limit }, silent: true },
     );
     return response.data;
   },

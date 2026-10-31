@@ -20,6 +20,9 @@ const WeightTrendLogFloatingWidget = lazy(() =>
 const SpiderQuickWidget = lazy(() =>
   import('../robot/SpiderQuickWidget').then((module) => ({ default: module.SpiderQuickWidget })),
 );
+const SiteCrawlFab = lazy(() =>
+  import('../robot/SiteCrawlFab').then((module) => ({ default: module.SiteCrawlFab })),
+);
 const PriceAlertWatcher = lazy(() =>
   import('../alerts/PriceAlertWatcher').then((module) => ({ default: module.PriceAlertWatcher })),
 );
@@ -46,6 +49,7 @@ export const DeferredGlobalWidgets: React.FC = () => {
   return (
     <Suspense fallback={null}>
       <SpiderQuickWidget />
+      <SiteCrawlFab />
       <TodayRecommendWidget />
       <RobotFloatingWidget />
       <CrawlerSpiderController />
