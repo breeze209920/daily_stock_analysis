@@ -70,7 +70,7 @@ const MiniPriceSparkline: React.FC<{
       height={height}
       viewBox={`0 0 ${width} ${height}`}
       aria-hidden="true"
-      className="h-7 w-20 shrink-0 overflow-visible sm:h-8 sm:w-24"
+      className="h-9 w-24 shrink-0 overflow-visible sm:h-10 sm:w-32"
     >
       <defs>
         <linearGradient id={`market-force-spark-${isUp ? 'up' : 'down'}`} x1="0" y1="0" x2="0" y2="1">
@@ -173,7 +173,16 @@ const MarketForceContextDetails: React.FC<{
       ? Number((stockChange - industryChange).toFixed(2))
       : null;
 
-  const rows = snapshot ? [
+  // tone 只对「方向性指标」（净流入 / 净买 / 变动金额）套用涨红跌绿；
+  // 持仓占比、融资余额这类非方向性数值保持中性，避免「2.60% 持仓占比」被误读成上涨。
+  const rows: Array<{
+    key: string;
+    label: string;
+    value: string;
+    detail: string;
+    raw: number | null;
+    tone?: 'direction' | 'neutral';
+  }> = snapshot ? [
     { key: 'main', label: '主力资金', value: fmtYi(main.value), detail: `${sourceLabel(main.direct)} · ${main.value == null ? '未覆盖' : '净流入'}`, raw: main.value },
     {
       key: 'hot',
@@ -189,6 +198,7 @@ const MarketForceContextDetails: React.FC<{
       value: holding.value == null ? '--' : `${holding.value.toFixed(2)}%`,
       detail: `${sourceLabel(holding.direct)} · 覆盖 ${holdingCoverage ?? '--'}`,
       raw: holding.value,
+      tone: 'neutral',
     },
     { key: 'foreign', label: '外资/北向', value: '--', detail: '个股北向明细待接入', raw: null },
     {
@@ -203,7 +213,8 @@ const MarketForceContextDetails: React.FC<{
       label: '融资盘',
       value: margin.value == null ? '--' : `${margin.value.toFixed(2)} 亿`,
       detail: `净买 ${fmtYi(stock?.marginNetBuyYi)} · ${sourceLabel(margin.direct)}`,
-      raw: stock?.marginNetBuyYi ?? margin.value,
+      raw: margin.value,
+      tone: 'neutral',
     },
     {
       key: 'block',
@@ -226,15 +237,15 @@ const MarketForceContextDetails: React.FC<{
         className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/35 px-2.5 py-2"
       >
         <span className="text-xs font-bold text-foreground">{uiText('auto.components.867')}</span>
-        <span className="text-sm font-extrabold text-foreground">{stockName || stock?.name || stockCode}</span>
+        <span className="text-base font-extrabold text-foreground sm:text-lg">{stockName || stock?.name || stockCode}</span>
         <span data-testid="market-force-stock-code" className="font-mono text-xs font-semibold text-muted-text">
           {stockCode}
         </span>
-        <span data-testid="market-force-quote" className="ml-5 flex items-center gap-2.5">
+        <span data-testid="market-force-quote" className="flex items-center gap-2.5 sm:ml-5">
           {displayPrice != null ? (
             <span
               data-testid="market-force-current-price"
-              className="font-mono text-2xl font-extrabold leading-none sm:text-3xl"
+              className="font-mono text-3xl font-extrabold leading-none sm:text-4xl"
               style={{ color: displayPriceColor }}
             >
               {displayPrice.toFixed(2)}
@@ -242,7 +253,7 @@ const MarketForceContextDetails: React.FC<{
           ) : null}
           <span
             data-testid="market-force-current-change"
-            className="font-mono text-base font-extrabold leading-none"
+            className="font-mono text-lg font-extrabold leading-none sm:text-xl"
             style={{ color: displayPriceColor }}
           >
             {fmtPct(displayChange)}
@@ -282,7 +293,11 @@ const MarketForceContextDetails: React.FC<{
               <div key={row.key} className="min-w-0 bg-background/20 px-2 py-1.5">
                 <div className="flex items-center justify-between gap-1.5">
                   <span className="truncate text-[9px] text-muted-text">{row.label}</span>
-                  <span className={`font-mono text-[11px] font-bold tabular-nums ${toneClass(row.raw)}`}>{row.value}</span>
+                  <span
+                    className={`font-mono text-[11px] font-bold tabular-nums ${
+                      row.tone === 'neutral' ? 'text-foreground' : toneClass(row.raw)
+                    }`}
+                  >{row.value}</span>
                 </div>
                 <div className="mt-0.5 truncate text-[9px] text-muted-text">{row.detail}</div>
               </div>

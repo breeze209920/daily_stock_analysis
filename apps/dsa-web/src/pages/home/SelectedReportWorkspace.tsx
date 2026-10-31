@@ -147,82 +147,89 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
     ) : null}
 
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex min-w-0 items-baseline gap-1.5">
-          {consoleStockLabel ? (
-            <Tooltip content={`正在浏览：${consoleStockLabel}`} className="min-w-0">
-              <span
-                data-testid="console-current-stock"
-                className="flex min-w-0 items-baseline gap-1.5"
-              >
-                <span className="shrink-0 text-[10px] font-medium text-muted-text">{uiText('auto.pages.661')}</span>
-                {consoleStockName ? (
-                  <span className="truncate text-sm font-bold leading-none text-foreground">
-                    {consoleStockName}
-                  </span>
-                ) : null}
-                {consoleStockCode ? (
-                  <span className="shrink-0 font-mono text-[11px] leading-none text-secondary-text">
-                    {consoleStockCode}
-                  </span>
-                ) : null}
-              </span>
-            </Tooltip>
-          ) : null}
-        </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+        {/* 移动端：正在浏览 + 四个功能按钮独占一行，meta chips 换行到下一行，
+            避免窄屏时名称/代码与按钮挤压重叠。 */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            {consoleStockLabel ? (
+              <Tooltip content={`正在浏览：${consoleStockLabel}`} className="min-w-0">
+                <span
+                  data-testid="console-current-stock"
+                  className="flex min-w-0 items-baseline gap-1.5"
+                >
+                  <span className="shrink-0 text-[10px] font-medium text-muted-text">{uiText('auto.pages.661')}</span>
+                  {consoleStockName ? (
+                    <span className="truncate text-sm font-bold leading-none text-foreground">
+                      {consoleStockName}
+                    </span>
+                  ) : null}
+                  {consoleStockCode ? (
+                    <span className="shrink-0 font-mono text-[11px] leading-none text-secondary-text">
+                      {consoleStockCode}
+                    </span>
+                  ) : null}
+                </span>
+              </Tooltip>
+            ) : null}
+          </div>
 
-        <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border/50 bg-elevated/50 p-0.5">
-          {!isMarketReviewHistoryReport ? (
-            <>
+          <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border/50 bg-elevated/50 p-0.5">
+            {!isMarketReviewHistoryReport ? (
+              <>
+                <ConsoleIconAction
+                  label={t('home.reanalyze')}
+                  disabled={isAnalyzing || selectedReport.meta.id === undefined}
+                  onClick={onReanalyze}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </ConsoleIconAction>
+                <ConsoleIconAction
+                  label={t('home.askAi')}
+                  disabled={selectedReport.meta.id === undefined}
+                  onClick={onAskFollowUp}
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                </ConsoleIconAction>
+              </>
+            ) : (
               <ConsoleIconAction
-                label={t('home.reanalyze')}
-                disabled={isAnalyzing || selectedReport.meta.id === undefined}
-                onClick={onReanalyze}
+                label={t('home.rerunMarketReview')}
+                disabled={isMarketReviewRunning}
+                loading={isMarketReviewRunning}
+                onClick={onRerunMarketReview}
               >
                 <RefreshCw className="h-3.5 w-3.5" />
               </ConsoleIconAction>
-              <ConsoleIconAction
-                label={t('home.askAi')}
-                disabled={selectedReport.meta.id === undefined}
-                onClick={onAskFollowUp}
-              >
-                <MessageSquare className="h-3.5 w-3.5" />
-              </ConsoleIconAction>
-            </>
-          ) : (
+            )}
             <ConsoleIconAction
-              label={t('home.rerunMarketReview')}
-              disabled={isMarketReviewRunning}
-              loading={isMarketReviewRunning}
-              onClick={onRerunMarketReview}
+              label={t('home.historyTrend')}
+              disabled={selectedReport.meta.id === undefined || isHistoryTrendUnavailable}
+              active={isHistoryTrendOpen}
+              onClick={() => {
+                if (isHistoryTrendOpen) {
+                  onCloseHistoryTrend();
+                  return;
+                }
+                void onOpenHistoryTrend();
+              }}
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <BarChart3 className="h-3.5 w-3.5" />
             </ConsoleIconAction>
-          )}
-          <ConsoleIconAction
-            label={t('home.historyTrend')}
-            disabled={selectedReport.meta.id === undefined || isHistoryTrendUnavailable}
-            active={isHistoryTrendOpen}
-            onClick={() => {
-              if (isHistoryTrendOpen) {
-                onCloseHistoryTrend();
-                return;
-              }
-              void onOpenHistoryTrend();
-            }}
-          >
-            <BarChart3 className="h-3.5 w-3.5" />
-          </ConsoleIconAction>
-          <ConsoleIconAction
-            label={t('home.fullReport')}
-            disabled={selectedReport.meta.id === undefined}
-            onClick={onOpenMarkdown}
-          >
-            <FileText className="h-3.5 w-3.5" />
-          </ConsoleIconAction>
+            <ConsoleIconAction
+              label={t('home.fullReport')}
+              disabled={selectedReport.meta.id === undefined}
+              onClick={onOpenMarkdown}
+            >
+              <FileText className="h-3.5 w-3.5" />
+            </ConsoleIconAction>
+          </div>
         </div>
 
-        <ReportMetaChips meta={selectedReport.meta} className="min-w-0 flex-1" />
+        <ReportMetaChips
+          meta={selectedReport.meta}
+          className="min-w-0 basis-full sm:flex-1"
+        />
       </div>
       <MarketForceContextHeader
         stockCode={consoleStockCode}

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [修复] **资金画像非方向性指标被误标涨跌色**（`apps/dsa-web/src/components/dashboard/MarketForceContextHeader.tsx`）：明细行原先对所有数值统一套「涨红跌绿」，导致「公募/私募 2.60%」这类持仓占比恒为红色、「融资盘 1.45 亿」这类余额按净买方向着色（数值与颜色语义不一致）。现只为净流入 / 净买 / 变动金额等方向性指标着色，持仓占比与融资余额改为中性前景色。
+- [改进] **中控台窄屏页眉换行与资金画像页眉放大**（`apps/dsa-web/src/pages/home/SelectedReportWorkspace.tsx`、`apps/dsa-web/src/components/dashboard/MarketForceContextHeader.tsx`）：窄屏下「正在浏览 + 名称 + 代码」与四个图标动作独占一行，市场阶段 / 竞价 / 多维度问股等 meta chips 换行到第二行，不再挤压重叠（`sm` 及以上仍单行）；资金画像页眉的个股名称升至 `text-base sm:text-lg`、现价 `text-3xl sm:text-4xl`、涨跌幅 `text-lg sm:text-xl`，迷你涨幅走势图 `h-9 w-24 → sm:h-10 sm:w-32`。
 - [修复] **四价强弱榜自检「写入跨度」误报**（`src/services/ledger_four_price_rank.py`）：该检查按同一目标日的 `MIN/MAX(predicted_at)` 直接比较，引擎档（晚间全盘留存）与面板档（收盘后 / 隔天再触发分析）是两条独立写入链路，天然横跨十几小时（线上 10-30→10-31 实测 19.1h），导致榜单明明可用却天天告警。现改为按**锚点日**判定：同一目标日混入多个 `as_of_date`（排名基准不一致）才告警；锚点日一致时把跨度作为信息项展示。老库缺 `as_of_date` 列时退回原时间跨度口径。
 - [改进] **移动端收紧**：首页 TAB 条在窄屏改用 emoji + 缩写（`⏱T+0` / `👁盯盘` / `📊强弱` / `🏭行业` / `🎯选股` / `📡雷达`），完整名称保留在 `aria-label`；T+0 监控矩阵默认全展开（含手机），不再需要先点箭头；T+0 Dock 的「添加 / 清空 / 刷新 / 结算」与三个页签、四价强弱榜的档位 / 涨幅口径筛选同样改为窄屏 emoji + 短词并单行不换行。
 - [改进] **选股成果移动端密度**（`apps/dsa-web/src/pages/AgentScreeningPanel.tsx`）：控制台卡片 `p-5 → p-3.5 md:p-5`，头部与价格筛选 / 自定义指令 / 自动留存三条设置条在窄屏收窄为 `px-3 py-2 / gap-2.5 / mb-3`，减少首屏纵向占用；多股盯盘与个股报告工作区经审计已具备窄屏横向滚动工具栏、容器查询与响应式隐藏，本次不改。
