@@ -2198,9 +2198,11 @@ describe('HomePage', () => {
     // 与 TAB 条同处主滚动区（sticky 的包含块要覆盖整段内容）
     expect(bar.parentElement).toBe(scroll);
     expect(tabBarWrapper.parentElement).toBe(scroll);
-    // DOM 顺序：TAB 条 → 恢复条 → 模块内容
+    // DOM 顺序：概览条 → TAB 条 → 恢复条。
+    // 概览条（预测速览 / 自选池 / 今日信号 / 任务预警）已并入大屏顶部区，
+    // 排在 TAB 条之前，不再作为 TAB 条下方的一整行内容。
+    expect(overview.compareDocumentPosition(tabBarWrapper) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(tabBarWrapper.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(bar.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('用户点击个股导航后，滚动定位至控制台页眉并消费滚动请求', async () => {

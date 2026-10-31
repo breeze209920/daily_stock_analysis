@@ -239,6 +239,37 @@ describe('AgentTradingScene', () => {
     expect(screen.getByText('校验')).toBeInTheDocument();
   });
 
+  it('folds every module into one canvas HUD until the user opens it', async () => {
+    render(
+      <AgentTradingScene
+        workbench={<div data-testid="scene-workbench-content">中枢与系统控制</div>}
+      />,
+    );
+    await settle();
+
+    // 默认收拢：工作台只在画布左下角露出一枚 HUD 胶囊，模块不占首屏高度。
+    const openEntry = screen.getByTestId('scene-workbench-open');
+    expect(openEntry).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(openEntry).toHaveTextContent('Agent 10/10 正常'));
+    expect(screen.queryByTestId('scene-workbench-close')).toBeNull();
+    expect(screen.getByTestId('scene-workbench-content')).toBeInTheDocument();
+
+    fireEvent.click(openEntry);
+
+    const closeEntry = screen.getByTestId('scene-workbench-close');
+    expect(closeEntry).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(closeEntry);
+    expect(screen.queryByTestId('scene-workbench-close')).toBeNull();
+  });
+
+  it('honours a page-controlled expand state', async () => {
+    render(<AgentTradingScene workbench={<div>中枢</div>} workbenchOpen />);
+
+    expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
+    await settle();
+  });
+
   it('toggles a single agent without touching the others', async () => {
     render(<AgentTradingScene />);
 

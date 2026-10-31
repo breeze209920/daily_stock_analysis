@@ -1,10 +1,9 @@
 import type React from 'react';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 import { ConsoleTabBar } from '../../components/dashboard/ConsoleTabBar';
 import { HomeOverviewCards } from '../../components/dashboard/HomeOverviewCards';
 import type { TaskInfo } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
-import { ModuleCollapse } from './homeConsoleUi';
 import { uiText } from '../../i18n/translate';
 
 type VisibilityState = ReturnType<typeof useSmartVisibility>;
@@ -13,9 +12,6 @@ type OverviewProps = ComponentProps<typeof HomeOverviewCards>;
 const CONSOLE_TAB_BAR_STICKY_TOP = 'top-[50px] md:top-[52px]';
 
 export interface HomeConsoleToolbarProps {
-  reasoningHubWidget: ReactNode;
-  /** 系统控制中心：独立操作行，位于中枢与 TAB 条之间，不随天气模块显隐 */
-  systemControlWidget?: ReactNode;
   weatherVis: VisibilityState;
   preMarketVis: VisibilityState;
   screeningVis: VisibilityState;
@@ -49,10 +45,11 @@ export interface HomeConsoleToolbarProps {
 /**
  * Sticky console navigation, module recovery controls, and first-screen
  * overview cards. This boundary is visual only; all state remains in HomePage.
+ *
+ * 中枢 / 天气 / 系统控制中心已收进 AgentTradingScene 的大屏折叠工作台
+ * （2026-10-31），这里只保留概览条、TAB 条与恢复条，TAB 条位置不变。
  */
 export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
-  reasoningHubWidget,
-  systemControlWidget,
   weatherVis,
   preMarketVis,
   screeningVis,
@@ -82,28 +79,34 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
 }) => (
   <>
     <div className="shrink-0 pt-0">
-      <ModuleCollapse name="weather" visible={weatherVis.visible}>
-        <div className="mb-1.5 transition-all duration-300 ease-in-out">
-          {reasoningHubWidget}
-        </div>
-      </ModuleCollapse>
-
-      {/* 系统控制中心：已移出天气模块，独立成行，天气收起时依旧可操作 */}
-      {systemControlWidget ? (
-        <div
-          data-testid="home-system-control-strip"
-          className="mb-1.5 flex w-full justify-end"
-        >
-          {systemControlWidget}
-        </div>
-      ) : null}
+      {/* 预测速览：保持在大屏顶部区、TAB 条之前。
+          原先它排在 TAB 条下方，一个只有 4 个数字的概览条却独占一整行，
+          是首屏纵向松散的主要来源。 */}
+      <div className="mb-1">
+        <HomeOverviewCards
+          market={market}
+          watchlist={watchlist}
+          signals={signals}
+          onLoadSignals={onLoadSignals}
+          onOpenTopPick={onOpenTopPick}
+          signalsLoading={signalsLoading}
+          tasks={{
+            running: tasks.length,
+            failed: tasks.filter((task) => task.status === 'failed').length,
+          }}
+          onOpenModule={onOpenConsoleTab}
+        />
+      </div>
 
       <div ref={tabBarTopRef} data-testid="console-tabbar-top" aria-hidden="true" />
     </div>
 
     <div
       ref={tabBarStickyRef}
-      className="sticky top-0 z-40 -mt-1 pt-1 md:-mt-1.5 md:pt-1.5 mb-2 bg-background/95 backdrop-blur-sm"
+      // 不再用负外边距把吸顶盒向上拉：负偏移会让吸顶背景盖住上一块
+      //（大屏卡片 / 概览条）的下沿，看起来像「工作台压住了 TAB 条」。
+      // 上内边距保留，吸顶时仍是一条完整的背景带，恢复条偏移量（50px/52px）不变。
+      className="sticky top-0 z-40 pt-1 md:pt-1.5 mb-1.5 bg-background/95 backdrop-blur-sm"
     >
       <ConsoleTabBar
         tabs={consoleTabs}
@@ -127,7 +130,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
     {hasCollapsedModule || !stockBarVisible ? (
       <div
         ref={restoreBarRef}
-        className={`sticky ${CONSOLE_TAB_BAR_STICKY_TOP} z-30 mb-2 ${
+        className={`sticky ${CONSOLE_TAB_BAR_STICKY_TOP} z-30 mb-1.5 ${
           hasCollapsedModule ? 'flex flex-wrap' : 'hidden lg:flex'
         } items-center gap-1.5 rounded-xl border border-amber-500/25 bg-background/95 backdrop-blur-md px-2.5 py-1.5 text-[11px] text-muted-text shadow-sm`}
       >
@@ -187,22 +190,5 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
       </div>
     ) : null}
 
-    <div className="shrink-0 pt-0">
-      <div className="mb-2">
-        <HomeOverviewCards
-          market={market}
-          watchlist={watchlist}
-          signals={signals}
-          onLoadSignals={onLoadSignals}
-          onOpenTopPick={onOpenTopPick}
-          signalsLoading={signalsLoading}
-          tasks={{
-            running: tasks.length,
-            failed: tasks.filter((task) => task.status === 'failed').length,
-          }}
-          onOpenModule={onOpenConsoleTab}
-        />
-      </div>
-    </div>
   </>
 );

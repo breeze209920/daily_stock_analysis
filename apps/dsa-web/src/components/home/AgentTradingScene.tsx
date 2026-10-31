@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTheme } from 'next-themes';
 
 import { klineApi, type KLineBar } from '../../api/kline';
@@ -2388,6 +2388,14 @@ export interface AgentTradingSceneProps {
   operatorTier?: string;
   /** 一人一电脑绑定状态（如「本机已绑定 · A1B2」）。 */
   operatorBinding?: string;
+  /**
+   * 工作台内容：实时推理中枢（含天气）、系统控制中心等原先散落在 TAB 条上方的模块。
+   * 默认与大屏自带的 Agent 控制台 / 模块验收一起收进折叠工作台。
+   */
+  workbench?: ReactNode;
+  /** 工作台展开态；由页面持有，便于「恢复天气」等外部入口一并展开。缺省组件内部管理。 */
+  workbenchOpen?: boolean;
+  onToggleWorkbench?: () => void;
 }
 
 /**
@@ -2400,8 +2408,13 @@ export function AgentTradingScene({
   operatorName,
   operatorTier,
   operatorBinding,
+  workbench,
+  workbenchOpen,
+  onToggleWorkbench,
 }: AgentTradingSceneProps) {
   const [wrapRef, inView] = useInViewport<HTMLDivElement>({ rootMargin: '240px' });
+  /** 工作台默认收起：只露一行状态，点开后才展开中枢/天气、系统控制与两个控制台。 */
+  const [dockerOpen, setDockerOpen] = useState(false);
   /** 亮/暗主题：canvas 内所有颜色由 `applySceneTheme` 统一切换。 */
   const { resolvedTheme } = useTheme();
   const isLight = resolvedTheme === 'light';
@@ -2671,12 +2684,28 @@ export function AgentTradingScene({
       ? 'bg-rose-400'
       : 'bg-amber-400';
 
+  /** 工作台折叠行的一句话状态：中枢长连接 + Agent 链路结论。 */
+  const agentSummary = agents.run?.summary ?? null;
+  const agentHeadline = agents.disabled
+    ? 'Agent 已停用'
+    : agentSummary
+      ? `Agent ${agentSummary.ok}/${agentSummary.total} 正常`
+      : agents.loading
+        ? 'Agent 加载中…'
+        : 'Agent 暂无结果';
+  const workbenchVisible = workbenchOpen ?? dockerOpen;
+  const toggleWorkbench = () => {
+    if (onToggleWorkbench) onToggleWorkbench();
+    else setDockerOpen((prev) => !prev);
+  };
+
   return (
     <div
       ref={wrapRef}
-      className={`mb-1.5 w-full overflow-hidden rounded-xl border border-border/45 bg-background/40 ${className ?? ''}`}
+      className={`mb-3 w-full overflow-hidden rounded-xl border border-border/45 bg-background/40 ${className ?? ''}`}
     >
-      {/* 画布与叠层单独成组：下方控制台展开时，胶囊仍固定在画布右下角。 */}
+      {/* 画布与叠层单独成组：底部 HUD 常驻叠在画布下沿，不额外占行高，
+          因此收起态整张卡片就是一块「大屏画面」，也不会压到下方吸顶 TAB 条。 */}
       <div className="relative">
         <canvas
           ref={canvasRef}
@@ -2686,31 +2715,106 @@ export function AgentTradingScene({
         />
 
         {/* 常驻叠层只留一个「推理中枢 · 状态」胶囊：账号铭牌由人物头顶的 canvas 铭牌承担，
-            天气 / 蜘蛛状态已在画布标题栏与日志条内绘制，右下角不再重复一份。 */}
-        <div className="pointer-events-none absolute bottom-8 right-3">
+            天气 / 蜘蛛状态已在画布标题栏与日志条内绘制，右下角不再重复一份。
+            与左侧工作台胶囊同处画布底部上沿（行情滚动条之上），避免遮住滚动的行情文字。 */}
+        <div className="pointer-events-none absolute bottom-[6.5%] right-3">
           <span className="inline-flex items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground backdrop-blur">
             <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
             {uiText('auto.components.1584')} {hubStatusText}
           </span>
         </div>
+
+        {/* 工作台收起态：画布右下方（行情滚动条之上、日志条右侧空白处）的悬浮 HUD 胶囊，
+            与右侧「推理中枢 · 状态」胶囊同一行，心跳点 + 中枢/Agent 结论 + 展开。
+            不占卡片高度、不压住行情文字，视觉上与大屏同属一层画面。 */}
+        <div
+          className={`absolute bottom-[6.5%] right-[6.5rem] z-10 max-w-[calc(100%-9rem)] transition-opacity duration-200 ${
+            workbenchVisible ? 'pointer-events-none invisible opacity-0' : 'opacity-100'
+          }`}
+        >
+          <button
+            type="button"
+            data-testid="scene-workbench-open"
+            aria-expanded={false}
+            onClick={toggleWorkbench}
+            className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-primary/30 bg-background/85 px-2.5 py-1 text-[11px] shadow-[0_0_14px_rgba(56,225,255,0.16)] backdrop-blur-md transition-colors hover:border-primary/60 hover:bg-background/95"
+          >
+            <span className="relative flex h-1.5 w-1.5 shrink-0">
+              <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${hubDotClass}`} />
+              <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
+            </span>
+            <span className="shrink-0 font-semibold text-foreground">盯盘工作台</span>
+            <span className="hidden truncate text-muted-foreground sm:inline">
+              {hubStatusText} · {agentHeadline}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground">
+              展开
+              <span aria-hidden className="transition-transform duration-300 group-hover:-translate-y-0.5">▲</span>
+            </span>
+          </button>
+        </div>
       </div>
 
-      {/* 10 个 Agent 单元的独立启停与调试入口：默认折叠，不打断大屏观感。 */}
-      <AgentSkillConsole
-        run={agents.run}
-        debug={agents.debug}
-        loading={agents.loading}
-        debugLoading={agents.debugLoading}
-        error={agents.error}
-        disabled={agents.disabled}
-        onRefresh={(force) => void agents.refresh(force)}
-        onToggle={(key, enabled) => void agents.toggleAgent(key, enabled)}
-        onDebug={(key) => void agents.debugAgent(key)}
-        onClearDebug={agents.clearDebug}
-      />
+      {/* 工作台展开态：TAB 条上方原先散落的模块（实时推理中枢 + 天气、系统控制中心）
+          连同大屏自带的 Agent 控制台、模块自动验收，统一收进这张大屏卡片。
+          展开由 grid 行高 + 透明度过渡驱动，收起时不占高度、也不卸载，功能一个不减。 */}
+      <div
+        className={`grid text-xs transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
+          workbenchVisible
+            ? 'visible grid-rows-[1fr] opacity-100'
+            : 'invisible grid-rows-[0fr] opacity-0'
+        }`}
+      >
+        <div className="min-h-0 overflow-hidden">
+          <div className="border-t border-border/50 bg-card/60">
+            {workbenchVisible ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
+                <button
+                  type="button"
+                  data-testid="scene-workbench-close"
+                  aria-expanded
+                  onClick={toggleWorkbench}
+                  className="group inline-flex items-center gap-1.5 font-semibold text-foreground"
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
+                  盯盘工作台
+                  <span className="font-normal text-muted-foreground">
+                    {hubStatusText} · {agentHeadline}
+                  </span>
+                  <span aria-hidden className="text-[10px] text-muted-foreground transition-transform duration-300 group-hover:translate-y-0.5">
+                    ▼
+                  </span>
+                  <span className="text-[10px] font-normal text-muted-foreground">收起</span>
+                </button>
+                <span className="ml-auto hidden text-[10px] text-muted-foreground sm:inline">
+                  中枢/天气 · 系统控制 · Agent 单元 · 模块验收
+                </span>
+              </div>
+            ) : null}
 
-      {/* 两个数据模块（全市场台账 / 下一交易日预测）的自动验收闭环状态：默认折叠。 */}
-      <AcceptanceConsole />
+            <div className="max-h-[70vh] space-y-1 overflow-y-auto overscroll-contain px-2 pb-1.5">
+              {workbench ? <div className="pt-1">{workbench}</div> : null}
+
+              {/* 10 个 Agent 单元的独立启停与调试入口。 */}
+              <AgentSkillConsole
+                run={agents.run}
+                debug={agents.debug}
+                loading={agents.loading}
+                debugLoading={agents.debugLoading}
+                error={agents.error}
+                disabled={agents.disabled}
+                onRefresh={(force) => void agents.refresh(force)}
+                onToggle={(key, enabled) => void agents.toggleAgent(key, enabled)}
+                onDebug={(key) => void agents.debugAgent(key)}
+                onClearDebug={agents.clearDebug}
+              />
+
+              {/* 两个数据模块（全市场台账 / 下一交易日预测）的自动验收闭环状态。 */}
+              <AcceptanceConsole />
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

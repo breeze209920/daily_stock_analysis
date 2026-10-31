@@ -27,6 +27,7 @@ import { HomeHeader } from './home/HomeHeader';
 import { MarketWeatherWidget } from './home/MarketWeatherWidget';
 import { HomeSidebarLayout } from './home/HomeSidebarLayout';
 import { HomeConsoleToolbar } from './home/HomeConsoleToolbar';
+import { ModuleCollapse } from './home/homeConsoleUi';
 import type { RunFlowDrawerState } from './home/HomeOverlays';
 import { HomePanelSkeleton, prefetchMultiStockMonitorPanel } from './home/lazyHomePanels';
 import { HomeSidebarContent } from './home/HomeSidebarContent';
@@ -932,6 +933,8 @@ const HomePage: React.FC = () => {
   }, [poolReportPrefetchKey]);
 
   const [isTaskDrawerOpen, setIsTaskDrawerOpen] = useState(false);
+  /** 大屏工作台展开态：中枢/天气、系统控制中心等模块收进大屏卡片，默认只露一行状态。 */
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
 
   const handleSystemControlRefreshAll = useCallback(async () => {
     setWeatherRefreshKey((k) => k + 1);
@@ -970,6 +973,24 @@ const HomePage: React.FC = () => {
     <AgentDashboardInsights weatherSlot={marketWeatherRadarWidget} />
   );
 
+  /**
+   * 大屏工作台内容：把 TAB 条上方原先散落的两个模块（实时推理中枢 + 天气、系统控制中心）
+   * 收进 AgentTradingScene 的折叠工作台，与大屏自带的 Agent 控制台、模块验收同屏可操作。
+   * 天气仍沿用 useSmartVisibility 的显隐语义（auto 常显、pinned-closed 可由恢复条找回）。
+   */
+  const sceneWorkbenchWidget = (
+    <>
+      <ModuleCollapse name="weather" visible={weatherVis.visible}>
+        <div className="mb-1">{reasoningHubWidget}</div>
+      </ModuleCollapse>
+      <div
+        data-testid="home-system-control-strip"
+        className="mb-1 flex w-full justify-end"
+      >
+        {systemControlWidget}
+      </div>
+    </>
+  );
 
   return (
     <div
@@ -1079,22 +1100,22 @@ const HomePage: React.FC = () => {
               preMarketVis.handleScroll(currentScrollY);
             }}
           >
-            {/* 智能体盯盘大屏：固定在首页最上方，位于工具栏与全部功能模块之上。 */}
+            {/* 智能体盯盘大屏：固定在首页最上方，位于工具栏与全部功能模块之上。
+                实时推理中枢（研判 + 天气）、系统控制中心、Agent 控制台与模块验收
+                统一收进这张大屏卡片的折叠工作台，默认只露一行状态。 */}
             <AgentTradingScene
               className="animate-fade-in"
               operatorName={operatorName}
               operatorTier={operatorTier}
               operatorBinding={operatorBinding}
+              workbench={sceneWorkbenchWidget}
+              workbenchOpen={workbenchOpen}
+              onToggleWorkbench={() => setWorkbenchOpen((open) => !open)}
             />
-
-            {/* 实时推理中枢（研判 + 天气）由 HomeConsoleToolbar 的顶部模块位渲染，
-                与大盘天气同一显隐开关，首页滚动到顶部时自动展开。 */}
 
             {/* 功能模块区：并入主滚动流（连续页面），收起模块 CSS 折叠、保持挂载；
                 滚动到子页面顶部时，固定隐藏模块自动展开。 */}
             <HomeConsoleToolbar
-              reasoningHubWidget={reasoningHubWidget}
-              systemControlWidget={systemControlWidget}
               weatherVis={weatherVis}
               preMarketVis={preMarketVis}
               screeningVis={screeningVis}
@@ -1110,7 +1131,10 @@ const HomePage: React.FC = () => {
               hasCollapsedModule={hasCollapsedModule}
               stockBarVisible={stockBarVisible}
               onRestoreStockBar={() => setStockBarVisible(true)}
-              onRestoreWeather={weatherVis.backToAuto}
+              onRestoreWeather={() => {
+                weatherVis.backToAuto();
+                setWorkbenchOpen(true);
+              }}
               onRestorePreMarket={() => {
                 preMarketVis.backToAuto();
                 openConsoleTab('pre-market');
