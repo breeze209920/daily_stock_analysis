@@ -744,39 +744,42 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             </div>
           )}
 
-          {/* 预测 / 实时 OHLC + LC（低→收）：照搬「T+0 实时监控矩阵」的展示口径，紧贴价格行下方 */}
+          {/* 预测 / 实时 OHLC + LC（低→收）：照搬「T+0 实时监控矩阵」的展示口径，紧贴价格行下方；
+              LC 涨幅单独换行，避免和四价抢宽度导致数字被截断 */}
           {!isMarketReview && (hasPredOhlc || hasDayOhlc) && (
-            <div className="mt-1 flex flex-col gap-0.5" data-testid="stock-bar-ohlc">
+            <div className="mt-1 flex flex-col gap-1" data-testid="stock-bar-ohlc">
               {ohlcRows.filter((row) => row.visible).map((row) => (
                 <Tooltip key={row.key} content={row.hint} className="w-full">
-                  <div
-                    className="flex w-full items-center gap-1 font-mono text-[9px] leading-none tabular-nums"
-                    data-testid={`stock-bar-${row.key}-ohlc`}
-                  >
-                    <span className={`shrink-0 text-[9px] font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
-                      {row.label}
-                    </span>
-                    <div className="grid min-w-0 flex-1 grid-cols-4 gap-0.5">
-                      {row.points.map((point) => (
-                        <span
-                          key={point.key}
-                          className={`flex min-w-0 items-center justify-between gap-0.5 rounded px-0.5 py-0.5 ${
-                            row.accent
-                              ? 'border border-primary/25 bg-primary/5'
-                              : 'border border-border/35 bg-black/10 dark:bg-white/5'
-                          }`}
-                        >
-                          <span className="shrink-0 text-muted-text">{point.label}</span>
-                          <span className={`truncate font-semibold ${ohlcPointTone(point.value, row.base)}`}>
-                            {point.value != null ? point.value.toFixed(2) : '--'}
+                  <div className="flex w-full flex-col gap-0.5" data-testid={`stock-bar-${row.key}-ohlc`}>
+                    <div className="flex w-full items-center gap-1 font-mono text-[9px] leading-none tabular-nums">
+                      <span className={`shrink-0 text-[9px] font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
+                        {row.label}
+                      </span>
+                      <div className="grid min-w-0 flex-1 grid-cols-4 gap-0.5">
+                        {row.points.map((point) => (
+                          <span
+                            key={point.key}
+                            className={`flex min-w-0 items-center justify-between gap-1 rounded px-0.5 py-0.5 ${
+                              row.accent
+                                ? 'border border-primary/25 bg-primary/5'
+                                : 'border border-border/35 bg-black/10 dark:bg-white/5'
+                            }`}
+                          >
+                            <span className="shrink-0 text-muted-text">{point.label}</span>
+                            <span className={`whitespace-nowrap font-semibold ${ohlcPointTone(point.value, row.base)}`}>
+                              {point.value != null ? point.value.toFixed(2) : '--'}
+                            </span>
                           </span>
-                        </span>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                    <span className="shrink-0 font-semibold" data-testid={`stock-bar-${row.key}-lc`}>
-                      <span className="text-muted-text">LC </span>
-                      <span className={lcTone(row.pct)}>{formatLcPct(row.pct)}</span>
-                    </span>
+                    <div
+                      className="flex w-full items-center justify-end gap-1 font-mono text-[9px] leading-none tabular-nums"
+                      data-testid={`stock-bar-${row.key}-lc`}
+                    >
+                      <span className="text-muted-text">LC</span>
+                      <span className={`font-semibold ${lcTone(row.pct)}`}>{formatLcPct(row.pct)}</span>
+                    </div>
                   </div>
                 </Tooltip>
               ))}

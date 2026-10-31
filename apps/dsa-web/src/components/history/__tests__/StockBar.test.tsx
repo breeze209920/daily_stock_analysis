@@ -41,6 +41,12 @@ vi.mock('../../../api/youzi', () => ({
 // 可见行预热只负责"把可见的卡喂给行情预取"，预取本身的节流/去重在 quotePrefetch 用例里守
 const { prefetchQuotesMock } = vi.hoisted(() => ({ prefetchQuotesMock: vi.fn() }));
 vi.mock('../../../utils/quotePrefetch', () => ({ prefetchQuotes: prefetchQuotesMock }));
+vi.mock('../../../api/jiayiScore', () => ({
+  jiayiScoreApi: {
+    getStocks: vi.fn().mockResolvedValue({ items: {}, missing: [], meta: null }),
+    getMeta: vi.fn().mockResolvedValue(null),
+  },
+}));
 
 let mockQuotes: Map<string, unknown> = new Map();
 let mockLockedStocks: unknown[] = [];
@@ -110,6 +116,45 @@ const items: StockBarItemType[] = [
 
 const mockedGetAssessments = vi.mocked(valueAssessmentApi.getValueAssessments);
 const mockedGetLinkedStocks = vi.mocked(newsLinkApi.getLinkedStocks);
+
+// 放在文件靠前执行：LC 排序断言依赖行情 map 的纯净初始态，避免先前用例残留的全局 mock 影响顺序
+describe('StockBar LC 排序', () => {
+  beforeEach(() => {
+    mockQuotes = new Map();
+    mockLockedStocks = [];
+    vi.mocked(screeningApi.getLatestTask).mockReset();
+    vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
+    getEngineSignalsMock.mockReset();
+    getEngineSignalsMock.mockResolvedValue({ items: [], cached: false });
+  });
+
+  it('默认按 LC（低→收）降序排列，缺失 LC 的卡片沉底', async () => {
+    // 今LC =（现价 - 今日最低）/ 今日最低：茅台 +20% > 宁德 +10% > 平安 +5%；比亚迪无行情 → 沉底
+    mockQuotes = new Map([
+      ['600519', { stockCode: '600519', price: 12, low: 10, changePct: 3 }],
+      ['000001', { stockCode: '000001', price: 10.5, low: 10, changePct: 1 }],
+      ['300750', { stockCode: '300750', price: 11, low: 10, changePct: 2 }],
+    ]);
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar items={items} isLoading={false} onItemClick={vi.fn()} />
+      </SWRConfig>,
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
+    await waitFor(
+      () => {
+        const buttons = screen.getAllByRole('button', { name: /历史记录$/ });
+        const names = buttons.map((b) => b.getAttribute('aria-label') || '');
+        const idx = (code: string) => names.findIndex((n) => n.includes(code));
+        expect(idx('600519')).toBeGreaterThanOrEqual(0);
+        expect(idx('600519')).toBeLessThan(idx('300750'));
+        expect(idx('300750')).toBeLessThan(idx('000001'));
+        expect(idx('000001')).toBeLessThan(idx('002594'));
+      },
+      { timeout: 4000 },
+    );
+  });
+});
 
 describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
   beforeEach(() => {

@@ -226,13 +226,13 @@ describe('StockBarItemComponent', () => {
 
     const predRow = screen.getByTestId('stock-bar-pred-ohlc');
     expect(within(predRow).getByText('11.00')).toBeInTheDocument();
-    // 预LC =（预测收 11.0 - 预测低 10.0）/ 10.0 = +10.00%
-    expect(screen.getByTestId('stock-bar-pred-lc')).toHaveTextContent('LC +10.00%');
+    // 预LC =（预测收 11.0 - 预测低 10.0）/ 10.0 = +10.00%（LC 独立换行）
+    expect(screen.getByTestId('stock-bar-pred-lc')).toHaveTextContent(/LC\s*\+10\.00%/);
 
     const dayRow = screen.getByTestId('stock-bar-day-ohlc');
     expect(within(dayRow).getByText('10.90')).toBeInTheDocument();
     // 今LC =（现价 10.9 - 今日低 10.2）/ 10.2 ≈ +6.86%
-    expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent('LC +6.86%');
+    expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent(/LC\s*\+6\.86%/);
   });
 
   it('shows timing score and five-factor breakdown as the assessment basis', () => {
