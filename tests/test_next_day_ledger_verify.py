@@ -278,6 +278,46 @@ def test_apply_close_mode_blends_and_clamps(monkeypatch):
     assert clamped["next_day_close"] == pytest.approx(10.05)
 
 
+def test_apply_high_low_floor_expands_band(monkeypatch):
+    """引擎台账路径必须执行 HIGH/LOW_FLOOR_PCT（此前该路径完全绕过 ``_finalize_display_prices``）。
+
+    地板是最终包络下沿：夹完仍要保持 high ≥ max(开, 收)、low ≤ min(开, 收)。
+    """
+    summary = {"last_close": 10.0, "next_day_open": 10.0,
+               "next_day_high": 10.1, "next_day_low": 9.9,
+               "next_day_close": 10.05}
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_FLOOR_PCT", "0")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_FLOOR_PCT", "0")
+    assert ledger._apply_high_low_floor(summary, code="600623", anchor_close=10.0) == summary
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_FLOOR_PCT", "2.0")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_FLOOR_PCT", "1.5")
+    widened = ledger._apply_high_low_floor(summary, code="600623", anchor_close=10.0)
+    assert widened["next_day_high"] == pytest.approx(10.20)   # 昨收 +2.0%
+    assert widened["next_day_low"] == pytest.approx(9.85)     # 昨收 -1.5%
+    assert summary["next_day_high"] == 10.1                   # 不修改入参
+    # 地板不得把收盘夹破：open/close 已在地板内侧
+    assert widened["next_day_close"] == 10.05
+
+
+def test_band_scale_shrinks_v3_multiplier(monkeypatch):
+    """``KRONOS_NEXT_DAY_BAND_SCALE`` 只缩放超出 1.0 的倍数部分，默认 1.0 不改口径。"""
+    from src.services.quant.jiayi_composite_score import _amplitude_bucket_ks
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "v3")
+    monkeypatch.delenv("KRONOS_NEXT_DAY_BAND_SCALE", raising=False)
+    assert _amplitude_bucket_ks(2.0) == (5.0, 2.5)   # <3% 档，未缩比
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_SCALE", "0.6")
+    k_high, k_low = _amplitude_bucket_ks(2.0)
+    assert k_high == pytest.approx(3.4)              # 1 + 0.6 * (5.0 - 1)
+    assert k_low == pytest.approx(1.9)               # 1 + 0.6 * (2.5 - 1)
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_SCALE", "0")
+    assert _amplitude_bucket_ks(2.0) == (1.0, 1.0)   # 退化为未加宽
+
+
 def test_migration_adds_band_columns_and_csv_export(monkeypatch, tmp_path):
     """老库升级自动补列，且 CSV 导出带上新列（顺序固定供离线脚本消费）。"""
     path = _use_tmp_ledger(monkeypatch, tmp_path)

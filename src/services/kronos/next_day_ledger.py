@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -771,6 +772,68 @@ def _apply_close_mode(
 
     out = dict(summary)
     out["next_day_close"] = value
+    return out
+
+
+def _apply_high_low_floor(
+    summary: Dict[str, Any], *, code: str, anchor_close: float
+) -> Dict[str, Any]:
+    """给引擎四价补「高低振幅地板」（D2），与面板档同源、同配置。
+
+    为什么需要（2026-11-01 全量复核）：``run_market_retention`` 此前只补了分档加宽与
+    收盘口径，``_finalize_display_prices`` 里的 ``KRONOS_NEXT_DAY_HIGH_FLOOR_PCT`` /
+    ``LOW_FLOOR_PCT`` 对它完全无效——线上 62,152 行 engine 档没有任何地板保护。
+    地板语义是「最终包络下沿」，必须排在**加宽之后**再夹，否则会被加宽结果覆盖；
+    夹完仍需重建 OHLC 物理一致（高 ≥ max(开, 收)、低 ≤ min(开, 收)）。
+
+    实测（n=62,152，v3 加宽之上叠加 2.0/1.5）：高低全包 60.9% → 65.2%，
+    带宽比 2.231 → 2.270，高点 MAPE 3.264 → 3.272 —— 宽度代价极小。
+    """
+    high_floor_pct = _env_float(
+        "KRONOS_NEXT_DAY_HIGH_FLOOR_PCT", 0.0, minimum=0.0, maximum=20.0
+    )
+    low_floor_pct = _env_float(
+        "KRONOS_NEXT_DAY_LOW_FLOOR_PCT", 0.0, minimum=0.0, maximum=20.0
+    )
+    if high_floor_pct <= 0 and low_floor_pct <= 0:
+        return summary
+    if anchor_close <= 0:
+        return summary
+    try:
+        from src.services.kronos.service import _snap_to_tick, _tick_size_for
+    except Exception as exc:  # noqa: BLE001 - 不可用时不改价
+        logger.info("[NDL] %s 高低地板不可用，按原四价落库: %s", code, exc)
+        return summary
+    try:
+        open_px = summary.get("next_day_open")
+        high = float(summary.get("next_day_high"))
+        low = float(summary.get("next_day_low"))
+        close = summary.get("next_day_close")
+    except (TypeError, ValueError):
+        return summary
+    if not (high > 0 and low > 0):
+        return summary
+
+    tick = _tick_size_for(code)
+    if high_floor_pct > 0:
+        # 向上取整：地板必须真的站在 floor 外侧（与面板档 _finalize_display_prices 一致）
+        floor_high = math.ceil(anchor_close * (1.0 + high_floor_pct / 100.0) / tick - 1e-9) * tick
+        high = max(high, floor_high)
+    if low_floor_pct > 0:
+        floor_low = math.floor(anchor_close * (1.0 - low_floor_pct / 100.0) / tick + 1e-9) * tick
+        low = min(low, floor_low)
+    refs = [
+        float(value)
+        for value in (open_px, close)
+        if isinstance(value, (int, float)) and float(value) > 0
+    ]
+    if refs:
+        high = max(high, max(refs))
+        low = min(low, min(refs))
+
+    out = dict(summary)
+    out["next_day_high"] = _snap_to_tick(high, tick)
+    out["next_day_low"] = _snap_to_tick(low, tick)
     return out
 
 
@@ -2417,6 +2480,9 @@ def run_market_retention(
         # 引擎档补「收盘口径」：同一路径此前也绕过 KRONOS_NEXT_DAY_CLOSE_MODE，
         # 模型收盘 MAPE 2.711% 输给昨收基线 2.649%（VER-1）。
         summary = _apply_close_mode(summary, code=code, anchor_close=anchor_close)
+        # 引擎档补「高低振幅地板」：同路径此前也绕过 HIGH/LOW_FLOOR_PCT。
+        # 必须排在加宽与收盘口径之后——地板是最终包络下沿，先夹会被加宽结果覆盖。
+        summary = _apply_high_low_floor(summary, code=code, anchor_close=anchor_close)
         if record_forecast(
             stock_code=code,
             stock_name=result.get("stock_name"),

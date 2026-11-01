@@ -676,7 +676,7 @@ export const AUTO_ZH = {
   'auto.components.668': "暂无",
   'auto.components.669': "口径：",
   'auto.components.670': "💰 资金管理（模拟盘）",
-  'auto.components.671': "实时盯盘",
+  'auto.components.671': "预测盯盘",
   'auto.components.672': "自动操盘",
   'auto.components.673': "运行中",
   'auto.components.674': "已停止",
