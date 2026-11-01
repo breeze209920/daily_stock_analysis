@@ -2499,8 +2499,6 @@ export const AUTO_ZH = {
   'auto.components.2576': "CSV 预演结果",
   'auto.components.2577': "CSV 提交结果",
   'auto.components.2578': "未能生成复盘详情。",
-  'auto.components.2579': "展开核心洞察",
-  'auto.components.2580': "收起核心洞察",
   'auto.components.2581': "未达到严格机会门槛",
   'auto.components.2582': "官方接口可留空",
   'auto.components.2583': "本地 Ollama 可留空",

@@ -207,8 +207,6 @@ interface PredictionPanelProps {
     | ((ctx: {
         predLen: number;
         directionAside: React.ReactNode;
-        /** 宿主按两栏实测高度算出的「核心洞察」是否应收起（默认展开）。 */
-        hideCoreInsight: boolean;
       }) => React.ReactNode);
 }
 
@@ -457,12 +455,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   const [isMobile,     setIsMobile]     = useState(window.innerWidth < 768);
   const [chartHeight,  setChartHeight]  = useState(window.innerWidth < 768 ? 450 : 600);
 
-  // 两栏高度找平：量过真实像素再决定核心洞察去留，以及是否搬动下下交易日预测。
-  //   hideCoreInsight = null 时沿用「默认展开」的静态语义
+  // 两栏高度找平：量过真实像素后决定是否搬动下下交易日预测、是否需要纵向压缩。
   // 结论按布局签名绑定，换股 / 换参数后旧结论自动失效，不需要额外的重置 effect。
   const [balancePlan, setBalancePlan] = useState<{
     signature: string;
-    hideCoreInsight: boolean | null;
     secondMovedRight: boolean;
     /** 已进入纵向压缩的一栏 */
     compactSide: 'none' | 'left' | 'right';
@@ -1382,8 +1378,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
   // ── 左右两栏实测找平 ─────────────────────────────────────────────────
   // 静态方案只能按固定高度猜；这里量真实像素差，并按多步策略收敛：
-  //   1) 核心洞察收放（右栏高就收起、左栏高就展开）
-  //   2) 左栏仍高：把「下下交易日预测」搬回右栏
+  //   1) 左栏仍高：把「下下交易日预测」搬回右栏
+  //   2) 仍压不回阈值：对更高的一栏做纵向压缩，最后折叠低价值块
   // 数据是异步分段到达的，所以不再「只量一次」，而是每次尺寸稳定后（250ms 防抖）
   // 重新量一遍；每个动作在同一布局签名下只做一次，配合最小净收益阈值，不会来回抖动。
   const balanceSignature = [
@@ -1396,8 +1392,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   ].join(':');
   const hasHeroSlot = Boolean(heroSlot);
   const activePlan = balancePlan?.signature === balanceSignature ? balancePlan : null;
-  // 「AI 综合趋势判定」模组已下线，核心洞察不再由它接管，默认展开，由实测找平决定收放
-  const hiddenCoreInsight = activePlan?.hideCoreInsight ?? false;
   const secondMovedRight = Boolean(activePlan?.secondMovedRight);
   const compactSide = activePlan?.compactSide ?? 'none';
   const compactLevel = activePlan?.compactLevel ?? 0;
@@ -1447,7 +1441,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     const run = () => {
       if (desktopQuery && !desktopQuery.matches) return;
       const plan = balancePlan?.signature === balanceSignature ? balancePlan : null;
-      const hidden = plan?.hideCoreInsight ?? false;
       const leftHeight = contentHeight(left);
       const rightHeight = contentHeight(right);
       const diff = Math.abs(rightHeight - leftHeight);
@@ -1478,10 +1471,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       const step = decideConsoleBalanceStep({
         leftHeight,
         rightHeight,
-        // 收起态只剩标题行，量出来的不是正文高度，此时不拿来估「展开收益」
-        coreInsightHeight: hidden ? null : blockHeight('[data-testid="report-insight-layout"]'),
         secondDayHeight: blockHeight('[data-testid="kronos-second-day-projection"]'),
-        coreInsightHidden: hidden,
         secondMovedRight: Boolean(plan?.secondMovedRight),
         compactSide,
         tried: balanceTriedRef.current.tried,
@@ -1504,7 +1494,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       }
       setBalancePlan({
         signature: balanceSignature,
-        hideCoreInsight: step === 'hide' ? true : step === 'show' ? false : hidden,
         secondMovedRight: step === 'second-right' ? true : Boolean(plan?.secondMovedRight),
         // 压缩只作用于更高的一栏，并记录压缩前差值用于回退判断
         compactSide: step === 'compact' ? (rightHeight > leftHeight ? 'right' : 'left') : compactSide,
@@ -1773,7 +1762,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   ) : null;
   const overviewSlotContent = heroSlot
     ? (typeof heroSlot === 'function'
-      ? heroSlot({ predLen: params.predLen, directionAside, hideCoreInsight: hiddenCoreInsight })
+      ? heroSlot({ predLen: params.predLen, directionAside })
       : heroSlot)
     : null;
 

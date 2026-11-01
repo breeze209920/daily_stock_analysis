@@ -24,6 +24,8 @@ interface StockCategoryFilterProps {
   /** 全市场当日平均涨跌（%），用于「全部」chip 的实时口径；缺省时不显示 */
   marketAvgChangePct?: number | null;
   onOpenManager?: () => void;
+  /** 次级动作行右侧的附加控件（个股栏的排序下拉即挂在这里，与规则管理同一行） */
+  trailing?: React.ReactNode;
   className?: string;
 }
 
@@ -40,6 +42,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
   insights = [],
   marketAvgChangePct = null,
   onOpenManager,
+  trailing,
   className = '',
 }) => {
   const [showSubTags, setShowSubTags] = useState(false);
@@ -291,19 +294,24 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
           </button>
         )}
 
-        {/* 分类管理入口按钮 */}
-        {onOpenManager && (
-          <Tooltip content={uiText('auto.components.81')}>
-            <button
-              type="button"
-              data-testid="open-category-manager-btn"
-              onClick={onOpenManager}
-              aria-label={uiText('auto.components.82')}
-              className="flex items-center justify-center rounded-lg border border-border/50 p-1.5 text-muted-text transition-colors shrink-0 hover:bg-surface hover:text-foreground"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-            </button>
-          </Tooltip>
+        {/* 分类管理入口按钮 + 宿主附加控件（排序下拉），同一行右对齐 */}
+        {(onOpenManager || trailing) && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenManager && (
+              <Tooltip content={uiText('auto.components.81')}>
+                <button
+                  type="button"
+                  data-testid="open-category-manager-btn"
+                  onClick={onOpenManager}
+                  aria-label={uiText('auto.components.82')}
+                  className="flex items-center justify-center rounded-lg border border-border/50 p-1.5 text-muted-text transition-colors shrink-0 hover:bg-surface hover:text-foreground"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+            )}
+            {trailing}
+          </div>
         )}
       </div>
 

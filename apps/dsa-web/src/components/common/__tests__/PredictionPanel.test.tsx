@@ -1273,21 +1273,20 @@ describe('PredictionPanel', () => {
     expect(within(scoreCard).getByText('1845.00')).toBeInTheDocument();
   });
 
-  it('keeps the core insight expanded by default and leaves collapsing to measured balance', async () => {
+  it('hands the panel context to the hero slot without a collapse flag', async () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <PredictionPanel
           stockCode="600519"
-          heroSlot={({ hideCoreInsight }) => (
-            <div data-testid="hero-hide-flag">{String(hideCoreInsight)}</div>
+          heroSlot={({ predLen }) => (
+            <div data-testid="hero-context">{predLen}</div>
           )}
         />
       </SWRConfig>,
     );
 
-    // 响应里带 aiJudgment 也不再接管核心洞察：默认展开，
-    // 只有两栏实测高度差越过阈值、且「收起核心洞察」收益最大时才收起。
-    await waitFor(() => expect(screen.getByTestId('hero-hide-flag')).toHaveTextContent('false'));
+    // 核心洞察固定展开，宿主插槽只拿预测天数与方向，不再接收收起标记
+    await waitFor(() => expect(screen.getByTestId('hero-context')).toHaveTextContent(/^\d+$/));
     // 两栏改为 items-start 后各自按内容高度伸展，找平量到的才是真实内容差
     expect(screen.getByTestId('jiayi-console-layout')).toHaveClass('items-start');
   });
@@ -1297,9 +1296,7 @@ describe('decideConsoleBalanceStep', () => {
   const base = {
     leftHeight: 600,
     rightHeight: 700,
-    coreInsightHeight: null as number | null,
     secondDayHeight: null as number | null,
-    coreInsightHidden: false,
     secondMovedRight: false,
     compactSide: 'none' as 'none' | 'left' | 'right',
     tried: [] as const,
@@ -1318,23 +1315,6 @@ describe('decideConsoleBalanceStep', () => {
     expect(decideConsoleBalanceStep({ ...base, compactSide: 'right' })).toBe('stop');
   });
 
-  it('hides the core insight first when that alone closes the gap', () => {
-    // 右栏高 100px，核心洞察 120px：收起后只剩 -20，一步到位
-    expect(decideConsoleBalanceStep({ ...base, coreInsightHeight: 120 })).toBe('hide');
-  });
-
-  it('re-expands the core insight when the left column is the taller one', () => {
-    expect(
-      decideConsoleBalanceStep({
-        ...base,
-        leftHeight: 700,
-        rightHeight: 600,
-        coreInsightHidden: true,
-        coreInsightHeight: 120,
-      }),
-    ).toBe('show');
-  });
-
   it('moves the second-day card right when the left column stays taller', () => {
     expect(
       decideConsoleBalanceStep({
@@ -1347,14 +1327,7 @@ describe('decideConsoleBalanceStep', () => {
   });
 
   it('never repeats a step already tried for this layout', () => {
-    // 核心洞察已收起过、下下交易日也已搬过：只能落到最后的压缩档
-    expect(
-      decideConsoleBalanceStep({
-        ...base,
-        coreInsightHeight: 40,
-        tried: ['hide'],
-      }),
-    ).toBe('compact');
+    // 下下交易日已经搬过：只能落到最后的压缩档
     expect(
       decideConsoleBalanceStep({
         ...base,

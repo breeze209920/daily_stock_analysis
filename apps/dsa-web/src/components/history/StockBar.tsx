@@ -127,6 +127,65 @@ const STOCK_BAR_SORTS: { key: StockBarSortMode; label: string; title: string; ba
 ];
 
 /**
+ * 排序下拉：常驻可见，默认「预LC」。
+ *
+ * 抽成独立组件是为了把它挂进分类筛选的次级动作行（与「管理分类体系与规则」
+ * 同一行），不再单独占一行；菜单展开/收起状态仍由宿主持有。
+ */
+const StockBarSortMenu: React.FC<{
+  menuRef: React.Ref<HTMLDivElement>;
+  open: boolean;
+  onToggle: () => void;
+  sortMode: StockBarSortMode;
+  onSelect: (mode: StockBarSortMode) => void;
+}> = ({ menuRef, open, onToggle, sortMode, onSelect }) => {
+  const activeSortOption = STOCK_BAR_SORTS.find((item) => item.key === sortMode) ?? STOCK_BAR_SORTS[0];
+  return (
+    <div ref={menuRef} role="group" aria-label={uiText('auto.components.1466')} className="relative flex items-center">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex items-center gap-1 rounded-md border border-border/45 bg-surface/60 px-2 py-1 text-[10px] font-semibold text-secondary-text transition-colors hover:border-primary/40 hover:text-primary"
+      >
+        <ArrowUpDown className="h-3 w-3" />
+        <span>{uiText('auto.components.1465')}</span>
+        <span className="text-primary">{activeSortOption.label}</span>
+        <ChevronDown className={`h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label={uiText('auto.components.1466')}
+          className="absolute right-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-lg border border-border/60 bg-background/95 p-1 shadow-xl backdrop-blur-md"
+        >
+          {STOCK_BAR_SORTS.map((sm) => {
+            const active = sortMode === sm.key;
+            return (
+              <button
+                key={sm.key}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                aria-label={sm.key === 'engine' ? uiText('auto.components.2551') : sm.title}
+                onClick={() => onSelect(sm.key)}
+                className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[10px] font-medium transition-colors ${
+                  active ? 'bg-primary/15 text-primary' : 'text-secondary-text hover:bg-surface/60 hover:text-foreground'
+                }`}
+              >
+                <span className="min-w-0 truncate">{sm.label}</span>
+                {active ? <Check className="h-3 w-3 shrink-0" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
  * 排名用 LC：严格取预测 OHLC 的预LC =（预测收盘 - 预测最低）/ 预测最低。
  * 没有预测四价（或最低/收盘缺失）的卡片返回 null，排序时沉底。
  * 注意：按用户口径，排名不参与实时 LC 兜底——实时 LC 只用于卡片展示。
@@ -810,7 +869,6 @@ export const StockBar: React.FC<StockBarProps> = ({
   const [sortMode, setSortMode] = useState<StockBarSortMode>('lc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
-  const activeSortOption = STOCK_BAR_SORTS.find((item) => item.key === sortMode) ?? STOCK_BAR_SORTS[0];
 
   // 排序下拉：点击外部或 Esc 关闭，避免菜单常驻遮挡列表
   useEffect(() => {
@@ -828,6 +886,21 @@ export const StockBar: React.FC<StockBarProps> = ({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [sortMenuOpen]);
+
+  // 排序下拉随后挂进分类筛选的次级动作行（与「管理分类体系与规则」同一行），
+  // 分类数据缺失时仍单独右对齐展示，不丢功能。
+  const sortMenuNode = (
+    <StockBarSortMenu
+      menuRef={sortMenuRef}
+      open={sortMenuOpen}
+      onToggle={() => setSortMenuOpen((open) => !open)}
+      sortMode={sortMode}
+      onSelect={(mode) => {
+        setSortMode(mode);
+        setSortMenuOpen(false);
+      }}
+    />
+  );
 
   // ── 个股价值时效评估数据源（先于排序，供价值视角排序使用） ──────
   // 只用个股栏代码（items.stockCode）作为 key，不混入推荐/扫描股，避免 SWR key 不稳定
@@ -1879,7 +1952,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                   renderBarItem={renderBarItem}
                   bare
                 />
-                {Array.isArray(categories) && categories.length > 0 && (
+                {Array.isArray(categories) && categories.length > 0 ? (
                   <div className="mt-1 border-t border-border/20 px-0.5 pt-1">
                     <StockCategoryFilter
                       categories={categories}
@@ -1890,59 +1963,14 @@ export const StockBar: React.FC<StockBarProps> = ({
                       insights={categoryInsights}
                       marketAvgChangePct={marketAvgChangePct}
                       onOpenManager={() => setIsCategoryManagerOpen(true)}
+                      trailing={sortMenuNode}
                     />
                   </div>
+                ) : (
+                  <div className="mt-1 flex items-center justify-end border-t border-border/20 px-0.5 pt-1">
+                    {sortMenuNode}
+                  </div>
                 )}
-                {/* 排序方式：常驻可见的下拉选择器，默认「预LC」；切换只重排全量卡片，不跳页签 */}
-                <div
-                  ref={sortMenuRef}
-                  role="group"
-                  aria-label={uiText('auto.components.1466')}
-                  className="relative mt-1 flex items-center justify-end border-t border-border/20 px-0.5 pt-1"
-                >
-                  <button
-                    type="button"
-                    aria-haspopup="menu"
-                    aria-expanded={sortMenuOpen}
-                    onClick={() => setSortMenuOpen((open) => !open)}
-                    className="flex items-center gap-1 rounded-md border border-border/45 bg-surface/60 px-2 py-1 text-[10px] font-semibold text-secondary-text transition-colors hover:border-primary/40 hover:text-primary"
-                  >
-                    <ArrowUpDown className="h-3 w-3" />
-                    <span>{uiText('auto.components.1465')}</span>
-                    <span className="text-primary">{activeSortOption.label}</span>
-                    <ChevronDown className={`h-3 w-3 transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                  {sortMenuOpen && (
-                    <div
-                      role="menu"
-                      aria-label={uiText('auto.components.1466')}
-                      className="absolute right-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-lg border border-border/60 bg-background/95 p-1 shadow-xl backdrop-blur-md"
-                    >
-                      {STOCK_BAR_SORTS.map((sm) => {
-                        const active = sortMode === sm.key;
-                        return (
-                          <button
-                            key={sm.key}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={active}
-                            aria-label={sm.key === 'engine' ? uiText('auto.components.2551') : sm.title}
-                            onClick={() => {
-                              setSortMode(sm.key);
-                              setSortMenuOpen(false);
-                            }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[10px] font-medium transition-colors ${
-                              active ? 'bg-primary/15 text-primary' : 'text-secondary-text hover:bg-surface/60 hover:text-foreground'
-                            }`}
-                          >
-                            <span className="min-w-0 truncate">{sm.label}</span>
-                            {active ? <Check className="h-3 w-3 shrink-0" /> : null}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
               </div>
 
               {/* 内容区 */}
