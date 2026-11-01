@@ -742,7 +742,9 @@ def resolve_universe(target_date: Optional[str] = None) -> Dict[str, Any]:
 
     返回 ``{"target_date", "codes", "universe_size", "error"}``：
       · ``codes`` = 台账可用代码 ∪ 全量四价文件同目标日代码（剔除 ``listing-prior``）；
-      · ``universe_size`` = 全量四价文件 ``coverage.universe``（文件缺失时为 0）。
+      · ``universe_size`` = max(全量文件 ``coverage.universe``, ``len(codes)``)：分母不得
+        小于合并样本，否则覆盖率会出现 >100%（2026-11-01 与公共池口径对齐）；
+        文件缺失或未声明 universe 时为 0（调用方按未知处理）。
     """
     path = _ledger_path()
     try:
@@ -756,10 +758,13 @@ def resolve_universe(target_date: Optional[str] = None) -> Dict[str, Any]:
             return {"target_date": None, "codes": [], "universe_size": 0, "error": LEDGER_MISSING}
         file_codes, universe = _full_file_codes_by_date()
         codes = _ledger_usable_codes(conn, str(resolved)) | file_codes.get(str(resolved), set())
+        declared_universe = int(universe or 0)
         return {
             "target_date": str(resolved),
             "codes": sorted(codes),
-            "universe_size": int(universe or 0),
+            # 分母与榜单同源：不得小于合并样本，避免覆盖率 >100%；
+            # 文件未声明 universe 时返回 0，调用方按未知处理。
+            "universe_size": max(declared_universe, len(codes)) if declared_universe > 0 else 0,
         }
     finally:
         conn.close()
@@ -900,8 +905,23 @@ def _load_snapshot(
         excluded_fallback = _count_fallback_rows(conn, target_date)
         ledger_items = [_row_to_item(r) for r in rows]
         file_items, file_generated_at = _full_file_items(target_date, tier_filter)
-        # 全市场分母：全量四价文件声明的 universe（文件缺失时退回 0，自检跳过比例项）。
-        _, universe_size = _full_file_codes_by_date()
+        # 全市场分母必须与公共池同源（2026-11-01 对齐）：
+        #   分母 = max(文件声明的 universe, 台账可用代码 ∪ 文件同目标日代码)
+        #   · 不能只用文件的 ``coverage.universe``：它是文件生成时的量化 universe，
+        #     可能小于合并样本（台账里有文件没覆盖到的票），线上会出现
+        #     ``5375/5373=100.04%`` 这种「覆盖率超过全市场」的读数；
+        #   · 也不能只用合并样本数：文件里若有真正算不出来的票，universe 会大于样本，
+        #     保留较大值才能如实显示「尚未铺满」，而不是把分母缩到已成功样本。
+        file_codes_by_date, file_universe = _full_file_codes_by_date()
+        aligned_codes = _ledger_usable_codes(conn, target_date) | file_codes_by_date.get(
+            str(target_date), set()
+        )
+        # universe 未知（文件缺失/未声明）时保持 0：自检要退回绝对下限，不能拿纯台账
+        # 样本数冒充全市场分母。
+        declared_universe = int(file_universe or 0)
+        universe_size = (
+            max(declared_universe, len(aligned_codes)) if declared_universe > 0 else 0
+        )
         seen = {str(it["stock_code"]) for it in ledger_items}
         merged: List[Dict[str, Any]] = list(ledger_items)
         for item in file_items:
