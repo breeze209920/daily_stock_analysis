@@ -159,11 +159,6 @@ export const prefetchT0WatchlistPanel = (): void => {
   });
 };
 
-export const T0TradingPredictionDock = lazyHomePanel(() =>
-  import('../../components/dashboard/T0TradingPredictionDock').then((m) => ({
-    default: m.T0TradingPredictionDock,
-  })));
-
 const loadMultiStockMonitorPanel = () =>
   import('../../components/sim/MultiStockMonitorPanel').then((m) => ({
     default: m.MultiStockMonitorPanel,

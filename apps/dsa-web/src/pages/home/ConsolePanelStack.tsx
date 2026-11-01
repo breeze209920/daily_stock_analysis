@@ -18,7 +18,6 @@ import {
   MultiStockMonitorPanel,
   PreMarketAnalysisPanel,
   SectorHeatmap,
-  T0TradingPredictionDock,
   T0WatchlistPanel,
   prefetchIndustryForceGalaxyPanel,
   prefetchMarketForceMapPanel,
@@ -217,11 +216,6 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
               visible={activeConsoleTab === 't0' && t0Vis.visible}
               visibilityMode={t0Vis.mode}
               onToggleVisibility={t0Vis.togglePin}
-            />
-            {/* 原「T+0预测」独立页签并入本页签：预测与盯盘矩阵共用同一批标的 */}
-            <T0TradingPredictionDock
-              onSelectStock={onSelectStock}
-              visible={activeConsoleTab === 't0'}
             />
           </div>
         ) : null}
