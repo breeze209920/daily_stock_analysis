@@ -645,6 +645,50 @@ def test_default_target_skips_partial_monitor_batch_for_full_market(ledger, monk
     assert exported["coverage_pct"] == 100.0
 
 
+def test_universe_denominator_aligns_with_merged_sample(ledger, monkeypatch, tmp_path):
+    """分母不得小于合并样本：文件 universe 比合并样本小时，按合并样本对齐。
+
+    线上场景（2026-11-01）：全量文件 ``coverage.universe`` 写 5373，但台账里另有 2 只
+    文件未覆盖的票 → 合并样本 5375，榜单显示 5375/5373=100.04%。分母改为
+    ``max(文件 universe, 台账可用 ∪ 文件代码)`` 后覆盖率为 100.00%，且涨/跌前 5 仍在这
+    6 只合并样本上聚合，不会漏掉台账独有的票。
+    """
+    import json
+
+    full = tmp_path / "four_price_all.json"
+    items = {
+        code: {
+            "code": code, "name": f"全量{code}", "open": 10.0, "high": 10.4,
+            "low": 9.8, "close": close, "prev_close": 10.0, "source": "engine",
+            "target_date": "2026-10-19", "as_of_date": "2026-10-16",
+        }
+        for code, close in (("600010", 10.3), ("600011", 8.9))
+    }
+    full.write_text(json.dumps({
+        "generated_at": "2026-10-16T20:35:00",
+        "coverage": {"universe": 5},   # 故意小于合并样本 6
+        "items": items,
+    }, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("NEXT_DAY_FOUR_PRICE_ALL_PATH", str(full))
+
+    out = rank_mod.rank(limit=10)
+
+    assert out["cohort_size"] == 6                     # 台账 4 只 + 文件补齐 2 只
+    assert out["universe_size"] == 6                   # 分母对齐合并样本，而不是文件里的 5
+    assert out["coverage_pct"] == 100.0
+    # 跌幅前 5 在合并样本上重新聚合：文件补齐的 600011（-11%）仍在榜上
+    assert out["losers"][0]["stock_code"] == "600011"
+    assert out["losers"][0]["expected_pct"] == -11.0
+    universe = {c["key"]: c for c in out["self_check"]["checks"]}["universe"]
+    assert universe["level"] == "ok"
+    assert "全市场 6 只" in universe["detail"] and "100.00%" in universe["detail"]
+
+    exported = rank_mod.export_rows()
+    assert exported["cohort_size"] == 6
+    assert exported["universe_size"] == 6
+    assert exported["coverage_pct"] == 100.0
+
+
 def test_resolve_universe_shares_full_market_target_with_rank(ledger, monkeypatch, tmp_path):
     """公共池分母必须与榜单同一口径：跳过盘中监控小批次，并合并全量文件代码。
 

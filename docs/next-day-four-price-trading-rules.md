@@ -144,6 +144,13 @@ KPI（n=3，§8 有样本量声明）：
   响应新增 `universe_size` / `coverage_pct` / `latest_ledger_target_date` / `target_date_fallback`，
   自检新增「全市场覆盖」项（合并样本 / universe，≥98% 为 ok、≥90% 为 warn、否则 fail）。
   显式传 `target_date` 时仍严格按该日排名，不做回退。
+- **覆盖率分母与合并样本/公共池同源（2026-11-01）**：`universe_size` 不再直接取全量文件的
+  `coverage.universe`，而是 `max(文件 universe, 台账可用代码 ∪ 文件同目标日代码)`。线上实测
+  文件 universe 5373、合并样本 5375 时，旧口径显示「覆盖 5375 只（100.04%）」——覆盖率超过
+  全市场，且与公共池 `5279/5375` 的分母不一致。对齐后榜单与导出的 `coverage_pct` 为
+  100.00%，与 `resolve_universe` 返回的 `universe_size`、公共池覆盖率分母同源；涨幅/跌幅
+  前 5 仍在同一份合并样本上聚合。文件缺失或未声明 `universe` 时仍返回 0（按未知处理），
+  自检退回绝对下限。
 - **公共池（深度报告）与榜单共用同一条全市场口径（2026-10-31）**：
   `pool_analysis_cache._ledger_universe_codes` 复用 `ledger_four_price_rank.resolve_universe`
   （台账可用代码 ∪ 全量四价文件同目标日代码，剔除 `listing-prior`），不再取台账

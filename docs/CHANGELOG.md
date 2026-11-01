@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [修复] **四价强弱榜「全市场覆盖」分母小于合并样本导致覆盖率超过 100%**（`src/services/ledger_four_price_rank.py`、`tests/test_ledger_four_price_rank.py`）：分母原取全量四价文件 `coverage.universe`（线上 5373），而榜单样本已并入台账里文件未覆盖的票（5375），页面出现「覆盖 5375 只（100.04%）」这种超过全市场的读数，且与公共池 `5279/5375` 的分母不同源。现分母统一为 `max(文件 universe, 台账可用代码 ∪ 文件同目标日代码)`，与 `resolve_universe`（公共池）同源，覆盖率为 100.00%；涨幅/跌幅前 5 仍在同一份合并样本上聚合，台账独有票不会被漏掉；文件缺失或未声明 universe 时仍返回 0，自检退回绝对下限。
 - [修复] **个股栏代码写法不统一导致行情/预测/游资/目标价提醒查不到**（`apps/dsa-web/src/utils/stockCode.ts`、`components/history/StockBar.tsx`、`hooks/usePriceAlert.ts`）：行情 Map、预测四价、引擎评分、趋势/分红、价值评估、游资金与持仓台账原先直接按后端原始代码作键，个股栏里写成 `00700.HK` / `HK00700` / `SH600519` 等变体时，`.get()` 静默匹配失败；目标价提醒也按全等比较。现新增 `stockCodeKey` / `buildStockCodeIndex` / `lookupStockCode`，写入时统一归一化、读取时兼容任意等价写法，目标价提醒改用 `areStockCodesEquivalent`。补充索引查找与目标价跨写法匹配用例。
 - [改进] **大盘复盘卡收敛到市场级页签（「全部」/「资讯信号」）**（`apps/dsa-web/src/components/history/StockBar.tsx`）：大盘卡原先常驻在所有页签上方，挤占「指定筛选 / 今日推荐 / 持仓」等个股语义页签；现新增 `MARKET_CARD_TABS` 常量与 `isMarketTab()` 判定，只在「全部」总览与「资讯信号」市场级信息流两个页签顶部展示，其余页签不再挤占列表；「资讯信号」面板的纵向间距同步改为与「全部」页签一致的 12px 节奏，大盘卡与资讯列表不再显得紧贴。
 - [改进] **「今日推荐」旧任务结果显式标注「非今日」**（`apps/dsa-web/src/components/history/StockBar.tsx`、`components/history/__tests__/StockBarTodayRecommend.test.tsx`）：该页签取的是最近一次完成的筛选任务，可能为数天前；现按北京时间日期对比，非当日结果在标题旁展示「非今日」标识并附生成日期提示。
