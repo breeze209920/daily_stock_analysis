@@ -245,8 +245,16 @@ def test_prediction_flags_broken_price_relations():
 # ---------------------------------------------------------------------------
 # 修复 + 审计：完整闭环
 # ---------------------------------------------------------------------------
-def test_runner_self_heals_missing_ledger_and_audits():
-    """台账库被误删 → 自动建库 + 用全量产物补写，并落审计。"""
+def test_runner_self_heals_missing_ledger_and_audits(monkeypatch):
+    """台账库被误删 → 自动建库 + 用全量产物补写，并落审计。
+
+    补写链路 ``record_items_to_ledger`` 不传 ``now``，会落到真实时钟；而台账自
+    2026-10-14 起禁止「目标日早于写入日」的回溯写入，真实日期一旦越过 ``TARGET``
+    这条用例就会从"通过"翻成"失败"。这里冻结时钟，让夹具不随墙上时间漂移。
+    """
+    import src.services.kronos.next_day_ledger as ndl_mod
+
+    monkeypatch.setattr(ndl_mod, "_record_time", lambda value=None: NOW)
     _write_artifact(2)
 
     record = acceptance.run_acceptance("market_ledger", trigger="test")
