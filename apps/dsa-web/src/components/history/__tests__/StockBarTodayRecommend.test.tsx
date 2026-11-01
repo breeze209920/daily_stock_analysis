@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SWRConfig } from 'swr';
 import { StockBar } from '../StockBar';
 
 const { quotesRef, getLatestTaskMock } = vi.hoisted(() => ({
@@ -139,5 +140,41 @@ describe('StockBar 今日推荐卡片增强', () => {
     expect(screen.getByText(/86分/)).toBeInTheDocument();                // 评分徽章
     expect(screen.getByText('31.20')).toBeInTheDocument();               // 现价
     expect(screen.getByText('+2.10%')).toBeInTheDocument();              // 涨跌幅
+  });
+
+  it('旧任务结果显式标注「非今日」，避免「今日推荐」误导', async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar
+          items={[{ id: 1, stockCode: '600519', stockName: '贵州茅台', sentimentScore: 60, operationAdvice: '观望', analysisCount: 1, lastAnalysisTime: new Date().toISOString() }]}
+          isLoading={false}
+          onItemClick={vi.fn()}
+        />
+      </SWRConfig>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/深城交/)).toBeInTheDocument();
+    });
+    expect(screen.getByText('非今日')).toBeInTheDocument();
+  });
+
+  it('今日完成的推荐不显示「非今日」标识', async () => {
+    const now = new Date().toISOString();
+    getLatestTaskMock.mockResolvedValue({ ...TASK, created_at: now, completed_at: now });
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar
+          items={[{ id: 1, stockCode: '600519', stockName: '贵州茅台', sentimentScore: 60, operationAdvice: '观望', analysisCount: 1, lastAnalysisTime: now }]}
+          isLoading={false}
+          onItemClick={vi.fn()}
+        />
+      </SWRConfig>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/深城交/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText('非今日')).not.toBeInTheDocument();
   });
 });

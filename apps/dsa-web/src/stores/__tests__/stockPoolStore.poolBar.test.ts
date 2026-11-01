@@ -198,6 +198,100 @@ describe('个股栏并入公共池报告', () => {
     expect(useStockPoolStore.getState().stockBarItems.map((i) => i.stockCode)).toEqual(['600519', '301041']);
   });
 
+  /**
+   * 「空响应保底」：池接口失败与「池真的空了」在响应层面无法区分，
+   * 因此空响应一律保留现有快照。代价是池被真正清空时旧卡片会留到下次整页刷新。
+   */
+  const stalePoolCard: StockBarItem = {
+    id: -171,
+    stockCode: '301041',
+    stockName: '金百泽',
+    analysisCount: 1,
+    lastAnalysisTime: '2026-10-17T00:13:52',
+    poolOnly: true,
+  };
+
+  it('loadStockBar 遇到空池响应：保留已有池快照，不把池卡片清空', async () => {
+    useStockPoolStore.setState({
+      stockBarItems: [localItem, stalePoolCard],
+      poolBarItems: [stalePoolCard],
+    });
+    vi.mocked(poolAnalysisApi.list).mockResolvedValue({ total: 0, items: [] });
+    const before = useStockPoolStore.getState();
+
+    await useStockPoolStore.getState().loadStockBar();
+
+    expect(useStockPoolStore.getState().poolBarItems).toBe(before.poolBarItems);
+    expect(useStockPoolStore.getState().stockBarItems.map((i) => i.stockCode))
+      .toEqual(['600519', '301041']);
+  });
+
+  it('refreshStockBar 遇到空池响应：保留已有池快照（接口异常与池为空不可区分）', async () => {
+    useStockPoolStore.setState({
+      stockBarItems: [localItem, stalePoolCard],
+      poolBarItems: [stalePoolCard],
+    });
+    vi.mocked(poolAnalysisApi.list).mockResolvedValue({ total: 0, items: [] });
+    const before = useStockPoolStore.getState();
+
+    await useStockPoolStore.getState().refreshStockBar();
+
+    expect(useStockPoolStore.getState().poolBarItems).toBe(before.poolBarItems);
+    expect(useStockPoolStore.getState().stockBarItems.map((i) => i.stockCode))
+      .toEqual(['600519', '301041']);
+  });
+
+  it('refreshStockBar 遇到池接口失败：保留池快照，账户列表照常更新', async () => {
+    const secondLocal: StockBarItem = {
+      ...localItem,
+      id: 42,
+      stockCode: '000001',
+      stockName: '平安银行',
+    };
+    useStockPoolStore.setState({
+      stockBarItems: [localItem, stalePoolCard],
+      poolBarItems: [stalePoolCard],
+    });
+    vi.mocked(historyApi.getStockBarList).mockResolvedValue({ total: 2, items: [localItem, secondLocal] });
+    vi.mocked(poolAnalysisApi.list).mockRejectedValue(new Error('pool down'));
+    const before = useStockPoolStore.getState();
+
+    await useStockPoolStore.getState().refreshStockBar();
+
+    const codes = useStockPoolStore.getState().stockBarItems.map((i) => i.stockCode);
+    expect(codes).toEqual(expect.arrayContaining(['600519', '000001', '301041']));
+    expect(useStockPoolStore.getState().poolBarItems).toBe(before.poolBarItems);
+  });
+
+  it('刷新时按本次池响应重建：被挤出「最新 N 只」的旧池票会从个股栏移除', async () => {
+    vi.mocked(poolAnalysisApi.list).mockResolvedValue({
+      total: 1,
+      items: [{ ...poolItem, id: -200, poolId: 200, stockCode: '600000', stockName: '浦发银行' }],
+    });
+
+    await useStockPoolStore.getState().refreshStockBar();
+
+    expect(useStockPoolStore.getState().poolBarItems.map((i) => i.stockCode)).toEqual(['600000']);
+    expect(useStockPoolStore.getState().stockBarItems.map((i) => i.stockCode))
+      .toEqual(['600519', '600000']);
+  });
+
+  it('重建时保留本地台账里看过的池票（即使本次响应没返回它）', async () => {
+    useStockPoolStore.getState().showPoolReport(poolReport, { poolId: 171, stale: false });
+    const viewedCard = useStockPoolStore.getState().poolBarItems[0];
+    vi.mocked(poolAnalysisApi.list).mockResolvedValue({
+      total: 1,
+      items: [{ ...poolItem, id: -200, poolId: 200, stockCode: '600000', stockName: '浦发银行' }],
+    });
+
+    await useStockPoolStore.getState().refreshStockBar();
+
+    const codes = useStockPoolStore.getState().poolBarItems.map((i) => i.stockCode);
+    expect(codes).toContain('600000');
+    // 看过的票由 poolRequestCodes 一并请求；即便响应里暂时缺失也要补回
+    expect(codes).toContain(viewedCard.stockCode);
+  });
+
   it('取池列表时把"本账户看过的池报告"作为第二路来源一起带上', async () => {
     useStockPoolStore.getState().showPoolReport(poolReport, { poolId: 171, stale: false });
     vi.mocked(poolAnalysisApi.list).mockResolvedValue({ total: 0, items: [] });

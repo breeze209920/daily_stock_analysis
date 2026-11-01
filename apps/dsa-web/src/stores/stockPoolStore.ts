@@ -106,8 +106,8 @@ const getInitialPinnedStocks = (): string[] => {
 /**
  * 个股栏一次并入多少条池报告（最新在前；池会一直长大，列表不能无上限地长）。
  *
- * 2026-10-17 用户诉求 ④：把 N 调小（120 → 60），腾出的位置让给"看过的 / 本账户有记录的 /
- * （开关打开后）优先级头"三路来源 —— 只按"最新"堆 N 条，价值密度太低。
+ * 2026-10-17 用户诉求 ④：把 N 调小（120 → 60，后续进一步收到 30），腾出的位置让给"看过的 /
+ * 本账户有记录的 /（开关打开后）优先级头"三路来源 —— 只按"最新"堆 N 条，价值密度太低。
  */
 const POOL_BAR_LIMIT = 30;
 /** 个股栏历史记录单次拉取上限（后端 /history/stocks 的 limit 上限为 500） */
@@ -172,19 +172,56 @@ function rememberViewedPoolStock(item: StockBarItem): void {
   }
 }
 
-/** 池条目按代码去重合并（新的在前优先保留） */
-function mergePoolBarItems(current: StockBarItem[], incoming: StockBarItem[]): StockBarItem[] {
-  const seen = new Set(current.map((item) => normalizeStockCode(item.stockCode)));
-  const additions: StockBarItem[] = [];
-  for (const item of incoming) {
+/** 池条目按代码去重（保留首次出现顺序，新的在前由调用方保证） */
+function dedupePoolBarItems(items: StockBarItem[]): StockBarItem[] {
+  const seen = new Set<string>();
+  const result: StockBarItem[] = [];
+  for (const item of items) {
     const code = normalizeStockCode(item.stockCode);
     if (!code || seen.has(code)) continue;
     seen.add(code);
-    additions.push(item);
+    result.push(item);
   }
-  // 引用稳定：没有新条目就原样返回，别让每次刷新都生成新数组
+  return result;
+}
+
+function poolBarSignature(items: StockBarItem[]): string {
+  return items.map((item) => normalizeStockCode(item.stockCode)).join('|');
+}
+
+/**
+ * 以「本次池响应」为准重建池快照（而不是只并新增）。
+ *
+ * 池条目会随池增长被挤出「最新 N 只」。原先只做并集，被挤出的票会一直留在个股栏，
+ * 直到整页刷新（store 重新初始化）才消失，列表长期膨胀。看过的池票已经通过
+ * `poolRequestCodes` 持久化并随请求一起取回，重建不会丢掉用户点开过的票。
+ *
+ * 两个保底：
+ * ① 响应为空时视为接口不可用/无数据，保留现有快照，避免一次抖动清空全部池卡片；
+ * ② 本地台账里「看过但本次没返回」的票补回，防止在途刷新把刚点开的卡刷掉。
+ */
+function rebuildPoolBarItems(
+  current: StockBarItem[],
+  incoming: StockBarItem[],
+): StockBarItem[] {
+  if (incoming.length === 0) return current;
+
+  const next = dedupePoolBarItems(incoming);
+  const present = new Set(next.map((item) => normalizeStockCode(item.stockCode)));
+  const viewedCodes = new Set(
+    getInitialViewedPoolStocks().map((item) => normalizeStockCode(item.stockCode)),
+  );
+  const retained = dedupePoolBarItems(
+    current.filter((item) => {
+      const code = normalizeStockCode(item.stockCode);
+      return viewedCodes.has(code) && !present.has(code);
+    }),
+  );
+  const result = retained.length > 0 ? [...next, ...retained] : next;
+
+  // 引用稳定：内容没变就原样返回，别让每次刷新都生成新数组
   // （个股栏是个大组件，引用一变就整块重渲染 —— 2026-10-17 实测会把首页滚动对齐挤掉帧）
-  return additions.length === 0 ? current : [...additions, ...current];
+  return poolBarSignature(result) === poolBarSignature(current) ? current : result;
 }
 
 /**
@@ -313,7 +350,7 @@ function mergePartialStockBar(
   incomingPoolItems?: StockBarItem[],
 ) {
   const nextPool = incomingPoolItems
-    ? mergePoolBarItems(current.poolBarItems, incomingPoolItems)
+    ? rebuildPoolBarItems(current.poolBarItems, incomingPoolItems)
     : current.poolBarItems;
   if (accountItems === undefined && nextPool === current.poolBarItems) {
     return {};
@@ -1725,7 +1762,7 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
         { silent: true },
       );
       set((current) => {
-        const nextPool = mergePoolBarItems(current.poolBarItems, poolItems);
+        const nextPool = rebuildPoolBarItems(current.poolBarItems, poolItems);
         const nextBar = mergeStockBarWithPool(items, nextPool);
         if (nextPool === current.poolBarItems && nextBar === current.stockBarItems) return {};
         return { poolBarItems: nextPool, stockBarItems: nextBar };

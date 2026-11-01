@@ -8,6 +8,7 @@ import type { StockBarItem as StockBarItemType } from '../../../types/analysis';
 import { valueAssessmentApi } from '../../../api/valueAssessment';
 import { newsLinkApi } from '../../../api/newsLink';
 import { screeningApi } from '../../../api/screening';
+import { useStockPoolStore } from '../../../stores/stockPoolStore';
 
 vi.mock('../../../api/valueAssessment', () => ({
   valueAssessmentApi: {
@@ -247,7 +248,7 @@ describe('StockBar 排序方式与切换稳定性', () => {
     const labels: Record<'lc' | 'code' | 'recent' | 'engine', string> = {
       lc: '按预测 OHLC 的预LC（预测最低→预测收盘）涨幅降序；无预测四价的卡片沉底',
       code: '按股票代码升序',
-      recent: '按最近浏览时间降序（同一时间按股票代码升序，顺序稳定不抖动）',
+      recent: '按最近分析/报告生成时间降序（同一时间按股票代码升序，顺序稳定不抖动）',
       engine: '按引擎评分降序',
     };
 
@@ -938,7 +939,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       status: 'active', priority: 'high', locked_at: '2026-08-01T00:00:00+08:00',
       total_realized_pnl: 0, total_fee: 0, created_at: '', updated_at: '',
     }];
-    // 当日最低 91 已击穿止损位 92（买入价 -8%）
+    // 当日最低 91 已击穿止损位 95（买入价 -5%，与「触及止损」摘要同一阈值）
     mockQuotes = new Map([
       ['600519', {
         stockCode: '600519', price: 95, open: 96, high: 97, low: 91,
@@ -947,10 +948,13 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       }],
     ]);
     renderBar();
-    expect(await screen.findByText(/止损 92\.00/)).toBeInTheDocument();
+    expect(await screen.findByText(/止损 95\.00/)).toBeInTheDocument();
     expect(screen.getByText(/⚠ 离场/)).toBeInTheDocument();
     // 卡片建议与 antd 离场通知可能同时命中，容忍多匹配
     expect((await screen.findAllByText(/减仓 50%/)).length).toBeGreaterThan(0);
+    // 顶部「触及止损」摘要与卡面同一阈值：-5% 下同样计为 1 条
+    fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
+    expect(await screen.findByText(/⚠ 1 触及止损/)).toBeInTheDocument();
   });
 
   it('开市做T信号展示买/卖/损提示价', async () => {
@@ -974,17 +978,47 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       status: 'active', priority: 'high', locked_at: '2026-08-01T00:00:00+08:00',
       total_realized_pnl: 0, total_fee: 0, created_at: '', updated_at: '',
     }];
-    // 当前价 93，止损位 92 → 距 1.1%，未击穿
+    // 当前价 96.05，止损位 95 → 距 1.1%；当日最低 95.2 未击穿 -5% 止损线
     mockQuotes = new Map([
       ['600519', {
-        stockCode: '600519', price: 93, open: 96, high: 97, low: 92.5,
-        prevClose: 100, changePct: -7, volumeRatio: 1.1,
+        stockCode: '600519', price: 96.05, open: 96, high: 97, low: 95.2,
+        prevClose: 100, changePct: -4, volumeRatio: 1.1,
         isTrading: true, marketPhase: 'intraday', tradeDate: '2026-08-05',
       }],
     ]);
     renderBar();
     expect(await screen.findByText(/距 1\.1%/)).toBeInTheDocument();
     expect(screen.queryByText(/⚠ 已破止损/)).not.toBeInTheDocument();
+  });
+
+  it('置顶状态由全局 store 持久化，组件重建后仍生效', async () => {
+    act(() => { useStockPoolStore.setState({ pinnedStocks: [] }); });
+    try {
+      act(() => { useStockPoolStore.getState().togglePinStock('600519'); });
+      expect(useStockPoolStore.getState().pinnedStocks).toContain('600519');
+      expect(JSON.parse(localStorage.getItem('dsa_pinned_stocks') ?? '[]')).toContain('600519');
+
+      renderBar();
+      // 置顶只作用于一只票 → 文档里「取消置顶」按钮唯一
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '取消置顶' })).toBeInTheDocument();
+      });
+    } finally {
+      act(() => { useStockPoolStore.setState({ pinnedStocks: [] }); });
+    }
+  });
+
+  it('置顶比较按归一化代码进行（SH 前缀写法不会导致置顶状态丢失）', async () => {
+    // store 里可能是带交易所前缀的历史写法，卡片用的是归一化后的代码
+    act(() => { useStockPoolStore.setState({ pinnedStocks: ['SH600519'] }); });
+    try {
+      renderBar();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '取消置顶' })).toBeInTheDocument();
+      });
+    } finally {
+      act(() => { useStockPoolStore.setState({ pinnedStocks: [] }); });
+    }
   });
 
   it('添加未跟踪股票时给出提交反馈提示', async () => {
@@ -1015,6 +1049,57 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
 
     expect(screen.queryByPlaceholderText('搜索个股，直达中控台')).not.toBeInTheDocument();
     expect(screen.queryByText(/选中即进入该股中控台/)).not.toBeInTheDocument();
+  });
+
+  it('代码写法不同也能命中行情（00700.HK ↔ HK00700）', async () => {
+    mockQuotes = new Map([
+      ['HK00700', {
+        stockCode: 'HK00700', price: 365.2, changePct: 1.2, volumeRatio: 1.1,
+        isTrading: true, marketPhase: 'intraday', tradeDate: '2026-08-05',
+      }],
+    ]);
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar
+          items={[baseItem(9, '00700.HK', '腾讯控股')]}
+          isLoading={false}
+          onItemClick={vi.fn()}
+        />
+      </SWRConfig>,
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
+    expect((await screen.findAllByText('365.20')).length).toBeGreaterThan(0);
+  });
+
+  it('大盘复盘卡只在市场级页签（全部 / 资讯信号）展示', async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar
+          items={[...items, baseItem(9, 'MARKET', '大盘复盘')]}
+          isLoading={false}
+          onItemClick={vi.fn()}
+        />
+      </SWRConfig>,
+    );
+    // 默认落在「高价值」页签（评估快照含 600519 high），此时不应出现大盘卡
+    await screen.findByRole('tab', { name: /高价值/ });
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /高价值/ })).toHaveAttribute('aria-selected', 'true');
+    });
+    expect(screen.queryByText('大盘复盘')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /全部/ }));
+    expect(await screen.findByText('大盘复盘')).toBeInTheDocument();
+
+    // 「资讯信号」是市场级页签，大盘卡同样置顶
+    fireEvent.click(screen.getByRole('tab', { name: /资讯信号/ }));
+    expect(await screen.findByText('大盘复盘')).toBeInTheDocument();
+
+    // 回到个股语义页签（持仓）后大盘卡再次隐藏
+    fireEvent.click(screen.getByRole('tab', { name: /💼 持仓/ }));
+    await waitFor(() => {
+      expect(screen.queryByText('大盘复盘')).not.toBeInTheDocument();
+    });
   });
 
   it('从任意入口进入且不在当前档位页时：不改页签、不滚动，只把卡片抽到顶部', async () => {

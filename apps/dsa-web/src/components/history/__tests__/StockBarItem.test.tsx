@@ -647,4 +647,97 @@ describe('StockBarItemComponent', () => {
     );
     expect(screen.queryByTestId('stock-bar-task-progress')).not.toBeInTheDocument();
   });
+
+  it('集合竞价窗口内展示徽标，但兜底推断档不展示伪造量能', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 北京时间 09:18：工作日集合竞价窗口内
+      vi.setSystemTime(new Date('2026-08-05T01:18:00Z'));
+      render(
+        <StockBarItemComponent
+          item={issue1600Item}
+          isViewing={false}
+          onClick={vi.fn()}
+          // 卡面没有真实竞价量能，形态只能由涨跌幅/量比推断
+          quote={{ ...tradingQuote, changePct: 3, volumeRatio: 1.8 }}
+        />,
+      );
+      const badge = screen.getByTestId('call-auction-badge-600519');
+      fireEvent.mouseEnter(badge);
+      // 推断档没有成交量明细，Popover 里不应出现成交量解构
+      expect(screen.queryByText(/上排未匹配量/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('非集合竞价时段（收盘后）不展示竞价徽标', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 北京时间 15:00：早已收盘
+      vi.setSystemTime(new Date('2026-08-05T07:00:00Z'));
+      render(
+        <StockBarItemComponent
+          item={issue1600Item}
+          isViewing={false}
+          onClick={vi.fn()}
+          quote={tradingQuote}
+        />,
+      );
+      expect(screen.queryByTestId('call-auction-badge-600519')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('降级预测（新股统计先验）不展示预测四价与预LC', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        quote={tradingQuote}
+        prediction={{
+          open: 1501,
+          high: 1510,
+          low: 1490,
+          close: 1505,
+          prevClose: 1500,
+          confidence: 0.2,
+          probUp: 0.5,
+          changePct: 0.33,
+          source: 'listing-prior',
+          degraded: true,
+        }}
+      />,
+    );
+    // 降级预测不参与任何判定，展示层同样不得出现
+    expect(screen.queryByTestId('stock-bar-pred-ohlc')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('stock-bar-pred-lc')).not.toBeInTheDocument();
+  });
+
+  it('置顶按钮点击触发 onPin（置顶状态由父级 store 持久化）', () => {
+    const onPin = vi.fn();
+    render(
+      <StockBarItemComponent item={issue1600Item} isViewing={false} onClick={vi.fn()} onPin={onPin} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '固定到前排' }));
+    expect(onPin).toHaveBeenCalledWith('600519');
+  });
+
+  it('止损位跟随传入的全局阈值（-5% 时成本 100 → 止损 95.00）', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        quote={{ ...tradingQuote, price: 96.05, low: 95.2, prevClose: 100, changePct: -4 }}
+        lockedInfo={{ buyPrice: 100, volume: 100, profitPct: -4 }}
+        stopLossPct={-5}
+      />,
+    );
+    expect(screen.getByText(/止损 95\.00/)).toBeInTheDocument();
+    // 当日最低 95.2 尚未击穿 -5% 止损线
+    expect(screen.queryByText(/⚠ 已破止损/)).not.toBeInTheDocument();
+  });
 });

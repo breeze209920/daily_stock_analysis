@@ -11,9 +11,10 @@ import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
 import { notification } from '../common';
 import { calcCES } from '../../utils/compositeSignal';
 import type { CESVerdict } from '../../utils/compositeSignal';
-import { areStockCodesEquivalent } from '../../utils/stockCode';
+import { areStockCodesEquivalent, buildStockCodeIndex, lookupStockCode, normalizeStockCode, stockCodeKey } from '../../utils/stockCode';
 import { prefetchQuotes } from '../../utils/quotePrefetch';
 import { useT0Store } from '../../stores/t0Store';
+import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { useAlertLogStore } from '../../stores/alertLogStore';
 import { TransactionLedgerModal } from '../lockedStocks/TransactionLedgerModal';
 import { StockLockActionModal } from '../lockedStocks/StockLockActionModal';
@@ -31,8 +32,8 @@ import {
   type DividendOpportunityItem,
 } from '../../api/stockForecast';
 import { StockAutocomplete } from '../StockAutocomplete';
-import { calcT0WatchlistSignal } from '../../utils/t0WatchlistSignal';
-import { buildPredictionQuote, hasPredictedT0Room } from '../../utils/predictionBasis';
+import { buildPredictionQuote } from '../../utils/predictionBasis';
+import { resolveStopLoss, resolveT0Opportunity } from '../../utils/stockBarSignals';
 import { loadAlertPrefs } from '../../utils/alertPrefs';
 import { newsLinkApi, type NewsLinkStock } from '../../api/newsLink';
 import { NewsSignalList } from './NewsSignalList';
@@ -44,7 +45,7 @@ import { industryHeatmapApi } from '../../api/industryHeatmap';
 import { buildCategoryInsights } from '../../utils/categoryMomentum';
 import apiClient from '../../api';
 import { youziApi, type YouziOverviewItem } from '../../api/youzi';
-import { formatDateTimeIntl } from '../../utils/format';
+import { formatDateTimeIntl, getTodayInShanghai } from '../../utils/format';
 
 /** 评估更新时间：ISO → 北京时间 HH:mm（显式 Asia/Shanghai，避免浏览器时区偏差） */
 const formatAssessmentTime = (iso?: string | null) => {
@@ -99,7 +100,21 @@ const STOCK_BAR_TABS: { key: StockBarTab; label: string; dot: string; Icon: Reac
   { key: 'news', label: '资讯信号', dot: 'bg-sky-400', Icon: Newspaper },
 ];
 
-/** 个股栏排序模式：LC（预LC）/ 价值 / 引擎 / 预测涨幅 / 最近浏览 / 代码 */
+/**
+ * 大盘复盘卡（`stockCode === 'MARKET'`）允许置顶展示的页签。
+ *
+ * 「全部」是总览页，「资讯信号」是市场级信息流（全球资讯 → 个股影响权重），
+ * 这两处放大盘复盘卡与页签语义一致；指定筛选 / 今日推荐 / 持仓 / 大佬动向 /
+ * 高·中·低价值 / 待评估都属于个股语义页签，大盘卡放在那里只会挤占列表。
+ */
+const MARKET_CARD_TABS: ReadonlySet<StockBarTab> = new Set<StockBarTab>(['all', 'news']);
+
+/** 当前页签是否属于「市场级页签」（决定大盘复盘卡是否渲染）。 */
+function isMarketTab(tab: StockBarTab): boolean {
+  return MARKET_CARD_TABS.has(tab);
+}
+
+/** 个股栏排序模式：LC（预LC）/ 价值 / 引擎 / 预测涨幅 / 最近分析 / 代码 */
 type StockBarSortMode = 'lc' | 'value' | 'engine' | 'pct' | 'recent' | 'code';
 
 const STOCK_BAR_SORTS: { key: StockBarSortMode; label: string; title: string; badge?: string }[] = [
@@ -107,7 +122,7 @@ const STOCK_BAR_SORTS: { key: StockBarSortMode; label: string; title: string; ba
   { key: 'pct', label: '预测涨幅', title: '预测未来3天上涨趋势与涨幅降序（展示预测数据与依据）' },
   { key: 'engine', label: '引擎', title: '按智能引擎多周期综合评分降序（≥62 看多 / ≤38 看空）' },
   { key: 'value', label: '价值', title: '按时效价值分与红利权益优先排序' },
-  { key: 'recent', label: '最近', title: '按最近浏览时间降序（同一时间按股票代码升序，顺序稳定不抖动）' },
+  { key: 'recent', label: '最近', title: '按最近分析/报告生成时间降序（同一时间按股票代码升序，顺序稳定不抖动）' },
   { key: 'code', label: '代码', title: '按股票代码升序' },
 ];
 
@@ -211,6 +226,11 @@ export const StockBar: React.FC<StockBarProps> = ({
   const { t } = useUiLanguage();
   const isMarketReview = useCallback((code: string) => code === 'MARKET', []);
   const [lockedDetails, setLockedDetails] = useState<Map<string, LockedStock>>(new Map());
+  // 持仓台账的代码同样可能以不同写法录入；查找统一走规范码索引。
+  const lockedByCode = useMemo(
+    () => buildStockCodeIndex(Array.from(lockedDetails.values()).map((s) => [s.code, s] as [string, LockedStock])),
+    [lockedDetails],
+  );
   const [ledgerTarget, setLedgerTarget] = useState<LockedStock | null>(null);
   const [lockModalTarget, setLockModalTarget] = useState<{ code: string; name: string } | null>(null);
   // 今日风控预警日志已提升为全局 store（stores/alertLogStore），
@@ -218,7 +238,19 @@ export const StockBar: React.FC<StockBarProps> = ({
   const alertLogs = useAlertLogStore((s) => s.logs);
   const clearAlertLogs = useAlertLogStore((s) => s.clearLogs);
   const [alertPrefs] = useState(() => loadAlertPrefs());
-  const [pinnedStocks, setPinnedStocks] = useState<Set<string>>(new Set());
+  // 置顶状态落在全局 store（localStorage 持久化），刷新页面后置顶不丢失。
+  // store 写入的是 normalizeStockCode 后的规范码，比较时同样归一化——
+  // 否则池里以 `SH600519` / `00700.HK` 形式录入的票会「点了置顶但不显示已置顶」。
+  const pinnedStockCodes = useStockPoolStore((s) => s.pinnedStocks);
+  const storeTogglePinStock = useStockPoolStore((s) => s.togglePinStock);
+  const pinnedStocks = useMemo(
+    () => new Set(pinnedStockCodes.map((code) => normalizeStockCode(code).toUpperCase())),
+    [pinnedStockCodes],
+  );
+  const isPinnedStock = useCallback(
+    (code: string) => !!code && pinnedStocks.has(normalizeStockCode(code).toUpperCase()),
+    [pinnedStocks],
+  );
   // 记录上一轮价格，用于目标价上穿/下穿判定
   const prevPriceRef = useRef<Record<string, number>>({});
 
@@ -273,11 +305,15 @@ export const StockBar: React.FC<StockBarProps> = ({
   );
   const marketAvgChangePct = categoryHeatmap?.stats?.avgChangePct ?? null;
 
-  // 当 items 列表变化时，拉取并补齐当前股票的类别标签
+  // 当个股栏的代码集合变化时，拉取并补齐类别标签。
+  // 依赖「代码集合」而不是 items 引用：store 合并 / 池刷新 / 排序都会产生新数组，
+  // 但代码集合没变时没必要整批重取。
+  const categoryCodesKey = useMemo(
+    () => items.map((it) => it.stockCode).filter((c) => c && c !== 'MARKET').join(','),
+    [items],
+  );
   useEffect(() => {
-    const codes = items
-      .map((it) => it.stockCode)
-      .filter((c) => c && c !== 'MARKET');
+    const codes = categoryCodesKey ? categoryCodesKey.split(',') : [];
     if (!codes.length) return;
 
     stockCategoryApi.getBatchTags(codes)
@@ -285,7 +321,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         setCategoryTags((prev) => ({ ...prev, ...tags }));
       })
       .catch(() => {});
-  }, [items]);
+  }, [categoryCodesKey]);
 
 
     // ── 今日推荐：最新完成的筛选任务精选池（60 秒轮询，失败静默） ──
@@ -387,6 +423,18 @@ export const StockBar: React.FC<StockBarProps> = ({
     return `${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
   }, [todayScreening]);
 
+  // 「今日推荐」取的是最近一次完成的筛选任务，可能不是今天生成的。
+  // 用北京时间日期做显式对比，避免标题写「今日」但内容是旧结果。
+  const todayRecommendDateKey = useMemo(() => {
+    const value = todayScreening?.completed_at || todayScreening?.created_at;
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(date);
+  }, [todayScreening]);
+  const isStaleTodayRecommend =
+    todayRecommendDateKey !== '' && todayRecommendDateKey !== getTodayInShanghai();
+
   const realTimeCodes = useMemo(() =>
     Array.from(new Set([
       ...items.map((item) => item.stockCode),
@@ -399,7 +447,10 @@ export const StockBar: React.FC<StockBarProps> = ({
       .sort(),
     [items, todayRecommendStocks, customScreenStocks, isMarketReview],
   );
-  const { quotes, isLoading: isQuotesLoading } = useRealtimeQuotesBatch(realTimeCodes);
+  const { quotes: rawQuotes, isLoading: isQuotesLoading } = useRealtimeQuotesBatch(realTimeCodes);
+  // 行情 Map 由后端 / WS 的原始代码作键，个股栏里的代码可能写成 `00700.HK` 等变体；
+  // 统一建一份规范码索引，避免「同一只票换个写法就查不到行情」。
+  const quotesByCode = useMemo(() => buildStockCodeIndex(rawQuotes.entries()), [rawQuotes]);
 
   // ── 技术数据（MA5策略 + 筹码分布）批量拉取，5分钟刷新，解决「无技术数据」/「筹码数据暂缺」 ──
   const barOnlyCodes = useMemo(
@@ -425,13 +476,12 @@ export const StockBar: React.FC<StockBarProps> = ({
       dedupingInterval: 60_000,
     },
   );
-  const engineSignalsByCode = useMemo(() => {
-    const map = new Map<string, EngineSignalItem>();
-    if (engineSignalsData?.items) {
-      engineSignalsData.items.forEach((item) => map.set(item.stock_code, item));
-    }
-    return map;
-  }, [engineSignalsData]);
+  const engineSignalsByCode = useMemo(
+    () => buildStockCodeIndex(
+      (engineSignalsData?.items ?? []).map((item) => [item.stock_code, item] as [string, EngineSignalItem]),
+    ),
+    [engineSignalsData],
+  );
 
   // 记录上一次的判定结果，避免重复通知
   const prevVerdictRef = useRef<Record<string, CESVerdict>>({});
@@ -458,10 +508,10 @@ export const StockBar: React.FC<StockBarProps> = ({
       const code = item.stockCode;
       if (!code) return;
 
-      const quote = quotes.get(code);
+      const quote = lookupStockCode(quotesByCode, code);
       if (!quote || quote.price === undefined || quote.price <= 0) return;
 
-      const lockedStock = lockedDetails.get(code);
+      const lockedStock = lookupStockCode(lockedByCode, code);
 
       // 0. 大盘指数专属大跌风控警报
       if (isMarketReview(code)) {
@@ -489,7 +539,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       // 1. 计算个股的多维度 CES 信号（注入 MA5 策略 + 筹码分布，消除「无技术数据」/「筹码数据暂缺」）
       const ces = item.action ? calcCES({
         action: item.action,
-        engineAction: engineSignalsByCode.get(code)?.action ?? undefined,
+        engineAction: lookupStockCode(engineSignalsByCode, code)?.action ?? undefined,
         reportTime: item.lastAnalysisTime ?? undefined,
         strategy: strategyByCode.get(code) ?? null,
         indicators: indicatorsByCode.get(code) ?? undefined,
@@ -743,8 +793,10 @@ export const StockBar: React.FC<StockBarProps> = ({
             sendNotification(`🎯 目标价提醒 ${item.stockName || code}`, `现价 ${quote.price.toFixed(2)} 已${dirStr}目标价 ${ta.targetPrice.toFixed(2)}${ta.note ? `（${ta.note}）` : ''}`);
           }
         }
-        prevPriceRef.current[code] = quote.price;
       }
+      // 每轮行情都要刷新上一轮价格基准：只在「已有提醒」时更新会让新增提醒
+      // 拿不到历史基准价，首次扫描直接把现价当「已穿越」误触发。
+      prevPriceRef.current[code] = quote.price;
 
       // 更新 verdict 快照
       if (currentVerdict !== null) {
@@ -752,9 +804,9 @@ export const StockBar: React.FC<StockBarProps> = ({
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onOpenStockConsole 为父级内联箭头函数，身份随父级渲染变化，监听会导致提醒扫描频繁重跑
-  }, [quotes, items, isMarketReview, lockedDetails, addAlertLog, alertPrefs.stopLossPct, engineSignalsByCode]);
+  }, [quotesByCode, items, isMarketReview, lockedByCode, addAlertLog, alertPrefs.stopLossPct, engineSignalsByCode]);
 
-  // 排序模式：预LC（默认）/ 预测涨幅 / 引擎评分 / 价值 / 最近浏览 / 代码
+  // 排序模式：预LC（默认）/ 预测涨幅 / 引擎评分 / 价值 / 最近分析 / 代码
   const [sortMode, setSortMode] = useState<StockBarSortMode>('lc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
@@ -822,13 +874,14 @@ export const StockBar: React.FC<StockBarProps> = ({
     },
   );
 
-  const forecastsByCode = useMemo(() => {
-    const map = new Map<string, TrendForecastItem>();
-    (forecastData?.items || []).forEach((fc) => {
-      if (fc.stock_code) map.set(fc.stock_code, fc);
-    });
-    return map;
-  }, [forecastData]);
+  const forecastsByCode = useMemo(
+    () => buildStockCodeIndex(
+      (forecastData?.items || [])
+        .filter((fc) => fc.stock_code)
+        .map((fc) => [fc.stock_code, fc] as [string, TrendForecastItem]),
+    ),
+    [forecastData],
+  );
 
   // 2.1 下一交易日固定预测四价：与「T+0 实时监控矩阵」「四价强弱榜」同源（评分快照只读）
   // 注意：这里的取数范围必须是「全部个股栏代码」而不是分批的 barStockCodes——
@@ -859,19 +912,11 @@ export const StockBar: React.FC<StockBarProps> = ({
   );
 
   const predictionsByCode = useMemo(() => {
-    const map = new Map<string, JiayiPrediction>();
-    if (fourPriceData?.items) {
-      Object.entries(fourPriceData.items).forEach(([key, value]) => {
-        if (!value?.prediction) return;
-        const upper = key.toUpperCase();
-        map.set(upper, value.prediction);
-        map.set(
-          upper.replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, ''),
-          value.prediction,
-        );
-      });
-    }
-    return map;
+    const entries: Array<[string, JiayiPrediction]> = [];
+    Object.entries(fourPriceData?.items ?? {}).forEach(([key, value]) => {
+      if (value?.prediction) entries.push([key, value.prediction]);
+    });
+    return buildStockCodeIndex(entries);
   }, [fourPriceData]);
 
   // 3. 分红红利机会与权益获取条件
@@ -886,13 +931,14 @@ export const StockBar: React.FC<StockBarProps> = ({
     },
   );
 
-  const dividendsByCode = useMemo(() => {
-    const map = new Map<string, DividendOpportunityItem>();
-    (dividendData?.items || []).forEach((div) => {
-      if (div.stock_code) map.set(div.stock_code, div);
-    });
-    return map;
-  }, [dividendData]);
+  const dividendsByCode = useMemo(
+    () => buildStockCodeIndex(
+      (dividendData?.items || [])
+        .filter((div) => div.stock_code)
+        .map((div) => [div.stock_code, div] as [string, DividendOpportunityItem]),
+    ),
+    [dividendData],
+  );
 
   const [refreshingAssessments, setRefreshingAssessments] = useState(false);
   const [assessProgress, setAssessProgress] = useState<{ done: number; total: number; stage?: string } | null>(null);
@@ -909,7 +955,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         valueAssessmentApi.refreshValueAssessments(allBarStockCodes, true),
       ]);
 
-      const pollProgress = async (): Promise<void> => {
+      const pollProgress = async (failureCount = 0): Promise<void> => {
         try {
           const [evalStatus, valProg] = await Promise.all([
             stockForecastApi.getEngineEvaluationStatus(),
@@ -945,7 +991,20 @@ export const StockBar: React.FC<StockBarProps> = ({
             });
           }
         } catch {
-          window.setTimeout(() => { void pollProgress(); }, 2000);
+          // 连续失败不再无限重试：否则状态接口长期不可用时，按钮永远 disabled、
+          // 进度条一直转，用户既等不到结果也无法再次触发。
+          if (failureCount >= 4) {
+            setAssessProgress(null);
+            setRefreshingAssessments(false);
+            notification.error({
+              message: '评估状态查询失败',
+              description: '已停止等待。后台任务可能仍在运行，请稍后刷新页面查看评估结果。',
+              placement: 'bottomRight',
+              duration: 4,
+            });
+            return;
+          }
+          window.setTimeout(() => { void pollProgress(failureCount + 1); }, 2000);
         }
       };
 
@@ -962,13 +1021,14 @@ export const StockBar: React.FC<StockBarProps> = ({
     }
   }, [allBarStockCodes, mutateAssessments, mutateForecasts, mutateDividends, refreshingAssessments]);
 
-  const assessmentsByCode = useMemo(() => {
-    const map = new Map<string, ValueAssessment>();
-    (assessmentData?.items || []).forEach((assessment) => {
-      if (assessment.code) map.set(assessment.code, assessment);
-    });
-    return map;
-  }, [assessmentData]);
+  const assessmentsByCode = useMemo(
+    () => buildStockCodeIndex(
+      (assessmentData?.items || [])
+        .filter((assessment) => assessment.code)
+        .map((assessment) => [assessment.code, assessment] as [string, ValueAssessment]),
+    ),
+    [assessmentData],
+  );
 
   // 游资席位、牛散与私募：复用全善庄缓存总览，按当前个股栏代码建立快速索引。
   const { data: youziOverview } = useSWR(
@@ -981,29 +1041,28 @@ export const StockBar: React.FC<StockBarProps> = ({
       dedupingInterval: 60_000,
     },
   );
-  const youziByCode = useMemo(() => {
-    const map = new Map<string, YouziOverviewItem>();
-    if (!youziOverview?.success) return map;
-    (youziOverview.items?.all || []).forEach((signal) => {
-      if (signal.code) map.set(signal.code, signal);
-    });
-    return map;
-  }, [youziOverview]);
+  const youziByCode = useMemo(
+    () => buildStockCodeIndex(
+      (youziOverview?.success ? youziOverview.items?.all || [] : [])
+        .filter((signal) => signal.code)
+        .map((signal) => [signal.code, signal] as [string, YouziOverviewItem]),
+    ),
+    [youziOverview],
+  );
   const youziBarItems = useMemo(() => {
-    const allowed = new Set(barStockCodes);
+    const allowed = new Set(barStockCodes.map(stockCodeKey));
     return Array.from(youziByCode.values())
-      .filter((signal) => allowed.has(signal.code))
+      .filter((signal) => allowed.has(stockCodeKey(signal.code)))
       .filter((signal) => signal.youziCount > 0 || signal.holdings.length > 0)
       .sort((a, b) => {
         const participantDelta = (b.youziCount + b.holdings.length) - (a.youziCount + a.holdings.length);
         return participantDelta || b.score - a.score;
       });
   }, [barStockCodes, youziByCode]);
-  const youziItemByCode = useMemo(() => {
-    const map = new Map<string, StockBarItemType>();
-    items.forEach((item) => map.set(item.stockCode, item));
-    return map;
-  }, [items]);
+  const youziItemByCode = useMemo(
+    () => buildStockCodeIndex(items.map((item) => [item.stockCode, item] as [string, StockBarItemType])),
+    [items],
+  );
 
   // ── 全球资讯 → 个股影响信号（资讯面 × 外围姿态融合，10 分钟轮询） ────
   const {
@@ -1025,16 +1084,8 @@ export const StockBar: React.FC<StockBarProps> = ({
 
 
   const handlePin = useCallback((code: string) => {
-    setPinnedStocks((prev) => {
-      const next = new Set(prev);
-      if (next.has(code)) {
-        next.delete(code);
-      } else {
-        next.add(code);
-      }
-      return next;
-    });
-  }, []);
+    storeTogglePinStock(code);
+  }, [storeTogglePinStock]);
 
   const sortedItems = useMemo(() => {
     return [...items].sort((a, b) => {
@@ -1046,30 +1097,30 @@ export const StockBar: React.FC<StockBarProps> = ({
       if (isAMarket && isBMarket) return 0;
 
       // 自定义置顶
-      const isAPinned = pinnedStocks.has(a.stockCode);
-      const isBPinned = pinnedStocks.has(b.stockCode);
+      const isAPinned = isPinnedStock(a.stockCode);
+      const isBPinned = isPinnedStock(b.stockCode);
       if (isAPinned && !isBPinned) return -1;
       if (!isAPinned && isBPinned) return 1;
 
       // 0. LC 视角（默认）：严格按预测四价的预LC 降序，无预测的卡片一律沉底
       if (sortMode === 'lc') {
-        const aLc = computeForecastLcPct(predictionsByCode.get(a.stockCode));
-        const bLc = computeForecastLcPct(predictionsByCode.get(b.stockCode));
+        const aLc = computeForecastLcPct(lookupStockCode(predictionsByCode, a.stockCode));
+        const bLc = computeForecastLcPct(lookupStockCode(predictionsByCode, b.stockCode));
         if (aLc !== null && bLc === null) return -1;
         if (aLc === null && bLc !== null) return 1;
         if (aLc !== null && bLc !== null && aLc !== bLc) return bLc - aLc;
       }
       // 1. 引擎评分视角：引擎综合评分高者在前（≥62看多/≤38看空）
       else if (sortMode === 'engine') {
-        const aEngine = engineSignalsByCode.get(a.stockCode)?.score ?? -1;
-        const bEngine = engineSignalsByCode.get(b.stockCode)?.score ?? -1;
+        const aEngine = lookupStockCode(engineSignalsByCode, a.stockCode)?.score ?? -1;
+        const bEngine = lookupStockCode(engineSignalsByCode, b.stockCode)?.score ?? -1;
         if (aEngine !== bEngine) return bEngine - aEngine;
       }
       // 2. 预测涨幅视角：未来 3 天预测期望涨幅降序，再按上涨胜率
       //    刻意不再用当日实时涨幅兜底：行情刷新会让并列/无预测的卡片反复换位（抖动源）
       else if (sortMode === 'pct') {
-        const aForecast = forecastsByCode.get(a.stockCode);
-        const bForecast = forecastsByCode.get(b.stockCode);
+        const aForecast = lookupStockCode(forecastsByCode, a.stockCode);
+        const bForecast = lookupStockCode(forecastsByCode, b.stockCode);
         const aPred = aForecast?.available ? aForecast.predicted_change_pct_3d : -999;
         const bPred = bForecast?.available ? bForecast.predicted_change_pct_3d : -999;
         if (aPred !== bPred) return bPred - aPred;
@@ -1078,7 +1129,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         const bProb = bForecast?.available ? bForecast.up_probability : 0;
         if (aProb !== bProb) return bProb - aProb;
       }
-      // 3. 最近浏览视角：按本地浏览记录时间倒序
+      // 3. 最近分析视角：按最近一次分析/报告生成时间倒序（不是浏览器本地浏览台账）
       else if (sortMode === 'recent') {
         const aTime = a.lastAnalysisTime ? Date.parse(a.lastAnalysisTime) : 0;
         const bTime = b.lastAnalysisTime ? Date.parse(b.lastAnalysisTime) : 0;
@@ -1090,10 +1141,10 @@ export const StockBar: React.FC<StockBarProps> = ({
       }
       // 5. 价值视角：时效价值分高者在前 + 红利机会标的适当优先
       else {
-        const aScore = assessmentsByCode.get(a.stockCode)?.score ?? -1;
-        const bScore = assessmentsByCode.get(b.stockCode)?.score ?? -1;
-        const aDivBonus = dividendsByCode.get(a.stockCode)?.has_dividend_opportunity ? 6 : 0;
-        const bDivBonus = dividendsByCode.get(b.stockCode)?.has_dividend_opportunity ? 6 : 0;
+        const aScore = lookupStockCode(assessmentsByCode, a.stockCode)?.score ?? -1;
+        const bScore = lookupStockCode(assessmentsByCode, b.stockCode)?.score ?? -1;
+        const aDivBonus = lookupStockCode(dividendsByCode, a.stockCode)?.has_dividend_opportunity ? 6 : 0;
+        const bDivBonus = lookupStockCode(dividendsByCode, b.stockCode)?.has_dividend_opportunity ? 6 : 0;
         const aTotal = aScore + aDivBonus;
         const bTotal = bScore + bDivBonus;
         if (aTotal !== bTotal) return bTotal - aTotal;
@@ -1104,7 +1155,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       // 反复重排，是此前列表「跳来跳去」的根因。
       return compareStockCodeAsc(a, b);
     });
-  }, [items, isMarketReview, assessmentsByCode, engineSignalsByCode, forecastsByCode, predictionsByCode, dividendsByCode, sortMode, pinnedStocks]);
+  }, [items, isMarketReview, assessmentsByCode, engineSignalsByCode, forecastsByCode, predictionsByCode, dividendsByCode, sortMode, isPinnedStock]);
 
   // ── 分类筛选与计数 ──
   const categoryCounts = useMemo(() => {
@@ -1134,7 +1185,7 @@ export const StockBar: React.FC<StockBarProps> = ({
     const pending: StockBarItemType[] = [];
     categoryFilteredItems.forEach((item) => {
       if (isMarketReview(item.stockCode)) return;
-      const rating = assessmentsByCode.get(item.stockCode)?.rating;
+      const rating = lookupStockCode(assessmentsByCode, item.stockCode)?.rating;
       if (rating === 'high' || rating === 'medium' || rating === 'low') {
         groups[rating].push(item);
       } else {
@@ -1191,25 +1242,28 @@ export const StockBar: React.FC<StockBarProps> = ({
   // ── 预测盯盘摘要：买入时机 + 做T机会 + 触及止损 ─────────────────────────
   // 统一按下一交易日预测四价判定（与卡片展示的预测 OHLC 同源）；个股没有可用
   // 预测四价时回落到实时行情，避免盘前/盘后口径分叉或统计凭空清零。
-  const computeWatchSignals = useCallback((groupItems: StockBarItemType[]) => {
-    const buyItems: StockBarItemType[] = [];
-    const t0Items: StockBarItemType[] = [];
-    const stopItems: StockBarItemType[] = [];
-
-    groupItems.forEach((item) => {
+  //
+  // 每只票只判定一次（Map<记录 id, 结果>），各页签分组只做聚合。
+  // 此前「全部 / 高 / 中 / 低 / 待评估 / 持仓 / 大佬」七个分组各自遍历并重算 CES，
+  // 行情每次刷新都要把同一只票算多遍，是全栏最大的 CPU 热点。
+  type WatchSignalFlags = { buy: boolean; t0: boolean; stop: boolean };
+  const watchSignalsById = useMemo(() => {
+    const map = new Map<number, WatchSignalFlags>();
+    items.forEach((item) => {
       if (isMarketReview(item.stockCode)) return;
       const code = item.stockCode;
-      const quote = quotes.get(code);
-      const prediction = predictionsByCode.get(code);
+      const quote = lookupStockCode(quotesByCode, code);
+      const prediction = lookupStockCode(predictionsByCode, code);
       const predictionQuote = buildPredictionQuote(quote, prediction);
       const signalQuote = predictionQuote ?? quote;
       if (!signalQuote || signalQuote.price == null || signalQuote.price <= 0) return;
 
       // 1. 买入时机（预测四价 + 技术数据 + 筹码分布）
+      let buy = false;
       if (item.action) {
         const ces = calcCES({
           action: item.action,
-          engineAction: engineSignalsByCode.get(code)?.action ?? undefined,
+          engineAction: lookupStockCode(engineSignalsByCode, code)?.action ?? undefined,
           reportTime: item.lastAnalysisTime ?? undefined,
           strategy: strategyByCode.get(code) ?? null,
           indicators: indicatorsByCode.get(code) ?? undefined,
@@ -1221,33 +1275,38 @@ export const StockBar: React.FC<StockBarProps> = ({
           low: signalQuote.low,
           open: signalQuote.open,
         });
-        if (ces && (ces.verdict === 'prime_entry' || ces.verdict === 'entry_ok')) {
-          buyItems.push(item);
-        }
+        buy = !!ces && (ces.verdict === 'prime_entry' || ces.verdict === 'entry_ok');
       }
 
-      // 2. 做T机会：有预测四价时看预测日内振幅是否够一格以上空间；
-      //    无预测时沿用盘中做T信号（降级口径）
-      if (predictionQuote) {
-        if (hasPredictedT0Room(prediction)) t0Items.push(item);
-      } else if (signalQuote.isTrading) {
-        const sig = calcT0WatchlistSignal(signalQuote);
-        if (sig.action === 'SELL_T' || sig.action === 'BUY_T') t0Items.push(item);
-      }
+      // 2. 做T机会：与卡面「做T信号」同源（同一判定函数 + 同一展示门禁）
+      const t0 = resolveT0Opportunity({ quote, prediction }).active;
 
-      // 3. 触及止损：预测口径取「预测最低价」这一最坏情形；无预测时退回实时现价
-      const locked = lockedDetails.get(code);
-      if (locked && locked.buy_price > 0) {
-        const refPrice = predictionQuote ? predictionQuote.low : signalQuote.price;
-        if (
-          refPrice != null && refPrice > 0
-          && ((refPrice - locked.buy_price) / locked.buy_price) * 100 <= alertPrefs.stopLossPct
-        ) {
-          stopItems.push(item);
-        }
-      }
+      // 3. 触及止损：与卡面「止损位」同源（同一阈值 + 同一参考价口径）
+      const locked = lookupStockCode(lockedByCode, code);
+      const stop = !!locked && locked.buy_price > 0
+        && resolveStopLoss({
+          buyPrice: locked.buy_price,
+          quote,
+          prediction,
+          stopLossPct: alertPrefs.stopLossPct,
+        }).triggered;
+
+      map.set(item.id, { buy, t0, stop });
     });
+    return map;
+  }, [items, quotesByCode, predictionsByCode, isMarketReview, lockedByCode, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
 
+  const summarizeWatchSignals = useCallback((groupItems: StockBarItemType[]) => {
+    const buyItems: StockBarItemType[] = [];
+    const t0Items: StockBarItemType[] = [];
+    const stopItems: StockBarItemType[] = [];
+    groupItems.forEach((item) => {
+      const flags = watchSignalsById.get(item.id);
+      if (!flags) return;
+      if (flags.buy) buyItems.push(item);
+      if (flags.t0) t0Items.push(item);
+      if (flags.stop) stopItems.push(item);
+    });
     return {
       buyItems,
       t0Items,
@@ -1256,19 +1315,15 @@ export const StockBar: React.FC<StockBarProps> = ({
       t0Signals: t0Items.length,
       stopWarnings: stopItems.length,
     };
-  }, [quotes, predictionsByCode, isMarketReview, lockedDetails, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
+  }, [watchSignalsById]);
 
-  const liveWatchSummary = useMemo(
-    () => computeWatchSignals(items.filter((item) => !isMarketReview(item.stockCode))),
-    [items, computeWatchSignals, isMarketReview],
-  );
 
 
 
 
   const lockedInfoOf = useCallback((code: string) => {
-    const s = lockedDetails.get(code);
-    const q = quotes.get(code);
+    const s = lookupStockCode(lockedByCode, code);
+    const q = lookupStockCode(quotesByCode, code);
     if (!s || !s.buy_price || !q || q.price == null || q.price <= 0) return null;
     return {
       buyPrice: s.buy_price,
@@ -1276,12 +1331,12 @@ export const StockBar: React.FC<StockBarProps> = ({
       profitPct: ((q.price - s.buy_price) / s.buy_price) * 100,
       industry: s.industry,
     };
-  }, [lockedDetails, quotes]);
+  }, [lockedByCode, quotesByCode]);
 
   const handleManageStock = useCallback((code: string) => {
-    const ls = lockedDetails.get(code);
+    const ls = lookupStockCode(lockedByCode, code);
     if (ls) setLedgerTarget(ls);
-  }, [lockedDetails]);
+  }, [lockedByCode]);
 
   /**
    * 「当前查看」在**列表里的那条记录**（乐观态优先）。
@@ -1366,27 +1421,28 @@ export const StockBar: React.FC<StockBarProps> = ({
           onDelete={onDeleteStock}
           onReanalyze={onReanalyzeStock}
           onLock={handleLockStock}
-          isLocked={lockedDetails.has(code)}
+          isLocked={!!lookupStockCode(lockedByCode, code)}
           onPin={handlePin}
-          isPinned={pinnedStocks.has(code)}
+          isPinned={isPinnedStock(code)}
           lockedInfo={lockedInfoOf(code)}
+          stopLossPct={alertPrefs.stopLossPct}
           onManage={handleManageStock}
           isDeleting={isDeleting}
           isMarketReview={isMarket}
-          quote={quotes.get(code)}
+          quote={lookupStockCode(quotesByCode, code)}
           isQuoteLoading={isQuotesLoading}
-          assessment={assessmentsByCode.get(code) || null}
-          engineSignal={engineSignalsByCode.get(code)}
-          forecast={forecastsByCode.get(code) || null}
-          prediction={predictionsByCode.get(code) ?? null}
-          dividend={dividendsByCode.get(code) || null}
+          assessment={lookupStockCode(assessmentsByCode, code) || null}
+          engineSignal={lookupStockCode(engineSignalsByCode, code)}
+          forecast={lookupStockCode(forecastsByCode, code) || null}
+          prediction={lookupStockCode(predictionsByCode, code) ?? null}
+          dividend={lookupStockCode(dividendsByCode, code) || null}
           strategy={strategyByCode.get(code) ?? null}
           chip={chipByCode.get(code)}
           indicators={indicatorsByCode.get(code) ?? null}
           categoryTag={categoryTags[code] || null}
-          youziSignal={youziByCode.get(code) || null}
+          youziSignal={lookupStockCode(youziByCode, code) || null}
           onImportPoolNewer={onImportPoolNewer}
-          taskProgress={taskProgressByCode?.get(code) ?? null}
+          taskProgress={lookupStockCode(taskProgressByCode, code) ?? null}
           categories={categories}
           onCategoryChanged={(newTag) => {
             setCategoryTags((prev) => ({ ...prev, [newTag.stock_code]: newTag }));
@@ -1401,8 +1457,8 @@ export const StockBar: React.FC<StockBarProps> = ({
     isDeleting,
     onItemClick,
     onReanalyzeStock,
-    quotes,
-    lockedDetails,
+    quotesByCode,
+    lockedByCode,
     isQuotesLoading,
     assessmentsByCode,
     forecastsByCode,
@@ -1414,7 +1470,8 @@ export const StockBar: React.FC<StockBarProps> = ({
     handleLockStock,
     handleManageStock,
     handlePin,
-    pinnedStocks,
+    isPinnedStock,
+    alertPrefs.stopLossPct,
     strategyByCode,
     chipByCode,
     indicatorsByCode,
@@ -1441,7 +1498,7 @@ export const StockBar: React.FC<StockBarProps> = ({
   const holdingItems = useMemo(() => {
     const list: { code: string; name: string; buyPrice: number; volume: number; profitPct: number; pnlValue: number }[] = [];
     lockedDetails.forEach((s, code) => {
-      const q = quotes.get(code);
+      const q = lookupStockCode(quotesByCode, code);
       if (!q || q.price == null || q.price <= 0 || !s.buy_price) return;
       const profitPct = ((q.price - s.buy_price) / s.buy_price) * 100;
       list.push({
@@ -1455,7 +1512,7 @@ export const StockBar: React.FC<StockBarProps> = ({
     });
     // 持仓视角：按浮盈亏降序排列（仅作展示顺序，不代表价值评级）
     return list.sort((a, b) => b.profitPct - a.profitPct);
-  }, [lockedDetails, quotes]);
+  }, [lockedDetails, quotesByCode]);
 
   const totalPnlValue = holdingItems.reduce((sum, h) => sum + h.pnlValue, 0);
   const totalCost = holdingItems.reduce((sum, h) => sum + h.buyPrice * h.volume, 0);
@@ -1464,15 +1521,15 @@ export const StockBar: React.FC<StockBarProps> = ({
   // ── 持仓选项卡：个股栏中已标记持仓的股票（按浮盈亏降序，持仓视角） ──
   const holdingBarItems = useMemo(() => {
     const profitOf = (code: string) => {
-      const s = lockedDetails.get(code);
-      const q = quotes.get(code);
+      const s = lookupStockCode(lockedByCode, code);
+      const q = lookupStockCode(quotesByCode, code);
       if (!s || !s.buy_price || !q || q.price == null || q.price <= 0) return -Infinity;
       return ((q.price - s.buy_price) / s.buy_price) * 100;
     };
     return sortedItems
-      .filter((item) => lockedDetails.has(item.stockCode))
+      .filter((item) => !!lookupStockCode(lockedByCode, item.stockCode))
       .sort((a, b) => profitOf(b.stockCode) - profitOf(a.stockCode));
-  }, [sortedItems, lockedDetails, quotes]);
+  }, [sortedItems, lockedByCode, quotesByCode]);
 
   const categoryFilteredHoldingBarItems = useMemo(() => {
     if (selectedCategory === 'all') return holdingBarItems;
@@ -1482,29 +1539,30 @@ export const StockBar: React.FC<StockBarProps> = ({
   }, [holdingBarItems, selectedCategory, categoryTags]);
 
   // ── 分组预测信号摘要：各 TAB 内的买入/做T/止损预警数（口径与顶部摘要一致） ──
+  // 分组只做聚合，不再逐组重算 CES（判定结果已在 watchSignalsById 里算过一次）。
   const groupSignalSummary = useMemo(() => {
-    const compute = (groupItems: StockBarItemType[]) => {
-      const { buyWindows, t0Signals, stopWarnings } = computeWatchSignals(groupItems);
-      return { buyWindows, t0Signals, stopWarnings };
-    };
     const nonMarket = sortedItems.filter(i => !isMarketReview(i.stockCode));
     return {
-      all: compute(nonMarket),
-      high: compute(tierSegments.groups.high),
-      medium: compute(tierSegments.groups.medium),
-      low: compute(tierSegments.groups.low),
-      pending: compute(tierSegments.pending),
-      holdings: compute(holdingBarItems),
-      people: compute(youziBarItems.map((signal) => youziItemByCode.get(signal.code)).filter(Boolean) as StockBarItemType[]),
+      all: summarizeWatchSignals(nonMarket),
+      high: summarizeWatchSignals(tierSegments.groups.high),
+      medium: summarizeWatchSignals(tierSegments.groups.medium),
+      low: summarizeWatchSignals(tierSegments.groups.low),
+      pending: summarizeWatchSignals(tierSegments.pending),
+      // 「持仓」页签同样受分类筛选约束：数字、预警列表与卡片列表必须是同一批票
+      holdings: summarizeWatchSignals(categoryFilteredHoldingBarItems),
+      people: summarizeWatchSignals(youziBarItems.map((signal) => lookupStockCode(youziItemByCode, signal.code)).filter(Boolean) as StockBarItemType[]),
     };
-  }, [sortedItems, tierSegments, holdingBarItems, youziBarItems, youziItemByCode, isMarketReview, computeWatchSignals]);
+  }, [sortedItems, tierSegments, categoryFilteredHoldingBarItems, youziBarItems, youziItemByCode, isMarketReview, summarizeWatchSignals]);
+
+  // 顶部「预测盯盘」筛选器与「全部」页签摘要同源：同一份判定结果，不重复计算
+  const liveWatchSummary = groupSignalSummary.all;
 
   // ── 选项卡数量与生效页（当前页为空时回落到第一个非空选项卡） ──
   const tabCounts: Record<StockBarTab, number> = {
     all: categoryFilteredItems.filter(item => !isMarketReview(item.stockCode)).length,
     today: todayRecommendStocks.length,
       custom_screen: customScreenStocks.length,
-    holdings: holdingItems.length,
+    holdings: categoryFilteredHoldingBarItems.length,
     people: youziBarItems.length,
     high: tierSegments.groups.high.length,
     medium: tierSegments.groups.medium.length,
@@ -1542,13 +1600,15 @@ export const StockBar: React.FC<StockBarProps> = ({
       hoisted ? list.filter((it) => it !== hoisted) : list;
     const nonMarket = categoryFilteredItems.filter((i) => !isMarketReview(i.stockCode));
     const people = youziBarItems
-      .map((signal) => youziItemByCode.get(signal.code))
+      .map((signal) => lookupStockCode(youziItemByCode, signal.code))
       .filter((it): it is StockBarItemType => Boolean(it));
     return {
       market: dropViewed(sortedItems.filter((item) => isMarketReview(item.stockCode))),
       all: dropViewed(nonMarket),
       holdingsTab: dropViewed(categoryFilteredHoldingBarItems),
-      holdingsPanel: dropViewed(holdingBarItems),
+      // 持仓面板与页签列表用同一批票：选中分类后不再出现「页签只数当前分类、
+      // 面板却把全部分类的持仓卡都列出来」的不一致
+      holdingsPanel: dropViewed(categoryFilteredHoldingBarItems),
       high: dropViewed(tierSegments.groups.high),
       medium: dropViewed(tierSegments.groups.medium),
       low: dropViewed(tierSegments.groups.low),
@@ -1561,12 +1621,15 @@ export const StockBar: React.FC<StockBarProps> = ({
     sortedItems,
     categoryFilteredItems,
     categoryFilteredHoldingBarItems,
-    holdingBarItems,
     tierSegments,
     youziBarItems,
     youziItemByCode,
     isMarketReview,
   ]);
+
+  // 大盘复盘卡只在市场级页签（「全部」/「资讯信号」）置顶展示；
+  // 其余页签是个股语义，不渲染，避免挤占列表。
+  const marketTabCards = isMarketTab(effectiveTab) ? listViews.market.map(renderBarItem) : null;
 
   /**
    * 「自选列表可见行」预热（2026-10-16 用户要求）：
@@ -1882,14 +1945,13 @@ export const StockBar: React.FC<StockBarProps> = ({
                 </div>
               </div>
 
-              {/* 大盘复盘置顶：作为列表首项，放在全部控制项之后（原先夹在筛选项与排序之间） */}
-              {listViews.market.map(renderBarItem)}
-
               {/* 内容区 */}
               <div>
                   {/* 全部个股选项卡 — 按分组渲染 + 顶部信号摘要 */}
                   {effectiveTab === 'all' && (
                     <div role="tabpanel" id="stock-bar-panel-all" aria-labelledby="stock-bar-tab-all" className="space-y-3">
+                      {/* 大盘复盘置顶：市场级页签（全部 / 资讯信号）才展示 */}
+                      {marketTabCards}
                       {/* 预测信号摘要条 */}
                       {(groupSignalSummary.all.buyWindows > 0 || groupSignalSummary.all.t0Signals > 0 || groupSignalSummary.all.stopWarnings > 0) && (
                         <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-primary/20 bg-primary/[0.04] px-2.5 py-1.5 text-[10px] leading-none">
@@ -2035,7 +2097,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                     {customScreenStocks.length > 0 ? (
                       <div className="mt-2 grid grid-cols-2 gap-1.5">
                         {customScreenStocks.map((stock) => {
-                          const quote = quotes.get(stock.code);
+                          const quote = lookupStockCode(quotesByCode, stock.code);
                           const changePct = Number(quote?.changePct ?? stock.change_pct ?? 0);
                           const isUp = changePct > 0.005; // Use 0.005 to avoid floating point issues rendering 0.00 as red
                           const isDown = changePct < -0.005;
@@ -2080,10 +2142,18 @@ export const StockBar: React.FC<StockBarProps> = ({
                         {todayRecommendTime && (
                           <span className="font-normal text-muted-text">· {todayRecommendTime}</span>
                         )}
+                        {isStaleTodayRecommend && (
+                          <span
+                            className="rounded-sm bg-danger/10 px-1 py-0.5 text-danger"
+                            title={`该结果生成于 ${todayRecommendDateKey}，不是今日`}
+                          >
+                            非今日
+                          </span>
+                        )}
                         <span className="font-normal text-muted-text/70">{uiText('auto.components.1489')}</span>
                       </div>
                       {todayRecommendStocks.map((stock) => {
-                        const quote = quotes.get(stock.code);
+                        const quote = lookupStockCode(quotesByCode, stock.code);
                         const price = quote?.price ?? stock.price;
                         const changePct = quote?.changePct ?? stock.change_pct;
                         return (
@@ -2172,20 +2242,32 @@ export const StockBar: React.FC<StockBarProps> = ({
                       {groupSignalSummary.holdings.stopWarnings > 0 && (
                         <div className="mt-2 space-y-1">
                           <div className="text-[9px] font-bold text-danger mb-1">{uiText('auto.components.1497')}</div>
-                          {holdingBarItems.filter((item) => {
-                            const locked = lockedDetails.get(item.stockCode);
-                            const q = quotes.get(item.stockCode);
-                            if (!locked?.buy_price || !q?.price) return false;
-                            return ((q.price - locked.buy_price) / locked.buy_price) * 100 <= alertPrefs.stopLossPct;
+                          {categoryFilteredHoldingBarItems.filter((item) => {
+                            const locked = lookupStockCode(lockedByCode, item.stockCode);
+                            if (!locked?.buy_price) return false;
+                            return resolveStopLoss({
+                              buyPrice: locked.buy_price,
+                              quote: lookupStockCode(quotesByCode, item.stockCode),
+                              prediction: lookupStockCode(predictionsByCode, item.stockCode) ?? null,
+                              stopLossPct: alertPrefs.stopLossPct,
+                            }).triggered;
                           }).map((item) => {
-                            const locked = lockedDetails.get(item.stockCode)!;
-                            const q = quotes.get(item.stockCode)!;
-                            const pnl = ((q.price! - locked.buy_price) / locked.buy_price) * 100;
+                            const locked = lookupStockCode(lockedByCode, item.stockCode)!;
+                            const q = lookupStockCode(quotesByCode, item.stockCode);
+                            const pnl = q?.price != null && q.price > 0
+                              ? ((q.price - locked.buy_price) / locked.buy_price) * 100
+                              : null;
+                            const stop = resolveStopLoss({
+                              buyPrice: locked.buy_price,
+                              quote: q,
+                              prediction: lookupStockCode(predictionsByCode, item.stockCode) ?? null,
+                              stopLossPct: alertPrefs.stopLossPct,
+                            });
                             return (
                               <div key={item.stockCode} className="flex items-center gap-2 rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[9px]">
                                 <span className="font-bold text-danger">{item.stockName || item.stockCode}</span>
-                                <span className="font-mono text-danger">{pnl.toFixed(1)}%</span>
-                                <span className="text-muted-text ml-auto font-mono">{uiText('auto.components.1498')} {(locked.buy_price * 0.92).toFixed(2)}</span>
+                                <span className="font-mono text-danger">{pnl != null ? `${pnl.toFixed(1)}%` : '--'}</span>
+                                <span className="text-muted-text ml-auto font-mono">{uiText('auto.components.1498')} {stop.stopPrice != null ? stop.stopPrice.toFixed(2) : '--'}</span>
                               </div>
                             );
                           })}
@@ -2321,8 +2403,12 @@ export const StockBar: React.FC<StockBarProps> = ({
                   role="tabpanel"
                   id="stock-bar-panel-news"
                   aria-labelledby="stock-bar-tab-news"
-                  className="space-y-1.5"
+                  className="space-y-3"
                 >
+                  {/* 大盘复盘置顶：资讯信号属市场级信息流，与大盘复盘同源。
+                      面板用 space-y-3（与「全部」页签同一节奏）：卡片间与「卡片 → 资讯列表」都是 12px；
+                      没有大盘卡时这里只有资讯列表一个子元素，不会产生额外留白。 */}
+                  {marketTabCards}
                   <NewsSignalList
                     stocks={newsStocks}
                     meta={newsMeta}
@@ -2345,7 +2431,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         <TransactionLedgerModal
           visible={!!ledgerTarget}
           stock={ledgerTarget}
-          currentPrice={quotes.get(ledgerTarget.code)?.price ?? null}
+          currentPrice={lookupStockCode(quotesByCode, ledgerTarget.code)?.price ?? null}
           onClose={() => setLedgerTarget(null)}
           onSuccess={() => {
             lockedStocksApi.getLockedStocks('active').then((res) => {
@@ -2364,7 +2450,7 @@ export const StockBar: React.FC<StockBarProps> = ({
           visible={!!lockModalTarget}
           stockCode={lockModalTarget.code}
           stockName={lockModalTarget.name}
-          currentPrice={quotes.get(lockModalTarget.code)?.price ?? null}
+          currentPrice={lookupStockCode(quotesByCode, lockModalTarget.code)?.price ?? null}
           onClose={() => setLockModalTarget(null)}
           onChanged={() => {
             lockedStocksApi.getLockedStocks('active').then((res) => {
