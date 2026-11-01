@@ -173,6 +173,111 @@ describe('StockBar LC 排序', () => {
   });
 });
 
+describe('StockBar 排序方式与切换稳定性', () => {
+  const sortItems: StockBarItemType[] = [
+    { ...baseItem(1, '600519', '贵州茅台'), lastAnalysisTime: '2026-08-04T02:00:00Z' },
+    { ...baseItem(2, '000001', '平安银行'), lastAnalysisTime: '2026-08-01T02:00:00Z' },
+    { ...baseItem(3, '300750', '宁德时代'), lastAnalysisTime: '2026-08-03T02:00:00Z' },
+    { ...baseItem(4, '002594', '比亚迪'), lastAnalysisTime: '2026-08-02T02:00:00Z' },
+  ];
+
+  beforeEach(() => {
+    mockQuotes = new Map();
+    mockLockedStocks = [];
+    getStocksMock.mockResolvedValue({
+      items: {
+        '600519': { prediction: { low: 10, close: 12 } },
+        '300750': { prediction: { low: 10, close: 11 } },
+        '000001': { prediction: { low: 10, close: 10.5 } },
+      },
+      missing: [],
+      meta: null,
+    });
+    getEngineSignalsMock.mockReset();
+    getEngineSignalsMock.mockResolvedValue({
+      items: [
+        { stock_code: '000001', available: true, score: 85, action_label: '强买' },
+        { stock_code: '300750', available: true, score: 55, action_label: '中性' },
+        { stock_code: '600519', available: true, score: 32, action_label: '看空' },
+      ],
+      cached: false,
+    });
+    vi.mocked(screeningApi.getLatestTask).mockReset();
+    vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
+  });
+
+  const renderSortBar = () =>
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar items={sortItems} isLoading={false} onItemClick={vi.fn()} />
+      </SWRConfig>,
+    );
+
+  const readCodes = () =>
+    screen
+      .getAllByRole('button', { name: /历史记录$/ })
+      .map((button) => button.getAttribute('aria-label') || '')
+      .map((label) => ['600519', '000001', '300750', '002594'].find((code) => label.includes(code)) || '');
+
+  const openMenu = () => fireEvent.click(screen.getByRole('button', { name: /排序.*/ }));
+
+  it('排序下拉常驻可见，包含 6 种排序方式且默认「预LC」', async () => {
+    renderSortBar();
+    fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
+
+    expect(screen.getByRole('button', { name: /排序.*预LC/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /排序.*预LC/ }));
+
+    const menu = await screen.findByRole('menu', { name: '个股排序方式' });
+    expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(6);
+    const lcItem = within(menu).getByRole('menuitemradio', { name: /按预测 OHLC 的预LC/ });
+    expect(lcItem.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('连续切换 12 次排序方式：顺序稳定、无重复、无丢失、不跳页签', async () => {
+    renderSortBar();
+    fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
+
+    const expected: Record<'lc' | 'code' | 'recent' | 'engine', string[]> = {
+      lc: ['600519', '300750', '000001', '002594'],
+      code: ['000001', '002594', '300750', '600519'],
+      recent: ['600519', '300750', '002594', '000001'],
+      engine: ['000001', '300750', '600519', '002594'],
+    };
+    const labels: Record<'lc' | 'code' | 'recent' | 'engine', string> = {
+      lc: '按预测 OHLC 的预LC（预测最低→预测收盘）涨幅降序；无预测四价的卡片沉底',
+      code: '按股票代码升序',
+      recent: '按最近浏览时间降序（同一时间按股票代码升序，顺序稳定不抖动）',
+      engine: '按引擎评分降序',
+    };
+
+    const order: Array<'lc' | 'code' | 'recent' | 'engine'> = ['lc', 'code', 'recent', 'engine'];
+    for (let round = 0; round < 3; round += 1) {
+      for (const key of order) {
+        openMenu();
+        fireEvent.click(await screen.findByRole('menuitemradio', { name: labels[key] }));
+
+        await waitFor(() => {
+          expect(readCodes()).toEqual(expected[key]);
+        }, { timeout: 4000 });
+        // 全量卡片都在，且没有重复/丢失
+        expect(readCodes()).toHaveLength(sortItems.length);
+        expect(new Set(readCodes()).size).toBe(sortItems.length);
+        // 切换排序不应把用户拽走：仍停留在「全部」页签
+        const allTab = screen.getByRole('tab', { name: /全部/ });
+        expect(allTab.getAttribute('aria-selected')).toBe('true');
+      }
+    }
+
+    // 12 次切换后回到「预LC」，顺序与首次完全一致（确定性排序，不抖动）
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: labels.lc }));
+    await waitFor(() => {
+      expect(readCodes()).toEqual(expected.lc);
+    }, { timeout: 4000 });
+  });
+});
+
 describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
   beforeEach(() => {
     mockQuotes = new Map();
@@ -289,7 +394,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       </SWRConfig>,
     );
 
-  it('控制区按「评估 → 视图（页签+排序）→ 筛选」顺序排布，且页签收成 5 列 2 行', async () => {
+  it('控制区按「评估 → 视图（页签）→ 筛选（含排序方式）」顺序排布，且页签收成 5 列 2 行', async () => {
     renderBar();
 
     const tabs = await screen.findByTestId('stock-bar-tabs');
@@ -297,14 +402,15 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     expect(tabs.className).toContain('grid-cols-5');
     expect(tabs.querySelectorAll('[role="tab"]')).toHaveLength(10);
 
-    // 排序并入同一张视图卡，不再单独占一行浮条
+    // 排序方式并入筛选卡：常驻可见的下拉选择器，默认「预LC」
     const sortGroup = screen.getByRole('group', { name: '个股排序方式' });
-    expect(tabs.parentElement?.contains(sortGroup)).toBe(true);
+    expect(screen.getByRole('button', { name: /排序.*预LC|预LC.*排序/ })).toBeInTheDocument();
 
-    // 视图卡整体排在「实时盯盘」筛选行之前
+    // 视图卡（页签）→ 筛选卡（含排序）→ 列表
     const liveRow = screen.getByText('实时盯盘');
     const following = Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(sortGroup.compareDocumentPosition(liveRow) & following).toBeTruthy();
+    expect(tabs.compareDocumentPosition(sortGroup) & following).toBeTruthy();
+    expect(liveRow.compareDocumentPosition(sortGroup) & following).toBeTruthy();
 
     // 智能评估状态条仍在视图卡之前（状态 → 视图 → 筛选 → 列表）
     const assessButton = screen.getByRole('button', { name: '启动全方位个股智能评估' });
@@ -932,7 +1038,8 @@ describe('StockBar 引擎评分排序', () => {
     renderBar();
     // 进入「全部」页，再切换引擎排序（tab 面板经 AnimatePresence 延迟挂载，需异步等待）
     fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
-    fireEvent.click(screen.getByRole('button', { name: /按引擎评分降序/ }));
+    fireEvent.click(screen.getByRole('button', { name: /排序.*预LC/ }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /按引擎评分降序/ }));
     expect(await screen.findByText(/⚙ 智能引擎评分视图/)).toBeInTheDocument();
     // 轮询等待：SWR 异步触发引擎信号接口 → 旧面板退场 → 引擎数据到达后排序生效。
     // 期望顺序：平安银行(85) → 宁德时代(55) → 贵州茅台(32) → 比亚迪(无信号沉底)

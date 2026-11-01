@@ -21,7 +21,7 @@ import { getStockPriceAlerts, removePriceAlert } from '../../hooks/usePriceAlert
 import { sendNotification } from '../../utils/notificationUtils';
 import useSWR from 'swr';
 import { LayoutGroup, motion } from 'framer-motion';
-import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown, ChevronRight } from 'lucide-react';
+import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown, ChevronRight, ChevronDown, Check } from 'lucide-react';
 import { valueAssessmentApi, type ValueAssessment } from '../../api/valueAssessment';
 import { jiayiScoreApi, type JiayiPrediction, type JiayiScoreItem } from '../../api/jiayiScore';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
@@ -98,14 +98,16 @@ const STOCK_BAR_TABS: { key: StockBarTab; label: string; dot: string; Icon: Reac
   { key: 'news', label: '资讯信号', dot: 'bg-sky-400', Icon: Newspaper },
 ];
 
-/** 个股栏排序模式：LC（低→收预测涨幅）/ 价值（时效评分+红利权益）/ 引擎（多周期综合评分）/ 涨幅（未来3天预测期望涨幅） */
-type StockBarSortMode = 'lc' | 'value' | 'engine' | 'pct';
+/** 个股栏排序模式：LC（预LC）/ 价值 / 引擎 / 预测涨幅 / 最近浏览 / 代码 */
+type StockBarSortMode = 'lc' | 'value' | 'engine' | 'pct' | 'recent' | 'code';
 
 const STOCK_BAR_SORTS: { key: StockBarSortMode; label: string; title: string; badge?: string }[] = [
-  { key: 'lc', label: 'LC', title: '按预测 OHLC 的 LC（预测最低→预测收盘）涨幅降序；无预测四价的卡片沉底' },
-  { key: 'value', label: '价值', title: '按时效价值分与红利权益优先排序' },
+  { key: 'lc', label: '预LC', title: '按预测 OHLC 的预LC（预测最低→预测收盘）涨幅降序；无预测四价的卡片沉底' },
+  { key: 'pct', label: '预测涨幅', title: '预测未来3天上涨趋势与涨幅降序（展示预测数据与依据）' },
   { key: 'engine', label: '引擎', title: '按智能引擎多周期综合评分降序（≥62 看多 / ≤38 看空）' },
-  { key: 'pct', label: '涨幅', title: '预测未来3天上涨趋势与涨幅降序（展示预测数据与依据）' },
+  { key: 'value', label: '价值', title: '按时效价值分与红利权益优先排序' },
+  { key: 'recent', label: '最近', title: '按最近浏览时间降序（同一时间按股票代码升序，顺序稳定不抖动）' },
+  { key: 'code', label: '代码', title: '按股票代码升序' },
 ];
 
 /**
@@ -118,6 +120,20 @@ function computeForecastLcPct(prediction: JiayiPrediction | null | undefined): n
     return ((prediction.close - prediction.low) / prediction.low) * 100;
   }
   return null;
+}
+
+/**
+ * 排序的统一兜底比较：股票代码升序，代码相同再按记录 id。
+ *
+ * 存在的意义是「确定性」：此前各排序模式在主指标相等时回落到实时涨幅，
+ * 行情每几秒刷新 → 卡片反复互换位置，表现为列表抖动。这里改用本地记录里的
+ * 稳定字段，同一次数据下无论刷新多少次，顺序都不变。
+ */
+function compareStockCodeAsc(a: StockBarItemType, b: StockBarItemType): number {
+  const ac = (a.stockCode || '').toUpperCase();
+  const bc = (b.stockCode || '').toUpperCase();
+  if (ac !== bc) return ac < bc ? -1 : 1;
+  return a.id - b.id;
 }
 
 const FALLBACK_TAB_ORDER: StockBarTab[] = ['today', 'high', 'medium', 'low', 'pending', 'holdings', 'people', 'all'];
@@ -737,8 +753,28 @@ export const StockBar: React.FC<StockBarProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onOpenStockConsole 为父级内联箭头函数，身份随父级渲染变化，监听会导致提醒扫描频繁重跑
   }, [quotes, items, isMarketReview, lockedDetails, addAlertLog, alertPrefs.stopLossPct, engineSignalsByCode]);
 
-  // 排序模式：LC（默认）/ 价值 / 引擎评分 / 3天涨幅预测
+  // 排序模式：预LC（默认）/ 预测涨幅 / 引擎评分 / 价值 / 最近浏览 / 代码
   const [sortMode, setSortMode] = useState<StockBarSortMode>('lc');
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
+  const activeSortOption = STOCK_BAR_SORTS.find((item) => item.key === sortMode) ?? STOCK_BAR_SORTS[0];
+
+  // 排序下拉：点击外部或 Esc 关闭，避免菜单常驻遮挡列表
+  useEffect(() => {
+    if (!sortMenuOpen) return undefined;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!sortMenuRef.current?.contains(event.target as Node)) setSortMenuOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSortMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [sortMenuOpen]);
 
   // ── 个股价值时效评估数据源（先于排序，供价值视角排序使用） ──────
   // 只用个股栏代码（items.stockCode）作为 key，不混入推荐/扫描股，避免 SWR key 不稳定
@@ -881,7 +917,7 @@ export const StockBar: React.FC<StockBarProps> = ({
 
           const isRunning = evalStatus.is_running || valProg.is_running;
           const done = evalStatus.progress.done ?? valProg.progress?.done ?? 0;
-          const total = evalStatus.progress.total ?? valProg.progress?.total ?? Math.max(barStockCodes.length, 1);
+          const total = evalStatus.progress.total ?? valProg.progress?.total ?? Math.max(allBarStockCodes.length, 1);
 
           if (isRunning) {
             setAssessProgress({ done, total, stage: '评估计算中' });
@@ -895,7 +931,7 @@ export const StockBar: React.FC<StockBarProps> = ({
               mutateDividends(),
             ]);
 
-            const totalCount = latestAssess?.items?.length ?? barStockCodes.length;
+            const totalCount = latestAssess?.items?.length ?? allBarStockCodes.length;
             const highValueCount = (latestAssess?.items || []).filter((i) => i.rating === 'high').length;
             const bullishCount = (latestForecast?.items || []).filter((f) => f.predicted_change_pct_3d > 0 && f.up_probability >= 58.0).length;
             const divCount = (latestDiv?.items || []).filter((d) => d.has_dividend_opportunity).length;
@@ -1028,7 +1064,8 @@ export const StockBar: React.FC<StockBarProps> = ({
         const bEngine = engineSignalsByCode.get(b.stockCode)?.score ?? -1;
         if (aEngine !== bEngine) return bEngine - aEngine;
       }
-      // 2. 涨幅视角：未来 3 天预测期望涨幅降序 + 上涨胜率排序（未计算则按当日实时涨幅降序）
+      // 2. 预测涨幅视角：未来 3 天预测期望涨幅降序，再按上涨胜率
+      //    刻意不再用当日实时涨幅兜底：行情刷新会让并列/无预测的卡片反复换位（抖动源）
       else if (sortMode === 'pct') {
         const aForecast = forecastsByCode.get(a.stockCode);
         const bForecast = forecastsByCode.get(b.stockCode);
@@ -1039,14 +1076,18 @@ export const StockBar: React.FC<StockBarProps> = ({
         const aProb = aForecast?.available ? aForecast.up_probability : 0;
         const bProb = bForecast?.available ? bForecast.up_probability : 0;
         if (aProb !== bProb) return bProb - aProb;
-
-        const aQuote = quotes.get(a.stockCode);
-        const bQuote = quotes.get(b.stockCode);
-        const aPct = aQuote?.changePct !== undefined ? aQuote.changePct : -999;
-        const bPct = bQuote?.changePct !== undefined ? bQuote.changePct : -999;
-        if (aPct !== bPct) return bPct - aPct;
       }
-      // 3. 价值视角（默认）：时效价值分高者在前 + 红利机会标的适当优先
+      // 3. 最近浏览视角：按本地浏览记录时间倒序
+      else if (sortMode === 'recent') {
+        const aTime = a.lastAnalysisTime ? Date.parse(a.lastAnalysisTime) : 0;
+        const bTime = b.lastAnalysisTime ? Date.parse(b.lastAnalysisTime) : 0;
+        if (aTime !== bTime) return bTime - aTime;
+      }
+      // 4. 代码视角：按代码升序
+      else if (sortMode === 'code') {
+        // 由下方统一代码兜底即可
+      }
+      // 5. 价值视角：时效价值分高者在前 + 红利机会标的适当优先
       else {
         const aScore = assessmentsByCode.get(a.stockCode)?.score ?? -1;
         const bScore = assessmentsByCode.get(b.stockCode)?.score ?? -1;
@@ -1057,13 +1098,12 @@ export const StockBar: React.FC<StockBarProps> = ({
         if (aTotal !== bTotal) return bTotal - aTotal;
       }
 
-      const aQuote = quotes.get(a.stockCode);
-      const bQuote = quotes.get(b.stockCode);
-      const aPct = aQuote?.changePct !== undefined ? aQuote.changePct : -999;
-      const bPct = bQuote?.changePct !== undefined ? bQuote.changePct : -999;
-      return bPct - aPct;
+      // 统一兜底：股票代码升序（确定性 tiebreak）。
+      // 这里刻意不再用实时涨幅兜底——行情每几秒刷新一次，等值/缺失数据的卡片会被
+      // 反复重排，是此前列表「跳来跳去」的根因。
+      return compareStockCodeAsc(a, b);
     });
-  }, [items, quotes, isMarketReview, assessmentsByCode, engineSignalsByCode, forecastsByCode, predictionsByCode, dividendsByCode, sortMode, pinnedStocks]);
+  }, [items, isMarketReview, assessmentsByCode, engineSignalsByCode, forecastsByCode, predictionsByCode, dividendsByCode, sortMode, pinnedStocks]);
 
   // ── 分类筛选与计数 ──
   const categoryCounts = useMemo(() => {
@@ -1777,41 +1817,6 @@ export const StockBar: React.FC<StockBarProps> = ({
                     );
                   })}
                 </div>
-
-                {/* 排序：并入同一张视图卡，用细分隔线区隔，不再单独占一行浮条 */}
-                <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/30 pt-1.5">
-                  <span className="flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-muted-text/70 select-none">
-                    <ArrowUpDown className="h-3 w-3" />
-                    {uiText('auto.components.1465')}
-                  </span>
-                  <div role="group" aria-label={uiText('auto.components.1466')} className="flex gap-1">
-                    {STOCK_BAR_SORTS.map((sm) => {
-                      const active = sortMode === sm.key;
-                      return (
-                        <button
-                          key={sm.key}
-                          type="button"
-                          aria-label={sm.key === 'engine' ? uiText('auto.components.2551') : sm.title}
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSortMode(sm.key);
-                            if (sm.key !== 'value') {
-                              setActiveTab('all');
-                              setTabChosen(true);
-                            }
-                          }}
-                          className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                            active
-                              ? 'bg-primary/15 text-primary ring-1 ring-primary/25'
-                              : 'text-muted-text hover:bg-surface/60 hover:text-foreground ring-1 ring-border/40'
-                          }`}
-                        >
-                          {sm.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
               </div>
 
               {/* 筛选卡：实时盯盘快捷信号 + 股票类别合并为一张卡（原先两个相邻浮块各自带边框） */}
@@ -1837,6 +1842,56 @@ export const StockBar: React.FC<StockBarProps> = ({
                     />
                   </div>
                 )}
+                {/* 排序方式：常驻可见的下拉选择器，默认「预LC」；切换只重排全量卡片，不跳页签 */}
+                <div
+                  ref={sortMenuRef}
+                  role="group"
+                  aria-label={uiText('auto.components.1466')}
+                  className="relative mt-1 flex items-center justify-end border-t border-border/20 px-0.5 pt-1"
+                >
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={sortMenuOpen}
+                    onClick={() => setSortMenuOpen((open) => !open)}
+                    className="flex items-center gap-1 rounded-md border border-border/45 bg-surface/60 px-2 py-1 text-[10px] font-semibold text-secondary-text transition-colors hover:border-primary/40 hover:text-primary"
+                  >
+                    <ArrowUpDown className="h-3 w-3" />
+                    <span>{uiText('auto.components.1465')}</span>
+                    <span className="text-primary">{activeSortOption.label}</span>
+                    <ChevronDown className={`h-3 w-3 transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                  {sortMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label={uiText('auto.components.1466')}
+                      className="absolute right-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-lg border border-border/60 bg-background/95 p-1 shadow-xl backdrop-blur-md"
+                    >
+                      {STOCK_BAR_SORTS.map((sm) => {
+                        const active = sortMode === sm.key;
+                        return (
+                          <button
+                            key={sm.key}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            aria-label={sm.key === 'engine' ? uiText('auto.components.2551') : sm.title}
+                            onClick={() => {
+                              setSortMode(sm.key);
+                              setSortMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[10px] font-medium transition-colors ${
+                              active ? 'bg-primary/15 text-primary' : 'text-secondary-text hover:bg-surface/60 hover:text-foreground'
+                            }`}
+                          >
+                            <span className="min-w-0 truncate">{sm.label}</span>
+                            {active ? <Check className="h-3 w-3 shrink-0" /> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* 大盘复盘置顶：作为列表首项，放在全部控制项之后（原先夹在筛选项与排序之间） */}
