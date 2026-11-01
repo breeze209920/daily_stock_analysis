@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { ScrollArea, Tooltip } from '../common';
+import { BackToTopOrb } from '../common/BackToTopOrb';
 import { DashboardStateBlock } from '../dashboard';
 import { StockBarItemComponent } from './StockBarItem';
 import type { StockBarItem as StockBarItemType } from '../../types/analysis';
@@ -2293,6 +2294,9 @@ export const StockBar: React.FC<StockBarProps> = ({
           </LayoutGroup>
         )}
       </ScrollArea>
+
+      {/* 左下角悬浮「回到顶部」球：跟随个股栏滚动，滚深后滑入，回到顶部后自动滑出 */}
+      <BackToTopOrb scrollRef={scrollViewportRef} testId="home-stock-bar-back-to-top" />
       
       {ledgerTarget && (
         <TransactionLedgerModal

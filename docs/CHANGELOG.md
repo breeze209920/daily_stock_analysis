@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [新功能] **个股栏左下角悬浮「回到顶部」球**（`apps/dsa-web/src/components/common/BackToTopOrb.tsx`、`StockBar.tsx`）：个股栏纵向滚过 480px 后从左侧平滑滑入，回滚到顶部区域自动滑出；点击平滑滚回列表顶部。滚动监听用 rAF 合并、仅在显隐切换时更新状态；通过 portal 挂到 body 避免被带 transform 的祖先裁剪；桌面端落在左导航栏与个股栏之间的缝隙（`lg:left-[73px]`），移动端抬到底部导航栏之上，并遵循 `prefers-reduced-motion`。
 - [修复] **个股栏卡片悬停操作条遮挡「监」按钮与名称/代码**（`apps/dsa-web/src/components/history/StockBarItem.tsx`）：悬停操作条（固定到前排 / 重新分析 / 删除）从右上角移到右下角，仅覆盖底部时间文案，标题行与「监」按钮可正常点击；同时把「监」按钮固定紧跟股票名称之后、代码之前。
 - [改进] **个股栏 OHLC 卡片 LC 换行显示 + 全栏按预测 LC 降序排名**（`apps/dsa-web/src/components/history/StockBar.tsx`、`StockBarItem.tsx`）：LC（低→收）涨幅单独换行并右对齐，四价格子不再被 LC 挤压导致数字截断；新增「LC」排序并设为默认——严格按预测 OHLC 的预LC（预测最低→预测收盘）降序，无预测四价的卡片一律沉底，实时 LC 只用于展示不参与排名。
 - [新功能] **个股栏卡片价格下方新增「预测 / 实时 OHLC + LC」**（`apps/dsa-web/src/components/history/StockBarItem.tsx`、`StockBar.tsx`）：按「T+0 实时监控矩阵」口径展示下一交易日固定预测四价（O/H/L/C，涨红跌绿以上一昨收为基准）与实时四价（盘中「收」为最新价），并计算两条 LC（低→收）幅度：预LC = 预测最低价→预测收盘，今LC = 今日最低→现价；预测四价由个股栏批量取评分快照（与 T+0 矩阵同源），无预测/无行情时整块隐藏。
