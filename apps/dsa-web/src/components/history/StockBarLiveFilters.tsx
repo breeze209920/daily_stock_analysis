@@ -34,7 +34,10 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
   return (
     <div className={bare ? 'flex flex-col gap-2' : 'flex flex-col gap-2 rounded-lg border border-primary/15 bg-primary/[0.04] p-2'}>
       <div className="flex flex-wrap items-center gap-3 text-[10px] leading-none">
-        <span className="flex items-center gap-1 font-bold text-primary/90">
+        <span
+          className="flex items-center gap-1 font-bold text-primary/90"
+          title="按下一交易日预测 OHLC 判定买入时机 / 做T机会 / 触及止损；无可用预测四价的个股回落到实时行情"
+        >
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
           {uiText('auto.components.671')}
         </span>

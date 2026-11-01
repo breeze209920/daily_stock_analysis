@@ -13,6 +13,7 @@ import type { TrendForecastItem, DividendOpportunityItem } from '../../api/stock
 import { motion } from 'framer-motion';
 import { calcCES, reconcileForecastTrend } from '../../utils/compositeSignal';
 import { calcT0WatchlistSignal } from '../../utils/t0WatchlistSignal';
+import { buildPredictionQuote } from '../../utils/predictionBasis';
 import { isQuoteStale } from '../../utils/realtime';
 import { IntradayMiniChart } from '../charts/IntradayMiniChart';
 import type { MA5StrategyResult } from '../../utils/ma5Strategy';
@@ -269,7 +270,12 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   const phaseLabel = getMarketPhaseSummaryLabel(item.marketPhaseSummary, language)
     ?.replace(/^市场阶段[：:]\s*|^Market phase:\s*/i, '');
 
-  // ── CES 综合入场评分（注入 MA5 技术数据 + 技术指标快照 + 筹码分布）
+  // ── CES 综合入场评分（预测口径：与顶部「预测盯盘」统计、卡片预测四价同源）
+  // 有可用预测四价时按预测收盘 / 预测高低开判定，缺预测时回落到实时行情
+  const signalQuote = React.useMemo(
+    () => buildPredictionQuote(quote, prediction) ?? quote ?? null,
+    [quote, prediction],
+  );
   const ces = React.useMemo(() => {
     return item.action ? calcCES({
       action: item.action,
@@ -277,12 +283,15 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       reportTime: item.lastAnalysisTime ?? undefined,
       strategy: strategy ?? null,    // 由父组件批量预取传入，非 null 时使用真实 MA5 形态
       indicators: indicators ?? undefined, // MA5 缺失时用 MACD/RSI/KDJ 真实数值降级
-      currentPrice: quote?.price,
-      changePct: quote?.changePct,
-      volumeRatio: quote?.volumeRatio,
+      currentPrice: signalQuote?.price,
+      changePct: signalQuote?.changePct,
+      volumeRatio: signalQuote?.volumeRatio,
       chip: chip,                    // 由父组件批量预取传入，有值时使用真实筹码分布
+      high: signalQuote?.high,
+      low: signalQuote?.low,
+      open: signalQuote?.open,
     }) : null;
-  }, [item.action, item.lastAnalysisTime, quote?.price, quote?.changePct, quote?.volumeRatio, strategy, chip, indicators, engineSignal?.action]);
+  }, [item.action, item.lastAnalysisTime, signalQuote, strategy, chip, indicators, engineSignal?.action]);
 
   // 角标文字：评分 + 结论（精简版）
   const verdictShortMap: Record<string, string> = {

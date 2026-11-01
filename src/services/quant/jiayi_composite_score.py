@@ -660,12 +660,25 @@ def _band_mode() -> str:
     return mode if mode in _BAND_K_TABLES else _DEFAULT_BAND_MODE
 
 
+def _band_scale() -> float:
+    """加宽倍数的整体缩放系数：``1.0`` = 按表原样（默认），``0.6`` = 超额系数打六折。
+
+    为什么需要（2026-11-01 全量复核）：v3 表是按「已被 legacy 表加宽过」的 6,692 行反推
+    标定的；而线上 engine 档 62,152 行实际**未加宽**（`run_market_retention` 当时绕过
+    `_finalize_display_prices`），同一张 v3 表作用在未加宽基准上会把带宽比拉到 2.23x，
+    超出短期验收线 1.9x。本开关只缩放「超出 1.0 的倍数部分」，不改变桶边界：
+    ``k' = 1 + scale * (k - 1)``，因此在 ``scale=0`` 时逐位退回未加宽。
+    """
+    return _env_float("KRONOS_NEXT_DAY_BAND_SCALE", 1.0, minimum=0.0, maximum=1.0)
+
+
 def _amplitude_bucket_ks(
     width_pct: float, mode: Optional[str] = None
 ) -> Tuple[float, float]:
     """按预测区间宽度返回 ``(高点倍数, 低点倍数)``；``mode`` 缺省读环境变量。
 
     加宽前的宽度非法 / 非正时回中性 ``(1.0, 1.0)``，保证不扩也不缩。
+    倍数会再乘上 ``KRONOS_NEXT_DAY_BAND_SCALE``（默认 1.0，不改变既有口径）。
     """
     try:
         value = float(width_pct)
@@ -676,8 +689,12 @@ def _amplitude_bucket_ks(
     table = _BAND_K_TABLES.get(
         (mode or _band_mode()).strip().lower(), _BAND_K_TABLES[_DEFAULT_BAND_MODE]
     )
+    scale = _band_scale()
     for upper, k_high, k_low in table:
         if value < upper:
+            if scale != 1.0:
+                k_high = 1.0 + scale * (k_high - 1.0)
+                k_low = 1.0 + scale * (k_low - 1.0)
             return k_high, k_low
     return 1.0, 1.0
 

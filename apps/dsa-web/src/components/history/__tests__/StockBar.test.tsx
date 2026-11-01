@@ -290,6 +290,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     vi.mocked(screeningApi.getLatestTask).mockReset();
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
     mockedGetAssessments.mockReset();
+    getStocksMock.mockResolvedValue({ items: {}, missing: [], meta: null });
     getEngineSignalsMock.mockReset();
     getEngineSignalsMock.mockResolvedValue({ items: [], cached: false });
     youziOverviewMock.mockReset();
@@ -407,7 +408,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     expect(screen.getByRole('button', { name: /排序.*预LC|预LC.*排序/ })).toBeInTheDocument();
 
     // 视图卡（页签）→ 筛选卡（含排序）→ 列表
-    const liveRow = screen.getByText('实时盯盘');
+    const liveRow = screen.getByText('预测盯盘');
     const following = Node.DOCUMENT_POSITION_FOLLOWING;
     expect(tabs.compareDocumentPosition(sortGroup) & following).toBeTruthy();
     expect(liveRow.compareDocumentPosition(sortGroup) & following).toBeTruthy();
@@ -596,7 +597,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     expect(screen.getAllByText('增持').length).toBeGreaterThan(0);
   });
 
-  it('顶部买入时机与卡片使用同一套技术指标口径', async () => {
+  it('无预测四价时顶部买入时机与卡片回落到实时行情口径', async () => {
     technicalDataRef.value = {
       strategyByCode: new Map(),
       chipByCode: new Map(),
@@ -634,6 +635,52 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     );
 
     expect(await screen.findByText(/1 入场机会/)).toBeInTheDocument();
+  });
+
+  it('预测盯盘统计与卡片徽标按预测四价判定，无实时行情也成立', async () => {
+    getStocksMock.mockResolvedValue({
+      items: {
+        '600519': {
+          prediction: {
+            open: 99,
+            high: 101,
+            low: 98.2,
+            close: 100,
+            prevClose: 98,
+            changePct: 2.04,
+            confidence: 0.9,
+            source: 'engine',
+            degraded: false,
+          },
+        },
+      },
+      missing: [],
+      meta: null,
+    });
+    // 刻意不给实时行情：买入时机 / 做T机会只能来自下一交易日预测四价
+    mockQuotes = new Map();
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar
+          items={[{
+            ...baseItem(1, '600519', '贵州茅台'),
+            action: 'hold',
+            lastAnalysisTime: new Date().toISOString(),
+          }]}
+          isLoading={false}
+          onItemClick={vi.fn()}
+        />
+      </SWRConfig>,
+    );
+
+    // 顶部统计
+    expect(await screen.findByText(/1 入场机会/)).toBeInTheDocument();
+    // 预测振幅 (101-98.2)/98 ≈ 2.86% ≥ 1%，给出做T空间
+    expect(screen.getByText(/1 做T信号/)).toBeInTheDocument();
+    // 卡片徽标与顶部统计同源：同为预测口径的入场结论
+    const card = await screen.findByRole('button', { name: /^贵州茅台 600519 历史记录$/ });
+    expect(within(card).getByText(/入场/)).toBeInTheDocument();
   });
 
   it('资讯信号选项卡展示全球资讯关联信号与融合姿态', async () => {

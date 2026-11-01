@@ -32,6 +32,7 @@ import {
 } from '../../api/stockForecast';
 import { StockAutocomplete } from '../StockAutocomplete';
 import { calcT0WatchlistSignal } from '../../utils/t0WatchlistSignal';
+import { buildPredictionQuote, hasPredictedT0Room } from '../../utils/predictionBasis';
 import { loadAlertPrefs } from '../../utils/alertPrefs';
 import { newsLinkApi, type NewsLinkStock } from '../../api/newsLink';
 import { NewsSignalList } from './NewsSignalList';
@@ -1147,7 +1148,7 @@ export const StockBar: React.FC<StockBarProps> = ({
   const [customQuery, setCustomQuery] = useState('市盈率(pe)大于0小于等于20,近1年的销售毛利率大于20%,近1年的每股现金流量净额大于0元,近1年的资产负债率小于等于70%,股息率(股票获利率)大于4%');
   const [activeTab, setActiveTab] = useState<StockBarTab>('all');
   const [tabChosen, setTabChosen] = useState(false);
-  // 新增：实时盯盘快捷信号过滤器
+  // 新增：预测盯盘快捷信号过滤器
   const [activeSignal, setActiveSignal] = useState<'buy' | 't0' | 'stop' | null>(null);
 
   const handleSelectCategory = useCallback((code: string) => {
@@ -1187,64 +1188,81 @@ export const StockBar: React.FC<StockBarProps> = ({
     setAddOpen(false);
   }, [items, onAddStock]);
 
-  // ── 实时盯盘摘要：买入时机 + 做T机会 + 触及止损（收集具体条目，用于直接展示） ──────
-  const liveWatchSummary = useMemo(() => {
+  // ── 预测盯盘摘要：买入时机 + 做T机会 + 触及止损 ─────────────────────────
+  // 统一按下一交易日预测四价判定（与卡片展示的预测 OHLC 同源）；个股没有可用
+  // 预测四价时回落到实时行情，避免盘前/盘后口径分叉或统计凭空清零。
+  const computeWatchSignals = useCallback((groupItems: StockBarItemType[]) => {
     const buyItems: StockBarItemType[] = [];
     const t0Items: StockBarItemType[] = [];
     const stopItems: StockBarItemType[] = [];
-    
-    items.forEach((item) => {
+
+    groupItems.forEach((item) => {
       if (isMarketReview(item.stockCode)) return;
-      const quote = quotes.get(item.stockCode);
-      if (!quote || quote.price == null || quote.price <= 0) return;
-      
-      // 1. 买入时机（注入技术数据 + 筹码分布）
+      const code = item.stockCode;
+      const quote = quotes.get(code);
+      const prediction = predictionsByCode.get(code);
+      const predictionQuote = buildPredictionQuote(quote, prediction);
+      const signalQuote = predictionQuote ?? quote;
+      if (!signalQuote || signalQuote.price == null || signalQuote.price <= 0) return;
+
+      // 1. 买入时机（预测四价 + 技术数据 + 筹码分布）
       if (item.action) {
         const ces = calcCES({
           action: item.action,
-          engineAction: engineSignalsByCode.get(item.stockCode)?.action ?? undefined,
+          engineAction: engineSignalsByCode.get(code)?.action ?? undefined,
           reportTime: item.lastAnalysisTime ?? undefined,
-          strategy: strategyByCode.get(item.stockCode) ?? null,
-          indicators: indicatorsByCode.get(item.stockCode) ?? undefined,
-          currentPrice: quote.price,
-          changePct: quote.changePct,
-          volumeRatio: quote.volumeRatio,
-          chip: chipByCode.get(item.stockCode),
-          high: quote.high,
-          low: quote.low,
-          open: quote.open,
+          strategy: strategyByCode.get(code) ?? null,
+          indicators: indicatorsByCode.get(code) ?? undefined,
+          currentPrice: signalQuote.price,
+          changePct: signalQuote.changePct,
+          volumeRatio: signalQuote.volumeRatio,
+          chip: chipByCode.get(code),
+          high: signalQuote.high,
+          low: signalQuote.low,
+          open: signalQuote.open,
         });
         if (ces && (ces.verdict === 'prime_entry' || ces.verdict === 'entry_ok')) {
           buyItems.push(item);
         }
       }
-      
-      // 2. 做T机会
-      if (quote.isTrading) {
-        const sig = calcT0WatchlistSignal(quote);
-        if (sig.action === 'SELL_T' || sig.action === 'BUY_T') {
-          t0Items.push(item);
-        }
+
+      // 2. 做T机会：有预测四价时看预测日内振幅是否够一格以上空间；
+      //    无预测时沿用盘中做T信号（降级口径）
+      if (predictionQuote) {
+        if (hasPredictedT0Room(prediction)) t0Items.push(item);
+      } else if (signalQuote.isTrading) {
+        const sig = calcT0WatchlistSignal(signalQuote);
+        if (sig.action === 'SELL_T' || sig.action === 'BUY_T') t0Items.push(item);
       }
-      
-      // 3. 触及止损 (亏损 >= 5%)
-      const locked = lockedDetails.get(item.stockCode);
-      if (locked && locked.buy_price > 0 && quote.price) {
-        if (((quote.price - locked.buy_price) / locked.buy_price) * 100 <= alertPrefs.stopLossPct) {
+
+      // 3. 触及止损：预测口径取「预测最低价」这一最坏情形；无预测时退回实时现价
+      const locked = lockedDetails.get(code);
+      if (locked && locked.buy_price > 0) {
+        const refPrice = predictionQuote ? predictionQuote.low : signalQuote.price;
+        if (
+          refPrice != null && refPrice > 0
+          && ((refPrice - locked.buy_price) / locked.buy_price) * 100 <= alertPrefs.stopLossPct
+        ) {
           stopItems.push(item);
         }
       }
     });
-    
+
     return {
-      buyWindows: buyItems.length,
       buyItems,
-      t0Signals: t0Items.length,
       t0Items,
+      stopItems,
+      buyWindows: buyItems.length,
+      t0Signals: t0Items.length,
       stopWarnings: stopItems.length,
-      stopItems
     };
-  }, [items, quotes, isMarketReview, lockedDetails, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
+  }, [quotes, predictionsByCode, isMarketReview, lockedDetails, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
+
+  const liveWatchSummary = useMemo(
+    () => computeWatchSignals(items.filter((item) => !isMarketReview(item.stockCode))),
+    [items, computeWatchSignals, isMarketReview],
+  );
+
 
 
 
@@ -1463,40 +1481,10 @@ export const StockBar: React.FC<StockBarProps> = ({
     );
   }, [holdingBarItems, selectedCategory, categoryTags]);
 
-  // ── 分组实时信号摘要：各 TAB 内的买入/做T/止损预警数 ──────────
+  // ── 分组预测信号摘要：各 TAB 内的买入/做T/止损预警数（口径与顶部摘要一致） ──
   const groupSignalSummary = useMemo(() => {
     const compute = (groupItems: StockBarItemType[]) => {
-      let buyWindows = 0, t0Signals = 0, stopWarnings = 0;
-      groupItems.forEach((item) => {
-        if (isMarketReview(item.stockCode)) return;
-        const quote = quotes.get(item.stockCode);
-        if (!quote || quote.price == null || quote.price <= 0) return;
-        if (item.action) {
-          const ces = calcCES({
-            action: item.action,
-            engineAction: engineSignalsByCode.get(item.stockCode)?.action ?? undefined,
-            reportTime: item.lastAnalysisTime ?? undefined,
-            strategy: strategyByCode.get(item.stockCode) ?? null,
-            indicators: indicatorsByCode.get(item.stockCode) ?? undefined,
-            currentPrice: quote.price,
-            changePct: quote.changePct,
-            volumeRatio: quote.volumeRatio,
-            chip: chipByCode.get(item.stockCode),
-            high: quote.high,
-            low: quote.low,
-            open: quote.open,
-          });
-          if (ces && (ces.verdict === 'prime_entry' || ces.verdict === 'entry_ok')) buyWindows++;
-        }
-        if (quote.isTrading) {
-          const sig = calcT0WatchlistSignal(quote);
-          if (sig.action === 'SELL_T' || sig.action === 'BUY_T') t0Signals++;
-        }
-        const locked = lockedDetails.get(item.stockCode);
-        if (locked && locked.buy_price > 0 && quote.price) {
-          if (((quote.price - locked.buy_price) / locked.buy_price) * 100 <= alertPrefs.stopLossPct) stopWarnings++;
-        }
-      });
+      const { buyWindows, t0Signals, stopWarnings } = computeWatchSignals(groupItems);
       return { buyWindows, t0Signals, stopWarnings };
     };
     const nonMarket = sortedItems.filter(i => !isMarketReview(i.stockCode));
@@ -1509,7 +1497,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       holdings: compute(holdingBarItems),
       people: compute(youziBarItems.map((signal) => youziItemByCode.get(signal.code)).filter(Boolean) as StockBarItemType[]),
     };
-  }, [sortedItems, tierSegments, holdingBarItems, youziBarItems, youziItemByCode, quotes, lockedDetails, isMarketReview, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
+  }, [sortedItems, tierSegments, holdingBarItems, youziBarItems, youziItemByCode, isMarketReview, computeWatchSignals]);
 
   // ── 选项卡数量与生效页（当前页为空时回落到第一个非空选项卡） ──
   const tabCounts: Record<StockBarTab, number> = {
@@ -1819,7 +1807,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                 </div>
               </div>
 
-              {/* 筛选卡：实时盯盘快捷信号 + 股票类别合并为一张卡（原先两个相邻浮块各自带边框） */}
+              {/* 筛选卡：预测盯盘快捷信号 + 股票类别合并为一张卡（原先两个相邻浮块各自带边框） */}
               <div className="rounded-xl border border-primary/15 bg-primary/[0.03] p-2">
                 <StockBarLiveFilters
                   activeSignal={activeSignal}
@@ -1902,7 +1890,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                   {/* 全部个股选项卡 — 按分组渲染 + 顶部信号摘要 */}
                   {effectiveTab === 'all' && (
                     <div role="tabpanel" id="stock-bar-panel-all" aria-labelledby="stock-bar-tab-all" className="space-y-3">
-                      {/* 实时信号摘要条 */}
+                      {/* 预测信号摘要条 */}
                       {(groupSignalSummary.all.buyWindows > 0 || groupSignalSummary.all.t0Signals > 0 || groupSignalSummary.all.stopWarnings > 0) && (
                         <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-primary/20 bg-primary/[0.04] px-2.5 py-1.5 text-[10px] leading-none">
                           {groupSignalSummary.all.buyWindows > 0 && (
