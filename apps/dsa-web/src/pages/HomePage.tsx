@@ -51,7 +51,6 @@ const SetupWizard = lazy(() =>
     default: module.SetupWizard,
   })));
 
-import { T0QuickNavDock } from '../components/dashboard/T0QuickNavDock';
 import { AgentTradingScene } from '../components/home/AgentTradingScene';
 import { AgentDashboardInsights } from '../components/dashboard/AgentDashboardInsights';
 
@@ -65,7 +64,6 @@ import { useSmartVisibility } from '../hooks/useSmartVisibility';
 import { useOptionalAuth } from '../contexts/AuthContext';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { useStockPoolStore } from '../stores/stockPoolStore';
-import { useT0Store } from '../stores/t0Store';
 import { useUIStore, CONSOLE_WATERMARK_REPEAT_COUNT } from '../stores/uiStore';
 import { requestNotificationPermission, sendNotification } from '../utils/notificationUtils';
 import { areStockCodesEquivalent } from '../utils/stockCode';
@@ -316,7 +314,6 @@ const HomePage: React.FC = () => {
     consoleSectionRef,
     t0SectionRef,
     openConsoleTab,
-    jumpToT0Matrix,
     tabActivated,
     setConsoleModuleRef,
     hasCollapsedModule,
@@ -373,7 +370,6 @@ const HomePage: React.FC = () => {
     }
   };
 
-  const t0Watchlist = useT0Store((state) => state.t0Watchlist);
   // ---- 定时刷新大盘天气 (Market Weather)----
   // 盘中 30s、收盘后 2 分钟：复盘数据在休市后基本不再变化，没必要持续 30s 打接口
   useEffect(() => {
@@ -1359,15 +1355,6 @@ const HomePage: React.FC = () => {
         </div>
       </div>
 
-
-      <T0QuickNavDock
-        codes={t0Watchlist}
-        currentCode={selectedReport?.meta.reportType === 'market_review'
-          ? undefined
-          : selectedReport?.meta.stockCode}
-        onSelectStock={handleBrowseStock}
-        onJumpToMatrix={jumpToT0Matrix}
-      />
 
       {(markdownDrawerOpen || runFlowDrawer.open || isTaskDrawerOpen) ? (
         <Suspense fallback={null}>
