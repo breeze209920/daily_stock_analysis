@@ -63,6 +63,19 @@ const FACTOR_META: Record<FactorKey, { label: string; desc: string }> = {
   market: { label: '市场', desc: '大盘情绪配合（权重 20%）' },
 };
 
+/**
+ * 卡片排版基线（统一留白体系）。
+ *
+ * 卡片内边距 10px → 区块间距 6px → 区块内行距 4px；
+ * 所有次级信息块共用同一套圆角 / 描边 / 内边距 / 字号，
+ * 避免逐块手写数值导致同类信息在不同卡片上厚度不一致。
+ */
+const CARD_BODY = 'flex min-w-0 flex-1 flex-col gap-1.5';
+/** 次级信息块：指标、依据、建议、预测等「补充说明」统一外观 */
+const CARD_INFO_BLOCK = 'flex flex-col gap-1 rounded-md border border-border/30 bg-black/[0.03] px-2 py-1 text-[9px] leading-snug dark:bg-white/[0.04]';
+/** 单行小字号信息行（meta / 标签）：统一横向间距与行距 */
+const CARD_CHIP_ROW = 'flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[9px] leading-none';
+
 /** 安全清洗显示名称或行业板块名称（消除 {'name': '乳品', 'code': '...'} 等原始字典字符串） */
 function cleanDisplayName(raw: any, fallback = ''): string {
   if (!raw) return fallback;
@@ -504,6 +517,113 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     </Badge>
   ) : null;
 
+  /**
+   * 卡片操作条（固定到前排 / 重新分析 / 标记买入 / 删除）。
+   *
+   * 排版约定：放在 meta 页脚行的**保留槽位**里（常驻占位、悬停显现），
+   * 不再用绝对定位悬浮，因此不会遮挡任何文字与按钮。
+   */
+  const hasCardActions = Boolean(
+    (onPin && !isMarketReview)
+    || (onReanalyze && !isMarketReview)
+    || (onLock && !isMarketReview)
+    || (onDelete && !item.poolOnly),
+  );
+  const cardActions = hasCardActions ? (
+    <div
+      className="pointer-events-none flex shrink-0 flex-row items-center justify-end gap-0.5 rounded-md border border-white/10 bg-background/85 px-0.5 py-0.5 opacity-0 shadow-sm shadow-black/5 backdrop-blur-md transition-opacity group-hover/item:pointer-events-auto group-hover/item:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
+      data-testid="stock-bar-actions"
+    >
+      {onPin && !isMarketReview && (
+        <Tooltip content={isPinned ? uiText('auto.components.2064') : uiText('auto.components.2555')}>
+          <span className="inline-flex">
+            <Button
+              variant="ghost"
+              size="xsm"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPin(item.stockCode);
+              }}
+              disabled={isDeleting}
+              className={`h-4 w-4 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isPinned ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
+              style={isPinned ? { color: '#60a5fa', filter: 'drop-shadow(0 0 6px rgba(59,130,246,0.8))' } : undefined}
+              aria-label={isPinned ? uiText('auto.components.2064') : uiText('auto.components.2555')}
+            >
+              <svg className="h-3 w-3" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={isPinned ? 1 : 2} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
+              </svg>
+            </Button>
+          </span>
+        </Tooltip>
+      )}
+      {onReanalyze && !isMarketReview && (
+        <Tooltip content={uiText('auto.components.1522')}>
+          <span className="inline-flex">
+            <Button
+              variant="ghost"
+              size="xsm"
+              onClick={(e) => {
+                e.stopPropagation();
+                onReanalyze(item.stockCode, item.stockName || item.stockCode);
+              }}
+              disabled={isDeleting}
+              className="h-4 w-4 p-0 flex items-center justify-center shrink-0"
+              aria-label={`重新分析 ${item.stockName || item.stockCode}`}
+            >
+              <svg className="h-3 w-3 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            </Button>
+          </span>
+        </Tooltip>
+      )}
+      {onLock && !isMarketReview && (
+        <Tooltip content={isLocked ? uiText('auto.components.2556') : uiText('auto.components.2557')}>
+          <span className="inline-flex">
+            <Button
+              variant="ghost"
+              size="xsm"
+              onClick={(e) => {
+                e.stopPropagation();
+                onLock(item.stockCode, item.stockName || item.stockCode);
+              }}
+              disabled={isDeleting}
+              className={`h-4 w-4 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isLocked ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
+              style={isLocked ? { color: '#f59e0b', filter: 'drop-shadow(0 0 6px rgba(245,158,11,0.8))' } : undefined}
+              aria-label={`标记买入 ${item.stockName || item.stockCode}`}
+            >
+              <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                {isLocked ? (
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                ) : (
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2z" />
+                )}
+              </svg>
+            </Button>
+          </span>
+        </Tooltip>
+      )}
+      {/* 池条目里没有本账户的记录可删（删也只是删自己那份），直接不给删除入口 */}
+      {onDelete && !item.poolOnly && (
+        <Button
+          variant="ghost"
+          size="xsm"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(item.stockCode);
+          }}
+          disabled={isDeleting}
+          className="h-4 w-4 p-0 flex items-center justify-center shrink-0"
+          aria-label={t('history.deleteRecord', { name: item.stockName || item.stockCode })}
+        >
+          <svg className="h-3 w-3 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </Button>
+      )}
+    </div>
+  ) : null;
+
   return (
     <div
       role="button"
@@ -530,11 +650,11 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       }`}
       style={isPinned ? { boxShadow: '0 0 15px rgba(59,130,246,0.15)' } : undefined}
     >
-      <div className="relative z-10 flex items-center gap-2.5">
+      <div className="relative z-10 flex items-start gap-2">
         {isMarketReview ? (
-          <div className="w-1 h-8 rounded-full flex-shrink-0 bg-amber-400" style={{ boxShadow: '0 0 10px rgba(251,191,36,0.4)' }} />
+          <div className="mt-0.5 h-5 w-1 rounded-full flex-shrink-0 bg-amber-400" style={{ boxShadow: '0 0 10px rgba(251,191,36,0.4)' }} />
         ) : isExtreme ? (
-          <div className="relative w-1 h-8 flex-shrink-0">
+          <div className="relative mt-0.5 h-5 w-1 flex-shrink-0">
             <motion.div
               className="absolute inset-0 rounded-full"
               style={{ backgroundColor: finalBadgeColor! }}
@@ -544,16 +664,16 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           </div>
         ) : sentimentColor ? (
           <div
-            className="w-1 h-8 rounded-full flex-shrink-0"
+            className="mt-0.5 h-5 w-1 rounded-full flex-shrink-0"
             style={{
               backgroundColor: sentimentColor,
               boxShadow: `0 0 10px ${sentimentColor}40`,
             }}
           />
         ) : (
-          <div className="w-1 h-8 rounded-full flex-shrink-0 bg-subtle" />
+          <div className="mt-0.5 h-5 w-1 rounded-full flex-shrink-0 bg-subtle" />
         )}
-        <div className="flex-1 min-w-0">
+        <div className={CARD_BODY}>
           {/* 第1行：股票名称 + 代码。名称/代码优先占满整行，状态类标签全部下移，避免被挤截断 */}
           <div className="flex min-w-0 items-center gap-2 transition-all">
             <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -605,7 +725,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 分析任务进行中：卡面直接给进度，用户不用去控制台找（2026-07-17 用户诉求 ①） */}
           {typeof taskProgress === 'number' ? (
-            <div className="mt-1 flex items-center gap-1.5" data-testid="stock-bar-task-progress">
+            <div className="flex items-center gap-1.5" data-testid="stock-bar-task-progress">
               <div className="h-1 flex-1 overflow-hidden rounded-full bg-subtle">
                 <div
                   className="h-full rounded-full bg-primary transition-all duration-500"
@@ -617,101 +737,10 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               </span>
             </div>
           ) : null}
-          
-          {/* 操作区：右上悬浮，悬停时才出现，不再常驻占用股票名称宽度 */}
-          <div className="pointer-events-none absolute bottom-0 right-0 z-20 flex flex-row items-center justify-end gap-0.5 rounded-lg border border-white/10 bg-background/85 px-1 py-0.5 opacity-0 shadow-lg shadow-black/5 backdrop-blur-md transition-opacity hover:border-white/25 hover:bg-background group-hover/item:pointer-events-auto group-hover/item:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
 
-              {onPin && !isMarketReview && (
-                <Tooltip content={isPinned ? uiText('auto.components.2064') : uiText('auto.components.2555')}>
-                  <span className="inline-flex">
-                    <Button
-                      variant="ghost"
-                      size="xsm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onPin(item.stockCode);
-                      }}
-                      disabled={isDeleting}
-                      className={`h-5 w-5 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isPinned ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
-                      style={isPinned ? { color: '#60a5fa', filter: 'drop-shadow(0 0 6px rgba(59,130,246,0.8))' } : undefined}
-                      aria-label={isPinned ? uiText('auto.components.2064') : uiText('auto.components.2555')}
-                    >
-                      <svg className="h-[13px] w-[13px]" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={isPinned ? 1 : 2} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
-                      </svg>
-                    </Button>
-                  </span>
-                </Tooltip>
-              )}
-              {onReanalyze && !isMarketReview && (
-                <Tooltip content={uiText('auto.components.1522')}>
-                  <span className="inline-flex">
-                    <Button
-                      variant="ghost"
-                      size="xsm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onReanalyze(item.stockCode, item.stockName || item.stockCode);
-                      }}
-                      disabled={isDeleting}
-                      className="h-5 w-5 p-0 flex items-center justify-center shrink-0"
-                      aria-label={`重新分析 ${item.stockName || item.stockCode}`}
-                    >
-                      <svg className="h-[13px] w-[13px] text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                      </svg>
-                    </Button>
-                  </span>
-                </Tooltip>
-              )}
-              {onLock && !isMarketReview && (
-                <Tooltip content={isLocked ? uiText('auto.components.2556') : uiText('auto.components.2557')}>
-                  <span className="inline-flex">
-                    <Button
-                      variant="ghost"
-                      size="xsm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onLock(item.stockCode, item.stockName || item.stockCode);
-                      }}
-                      disabled={isDeleting}
-                      className={`h-5 w-5 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isLocked ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
-                      style={isLocked ? { color: '#f59e0b', filter: 'drop-shadow(0 0 6px rgba(245,158,11,0.8))' } : undefined}
-                      aria-label={`标记买入 ${item.stockName || item.stockCode}`}
-                    >
-                      <svg className="h-[13px] w-[13px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        {isLocked ? (
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                        ) : (
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2z" />
-                        )}
-                      </svg>
-                    </Button>
-                  </span>
-                </Tooltip>
-              )}
-              {/* 池条目里没有本账户的记录可删（删也只是删自己那份），直接不给删除入口 */}
-              {onDelete && !item.poolOnly && (
-                <Button
-                  variant="ghost"
-                  size="xsm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete(item.stockCode);
-                  }}
-                  disabled={isDeleting}
-                  className="h-5 w-5 p-0 flex items-center justify-center shrink-0"
-                  aria-label={t('history.deleteRecord', { name: item.stockName || item.stockCode })}
-                >
-                  <svg className="h-[13px] w-[13px] text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
-                </Button>
-              )}
-            </div>
           {/* 第2行：实时价格（加大加粗） */}
           {!isMarketReview && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {quote ? (
                 <span 
                   className="inline-flex items-center gap-1 font-mono text-[14px] font-bold tracking-tight tabular-nums"
@@ -747,7 +776,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 预测 / 实时 OHLC + LC（低→收）：照搬「T+0 实时监控矩阵」的展示口径，紧贴价格行下方；
               LC 涨幅单独换行，避免和四价抢宽度导致数字被截断 */}
           {!isMarketReview && (hasPredOhlc || hasDayOhlc) && (
-            <div className="mt-1 flex flex-col gap-1" data-testid="stock-bar-ohlc">
+            <div className="flex flex-col gap-1" data-testid="stock-bar-ohlc">
               {ohlcRows.filter((row) => row.visible).map((row) => (
                 <Tooltip key={row.key} content={row.hint} className="w-full">
                   <div className="flex w-full flex-col gap-0.5" data-testid={`stock-bar-${row.key}-ohlc`}>
@@ -788,7 +817,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 第2.5行：照搬/重跑、评级变化、数据陈旧等辅助标签单独成行，避免遮挡名称与代码 */}
           {hasAuxTags && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
               {!item.poolOnly && item.poolNewerAt ? (
                 <span
                   data-testid="stock-bar-pool-newer"
@@ -845,7 +874,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 技术指标 + 筹码数据：补充 MACD/RSI/KDJ 数值与筹码集中度/获利/主力动向；悬浮查看关联性分析 */}
           {!isMarketReview && (techIndicatorText || chipDetailText) && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md bg-black/5 dark:bg-white/5 border border-border/30 px-1.5 py-1 text-[9px] leading-snug text-muted-text">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border/30 bg-black/[0.03] px-2 py-1 text-[9px] leading-snug text-muted-text dark:bg-white/[0.04]">
               {coherenceTooltip ? (
                 <Tooltip content={coherenceTooltip}>
                   <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -866,17 +895,17 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 市场状态：开市状态 + 交易日（仅开市时突出开盘信息，非开市弱化） */}
           {isMarketReview && (item.operationAdvice || item.sentimentScore) && (
-            <div className="mt-1 flex items-start gap-1.5 rounded-md bg-surface/40 border border-border/30 px-2 py-1 text-[11px] text-muted-text">
+            <div className="flex items-start gap-1.5 rounded-md border border-amber-500/20 bg-amber-500/[0.05] px-2 py-1 text-[10px] leading-snug text-secondary-text">
               <span className="shrink-0 font-semibold text-amber-500/90">{uiText('auto.components.1523')}</span>
               <span className="min-w-0 flex-1 leading-snug">{item.operationAdvice || `当前情绪得分：${item.sentimentScore}`}</span>
             </div>
           )}
           {quote && (
-            <div className={`mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[9px] leading-none ${quote.isTrading ? 'text-emerald-500/90' : 'text-muted-text/45'}`}>
+            <div className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[9px] leading-none ${quote.isTrading ? 'text-emerald-500/90' : 'text-muted-text/45'}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${quote.isTrading ? 'bg-emerald-400 animate-pulse' : 'bg-muted-text/40'}`} />
               <span className="font-semibold">{marketPhaseLabel}</span>
               {isQuoteStale(quote) && (
-                <span className="px-1 py-0.5 rounded ring-1 shrink-0 bg-yellow-500/15 text-yellow-500 ring-yellow-500/30">
+                <span className="shrink-0 rounded bg-yellow-500/15 px-1 py-0.5 text-yellow-500 ring-1 ring-yellow-500/30">
                   {uiText('auto.components.1273')}
                 </span>
               )}
@@ -884,8 +913,14 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               {quote.isTrading && quote.open != null && (
                 <span className="font-mono">{uiText('auto.components.1459')} {quote.open.toFixed(2)}</span>
               )}
-              {quote.isTrading && t0Signal && t0Signal.action !== 'NO_TRADE' && (
-                <span className={`ml-auto font-semibold shrink-0 ${
+            </div>
+          )}
+
+          {/* 做T操作：标题（信号 + 分数）与低吸/高抛/止损价分两层，窄栏也不会挤成一行 */}
+          {quote?.isTrading && t0Signal && t0Signal.action !== 'NO_TRADE' && (
+            <div className="flex flex-col gap-1 rounded-md border border-primary/15 bg-primary/5 px-2 py-1 text-[9px] leading-snug text-secondary-text">
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <span className={`truncate font-semibold ${
                   t0Signal.action === 'SELL_T' ? 'text-danger' : t0Signal.action === 'BUY_T' ? 'text-success' : 'text-muted-text/70'
                 }`}>
                   {t0Signal.action === 'SELL_T' && '↓ 做T高抛'}
@@ -893,39 +928,35 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   {t0Signal.action === 'HOLD' && '· 做T观望'}
                   {t0Signal.action === 'WATCH_SPIKE' && '⚡ 急冲观察'}
                   {t0Signal.action === 'BACK_VWAP' && '↔ 贴均操作'}
-                  <span className="font-mono ml-0.5">{t0Signal.score}</span>
                 </span>
-              )}
-            </div>
-          )}
-
-          {/* 做T操作提示：低吸/高抛/止损价（仅开市且有可执行价时展示） */}
-          {quote?.isTrading && t0Signal && t0Signal.action !== 'NO_TRADE' && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md bg-primary/5 border border-primary/15 px-1.5 py-1 text-[9px] leading-snug text-secondary-text">
-              {t0Signal.entryHint && (
-                <span className="flex items-center gap-0.5">
-                  <span className="font-semibold text-success shrink-0">{uiText('auto.components.1524')}</span>
-                  <span className="font-mono">{t0Signal.entryHint}</span>
-                </span>
-              )}
-              {t0Signal.exitHint && (
-                <span className="flex items-center gap-0.5">
-                  <span className="font-semibold text-danger shrink-0">{uiText('auto.components.1525')}</span>
-                  <span className="font-mono">{t0Signal.exitHint}</span>
-                </span>
-              )}
-              {t0Signal.stopHint && (
-                <span className="flex items-center gap-0.5">
-                  <span className="font-semibold text-amber-400 shrink-0">{uiText('auto.components.1264')}</span>
-                  <span className="font-mono">{t0Signal.stopHint}</span>
-                </span>
-              )}
+                <span className="shrink-0 font-mono font-semibold text-muted-text">{t0Signal.score}</span>
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                {t0Signal.entryHint && (
+                  <span className="flex items-center gap-0.5">
+                    <span className="shrink-0 font-semibold text-success">{uiText('auto.components.1524')}</span>
+                    <span className="font-mono">{t0Signal.entryHint}</span>
+                  </span>
+                )}
+                {t0Signal.exitHint && (
+                  <span className="flex items-center gap-0.5">
+                    <span className="shrink-0 font-semibold text-danger">{uiText('auto.components.1525')}</span>
+                    <span className="font-mono">{t0Signal.exitHint}</span>
+                  </span>
+                )}
+                {t0Signal.stopHint && (
+                  <span className="flex items-center gap-0.5">
+                    <span className="shrink-0 font-semibold text-amber-400">{uiText('auto.components.1264')}</span>
+                    <span className="font-mono">{t0Signal.stopHint}</span>
+                  </span>
+                )}
+              </div>
             </div>
           )}
 
           {/* 迷你分时图：仅开市时展示（非交易时段不拉取，控制请求量） */}
           {quote?.isTrading && (
-            <div className="mt-1 flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
               <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-muted-text/60 select-none">{uiText('auto.components.410')}</span>
               <div className="min-w-0 flex-1">
                 <IntradayMiniChart stockCode={item.stockCode} height={36} />
@@ -936,7 +967,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 持仓行（独立一行，避免与股价/涨浮同行越界） */}
           {lockedInfo && quote?.price != null && (
             <>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span
                 role={onManage ? 'button' : undefined}
                 tabIndex={onManage ? 0 : undefined}
@@ -991,7 +1022,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               )}
             </div>
             {stopTriggered && (
-              <div className="mt-1 flex items-start gap-1 rounded-md border border-danger/30 bg-danger/5 px-1.5 py-1 text-[9px] leading-snug text-danger">
+              <div className="flex items-start gap-1 rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[9px] leading-snug text-danger">
                 <span className="shrink-0 font-bold">{uiText('auto.components.1529')}</span>
                 <span className="min-w-0 flex-1">{stopCutAdvice}</span>
               </div>
@@ -1001,7 +1032,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 价值时效信号：何时持有 / 何时卖出 */}
           {assessment?.rating && (assessment.hold_signal || assessment.sell_signal) && (
-            <div className="mt-1 flex flex-col gap-0.5 rounded-md bg-surface/40 border border-border/30 px-1.5 py-1">
+            <div className={`${CARD_INFO_BLOCK} text-secondary-text`}>
               <span className="flex items-start gap-1 text-[9px] leading-snug text-secondary-text">
                 <span className="shrink-0 font-semibold text-emerald-500/90">{uiText('auto.components.1530')}</span>
                 <Tooltip content={assessment.hold_signal} className="min-w-0 flex-1">
@@ -1021,7 +1052,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {assessment?.rating && assessment.factors && assessment.score != null && (
             <div
               data-testid="stock-card-factors"
-              className="mt-1 flex items-center gap-1.5 rounded-md bg-surface/40 border border-border/30 px-1.5 py-1"
+              className="flex min-w-0 items-center gap-1.5 rounded-md border border-border/30 bg-black/[0.03] px-2 py-1 text-[9px] leading-snug dark:bg-white/[0.04]"
             >
               <Tooltip
                 content={`时效价值分 ${assessment.score.toFixed(1)}：≥62 高价值（值得入手）/ <62 低价值（完全远离）；每日开盘后/收盘后自动更新`}
@@ -1055,7 +1086,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 3日上涨趋势与涨幅预测（交易范式、波动率区间与背离深度融合） */}
           {forecast && forecast.available && (
-            <div className="mt-1 flex items-center justify-between rounded-md bg-sky-500/5 border border-sky-500/20 px-1.5 py-1 text-[9px]">
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-[9px]">
               <Tooltip
                 content={
                   <div className="space-y-1 text-[11px] p-1 max-w-[260px]">
@@ -1122,7 +1153,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 分红红利机会与权益获取条件 */}
           {dividend && dividend.has_dividend_opportunity && (
-            <div className={`mt-1 flex flex-col gap-0.5 rounded-md px-1.5 py-1 text-[9px] border ${
+            <div className={`flex flex-col gap-0.5 rounded-md border px-2 py-1 text-[9px] ${
               dividend.is_near_term_3d
                 ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
                 : 'bg-emerald-500/5 border-emerald-500/20 text-secondary-text'
@@ -1147,8 +1178,8 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 游资席位、牛散与私募：持有变化、保有量与入场线索 */}
           {!isMarketReview && <StockBarPeopleSignal signal={youziSignal} />}
 
-          {/* 第3行：分类与阶段、竞价与时间拆成两行，避免窄栏互相挤压 */}
-          <div className="mt-2 space-y-1.5" data-testid="history-card-meta">
+          {/* 页脚：与正文之间用分隔线划出边界；上行 = 分类 + 阶段徽标，下行 = 竞价/时间/次数 + 操作条 */}
+          <div className="flex flex-col gap-1.5 border-t border-border/25 pt-1.5" data-testid="history-card-meta">
             <div className="flex min-w-0 items-center gap-1.5">
               {!isMarketReview && resolvedCategoryTag && (
                 <StockCategoryTag
@@ -1177,25 +1208,29 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text/80">
-              {!isMarketReview && callAuctionEvaluation && (
-                <CallAuctionBadge
-                  evaluation={callAuctionEvaluation}
-                  stockCode={item.stockCode}
-                  size="xs"
-                  className="min-w-0 max-w-full"
-                />
-              )}
-              {item.lastAnalysisTime && (
-                <span className="whitespace-nowrap">
-                  {formatDateTime(item.lastAnalysisTime)}
-                </span>
-              )}
-              {item.analysisCount > 1 && (
-                <span className="whitespace-nowrap">
-                  {t('history.analysisCount', { count: item.analysisCount })}
-                </span>
-              )}
+            {/* 操作条为常驻槽位：无操作按钮时也保留同等行高，卡片高度不随悬停状态变化 */}
+            <div className="flex min-h-5 min-w-0 items-center justify-between gap-2">
+              <div className={`${CARD_CHIP_ROW} text-muted-text/80`}>
+                {!isMarketReview && callAuctionEvaluation && (
+                  <CallAuctionBadge
+                    evaluation={callAuctionEvaluation}
+                    stockCode={item.stockCode}
+                    size="xs"
+                    className="min-w-0 max-w-full"
+                  />
+                )}
+                {item.lastAnalysisTime && (
+                  <span className="whitespace-nowrap">
+                    {formatDateTime(item.lastAnalysisTime)}
+                  </span>
+                )}
+                {item.analysisCount > 1 && (
+                  <span className="whitespace-nowrap">
+                    {t('history.analysisCount', { count: item.analysisCount })}
+                  </span>
+                )}
+              </div>
+              {cardActions}
             </div>
           </div>
 

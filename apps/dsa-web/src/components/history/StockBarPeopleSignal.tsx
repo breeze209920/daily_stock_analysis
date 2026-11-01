@@ -56,7 +56,7 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
   return (
     <div
       data-testid="stock-bar-people-signal"
-      className="mt-1 rounded-md border border-violet-500/20 bg-violet-500/[0.04] px-1.5 py-1"
+      className="rounded-md border border-violet-500/20 bg-violet-500/[0.04] px-2 py-1"
     >
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[9px] leading-none">
         <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-violet-400">

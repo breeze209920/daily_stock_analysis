@@ -110,6 +110,8 @@ const getInitialPinnedStocks = (): string[] => {
  * （开关打开后）优先级头"三路来源 —— 只按"最新"堆 N 条，价值密度太低。
  */
 const POOL_BAR_LIMIT = 30;
+/** 个股栏历史记录单次拉取上限（后端 /history/stocks 的 limit 上限为 500） */
+const STOCK_BAR_FULL_LIMIT = 500;
 /** 「本账户点开过的池报告」本地台账：键 + 上限（池条目会被更新的挤出榜单，看过的得钉住） */
 const POOL_VIEWED_KEY = 'dsa_pool_viewed_stocks';
 const MAX_VIEWED_POOL_STOCKS = 40;
@@ -288,7 +290,9 @@ async function fetchStockBarAndPool(
 ): Promise<{ items: StockBarItem[]; poolItems: StockBarItem[] }> {
   const asked = poolRequestCodes(ownedKnown);
   const [response, first] = await Promise.all([
-    historyApi.getStockBarList(params, options),
+    // 排序需要「全量本地浏览记录」：显式拉满后端上限（/history/stocks 默认只给 200 条，
+    // 只取一页会让排序在增量数据上计算，卡片看起来漏排名）。后端 limit 上限为 500。
+    historyApi.getStockBarList({ ...params, limit: STOCK_BAR_FULL_LIMIT }, options),
     fetchPoolBarItems(asked),
   ]);
   const ownedFresh = barOwnedCodes(response.items);
@@ -1657,7 +1661,8 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     const ownedKnown = barOwnedCodes(state.stockBarItems);
     const params = { startDate: getRecentStartDate(90), endDate: getTodayInShanghai() };
     const asked = poolRequestCodes(ownedKnown);
-    const accountPromise = historyApi.getStockBarList(params, { silent: true });
+    // 同 fetchStockBarAndPool：排序要在全量浏览记录上算，这里也必须拉满后端上限
+    const accountPromise = historyApi.getStockBarList({ ...params, limit: STOCK_BAR_FULL_LIMIT }, { silent: true });
     const poolPromise = fetchPoolBarItems(asked);
     let historySettled = false;
     let poolSettled = false;
