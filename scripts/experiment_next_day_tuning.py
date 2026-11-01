@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from datetime import datetime
 from functools import partial
@@ -83,10 +84,25 @@ GATES = {"final": GATE, "short": GATE_SHORT}
 
 def load_samples(db_path: Path, *, days: int, limit: int, tier: str,
                  keep_anomaly: bool) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
-    """读台账并转成实验样本；返回 (samples, 过滤计数)。"""
+    """读台账并转成实验样本；返回 (samples, 过滤计数)。
+
+    ``db_path`` 必须真正决定读哪个库。``list_recent`` 走 ``next_day_ledger._connect()``，
+    后者只认 ``KRONOS_NEXT_DAY_LEDGER_PATH`` 环境变量或默认 ``data/kronos_next_day_ledger.db``；
+    此前 ``--ledger`` 只做存在性检查，换库时仍静默读默认库（2026-11-01 复算踩到：
+    指定 33MB 生产副本却读到本地 4.7MB 旧库，样本从 62,152 掉到 6,710）。这里显式注入，
+    结束后恢复原值，避免污染调用方。
+    """
     from src.services.kronos.next_day_ledger import list_recent
 
-    rows = list_recent(days=days, limit=limit)
+    previous = os.environ.get("KRONOS_NEXT_DAY_LEDGER_PATH")
+    os.environ["KRONOS_NEXT_DAY_LEDGER_PATH"] = str(db_path)
+    try:
+        rows = list_recent(days=days, limit=limit)
+    finally:
+        if previous is None:
+            os.environ.pop("KRONOS_NEXT_DAY_LEDGER_PATH", None)
+        else:
+            os.environ["KRONOS_NEXT_DAY_LEDGER_PATH"] = previous
     counts = {"rows": len(rows), "incomplete": 0, "anomaly": 0, "tier": 0, "kept": 0}
     samples: List[Dict[str, Any]] = []
     for r in rows:
