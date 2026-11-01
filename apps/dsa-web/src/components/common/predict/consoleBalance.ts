@@ -10,19 +10,16 @@ export const BALANCE_THRESHOLD_PX = 72;
 /** 一步调整至少要减少这么多像素的高度差，否则视为无效，宁可不改。 */
 const BALANCE_MIN_GAIN_PX = 12;
 
-/** 找平可动用的块：核心洞察收放、下下交易日左移右、最后一档纵向压缩。 */
-export type ConsoleBalanceStep = 'hide' | 'show' | 'second-right' | 'compact' | 'stop';
+/** 找平可动用的块：下下交易日左移右、最后一档纵向压缩。 */
+export type ConsoleBalanceStep = 'second-right' | 'compact' | 'stop';
 
 export interface ConsoleBalanceInput {
   /** 左栏内容高度（各子块从首到末的实际跨度，不含拉伸留白） */
   leftHeight: number;
   /** 右栏内容高度 */
   rightHeight: number;
-  /** 核心洞察展开态的正文高度；已收起或无法测量时传 null */
-  coreInsightHeight: number | null;
   /** 「下下交易日预测」块高度 */
   secondDayHeight: number | null;
-  coreInsightHidden: boolean;
   secondMovedRight: boolean;
   /** 当前已进入纵向压缩的一栏；none 表示尚未压缩 */
   compactSide: 'none' | 'left' | 'right';
@@ -34,8 +31,8 @@ export interface ConsoleBalanceInput {
 /**
  * 决定下一步找平动作。
  *
- * 单项 72px 阈值只能判断「要不要动」，动完之后右栏往往仍高出 100px 左右：
- * 核心洞察收起只是第一步，所以这里按「预估调整后的残余高度差」挑最优动作，
+ * 单项 72px 阈值只能判断「要不要动」，动完之后右栏往往仍高出 100px 左右。
+ * 这里按「预估调整后的残余高度差」挑最优动作，
  * 并且要求至少有 {@link BALANCE_MIN_GAIN_PX} 的净收益，避免为一个几乎等高的
  * 布局来回搬内容。搬动「下下交易日预测」（左→右）会让一栏减少、另一栏等量增加，
  * 因此它对高度差的影响是块高的两倍。
@@ -46,12 +43,8 @@ export function decideConsoleBalanceStep(input: ConsoleBalanceInput): ConsoleBal
   if (!Number.isFinite(diff) || Math.abs(diff) <= threshold) return 'stop';
 
   const candidates: Array<{ step: ConsoleBalanceStep; delta: number }> = [];
-  const { coreInsightHeight, secondDayHeight } = input;
+  const { secondDayHeight } = input;
 
-  if (coreInsightHeight != null && coreInsightHeight > 0) {
-    // 收起让右栏变矮，展开让右栏变高
-    candidates.push({ step: input.coreInsightHidden ? 'show' : 'hide', delta: input.coreInsightHidden ? coreInsightHeight : -coreInsightHeight });
-  }
   if (!input.secondMovedRight && secondDayHeight != null && secondDayHeight > 0 && input.leftHeight > 0) {
     candidates.push({ step: 'second-right', delta: 2 * secondDayHeight });
   }

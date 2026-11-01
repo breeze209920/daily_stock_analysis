@@ -126,21 +126,30 @@ def test_page_snapshot_is_idempotent_per_run_and_truncates(isolated_dirs):
         visited_segments=2,
         total_segments=5,
         coverage={"sections": 2},
-        items=[{"i": index} for index in range(3)],
+        # 分片账本按 itemKey 幂等合并，无稳定 key 的条目会被拒收（itemsRejected）。
+        items=[{"itemKey": f"k{index}", "i": index} for index in range(3)],
     )
     stored = crawler_api.save_page_snapshot(first)
     assert stored["storedItems"] == 3
     assert stored["complete"] is False
 
-    second = first.model_copy(update={"round": 2, "progress": 1.0, "complete": True, "items": [{"i": 9}]})
+    second = first.model_copy(
+        update={
+            "round": 2,
+            "progress": 1.0,
+            "complete": True,
+            "items": [{"itemKey": "k0", "i": 0}, {"itemKey": "k3", "i": 3}],
+        }
+    )
     crawler_api.save_page_snapshot(second)
 
-    latest = crawler_api.latest_page_snapshot("600519", max_items=1)
+    latest = crawler_api.latest_page_snapshot("600519", max_items=10)
     assert latest is not None
     assert latest["runId"] == "run-20261024-a"
     assert latest["scanRound"] == 2
     assert latest["complete"] is True
-    assert latest["itemCount"] == 1
+    # 重复的 k0 不新增，k3 追加 → 3 + 1 = 4（旧版「后一片覆盖前一片」的断言已随合并语义改写）
+    assert latest["itemCount"] == 4
     assert latest["itemsTruncated"] is False
 
     many = crawler_api.PageSnapshotUpload(
@@ -148,7 +157,7 @@ def test_page_snapshot_is_idempotent_per_run_and_truncates(isolated_dirs):
         run_id="run-20261024-b",
         progress=1.0,
         complete=True,
-        items=[{"i": index} for index in range(5)],
+        items=[{"itemKey": f"m{index}", "i": index} for index in range(5)],
     )
     crawler_api.save_page_snapshot(many)
     truncated = crawler_api.latest_page_snapshot("600519", max_items=2)
