@@ -242,6 +242,38 @@ describe('StockBar 实时风控预警', () => {
     }));
   });
 
+  it('新增目标价提醒不会把已经在上方的现价误判为「上穿」', async () => {
+    // 无持仓：只验证目标价链路，避免止盈/止损提醒干扰断言
+    getLockedStocksMock.mockResolvedValue({ success: true, data: [] });
+
+    // 阶段 1：存在一个远离现价的提醒，基准价记录在 90
+    getStockPriceAlertsMock.mockReturnValue([
+      { id: 'a1', stockCode: '600519', targetPrice: 200, direction: 'above', createdAt: 1 },
+    ]);
+    quotesRef.value = new Map([['600519', { price: 90, changePct: 0 }]]);
+    const { rerender } = renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => expect(screen.getAllByText('贵州茅台 (600519)').length).toBeGreaterThan(0));
+
+    // 阶段 2：提醒被移除，价格一路上行到 120 —— 基准价必须继续随行情刷新
+    getStockPriceAlertsMock.mockReturnValue([]);
+    quotesRef.value = new Map([['600519', { price: 120, changePct: 0 }]]);
+    rerender(<StockBar items={[baseItem('600519', '贵州茅台')]} isLoading={false} onItemClick={vi.fn()} />);
+    await waitFor(() => expect(removePriceAlertMock).not.toHaveBeenCalled());
+
+    // 阶段 3：用户新增目标价 100，现价 120 早已在上方 → 不能算作上穿
+    getStockPriceAlertsMock.mockReturnValue([
+      { id: 'a2', stockCode: '600519', targetPrice: 100, direction: 'above', createdAt: 2 },
+    ]);
+    quotesRef.value = new Map([['600519', { price: 120.5, changePct: 0 }]]);
+    rerender(<StockBar items={[baseItem('600519', '贵州茅台')]} isLoading={false} onItemClick={vi.fn()} />);
+
+    await waitFor(() => expect(removePriceAlertMock).not.toHaveBeenCalled());
+    expect(notification.info).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('目标价提醒'),
+    }));
+    expect(sendNotificationMock).not.toHaveBeenCalled();
+  });
+
   it('预警日志可清空', async () => {
     quotesRef.value = new Map([['600519', { price: 115, changePct: 2, volumeRatio: 1.2 }]]);
     renderBar([baseItem('600519', '贵州茅台')]);

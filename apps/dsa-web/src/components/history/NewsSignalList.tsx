@@ -68,7 +68,7 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
             type="button"
             onClick={onRefresh}
             disabled={isLoading}
-            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-muted-text transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] text-muted-text transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`} />
             {uiText('auto.components.547')}

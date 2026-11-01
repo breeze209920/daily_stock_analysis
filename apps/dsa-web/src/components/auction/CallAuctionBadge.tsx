@@ -99,7 +99,9 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
         </span>
       </div>
 
-      {/* 集合竞价上下排成交量解构 */}
+      {/* 集合竞价上下排成交量解构：仅在真实竞价数据可用时展示；
+          推断/兜底档没有量能明细，展示占位数字会误导用户 */}
+      {!is_fallback && (
       <div className="space-y-1.5 bg-muted/20 p-2 rounded-lg border border-border/30">
         <div className="flex items-center justify-between text-[11px] text-muted-text">
           <span>{uiText('auto.components.36')}</span>
@@ -130,6 +132,7 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* 研判依据 */}
       {reason && (

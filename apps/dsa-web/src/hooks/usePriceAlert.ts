@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { areStockCodesEquivalent } from '../utils/stockCode';
 
 export type AlertDirection = 'above' | 'below';
 
@@ -61,7 +62,9 @@ export function removePriceAlert(id: string): void {
 
 /** 查询某只股票的全部目标价提醒 */
 export function getStockPriceAlerts(stockCode: string): PriceAlertConfig[] {
-  return loadPriceAlerts().filter((a) => a.stockCode === stockCode);
+  // 台账里的代码可能来自不同入口（`HK00700` / `00700.HK` / `SH600519`），
+  // 全等比较会让「写法不同的同一只票」查不到自己的提醒。
+  return loadPriceAlerts().filter((a) => areStockCodesEquivalent(a.stockCode, stockCode));
 }
 
 /** 请求浏览器通知权限（一次性） */
@@ -100,7 +103,7 @@ export function usePriceAlert(stockCode: string | null | undefined, currentPrice
     lastPriceRef.current = currentPrice;
     if (prev === null) return; // 首次不触发
 
-    const myAlerts = alerts.filter((a) => a.stockCode === stockCode);
+    const myAlerts = alerts.filter((a) => areStockCodesEquivalent(a.stockCode, stockCode));
     for (const alert of myAlerts) {
       const wasAbove = prev >= alert.targetPrice;
       const wasBelow = prev <= alert.targetPrice;

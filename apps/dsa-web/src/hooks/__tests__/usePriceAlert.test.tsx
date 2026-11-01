@@ -53,6 +53,16 @@ describe('price alert persistence helpers', () => {
     expect(getStockPriceAlerts('600519')).toHaveLength(1);
     expect(getStockPriceAlerts('none')).toHaveLength(0);
   });
+
+  it('matches alerts across equivalent code spellings', () => {
+    savePriceAlerts([
+      seedAlert({ stockCode: '00700.HK' }),
+      seedAlert({ id: 'a2', stockCode: 'SH600519' }),
+    ]);
+    expect(getStockPriceAlerts('HK00700')).toHaveLength(1);
+    expect(getStockPriceAlerts('600519')).toHaveLength(1);
+    expect(getStockPriceAlerts('HK01810')).toHaveLength(0);
+  });
 });
 
 describe('usePriceAlert hook', () => {

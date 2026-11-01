@@ -12,8 +12,9 @@ import type { EngineSignalItem } from '../../api/stocks';
 import type { TrendForecastItem, DividendOpportunityItem } from '../../api/stockForecast';
 import { motion } from 'framer-motion';
 import { calcCES, reconcileForecastTrend } from '../../utils/compositeSignal';
-import { calcT0WatchlistSignal } from '../../utils/t0WatchlistSignal';
-import { buildPredictionQuote } from '../../utils/predictionBasis';
+import { buildPredictionQuote, isUsablePrediction } from '../../utils/predictionBasis';
+import { resolveStopLoss, resolveT0Opportunity } from '../../utils/stockBarSignals';
+import { DEFAULT_ALERT_PREFS } from '../../utils/alertPrefs';
 import { isQuoteStale } from '../../utils/realtime';
 import { IntradayMiniChart } from '../charts/IntradayMiniChart';
 import type { MA5StrategyResult } from '../../utils/ma5Strategy';
@@ -100,6 +101,20 @@ function cleanDisplayName(raw: any, fallback = ''): string {
   return str.replace(/^['"]+|['"]+$/g, '') || fallback;
 }
 
+/**
+ * 是否处于 A 股集合竞价窗口（09:15–09:25 北京时间，仅工作日）。
+ *
+ * 卡面没有真实竞价量能数据源，竞价徽标只做形态推断；窗口外（收盘后、
+ * 夜间、午休）必须隐藏，避免把推断结果当成实时竞价展示。
+ */
+function isCallAuctionWindow(now = new Date()): boolean {
+  const beijing = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Shanghai' }));
+  const day = beijing.getDay();
+  if (day === 0 || day === 6) return false;
+  const minutes = beijing.getHours() * 60 + beijing.getMinutes();
+  return minutes >= 9 * 60 + 15 && minutes <= 9 * 60 + 25;
+}
+
 interface StockBarItemProps {
   item: StockBarItemType;
   isViewing: boolean;
@@ -116,6 +131,8 @@ interface StockBarItemProps {
   isPinned?: boolean;
   /** 持仓信息（成本价/数量/浮动盈亏%），有值则展示"持仓"徽章与盈亏 */
   lockedInfo?: { buyPrice: number; volume: number; profitPct: number; industry?: string } | null;
+  /** 全局止损线（负数，%）：与顶部「触及止损」摘要共用同一阈值 */
+  stopLossPct?: number;
   /** 点击持仓徽章打开持仓管理（加仓/减仓/清仓/目标价提醒） */
   onManage?: (code: string, name: string) => void;
   /** 个股价值时效评估（三档评级 + 持有/卖出信号） */
@@ -166,6 +183,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   onPin,
   isPinned = false,
   lockedInfo = null,
+  stopLossPct = DEFAULT_ALERT_PREFS.stopLossPct,
   onManage,
   assessment = null,
   engineSignal,
@@ -201,15 +219,18 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
   // 预测 / 实时 OHLC + LC（低→收）：与「T+0 实时监控矩阵」同一口径。
   // 预测取下一交易日固定评分快照；实时「收」盘中为最新价，收盘后为当日收盘。
+  // 降级预测（新股统计先验）不参与任何判定，卡面也不展示，避免「看到的预测」与
+  // 「参与 CES/做T/止损判定的行情」不是同一份数据。
+  const usablePrediction = isUsablePrediction(prediction) ? prediction : null;
   const predOhlcPoints = [
-    { key: 'open', label: 'O', value: prediction?.open ?? null },
-    { key: 'high', label: 'H', value: prediction?.high ?? null },
-    { key: 'low', label: 'L', value: prediction?.low ?? null },
-    { key: 'close', label: 'C', value: prediction?.close ?? null },
+    { key: 'open', label: 'O', value: usablePrediction?.open ?? null },
+    { key: 'high', label: 'H', value: usablePrediction?.high ?? null },
+    { key: 'low', label: 'L', value: usablePrediction?.low ?? null },
+    { key: 'close', label: 'C', value: usablePrediction?.close ?? null },
   ];
   const hasPredOhlc = predOhlcPoints.some((point) => point.value != null && point.value > 0);
-  const predLcPct = prediction?.low != null && prediction.low > 0 && prediction.close != null
-    ? ((prediction.close - prediction.low) / prediction.low) * 100
+  const predLcPct = usablePrediction?.low != null && usablePrediction.low > 0 && usablePrediction.close != null
+    ? ((usablePrediction.close - usablePrediction.low) / usablePrediction.low) * 100
     : null;
   const dayOhlcPoints = [
     { key: 'open', label: 'O', value: quote?.open ?? null },
@@ -225,9 +246,9 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     {
       key: 'pred',
       label: uiText('stockBar.ohlcPred'),
-      hint: `${uiText('stockBar.ohlcPredHint')}${prediction?.targetDate ? ` · ${prediction.targetDate}` : ''}`,
+      hint: `${uiText('stockBar.ohlcPredHint')}${usablePrediction?.targetDate ? ` · ${usablePrediction.targetDate}` : ''}`,
       points: predOhlcPoints,
-      base: prediction?.prevClose ?? null,
+      base: usablePrediction?.prevClose ?? null,
       pct: predLcPct,
       accent: true,
       visible: hasPredOhlc,
@@ -273,8 +294,8 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   // ── CES 综合入场评分（预测口径：与顶部「预测盯盘」统计、卡片预测四价同源）
   // 有可用预测四价时按预测收盘 / 预测高低开判定，缺预测时回落到实时行情
   const signalQuote = React.useMemo(
-    () => buildPredictionQuote(quote, prediction) ?? quote ?? null,
-    [quote, prediction],
+    () => buildPredictionQuote(quote, usablePrediction) ?? quote ?? null,
+    [quote, usablePrediction],
   );
   const ces = React.useMemo(() => {
     return item.action ? calcCES({
@@ -308,8 +329,12 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   const isExtreme = !!ces;
   const haloColor = ces?.haloColor ?? '';
 
-  // ── 实时做T信号（确定性规则引擎，无滚动历史时自动退化为快照判定） ──
-  const t0Signal = React.useMemo(() => (quote ? calcT0WatchlistSignal(quote) : null), [quote]);
+  // ── 实时做T信号（与顶部「做T信号」摘要共用同一判定与口径） ──
+  const t0Opportunity = React.useMemo(
+    () => resolveT0Opportunity({ quote, prediction: usablePrediction }),
+    [quote, usablePrediction],
+  );
+  const t0Signal = t0Opportunity.signal;
   // 引擎评分列配色：≥62 看多红 / ≤38 看空绿 / 其余中性琥珀（与盯盘卡片一致）
   const engineScoreClass = engineSignal?.score != null
     ? engineSignal.score >= 62
@@ -368,20 +393,26 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     )
     : null;
 
-  // ── 止损位：买入价 -8% 铁律线；盘中最低价击穿即触发离场信号 ──
-  const stopPrice = lockedInfo && lockedInfo.buyPrice > 0 ? lockedInfo.buyPrice * 0.92 : null;
-  const stopTriggered = stopPrice != null && quote?.low != null && quote.low > 0 && quote.low <= stopPrice;
+  // ── 止损位：全局止损线（默认 -5%，与顶部摘要同一阈值与参考价） ──
+  const stopState = resolveStopLoss({
+    buyPrice: lockedInfo?.buyPrice,
+    quote,
+    prediction: usablePrediction,
+    stopLossPct,
+  });
+  const stopPrice = stopState.stopPrice;
+  const stopTriggered = stopState.triggered;
   // 逼近止损：未击穿但当前价距止损位不足 2% → 黄色预警
-  const stopDistancePct = stopPrice != null && quote?.price != null && quote.price > 0
-    ? ((quote.price - stopPrice) / stopPrice) * 100
-    : null;
+  const stopDistancePct = stopState.distancePct;
 
   // ── 早盘集合竞价量能形态智能量化与推断 ──
   const callAuctionEvaluation = React.useMemo<CallAuctionEvaluation | null>(() => {
     if (isMarketReview) return null;
-    const changePct = quote?.changePct ?? (item as any)?.changePct ?? 0;
+    // 卡面没有真实竞价量能数据源：只在 09:15–09:25 窗口做形态推断，
+    // 收盘后 / 夜间 / 午休一律不展示，避免把推断结果当成实时竞价数据。
+    if (!isCallAuctionWindow()) return null;
+    const changePct = quote?.changePct ?? 0;
     const volRatio = quote?.volumeRatio ?? 1.0;
-    const turnover = quote?.turnoverRate ?? 0.5;
 
     let pCode = 'neutral_auction';
     let pLabel = '⚖️ 常规均衡竞价';
@@ -389,10 +420,6 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     let pScore = 0;
     let recLabel = '多空均衡·开盘观察';
     let reason = '9:15~9:25 竞价多空双方相对均衡，建议观察开盘分时承接';
-    let matchedVol = 45000;
-    let buyVol = 40000;
-    let sellVol = 35000;
-    let phase2Ratio = 0.65;
 
     if (changePct >= 9.5) {
       pCode = 'limit_up_auction';
@@ -400,55 +427,35 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       pType = 'bullish';
       pScore = 25;
       recLabel = '极强进攻·抢筹入场';
-      reason = '上排未匹配买单巨量封单抢筹，卖方惜售，高概率封板';
-      matchedVol = 20000;
-      buyVol = 200000;
-      sellVol = 5000;
-      phase2Ratio = 0.88;
+      reason = '涨幅接近涨停，竞价形态偏抢筹；未接入实时竞价量能，仅作形态参考';
     } else if (changePct >= 2.0 && volRatio >= 1.5) {
       pCode = 'steady_growth_auction';
       pLabel = '🚀 量能稳增形态';
       pType = 'bullish';
       pScore = 18;
       recLabel = '突破买入·逢低加仓';
-      reason = '9:20后下排匹配量与上排红柱持续放大，资金抢筹意愿坚决';
-      matchedVol = 85000;
-      buyVol = 75000;
-      sellVol = 25000;
-      phase2Ratio = 0.82;
+      reason = '涨幅与量比同步走强，竞价形态偏进攻；未接入实时竞价量能，仅作形态参考';
     } else if (changePct <= -2.0 && volRatio >= 1.5) {
       pCode = 'sell_dump_auction';
       pLabel = '⛔ 卖单暴增防守';
       pType = 'bearish';
       pScore = -30;
       recLabel = '严禁入场·一票否决';
-      reason = '9:20后下排绿色放量砸盘，上排未匹配抛压激增，主力压价出逃';
-      matchedVol = 90000;
-      buyVol = 12000;
-      sellVol = 150000;
-      phase2Ratio = 0.78;
+      reason = '跌幅与量比同步走弱，竞价形态偏防守；未接入实时竞价量能，仅作形态参考';
     } else if (changePct > 1.5 && volRatio < 0.9) {
       pCode = 'bull_trap_auction';
       pLabel = '⚠️ 高位诱多陷阱';
       pType = 'bearish';
       pScore = -25;
       recLabel = '严禁追高·防御观望';
-      reason = '开盘虚高但上排充斥大量未匹配卖单，买方真实接盘乏力';
-      matchedVol = 60000;
-      buyVol = 18000;
-      sellVol = 80000;
-      phase2Ratio = 0.60;
+      reason = '涨幅偏高但量比不足，竞价形态偏诱多；未接入实时竞价量能，仅作形态参考';
     } else if (changePct < 0 && volRatio <= 0.6) {
       pCode = 'washout_shakeout';
       pLabel = '🛡️ 缩量洗盘诱空';
       pType = 'bullish';
       pScore = 12;
       recLabel = '逢低潜伏·分批低吸';
-      reason = '价格微跌但上下排量能极度萎缩，抛压枯竭，主力恐慌洗盘吸筹';
-      matchedVol = 30000;
-      buyVol = 15000;
-      sellVol = 10000;
-      phase2Ratio = 0.45;
+      reason = '小幅下跌且量比萎缩，竞价形态偏洗盘；未接入实时竞价量能，仅作形态参考';
     }
 
     return {
@@ -461,16 +468,21 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       entry_weight: 0.85,
       entry_recommendation: 'observe',
       recommendation_label: recLabel,
-      matched_volume: matchedVol,
-      unmatched_buy_volume: buyVol,
-      unmatched_sell_volume: sellVol,
-      phase2_ratio: phase2Ratio,
-      buy_pressure_ratio: buyVol / (buyVol + sellVol + 1),
-      auction_turnover_rate: turnover,
+      // 无真实竞价量能：占位为 0，由 CallAuctionBadge 在 is_fallback 时整块隐藏
+      matched_volume: 0,
+      unmatched_buy_volume: 0,
+      unmatched_sell_volume: 0,
+      phase2_ratio: 0,
+      buy_pressure_ratio: 0,
+      auction_turnover_rate: quote?.turnoverRate ?? 0,
       reason,
       evaluated_at: new Date().toISOString(),
+      is_live_auction: false,
+      is_fallback: true,
+      data_source: 'inferred',
+      data_warnings: ['该形态由涨跌幅与量比推断，不含实时竞价量能；量能明细已隐藏。'],
     };
-  }, [isMarketReview, quote, item]);
+  }, [isMarketReview, quote, item.stockCode]);
   const stopNear = !stopTriggered && stopDistancePct != null && stopDistancePct >= 0 && stopDistancePct <= 2;
   const stopCutAdvice = stopPrice != null
     ? `已跌破止损位 ${stopPrice.toFixed(2)}：建议当日反弹减仓 50%，剩余仓位若再破日内低点则清仓离场，避免深套。`
@@ -573,11 +585,11 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               size="xsm"
               onClick={(e) => {
                 e.stopPropagation();
-                onReanalyze(item.stockCode, item.stockName || item.stockCode);
+                onReanalyze(item.stockCode, stockName);
               }}
               disabled={isDeleting}
               className="h-4 w-4 p-0 flex items-center justify-center shrink-0"
-              aria-label={`重新分析 ${item.stockName || item.stockCode}`}
+              aria-label={`重新分析 ${stockName}`}
             >
               <svg className="h-3 w-3 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -926,8 +938,11 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           )}
 
           {/* 做T操作：标题（信号 + 分数）与低吸/高抛/止损价分两层，窄栏也不会挤成一行 */}
-          {quote?.isTrading && t0Signal && t0Signal.action !== 'NO_TRADE' && (
-            <div className="flex flex-col gap-1 rounded-md border border-primary/15 bg-primary/5 px-2 py-1 text-[9px] leading-snug text-secondary-text">
+          {(t0Opportunity.basis === 'prediction' || quote?.isTrading) && t0Signal && t0Signal.action !== 'NO_TRADE' && (
+            <div
+              className="flex flex-col gap-1 rounded-md border border-primary/15 bg-primary/5 px-2 py-1 text-[9px] leading-snug text-secondary-text"
+              title="做T信号按下一交易日预测四价判定（与顶部摘要同源）"
+            >
               <div className="flex min-w-0 items-center justify-between gap-2">
                 <span className={`truncate font-semibold ${
                   t0Signal.action === 'SELL_T' ? 'text-danger' : t0Signal.action === 'BUY_T' ? 'text-success' : 'text-muted-text/70'

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { areStockCodesEquivalent, findMatchingStockCode, includesStockCode, normalizeStockCode } from '../stockCode';
+import {
+  areStockCodesEquivalent,
+  buildStockCodeIndex,
+  findMatchingStockCode,
+  includesStockCode,
+  lookupStockCode,
+  normalizeStockCode,
+  stockCodeKey,
+} from '../stockCode';
 
 describe('normalizeStockCode', () => {
   it('keeps clean A-share codes as-is', () => {
@@ -111,5 +119,34 @@ describe('normalizeStockCode', () => {
     expect(includesStockCode(codes, 'HK01810')).toBe(false);
     expect(findMatchingStockCode(codes, 'HK00700')).toBe('00700');
     expect(findMatchingStockCode(codes, 'AAPL')).toBe('aapl');
+  });
+});
+
+describe('stock-code lookup index', () => {
+  it('builds a canonical index regardless of the source spelling', () => {
+    const index = buildStockCodeIndex([
+      ['00700.HK', 'tencent'],
+      ['SH600519', 'maotai'],
+      ['aapl', 'apple'],
+    ]);
+    expect(stockCodeKey('hk00700')).toBe('HK00700');
+    expect(lookupStockCode(index, 'HK00700')).toBe('tencent');
+    expect(lookupStockCode(index, '00700')).toBe('tencent');
+    expect(lookupStockCode(index, '600519')).toBe('maotai');
+    expect(lookupStockCode(index, '600519.SH')).toBe('maotai');
+    expect(lookupStockCode(index, 'AAPL')).toBe('apple');
+    expect(lookupStockCode(index, 'HK01810')).toBeUndefined();
+  });
+
+  it('ignores empty codes and handles missing indexes', () => {
+    const index = buildStockCodeIndex([
+      ['', 'empty'],
+      ['  ', 'blank'],
+      ['600519', 'maotai'],
+    ]);
+    expect(index.size).toBe(1);
+    expect(lookupStockCode(index, '')).toBeUndefined();
+    expect(lookupStockCode(index, null)).toBeUndefined();
+    expect(lookupStockCode(undefined, '600519')).toBeUndefined();
   });
 });

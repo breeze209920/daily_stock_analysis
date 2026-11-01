@@ -98,6 +98,38 @@ function stockCodeMatchKey(stockCode: string): string {
   return normalizeStockCode(stockCode).toUpperCase();
 }
 
+/** 统一索引键：归一化 + 大写，供 Map/Set 查找使用。 */
+export function stockCodeKey(stockCode: string): string {
+  return stockCodeMatchKey(stockCode);
+}
+
+/**
+ * 构建按规范码索引的查找表。
+ *
+ * 后端行情 / 预测 / 游资等数据源的代码写法不统一（`HK00700`、`00700.HK`、`SH600519`…），
+ * 直接按原样键存 Map 会导致「同一只票换个写法就查不到」。这里统一在写入时归一化。
+ */
+export function buildStockCodeIndex<T>(entries: Iterable<[string, T]>): Map<string, T> {
+  const index = new Map<string, T>();
+  for (const [code, value] of entries) {
+    if (!code || !code.trim()) continue;
+    const key = stockCodeKey(code);
+    if (key) index.set(key, value);
+  }
+  return index;
+}
+
+/** 按任意等价代码写法从规范索引中取值。 */
+export function lookupStockCode<T>(
+  index: Map<string, T> | undefined | null,
+  stockCode: string | null | undefined,
+): T | undefined {
+  if (!index || !stockCode || !stockCode.trim()) return undefined;
+  const direct = index.get(stockCode);
+  if (direct !== undefined) return direct;
+  return index.get(stockCodeKey(stockCode));
+}
+
 export function areStockCodesEquivalent(left: string, right: string): boolean {
   if (!left.trim() || !right.trim()) return false;
   return stockCodeMatchKey(left) === stockCodeMatchKey(right);
