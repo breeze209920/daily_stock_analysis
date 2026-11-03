@@ -1,5 +1,5 @@
 /**
- * 开盘后预测偏差校验面板用例：告警详情 / 二次推演 / 空态 / 停用提示 / 手动校验 / 不可见不请求。
+ * 开盘后预测偏差校验面板用例：告警详情 / 二次推演 / 空态 / 停用提示 / 状态读取失败 / 手动校验 / 不可见不请求。
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
@@ -156,6 +156,19 @@ describe('PredictionDeviationGuardPanel', () => {
 
     await screen.findByTestId('deviation-guard-disabled');
     expect(screen.getByText(/PREDICTION_DEVIATION_GUARD_ENABLED=true/)).toBeInTheDocument();
+  });
+
+  it('状态接口失败时展示状态未知而不是已停用', async () => {
+    stateMock.mockRejectedValue(new Error('network down'));
+    alertsMock.mockResolvedValue([]);
+    await renderPanel();
+
+    await screen.findByText('预测偏差数据读取失败');
+    const chip = screen.getByTestId('deviation-guard-enabled');
+    expect(chip).toHaveTextContent('状态未知');
+    expect(chip).toHaveAttribute('data-state', 'unknown');
+    expect(screen.getByTestId('deviation-guard-today-state')).toHaveTextContent('状态未获取');
+    expect(screen.queryByText('校验已停用')).not.toBeInTheDocument();
   });
 
   it('手动校验调用接口并展示本轮结果', async () => {

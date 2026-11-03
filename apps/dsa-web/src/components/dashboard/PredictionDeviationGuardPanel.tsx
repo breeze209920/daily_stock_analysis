@@ -282,6 +282,31 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
   const criticalCount = alerts.filter((item) => item.severity === 'critical').length;
   const warnCount = alerts.filter((item) => item.severity === 'warn').length;
 
+  // 状态接口失败时 state 为 null：此时不能等价成「已停用」，否则会把网络/鉴权故障
+  // 显示成业务开关关闭，误导用户去改 PREDICTION_DEVIATION_GUARD_ENABLED。
+  const stateUnknown = state === null;
+  const enabledLabel = state
+    ? state.enabled
+      ? '校验已启用'
+      : '校验已停用'
+    : isLoading
+      ? '状态加载中'
+      : '状态未知';
+  const enabledTone = state
+    ? state.enabled
+      ? 'border-success/35 bg-success/10 text-success'
+      : 'border-amber-500/35 bg-amber-500/10 text-amber-500'
+    : 'border-border/50 bg-background/60 text-muted-text';
+  const scheduleStateLabel = state
+    ? state.enabled
+      ? state.todayRan
+        ? '今日已执行'
+        : '今日待执行'
+      : '已停用'
+    : isLoading
+      ? '状态加载中'
+      : '状态未获取';
+
   const handleRun = async () => {
     setRunning(true);
     setRunError(null);
@@ -309,13 +334,10 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
           <>
             <span
               data-testid="deviation-guard-enabled"
-              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
-                state?.enabled
-                  ? 'border-success/35 bg-success/10 text-success'
-                  : 'border-amber-500/35 bg-amber-500/10 text-amber-500'
-              }`}
+              data-state={stateUnknown ? 'unknown' : state.enabled ? 'enabled' : 'disabled'}
+              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${enabledTone}`}
             >
-              {state?.enabled ? '校验已启用' : '校验已停用'}
+              {enabledLabel}
             </span>
             <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-text">
               每日 {state?.window ?? '09:55-14:50'}
@@ -376,15 +398,18 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
           固定任务 {state?.triggerTime ?? '09:55'}
         </span>
         <span
+          data-testid="deviation-guard-today-state"
           className={
-            !state?.enabled
+            stateUnknown
               ? 'text-muted-text'
-              : state?.todayRan
-                ? 'text-success'
-                : 'text-amber-500'
+              : !state.enabled
+                ? 'text-muted-text'
+                : state.todayRan
+                  ? 'text-success'
+                  : 'text-amber-500'
           }
         >
-          {state?.enabled ? (state?.todayRan ? '今日已执行' : '今日待执行') : '已停用'}
+          {scheduleStateLabel}
         </span>
         <span>窗口 {state?.window ?? '09:55-14:50'}</span>
         <span>错过由 60s 轮询补跑至 14:50</span>
