@@ -1446,6 +1446,29 @@ def forecast_for_day(stock_code: str, target_day: Any):
         conn.close()
 
 
+def codes_for_day(target_day: Any, limit: int = 200) -> List[str]:
+    """列出目标日**有可用固定预测**的标的（按预测时间倒序，供盘中校验收敛取数范围）。
+
+    与 :func:`list_recent` 的差别：本函数只返回 ``stock_code``，不读展示口径、不做
+    逐行补字段，因此可以在开盘校验这种按时触发的入口里低成本地拿到候选池。
+    """
+    day = _iso_day(target_day)
+    if not day:
+        return []
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT stock_code, MAX(predicted_at) AS latest FROM next_day_forecasts "
+            "WHERE target_date = ? AND unavailable_reason IS NULL "
+            "AND anchor_close > 0 AND pred_close > 0 "
+            "GROUP BY stock_code ORDER BY latest DESC LIMIT ?",
+            (day, max(1, int(limit))),
+        ).fetchall()
+        return [str(r[0]).strip().upper() for r in rows if r[0]]
+    finally:
+        conn.close()
+
+
 def verify_one(stock_code: str, target_day: Any) -> bool:
     """回填「某标的 + 某目标日」这一条台账，返回是否真的写了。
 

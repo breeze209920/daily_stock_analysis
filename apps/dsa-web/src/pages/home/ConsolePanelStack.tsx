@@ -11,6 +11,7 @@ import {
   FourPriceRankPanel,
   IndustryForceGalaxyPanel,
   IntradayWatchPanel,
+  PredictionDeviationGuardPanel,
   LatestScreeningPanel,
   MarketForceMapPanel,
   MarketQuantPanel,
@@ -226,6 +227,11 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
           <div ref={setConsoleModuleRef('intraday')} className="mb-2 transition-all duration-300 ease-in-out">
             <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">分钟级动态预测加载失败</div>}>
               <IntradayWatchPanel
+                onSelectStock={onSelectStock}
+                visible={activeConsoleTab === 'intraday'}
+              />
+              <PredictionDeviationGuardPanel
+                className="mt-2"
                 onSelectStock={onSelectStock}
                 visible={activeConsoleTab === 'intraday'}
               />

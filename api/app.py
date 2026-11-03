@@ -843,6 +843,18 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("[DriftAlert] 预测漂移告警调度启动失败: %s", exc)
 
+    # --- 开盘后 25 分钟预测偏差校验 + 二次推演（交易日 09:55-14:50）---
+    # 固定预测 vs 实际开盘/高低/现价对照；超阈值 → 告警 + 用盘中量能/资金流重算
+    # 当日剩余时段四价，并向盘中交易模块推送「预测不准」提醒（PREDICTION_DEVIATION_GUARD_ENABLED）。
+    try:
+        from src.services.prediction_deviation_guard import start_background_scheduler
+
+        app.state.deviation_guard_scheduler_thread = start_background_scheduler()
+        if app.state.deviation_guard_scheduler_thread is not None:
+            logger.info("[DeviationGuard] 开盘 25 分钟预测偏差校验调度已启动（交易日 09:55-14:50）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[DeviationGuard] 偏差校验调度启动失败: %s", exc)
+
     # --- 大盘天气 / 次日预报公共池的后台刷新 ---
     # 全站共用一份快照（落 data/weather_pool.db）：读的人零计算，没人看的时候也在更新；
     # 用户点「刷新」会把最新结果写回这一份，所有用户立刻看到同一份数据（2026-10-16 用户要求）。

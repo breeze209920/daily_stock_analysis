@@ -1542,7 +1542,48 @@ def main() -> int:
                     "name": "intraday_execution_monitor",
                 })
 
+            # 开盘后 25 分钟预测偏差校验 + 二次推演（交易日 09:55 固定任务，60s 轮询负责当日补跑）
+            deviation_guard_task = None
+            deviation_guard_time = None
+            try:
+                from src.services.prediction_deviation_guard import (
+                    is_enabled,
+                    run_if_due,
+                    trigger_time_label,
+                )
+
+                if is_enabled():
+                    def _deviation_guard_task():
+                        # 固定 09:55 任务与 60s 轮询在 guard 模块内共用一把非阻塞锁，
+                        # 同一轮只会有一个执行者，不会重复推送告警。
+                        stats = run_if_due(notify=True)
+                        reason = stats.get("skipped_reason")
+                        if reason:
+                            logger.debug("[DeviationGuard] 跳过: %s", reason)
+                        elif stats.get("alerts"):
+                            logger.info(
+                                "[DeviationGuard] 本轮告警 %d 条（critical %d / warn %d）",
+                                stats.get("alerts"), stats.get("critical"), stats.get("warn"))
+
+                    deviation_guard_task = _deviation_guard_task
+                    deviation_guard_time = trigger_time_label()
+                    background_tasks.append({
+                        "task": deviation_guard_task,
+                        "interval_seconds": 60,
+                        "run_immediately": False,
+                        "name": "prediction_deviation_guard",
+                    })
+            except Exception as exc:  # noqa: BLE001 - 调度注册失败不阻断主流程
+                logger.warning("[DeviationGuard] 调度注册失败: %s", exc)
+
             additional_daily_tasks = []
+            if deviation_guard_task is not None and deviation_guard_time:
+                # 固定任务时间与校验窗口共用同一口径（PREDICTION_DEVIATION_GUARD_TIME）
+                additional_daily_tasks.append({
+                    "task": deviation_guard_task,
+                    "times": [deviation_guard_time],
+                    "name": "prediction_deviation_guard_fixed",
+                })
             if getattr(config, "sparrow_auto_screen_enabled", False):
                 from src.services.sparrow_schedule import run_sparrow_screen_scheduled
 
