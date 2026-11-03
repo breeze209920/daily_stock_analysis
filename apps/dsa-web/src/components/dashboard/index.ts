@@ -17,6 +17,7 @@ export { AllGoodZhuangPanel } from './AllGoodZhuangPanel';
 export { FundManagementPanel } from './FundManagementPanel';
 export { SimTradingHomePanel } from './SimTradingHomePanel';
 export { IntradayWatchPanel } from './IntradayWatchPanel';
+export { PredictionDeviationGuardPanel } from './PredictionDeviationGuardPanel';
 export { ConsoleTabBar } from './ConsoleTabBar';
 export { HomeOverviewCards } from './HomeOverviewCards';
 export { IndustryHeatmapPanel } from './IndustryHeatmapPanel';

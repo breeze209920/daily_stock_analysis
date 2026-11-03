@@ -324,6 +324,20 @@ class IntradayExecutionService:
         now_time = now.time()
         signals: List[Dict[str, Any]] = []
 
+        # 开盘后偏差校验结果：critical → 当日禁止新开仓；warn → 入场理由附注提醒
+        guard_alert = None
+        try:
+            from src.services.prediction_deviation_guard import active_alert_for
+
+            guard_alert = active_alert_for(code, now)
+        except Exception as exc:  # noqa: BLE001 - 校验模块故障不得阻断原有盯盘逻辑
+            logger.debug("[IntradayExec] %s 偏差告警读取失败: %s", code, exc)
+        guard_note = ""
+        if guard_alert:
+            guard_note = "；预测偏差预警(%s)：%s" % (
+                guard_alert.get("severity"),
+                "；".join(guard_alert.get("reasons") or [])[:160])
+
         # ── 1) 离场逻辑（持仓优先）──────────────────────────────────────
         if holding and buy_price:
             effective_stop_pct = watch.get("custom_stop_pct") or self.stop_pct
@@ -387,6 +401,7 @@ class IntradayExecutionService:
         elif (
             action in BUY_ACTIONS
             and now_time <= self.entry_deadline
+            and not (guard_alert and guard_alert.get("severity") == "critical")
         ):
             score = float(pred.get("score", 0) or 0)
             env_floor, env_note = self._entry_env_floor(regime)
@@ -419,7 +434,7 @@ class IntradayExecutionService:
                 watch, "entry_buy", pred, current, session,
                 reason=(f"引擎{action}(分{round(score, 1)}/{pred['bias']}≥{env_floor:.0f}，RR={rr:.2f}) "
                         f"→ 建议买入区间 {entry_low}~{entry_high}（量比{vol_ratio if vol_ratio is not None else '—'}≥{vol_floor:.1f}）"
-                        + (f"（{env_note}）" if env_note else "")),
+                        + (f"（{env_note}）" if env_note else "") + guard_note),
                 entry_low=entry_low, entry_high=entry_high,
                 stop_loss=stop_price, target_price=target_price,
                 history_evidence=history_evidence, regime=regime, sentiment=sentiment,

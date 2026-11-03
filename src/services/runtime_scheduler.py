@@ -496,6 +496,35 @@ class RuntimeSchedulerService:
         except Exception as exc:  # noqa: BLE001
             logger.exception("[RuntimeScheduler] 开盘初期量能评估失败: %s", exc)
 
+    @staticmethod
+    def _current_deviation_guard_times() -> List[str]:
+        """开盘后预测偏差校验的固定触发时间（未启用时为空）。"""
+        try:
+            from src.services.prediction_deviation_guard import is_enabled, trigger_time_label
+        except Exception:  # noqa: BLE001 - 可选模块缺失不影响其它调度
+            return []
+        if not is_enabled():
+            return []
+        return normalize_schedule_times([trigger_time_label()], fallback_time="09:55")
+
+    @staticmethod
+    def _run_deviation_guard_once() -> None:
+        """09:55 固定校验一轮；时间窗/当日去重与 60s 轮询共用 guard 模块内锁。"""
+        try:
+            from src.services.prediction_deviation_guard import run_if_due
+
+            stats = run_if_due(notify=True)
+            reason = stats.get("skipped_reason")
+            if reason:
+                logger.debug("[DeviationGuard] 固定任务跳过: %s", reason)
+            elif stats.get("alerts"):
+                logger.info(
+                    "[DeviationGuard] 固定任务告警 %d 条（critical %d / warn %d）",
+                    stats.get("alerts"), stats.get("critical"), stats.get("warn"),
+                )
+        except Exception as exc:  # noqa: BLE001 - 单次失败不阻断调度器
+            logger.warning("[DeviationGuard] 固定任务执行失败: %s", exc)
+
     def _is_schedule_enabled(self, config: Config) -> bool:
         return self._force_enabled or bool(getattr(config, "schedule_enabled", False))
 
@@ -670,6 +699,13 @@ class RuntimeSchedulerService:
                     self._run_playbook_momentum_once,
                     times=playbook_momentum_times,
                     name="playbook_momentum",
+                )
+            deviation_guard_times = self._current_deviation_guard_times()
+            if deviation_guard_times:
+                scheduler.add_additional_daily_task(
+                    self._run_deviation_guard_once,
+                    times=deviation_guard_times,
+                    name="prediction_deviation_guard_fixed",
                 )
             for entry in background_tasks:
                 scheduler.add_background_task(
