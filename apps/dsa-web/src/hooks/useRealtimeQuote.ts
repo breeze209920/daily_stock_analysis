@@ -28,6 +28,14 @@ function normalizePushedQuote(data: unknown): RealtimeQuote {
 
 export const QUOTE_BATCH_FLUSH_MS = 16;
 
+/**
+ * 聚焦个股（中控台当前查看的那只）的 HTTP 兜底节奏。
+ *
+ * WS 快通道正常时 ``wsFallbackIntervalMs`` 仍会把它压到 30s，
+ * 只有推送中断才会按 1s 兜底，避免「双通道」重复拉同一份行情。
+ */
+export const FOCUS_REFRESH_MS = 1_000;
+
 const SINGLE_QUOTE_CACHE_TTL_MS = 3_000;
 const singleQuoteCache = new Map<string, {
   quote: RealtimeQuote;
@@ -52,7 +60,8 @@ function fetchSingleQuoteShared(code: string, force = false): Promise<RealtimeQu
   if (cached) return Promise.resolve(cached);
   const pending = singleQuoteInFlight.get(code);
   if (pending) return pending;
-  const request = klineApi.getRealtimeQuote(code)
+  // force 同时透传给后端（?fast=1 绕过服务端 10s 快照缓存），中控台聚焦个股才不会吃到旧价
+  const request = klineApi.getRealtimeQuote(code, force)
     .then((quote) => {
       cacheSingleQuote(code, quote);
       return quote;
@@ -96,6 +105,14 @@ interface UseRealtimeQuoteOptions {
    * 避免"停用"名不副实。
    */
   keepQuotesWhenDisabled?: boolean;
+  /**
+   * 是否为「中控台当前查看」的聚焦个股，默认 false。
+   *
+   * 聚焦后：WS 侧走 0.5s 快通道（后端 focus_stock），HTTP 快照用 ?fast=1
+   * 绕过服务端 10s 缓存，推送中断时按 1s 兜底——单价不再被全量订阅的
+   * 5s/10s 节奏拖慢。
+   */
+  focus?: boolean;
 }
 
 interface UseRealtimeQuoteResult {
@@ -110,7 +127,7 @@ export function useRealtimeQuote(
   stockCode: string | null | undefined,
   options: UseRealtimeQuoteOptions = {},
 ): UseRealtimeQuoteResult {
-  const { enabled = true } = options;
+  const { enabled = true, focus = false } = options;
 
   const [quote, setQuote] = useState<RealtimeQuote | null>(() => (
     stockCode && enabled ? getCachedSingleQuote(stockCode) : null
@@ -120,6 +137,8 @@ export function useRealtimeQuote(
 
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  // 是否聚焦个股（供定时器闭包读取，避免 effect 因开关变化反复重建）
+  const focusRef = useRef(focus);
   // 最新行情交易状态（供自适应轮询闭包读取，避免 effect 因行情变化反复重建）
   const tradingRef = useRef(false);
   // 最近一次 WS 推送时刻：推送新鲜时把 HTTP 轮询降级为兜底
@@ -158,6 +177,7 @@ export function useRealtimeQuote(
       return;
     }
 
+    focusRef.current = focus;
     inFlightRef.current = false;
     setIsLoading(true);
     const cached = getCachedSingleQuote(stockCode);
@@ -166,6 +186,18 @@ export function useRealtimeQuote(
 
     // 订阅 WS
     wsClient.send({ type: 'subscribe_stock', codes: [stockCode] });
+
+    // 聚焦意图：后端据此给这只票单独开 0.5s 快通道。
+    // 页面隐藏时撤掉，避免后台标签页持续按快通道打上游；回到前台再补发。
+    const syncFocusIntent = () => {
+      if (!focus) return;
+      const hidden = typeof document !== 'undefined' && document.hidden;
+      wsClient.send({ type: 'focus_stock', code: hidden ? '' : stockCode });
+    };
+    syncFocusIntent();
+    if (focus && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', syncFocusIntent);
+    }
 
     const unsubscribe = wsClient.subscribe((msg) => {
       if (msg.type === 'quote' && msg.code === stockCode) {
@@ -180,6 +212,7 @@ export function useRealtimeQuote(
     // 自适应轮询节奏：盘中 3s / 非盘中 15s / 页面隐藏 30s（隐藏时不发请求，WS 推送兜底）。
     // WS 推送仍然新鲜时把 HTTP 轮询压到 30s，避免「推送 + 轮询」双通道重复拉同一份行情。
     // 首次快照返回后按最新交易状态建立轮询节奏，避免用挂载时的未知状态调度首轮。
+    // 聚焦个股额外拿到 1s 兜底节奏，且请求带 ?fast=1 绕过服务端 10s 快照缓存。
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
       const base = pickRefreshMs({
@@ -187,24 +220,29 @@ export function useRealtimeQuote(
         collapsed: false,
         hidden: typeof document !== 'undefined' && document.hidden,
       });
-      const delay = wsFallbackIntervalMs(base, base, lastPushAtRef.current);
+      const activeMs = focusRef.current ? FOCUS_REFRESH_MS : base;
+      const delay = wsFallbackIntervalMs(activeMs, base, lastPushAtRef.current);
       timer = setTimeout(() => {
-        if (!document.hidden) void doFetch(stockCode);
+        if (!document.hidden) void doFetch(stockCode, focusRef.current);
         schedule();
       }, delay);
     };
     // 首拉快照；快照完成后启动自适应轮询（此时 tradingRef 已就绪）
-    void doFetch(stockCode).finally(() => {
+    void doFetch(stockCode, focus).finally(() => {
       if (!mountedRef.current) return;
       schedule();
     });
 
     return () => {
       if (timer) clearTimeout(timer);
+      if (focus && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', syncFocusIntent);
+      }
       wsClient.send({ type: 'unsubscribe_stock', codes: [stockCode] });
+      if (focus) wsClient.send({ type: 'focus_stock', code: '' });
       unsubscribe();
     };
-  }, [stockCode, enabled, doFetch]);
+  }, [stockCode, enabled, focus, doFetch]);
 
   const refresh = useCallback(() => {
     if (stockCode) {

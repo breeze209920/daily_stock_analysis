@@ -2173,7 +2173,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                         {isStaleTodayRecommend && (
                           <span
                             className="rounded-sm bg-danger/10 px-1 py-0.5 text-danger"
-                            title={`该结果生成于 ${todayRecommendDateKey}，不是今日`}
+                            data-tooltip={`该结果生成于 ${todayRecommendDateKey}，不是今日`}
                           >
                             非今日
                           </span>
@@ -2245,7 +2245,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                         </span>
                         <span
                           className={`text-[11px] font-mono font-bold ${totalPnlValue >= 0 ? 'text-danger' : 'text-success'}`}
-                          title={uiText('auto.components.1494')}
+                          data-tooltip={uiText('auto.components.1494')}
                         >
                           {uiText('auto.components.1495')} {totalPnlValue >= 0 ? '+' : ''}{totalPnlValue.toFixed(0)} {uiText('auto.components.1496')}{totalPnlPct >= 0 ? '+' : ''}{totalPnlPct.toFixed(1)}%）
                         </span>
@@ -2259,7 +2259,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                                 ? 'border-danger/20 bg-danger/5 text-danger'
                                 : 'border-success/20 bg-success/5 text-success'
                             }`}
-                            title={`${h.name} · 成本 ${h.buyPrice.toFixed(2)}`}
+                            data-tooltip={`${h.name} · 成本 ${h.buyPrice.toFixed(2)}`}
                           >
                             {h.name.length > 4 ? `${h.name.slice(0, 4)}…` : h.name}
                             {h.profitPct >= 0 ? '+' : ''}{h.profitPct.toFixed(1)}%

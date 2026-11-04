@@ -235,6 +235,46 @@ describe('StockBarItemComponent', () => {
     expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent(/LC\s*\+6\.86%/);
   });
 
+  it('行情或预测四价非法时降级为 --，不渲染 NaN / Infinity', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        quote={{
+          ...tradingQuote,
+          price: Number.NaN,
+          open: Number.NaN,
+          high: Number.POSITIVE_INFINITY,
+          low: -1,
+          changePct: Number.NaN,
+        }}
+        prediction={{
+          open: 10.2,
+          high: 9.9,
+          low: 10.4,
+          close: 10.1,
+          prevClose: 10,
+          confidence: 0.6,
+          probUp: 0.7,
+          changePct: 1,
+          source: 'panel',
+          targetDate: '2026-11-02',
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId('stock-bar-quote-price')).toHaveTextContent('--');
+    expect(screen.getByTestId('stock-bar-quote-change')).toHaveTextContent('(--)');
+    expect(screen.getByTestId('stock-bar-quote-invalid')).toBeInTheDocument();
+    const predRow = screen.getByTestId('stock-bar-pred-ohlc');
+    expect(predRow.textContent).not.toMatch(/NaN|Infinity/);
+    // 异常高低价被收紧到实体上下沿：high=10.20，low=10.10
+    expect(within(predRow).getAllByText('10.20')).toHaveLength(2);
+    expect(within(predRow).getAllByText('10.10')).toHaveLength(2);
+    expect(screen.getByTestId('stock-bar-pred-ohlc-warning')).toBeInTheDocument();
+  });
+
   it('shows timing score and five-factor breakdown as the assessment basis', () => {
     render(
       <StockBarItemComponent

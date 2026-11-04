@@ -6,6 +6,7 @@ import { formatTradingDateLabel } from '../../utils/nextDayProjection';
 import { NextDayLiveMonitor } from './NextDayLiveMonitor';
 import { Tooltip } from './Tooltip';
 import { uiText } from '../../i18n/translate';
+import { describeOhlcIssues, normalizeOhlc } from '../../utils/predictionOhlc';
 
 interface KronosNextDayProjectionProps {
   summary?: ForecastSummary;
@@ -45,8 +46,8 @@ interface KronosNextDayProjectionProps {
   compact?: boolean;
 }
 
-const formatPrice = (value?: number): string => (
-  Number.isFinite(value) ? Number(value).toFixed(2) : '--'
+const formatPrice = (value?: number | null): string => (
+  value != null && Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value).toFixed(2) : '--'
 );
 
 const formatGeneratedAt = (value?: string): string =>
@@ -65,8 +66,12 @@ const formatGeneratedAt = (value?: string): string =>
 
 type DirectionTone = 'up' | 'down' | 'flat' | 'unknown';
 
-const directionTone = (value?: number, reference?: number): DirectionTone => {
-  if (!Number.isFinite(value) || !Number.isFinite(reference)) return 'unknown';
+const directionTone = (value?: number | null, reference?: number | null): DirectionTone => {
+  if (
+    value == null || reference == null
+    || !Number.isFinite(Number(value)) || !Number.isFinite(Number(reference))
+    || Number(reference) <= 0
+  ) return 'unknown';
   if (Number(value) > Number(reference)) return 'up';
   if (Number(value) < Number(reference)) return 'down';
   return 'flat';
@@ -78,9 +83,10 @@ const pctBetween = (
   reference?: number | null,
 ): number | null => {
   if (
-    !Number.isFinite(value)
-    || !Number.isFinite(reference)
-    || Number(reference) === 0
+    value == null || reference == null
+    || !Number.isFinite(Number(value))
+    || !Number.isFinite(Number(reference))
+    || Number(reference) <= 0
   ) return null;
   return (Number(value) - Number(reference)) / Number(reference) * 100;
 };
@@ -156,10 +162,20 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   const nextDayRegime = summary?.nextDayRegime;
   const fusion = summary?.nextDayFusion;
   // 主显示 = 融合最终四价（Kronos 原始 + 多维市场支持 + 新闻动态）；缺失时回退到模型原始值。
-  const openVal = summary?.nextDayOpen ?? modelRawOpenVal ?? rawOpenVal;
-  const highVal = summary?.nextDayHigh ?? modelRawHighVal;
-  const lowVal = summary?.nextDayLow ?? modelRawLowVal;
-  const closeVal = summary?.nextDayClose ?? modelRawCloseVal ?? rawCloseVal;
+  const openValRaw = summary?.nextDayOpen ?? modelRawOpenVal ?? rawOpenVal;
+  const highValRaw = summary?.nextDayHigh ?? modelRawHighVal;
+  const lowValRaw = summary?.nextDayLow ?? modelRawLowVal;
+  const closeValRaw = summary?.nextDayClose ?? modelRawCloseVal ?? rawCloseVal;
+  // 出库后的展示校验：脏值隐藏、高低与实体矛盾时收紧，并把异常原因透传到界面提示。
+  const normalizedOhlc = normalizeOhlc(
+    { open: openValRaw, high: highValRaw, low: lowValRaw, close: closeValRaw },
+    lastClose,
+  );
+  const ohlcIssueText = describeOhlcIssues(normalizedOhlc.issues);
+  const openVal = normalizedOhlc.open;
+  const highVal = normalizedOhlc.high;
+  const lowVal = normalizedOhlc.low;
+  const closeVal = normalizedOhlc.close;
   const referenceOpenVal = modelRawOpenVal;
   const referenceCloseVal = modelRawCloseVal;
   const closePct = pctBetween(closeVal, openVal);
@@ -169,11 +185,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   const closeTone = directionTone(closeVal, openVal);
 
   // 次日「盘中」区间条：最低 → 最高，并标出预测收盘的落点
-  const rangeSpan = Number.isFinite(highVal) && Number.isFinite(lowVal)
-    ? Number(highVal) - Number(lowVal)
+  const rangeSpan = highVal != null && lowVal != null && highVal > lowVal
+    ? highVal - lowVal
     : 0;
-  const closePos = rangeSpan > 0 && Number.isFinite(closeVal)
-    ? Math.min(1, Math.max(0, (Number(closeVal) - Number(lowVal)) / rangeSpan))
+  const closePos = rangeSpan > 0 && closeVal != null
+    ? Math.min(1, Math.max(0, (closeVal - (lowVal ?? 0)) / rangeSpan))
     : 0.5;
 
   const predictionDateText = formatTradingDateLabel(nextTradingDate, { dateOnly: true });
@@ -473,6 +489,16 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-medium text-violet-500">
                 {sourceBadge}
               </span>
+            ) : null}
+            {normalizedOhlc.anomalous ? (
+              <Tooltip content={ohlcIssueText || '预测四价存在异常，已做最小一致性校验'}>
+                <span
+                  data-testid="kronos-ohlc-warning"
+                  className="cursor-help rounded border border-amber-500/30 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500"
+                >
+                  四价已校验
+                </span>
+              </Tooltip>
             ) : null}
             <span className="text-[9px] text-muted-text/70">
               {uiText('auto.components.261')}

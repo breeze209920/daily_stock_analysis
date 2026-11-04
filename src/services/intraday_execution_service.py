@@ -68,6 +68,18 @@ AFTERNOON_SESSION = ("13:00", "15:00")
 
 BUY_ACTIONS = frozenset({"strong_buy", "buy"})
 SELL_ACTIONS = frozenset({"sell", "strong_sell"})
+
+#: 首轮「翻转」提示：与盘前/午间快照相比，评分变动达到该阈值、或买卖方向桶反转即提示。
+#: 场景：11:30 休市快照给 600036 86 分「强烈买入/建议 25%」，13:00 首轮实盘变成 19 分
+#: 「强烈卖出」——若照着休市快照下单就会直接吃亏。
+PRE_OPEN_FLIP_SCORE = 20.0
+PRE_OPEN_MIN_AGE_SECONDS = 30 * 60.0    # 至少隔了半小时（午休/隔夜）才算「盘前快照」
+PRE_OPEN_MAX_AGE_SECONDS = 6 * 3600.0   # 超过 6 小时视为隔夜陈旧数据，不参与对比
+PRE_OPEN_CAPTURE_WINDOW_MINUTES = 20    # 仅在开盘后 20 分钟内把旧观测当基线，避免盘中停更被误认成盘前
+_ACTION_CN = {
+    "strong_buy": "强烈买入", "buy": "买入", "watch": "观察",
+    "hold": "持有", "sell": "卖出", "strong_sell": "强烈卖出",
+}
 EXIT_SIGNAL_TYPES = frozenset({"exit_stop", "exit_take_profit", "exit_signal", "reduce"})
 
 _DEFAULT_WATCH_CODES_ENV = "INTRADAY_WATCH_CODES"  # 逗号分隔附加盯盘池
@@ -136,6 +148,10 @@ class IntradayExecutionService:
             "INTRADAY_OBSERVATION_TTL_SECONDS", DEFAULT_OBSERVATION_TTL_SECONDS)
         # 引擎圈写下的个股观测（只读快照复用；不落库、不参与信号判定）
         self._observations: Dict[str, Dict[str, Any]] = {}
+        #: 盘前/午间（非交易时段）快照基线：用于开盘首轮「评分/方向翻转」提示
+        self._pre_open_rows: Dict[str, Dict[str, Any]] = {}
+        self._pre_open_at: Optional[float] = None
+        self._pre_open_label: Optional[str] = None
         # 只读快照：TTL 缓存 + 按 key 的单飞锁（并发的面板轮询只算一次）
         self._snapshot_cache: Dict[str, Dict[str, Any]] = {}
         self._snapshot_locks: Dict[str, threading.Lock] = {}
@@ -914,6 +930,9 @@ class IntradayExecutionService:
             self._run_stats["skipped_outside_session"] = int(
                 self._run_stats.get("skipped_outside_session") or 0) + 1
             return {"run": True, "skipped": "outside_session", "signals": 0}
+        # 跨休市段的第一轮：此时 _observations 里还是上一段收盘那一轮的结果，
+        # 在写新观测之前先记成基线，供「开盘翻转」提示对比。
+        self._capture_pre_open_from_observations(now, started)
         watch = self._resolve_watch_codes()
         if codes:
             watch = [w for w in watch if w["code"] in codes] or [{"code": c, "name": "", "lock_price": None, "buy_price": None, "holding": False} for c in codes]
@@ -954,6 +973,7 @@ class IntradayExecutionService:
         """
         now = _cn_now()
         now_ts = time.time()
+        in_session, _session = self._in_session(now)
         regime = self._get_regime_service().get_regime(now.date())
         sentiment = self._get_sentiment_service().get_sentiment()
         watch = self._resolve_watch_codes()
@@ -1035,6 +1055,12 @@ class IntradayExecutionService:
                 })
             except Exception as exc:  # noqa: BLE001 - 单标的异常不阻断快照
                 stocks.append({"code": item.get("code"), "error": str(exc)[:120]})
+        if in_session:
+            # 开盘首轮可能早于调度线程：先把上一休市段的观测当基线，再对当前行做翻转提示
+            self._capture_pre_open_from_observations(now, now_ts)
+            self._annotate_pre_open_flip(stocks, now_ts)
+        else:
+            self._remember_pre_open_rows(stocks, now, now_ts)
         return {
             "generated_at": now.isoformat(),
             "market": {
@@ -1068,6 +1094,106 @@ class IntradayExecutionService:
             "observed_at": obs.get("observed_at"),
             "entry": obs.get("entry") or {},
         }
+
+    # ------------------------------------------------------------------
+    # 盘前/午间快照 → 开盘首轮翻转提示
+    # ------------------------------------------------------------------
+    def _remember_pre_open_rows(self, stocks: List[Dict[str, Any]],
+                                now: datetime, now_ts: float) -> None:
+        """非交易时段：把当前快照记成基线，供下一段开盘首轮比对。"""
+        rows: Dict[str, Dict[str, Any]] = {}
+        for row in stocks:
+            code = row.get("code")
+            if not code or row.get("score") is None or not row.get("action"):
+                continue
+            rows[str(code)] = {
+                "score": float(row["score"]),
+                "action": row["action"],
+                "price": row.get("price"),
+            }
+        if not rows:
+            return
+        self._pre_open_rows = rows
+        self._pre_open_at = now_ts
+        self._pre_open_label = now.strftime("%H:%M")
+
+    def _capture_pre_open_from_observations(self, now: datetime, now_ts: float) -> None:
+        """交易时段：把上一休市段的引擎观测记成基线（仅在它比现有基线更新时）。"""
+        if not self._observations:
+            return
+        in_session, session = self._in_session(now)
+        if not in_session:
+            return
+        boundary = dtime(9, 30) if session == "morning" else dtime(13, 0)
+        minutes_after = now.hour * 60 + now.minute - (boundary.hour * 60 + boundary.minute)
+        if minutes_after > PRE_OPEN_CAPTURE_WINDOW_MINUTES:
+            return
+        latest = max(float(obs.get("at") or 0.0) for obs in self._observations.values())
+        age = now_ts - latest
+        if not (PRE_OPEN_MIN_AGE_SECONDS <= age <= PRE_OPEN_MAX_AGE_SECONDS):
+            return
+        if self._pre_open_at and latest < float(self._pre_open_at):
+            return
+        latest_obs = max(self._observations.values(), key=lambda o: float(o.get("at") or 0.0))
+        label = str(latest_obs.get("observed_at") or "")[11:16] or None
+        rows: Dict[str, Dict[str, Any]] = {}
+        for code, obs in self._observations.items():
+            score = obs.get("score")
+            action = obs.get("action")
+            if score is None or not action:
+                continue
+            rows[str(code)] = {"score": float(score), "action": action, "price": obs.get("price")}
+        if not rows:
+            return
+        self._pre_open_rows = rows
+        self._pre_open_at = latest
+        self._pre_open_label = label
+
+    def _annotate_pre_open_flip(self, stocks: List[Dict[str, Any]], now_ts: float) -> None:
+        """交易时段：与上一休市段快照相比，评分大幅变动或买卖方向反转 → 行内提示。"""
+        if not self._pre_open_rows or not self._pre_open_at:
+            return
+        if now_ts - float(self._pre_open_at) > PRE_OPEN_MAX_AGE_SECONDS:
+            # 隔夜或基线停更太久：旧快照已无参考价值，弃用
+            self._pre_open_rows = {}
+            self._pre_open_at = None
+            self._pre_open_label = None
+            return
+        label = self._pre_open_label or "盘前"
+        for row in stocks:
+            code = row.get("code")
+            base = self._pre_open_rows.get(str(code)) if code else None
+            if not base or row.get("score") is None or not row.get("action"):
+                continue
+            try:
+                prev_score = float(base["score"])
+                cur_score = float(row["score"])
+            except (TypeError, ValueError):
+                continue
+            prev_action = base.get("action")
+            cur_action = row.get("action")
+            flipped = abs(cur_score - prev_score) >= PRE_OPEN_FLIP_SCORE or (
+                (prev_action in BUY_ACTIONS and cur_action in SELL_ACTIONS)
+                or (prev_action in SELL_ACTIONS and cur_action in BUY_ACTIONS)
+            )
+            if not flipped:
+                continue
+            # 引擎观测行与快照行共用同一份 entry 字典：先复制再追加，
+            # 避免提示被写回观测、在后续快照里反复累积。
+            entry = dict(row.get("entry") or {})
+            entry["notes"] = [n for n in (entry.get("notes") or []) if n]
+            entry["notes"].append(
+                f"⚠ 较盘前/午间快照（{label}）翻转：评分 {prev_score:.0f}→{cur_score:.0f}"
+                f"（{_ACTION_CN.get(prev_action, prev_action)}→{_ACTION_CN.get(cur_action, cur_action)}），"
+                "请勿按旧快照执行")
+            entry["pre_open_flip"] = {
+                "from_score": round(prev_score, 1),
+                "to_score": round(cur_score, 1),
+                "from_action": prev_action,
+                "to_action": cur_action,
+                "captured_at": label,
+            }
+            row["entry"] = entry
 
     def cached_watch_snapshot(self, codes: Optional[List[str]] = None, *,
                               force: bool = False) -> Dict[str, Any]:

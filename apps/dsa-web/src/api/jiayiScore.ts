@@ -893,24 +893,51 @@ export const jiayiScoreApi = {
     for (let index = 0; index < wanted.length; index += 20) {
       chunks.push(wanted.slice(index, index + 20));
     }
-    const parsedChunks = await Promise.all(
-      chunks.map(async (chunk) => {
-        const response = await apiClient.get<Record<string, unknown>>(`${BASE}/live`, {
-          params: { codes: chunk.join(','), ...liveReferenceParams(reference) },
-          silent: true,
-        });
-        return toCamelCase<{
-          success: boolean;
-          data?: {
-            items?: JiayiLiveMonitorItem[];
-            missing?: string[];
-            fetchedAt?: string | null;
-          };
-        }>(response.data);
-      }),
-    );
-    const items = parsedChunks.flatMap((parsed) => parsed?.data?.items ?? []);
-    const missing = parsedChunks.flatMap((parsed) => parsed?.data?.missing ?? []);
+    const requestChunk = async (chunk: string[]) => {
+      const response = await apiClient.get<Record<string, unknown>>(`${BASE}/live`, {
+        params: { codes: chunk.join(','), ...liveReferenceParams(reference) },
+        silent: true,
+      });
+      return toCamelCase<{
+        success: boolean;
+        data?: {
+          items?: JiayiLiveMonitorItem[];
+          missing?: string[];
+          fetchedAt?: string | null;
+        };
+      }>(response.data);
+    };
+    const settleChunk = async (chunk: string[]) => {
+      try {
+        return { ok: true as const, chunk, parsed: await requestChunk(chunk) };
+      } catch (error) {
+        return { ok: false as const, chunk, error };
+      }
+    };
+    // 分片互不影响：某一批失败不应把其余批次已经拿到的行情一起丢掉。
+    const firstRound = await Promise.all(chunks.map(settleChunk));
+    const failedChunks = firstRound
+      .filter((result) => !result.ok)
+      .map((result) => result.chunk);
+    // 失败批次只重试一次，避免批量监控在高频刷新下放大上游压力。
+    const retryRound = failedChunks.length > 0
+      ? await Promise.all(failedChunks.map(settleChunk))
+      : [];
+    const settled = [...firstRound, ...retryRound];
+    const parsedChunks = settled
+      .filter((result): result is Extract<typeof result, { ok: true }> => result.ok)
+      .map((result) => result.parsed);
+    if (parsedChunks.length === 0) {
+      const failure = settled.find((result) => !result.ok);
+      if (failure && !failure.ok) throw failure.error;
+      return { items: [], missing: [], fetchedAt: null };
+    }
+    const items = parsedChunks.flatMap((parsed) => (
+      Array.isArray(parsed?.data?.items) ? parsed.data.items : []
+    ));
+    const missing = parsedChunks.flatMap((parsed) => (
+      Array.isArray(parsed?.data?.missing) ? parsed.data.missing : []
+    ));
     const fetchedAt = parsedChunks
       .map((parsed) => parsed?.data?.fetchedAt)
       .filter((value): value is string => Boolean(value))

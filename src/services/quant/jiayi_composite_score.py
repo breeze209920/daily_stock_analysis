@@ -765,7 +765,7 @@ def _finalize_display_prices(
         floats = [float(open_), float(high), float(low), float(close)]
     except (TypeError, ValueError):
         return open_, high, low, close
-    if any((v != v) or v <= 0 for v in floats):  # NaN / 非正价
+    if any((not math.isfinite(v)) or v <= 0 for v in floats):  # NaN/Inf/非正价
         return open_, high, low, close
 
     from src.core.price_limit import board_limit_rate
@@ -1004,7 +1004,7 @@ def predict_ohlc(
     def _num(*keys: str) -> Optional[float]:
         for k in keys:
             v = summary.get(k)
-            if isinstance(v, (int, float)) and v == v:
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
                 return float(v)
         return None
 
@@ -1138,6 +1138,11 @@ def predict_ohlc(
             )
         ),
     }
+    # 出库统一清洗：任何非有限 float（Infinity / -Infinity / NaN）都落成 None，
+    # 避免 JSON 序列化失败导致整份预测 500，也避免前端渲染 Infinity。
+    for _key, _value in list(out.items()):
+        if isinstance(_value, float) and not math.isfinite(_value):
+            out[_key] = None
     if out["close"] is None or out["open"] is None:
         return None
     # 确定性引擎档没有 Kronos 的 model_raw_*；用引擎自身 raw_* 充当基准，

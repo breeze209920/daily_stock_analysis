@@ -64,15 +64,27 @@ except Exception:  # noqa: BLE001 - 缺 tzdata 时退化为固定 +8 偏移
 
 
 def _num(value: Any) -> Optional[float]:
+    """价格口径：有限且 >0。NaN / Infinity / 非正价一律视为缺失。"""
     if isinstance(value, bool) or value is None:
         return None
     try:
         out = float(value)
     except (TypeError, ValueError):
         return None
-    if out != out or out <= 0:  # NaN / 非正价
+    if not math.isfinite(out) or out <= 0:  # NaN / Infinity / 非正价
         return None
     return out
+
+
+def _signed_num(value: Any) -> Optional[float]:
+    """带符号口径（涨跌幅等）：只要求有限，允许 0 与负数。"""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
 
 
 def _pct(value: Optional[float], base: Optional[float]) -> Optional[float]:
@@ -215,7 +227,7 @@ def _expected_day_amplitude(
         pred_high is not None and pred_low is not None and float(pred_high) > float(pred_low)) else None
     # 只有**实质波动**的净涨跌幅才当振幅下界：0.4% 的小波动说明不了全天振幅，
     # 拿它当宽度会把"没有任何振幅依据"变成"凭空给一个区间"（回归用例钉住了这一点）。
-    raw_move = abs(float(change_pct)) if isinstance(change_pct, (int, float)) else None
+    raw_move = abs(change_pct) if _signed_num(change_pct) is not None else None
     move = raw_move if (raw_move is not None and raw_move >= material_move_pct) else None
     realized_range = (float(realized_high) - float(realized_low)) if (
         realized_high is not None and realized_low is not None
@@ -458,7 +470,7 @@ def build_live_monitor(
     live_open = _num((live or {}).get("open"))
     live_last = _num((live or {}).get("price")) or _num((live or {}).get("close"))
     live_prev_close = _num((live or {}).get("prev_close"))
-    live_change_pct = _num((live or {}).get("change_pct"))
+    live_change_pct = _signed_num((live or {}).get("change_pct"))
     live_code = str((live or {}).get("stock_code") or (live or {}).get("code") or "")
     live_trade_date = str((live or {}).get("trade_date") or "")[:10] or None
     session = str((live or {}).get("market_phase") or "unknown")
@@ -630,8 +642,7 @@ def build_live_monitor(
             "open": live_open,
             "high": live_high, "low": live_low, "last": live_last,
             "prev_close": live_prev_close,
-            "change_pct": (round(float(live["change_pct"]), 2)
-                           if isinstance((live or {}).get("change_pct"), (int, float)) else None),
+            "change_pct": (round(live_change_pct, 2) if live_change_pct is not None else None),
             "vwap": (round(vwap, 3) if vwap is not None else None),
             "session_progress": progress,
             "close_estimate": est_close,
