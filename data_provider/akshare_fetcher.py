@@ -49,6 +49,7 @@ from .base import (
     STANDARD_COLUMNS,
     BaseFetcher,
     DataFetchError,
+    DataSourceUnavailableError,
     RateLimitError,
     is_bse_code,
     is_kc_cy_stock,
@@ -81,11 +82,28 @@ TENCENT_REALTIME_ENDPOINT = "qt.gtimg.cn/q"
 # `DISABLED_FETCHERS` 说明），于是「分钟级动态预测」这条线根本没有输入。
 # 本 fetcher 已启用且与该端点同源，把分钟路径放这里，日线取数队列一行都不用改。
 EASTMONEY_MINUTE_ENDPOINT = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+# 新浪分钟K线端点（具名 JSON：day/open/high/low/close/volume/amount，无字段顺序陷阱）。
+#
+# 为什么必须留这条兜底：东财 push2his 在本机房实测被结构性拒绝
+# （``Connection aborted / RemoteDisconnected``，0.2s 内即断开），而东财又是当前
+# 唯一的分钟级来源。没有兜底时，分钟级动态预测拿不到任何输入，引擎只能回退成
+# 「数据不足 / 评分 -- / 概率 50%」，面板看起来像「0 轮在跑」。
+SINA_MINUTE_ENDPOINT = "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData"
+#: 主源（东财）网络级失败后的静默期：盘中每分钟×每只股票都去打一个不可达端点纯属浪费
+_MINUTE_PRIMARY_COOLDOWN_SECONDS = float(
+    os.getenv("AKSHARE_MINUTE_PRIMARY_COOLDOWN_SECONDS", "300") or 300.0
+)
 _MINUTE_KLT = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
 #: 各粒度每个交易日的根数（按 days 折算 lmt，多取几根覆盖跨日）
 _MINUTE_BARS_PER_DAY = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}
 #: 分钟K线单次请求超时（秒）：盘中每分钟都要取，不能像日线那样容忍 30s
 _MINUTE_HTTP_TIMEOUT = float(os.getenv("AKSHARE_MINUTE_HTTP_TIMEOUT_SECONDS", "15") or 15.0)
+#: 新浪兜底的超时与重试：机房高峰期实测偶发 ``Read timed out``（单次超时就会让面板
+#: 该标的回退成「数据不足」，评分/量比/止损全空），故比主源更短、允许重试一次。
+_MINUTE_SINA_HTTP_TIMEOUT = float(
+    os.getenv("AKSHARE_MINUTE_SINA_TIMEOUT_SECONDS", "10") or 10.0)
+_MINUTE_SINA_ATTEMPTS = max(1, int(
+    os.getenv("AKSHARE_MINUTE_SINA_RETRY_ATTEMPTS", "2") or 2))
 # 单次 akshare 历史调用的硬超时（秒）。
 #
 # 这个值**不能按「越短越好」来调**：线上实测 akshare 成功取一次日线需要 15~20 秒
@@ -909,13 +927,14 @@ class AkshareFetcher(BaseFetcher):
 
     def _fetch_raw_minute_data(self, stock_code: str, days: int = 1,
                                interval: str = "1m") -> pd.DataFrame:
-        """分钟级 K 线（东财 ``klt`` 口径；A 股/ETF）。
+        """分钟级 K 线（东财主源 + 新浪兜底；A 股/ETF）。
 
         背景：能取分钟数据的 Efinance / Pytdx / Baostock 在本机房被禁用（见模块常量注释），
-        分钟级动态预测因此没有输入。这里直连东财公开端点，粒度 1m/5m/15m/30m/60m。
+        分钟级动态预测因此没有输入。这里直连公开端点，粒度 1m/5m/15m/30m/60m。
 
-        字段顺序按东财口径：``时间,开,收,高,低,量,额``（**收在高/低之前**，
-        与常见 OHLC 顺序不同，写错会把最高最低对调却看不出来）。
+        主源东财在本机房可能被结构性拒绝（实测 ``RemoteDisconnected``），一旦网络级失败
+        进入 ``_MINUTE_PRIMARY_COOLDOWN_SECONDS`` 静默期，直接走新浪，避免每分钟×每只
+        股票都去打一个已知不可达的端点。两个源都失败才向上抛 ``DataFetchError``。
         非 A 股/ETF 抛 ``NotImplementedError``，交回 DataFetcherManager 走其他源。
         """
         if interval not in _MINUTE_KLT:
@@ -923,9 +942,40 @@ class AkshareFetcher(BaseFetcher):
         if _is_us_code(stock_code) or _is_hk_code(stock_code):
             raise NotImplementedError(f"AkshareFetcher 分钟K线暂只支持 A 股/ETF：{stock_code}")
 
+        bars = _MINUTE_BARS_PER_DAY[interval] * max(1, int(days or 1)) + 5
+        errors: List[str] = []
+        if time.time() >= type(self)._minute_primary_blocked_until:
+            try:
+                df = self._fetch_eastmoney_minute_data(stock_code, interval, bars)
+                type(self)._minute_primary_blocked_until = 0.0
+                return df
+            except DataSourceUnavailableError as exc:
+                # 端点级不可用才进入静默期；个股无数据不拖累主源
+                errors.append(str(exc))
+                type(self)._minute_primary_blocked_until = (
+                    time.time() + _MINUTE_PRIMARY_COOLDOWN_SECONDS)
+                logger.warning(
+                    "[AkshareFetcher] 东财分钟K线不可用，%ss 内改走新浪兜底: %s",
+                    int(_MINUTE_PRIMARY_COOLDOWN_SECONDS), str(exc)[:120])
+            except DataFetchError as exc:
+                errors.append(str(exc))
+        try:
+            return self._fetch_sina_minute_data(stock_code, interval, bars)
+        except DataSourceUnavailableError as exc:
+            errors.append(str(exc))
+            raise
+        except DataFetchError as exc:
+            errors.append(str(exc))
+        raise DataFetchError("；".join(errors) or f"{stock_code} 分钟级数据获取失败")
+
+    #: 主源（东财）网络级失败后的静默截止时间（类级，跨实例共享）
+    _minute_primary_blocked_until: float = 0.0
+
+    def _fetch_eastmoney_minute_data(self, stock_code: str, interval: str,
+                                     bars: int) -> pd.DataFrame:
+        """东财分钟 K 线。字段顺序：``时间,开,收,高,低,量,额``（**收在高/低之前**）。"""
         self._enforce_realtime_rate_limit()
         klt = _MINUTE_KLT[interval]
-        bars = _MINUTE_BARS_PER_DAY[interval] * max(1, int(days or 1)) + 5
         params = {
             "secid": self._eastmoney_minute_secid(stock_code),
             "ut": "fa5fd1943c7b386f172d6893dbfba10b",
@@ -950,7 +1000,8 @@ class AkshareFetcher(BaseFetcher):
             response.raise_for_status()
             payload = response.json() or {}
         except Exception as exc:  # noqa: BLE001 - 交给上层熔断/切换
-            raise DataFetchError(f"[AkshareFetcher] {stock_code} {interval} 分钟K线请求失败: {exc}") from exc
+            raise DataSourceUnavailableError(
+                f"[AkshareFetcher] {stock_code} {interval} 分钟K线请求失败: {exc}") from exc
 
         klines = ((payload.get("data") or {}) if isinstance(payload, dict) else {}).get("klines") or []
         rows: List[Dict[str, Any]] = []
@@ -977,6 +1028,90 @@ class AkshareFetcher(BaseFetcher):
         df = pd.DataFrame(rows)
         if df["成交额"].isna().all():
             df = df.drop(columns=["成交额"])
+        return df
+
+    @staticmethod
+    def _sina_minute_symbol(stock_code: str) -> str:
+        """新浪分钟K线代码前缀：沪 sh / 深 sz / 北 bj。"""
+        code = normalize_stock_code(stock_code)
+        if code.startswith("920") or code.startswith(("4", "8")):
+            return f"bj{code}"
+        if code.startswith(("6", "9", "5")):
+            return f"sh{code}"
+        return f"sz{code}"
+
+    def _fetch_sina_minute_data(self, stock_code: str, interval: str,
+                                bars: int) -> pd.DataFrame:
+        """新浪分钟 K 线兜底：具名 JSON（day/open/high/low/close/volume/amount），
+
+        字段直接对齐标准列，不存在东财「收在高/低之前」的顺序陷阱。
+        """
+        self._enforce_realtime_rate_limit()
+        params = {
+            "symbol": self._sina_minute_symbol(stock_code),
+            "scale": _MINUTE_KLT[interval],
+            "ma": "no",
+            "datalen": min(1023, max(20, bars)),
+        }
+        logger.info(
+            f"[API调用] 新浪分钟K线: stock_code={stock_code}, interval={interval}, "
+            f"symbol={params['symbol']}, datalen={params['datalen']}")
+        payload = None
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, _MINUTE_SINA_ATTEMPTS + 1):
+            try:
+                response = requests.get(
+                    SINA_MINUTE_ENDPOINT,
+                    params=params,
+                    headers={
+                        "User-Agent": random.choice(USER_AGENTS),
+                        "Referer": "https://finance.sina.com.cn/",
+                    },
+                    timeout=_MINUTE_SINA_HTTP_TIMEOUT,
+                )
+                response.raise_for_status()
+                payload = response.json()
+                break
+            except Exception as exc:  # noqa: BLE001 - 交给上层熔断/切换
+                last_exc = exc
+                if attempt < _MINUTE_SINA_ATTEMPTS:
+                    logger.info(
+                        "[AkshareFetcher] 新浪分钟K线第 %s 次失败，重试: %s %s",
+                        attempt, stock_code, str(exc)[:80])
+                    time.sleep(0.5)
+        if payload is None:
+            raise DataSourceUnavailableError(
+                f"[AkshareFetcher] {stock_code} {interval} 新浪分钟K线请求失败: {last_exc}"
+            ) from last_exc
+
+        if not isinstance(payload, list):
+            raise DataFetchError(
+                f"[AkshareFetcher] {stock_code} 新浪分钟K线返回异常: {str(payload)[:80]}")
+        rows: List[Dict[str, Any]] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            try:
+                rows.append({
+                    "date": str(item["day"]),
+                    "open": float(item["open"]),
+                    "high": float(item["high"]),
+                    "low": float(item["low"]),
+                    "close": float(item["close"]),
+                    "volume": float(item.get("volume") or 0.0),
+                    "amount": (
+                        float(item["amount"])
+                        if item.get("amount") not in (None, "", "-") else None
+                    ),
+                })
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not rows:
+            raise DataFetchError(
+                f"[AkshareFetcher] {stock_code} 新浪未返回 {interval} 分钟级数据")
+        df = pd.DataFrame(rows)
+        if "amount" in df.columns and df["amount"].isna().all():
+            df = df.drop(columns=["amount"])
         return df
 
     def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:

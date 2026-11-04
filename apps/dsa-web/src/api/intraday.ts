@@ -133,6 +133,153 @@ export interface IntradayWatchPayload {
   signals?: IntradaySignalRow[];
 }
 
+/** 偏差阈值（百分比口径） */
+export interface DeviationGuardThresholds {
+  openPct: number;
+  closePct: number;
+  rangePct: number;
+  reversalPct: number;
+  criticalMult: number;
+}
+
+/** 偏差校验运行状态（GET /deviation-guard/state） */
+export interface DeviationGuardStatus {
+  enabled: boolean;
+  triggerMinute: number;
+  /** 固定任务与校验窗口起点（HH:MM），后端 trigger_time_label 输出 */
+  triggerTime: string;
+  window: string;
+  thresholds: DeviationGuardThresholds;
+  lastRunDate: string | null;
+  /** 今日固定任务是否已执行（由后端按 last_run_date 判定） */
+  todayRan: boolean;
+  todayAlerts: number;
+  todayCritical: number;
+  todayWarn: number;
+}
+
+/** 固定预测四价（当日开盘后不再变化） */
+export interface DeviationPredictedPrices {
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  close?: number | null;
+  prevClose?: number | null;
+}
+
+/** 实际盘口（开盘后实时值，price 为最新价） */
+export interface DeviationActualPrices {
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  price?: number | null;
+  prevClose?: number | null;
+}
+
+/** 字段级偏差（%，actual - predicted） */
+export interface DeviationValues {
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  close?: number | null;
+}
+
+export interface DeviationAlertFlags {
+  limitDownHit?: boolean;
+  limitDown?: number | null;
+  directionReversed?: boolean;
+  priorLimitDownDays?: number | null;
+}
+
+/** 二次推演：当日剩余检查点 OHLC（至 15:00 收盘） */
+export interface SecondaryForecastPoint {
+  time: string;
+  progress?: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  close?: number | null;
+}
+
+export interface SecondaryForecastCapitalFlow {
+  status?: string | null;
+  mainNetInflowRatio?: number | null;
+  mainNetInflow?: number | null;
+}
+
+export interface SecondaryForecastDimensions {
+  volumeRatio?: number | null;
+  amount?: number | null;
+  priceVolatilityPct?: number | null;
+  capitalFlow?: SecondaryForecastCapitalFlow;
+}
+
+/** 二次推演输出（basis=intraday_secondary） */
+export interface SecondaryForecast {
+  stockCode?: string | null;
+  tradeDate?: string | null;
+  generatedAt?: string | null;
+  basis?: string | null;
+  progress?: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  close?: number | null;
+  closeBeforeFlow?: number | null;
+  vwap?: number | null;
+  amplitude?: number | null;
+  amplitudeSource?: string | null;
+  volumeFactor?: number | null;
+  volumeRatio?: number | null;
+  flowBiasPct?: number | null;
+  capitalFlow?: SecondaryForecastCapitalFlow;
+  dimensions?: SecondaryForecastDimensions;
+  remaining?: SecondaryForecastPoint[];
+  closeMethod?: string | null;
+  limitUp?: number | null;
+  limitDown?: number | null;
+  notes?: string[];
+}
+
+/** 偏差告警（GET /deviation-guard/alerts） */
+export interface IntradayDeviationAlert {
+  tradeDate: string;
+  stockCode: string;
+  stockName?: string | null;
+  checkedAt: string;
+  severity: 'critical' | 'warn' | 'normal' | string;
+  reasons?: string[];
+  predicted?: DeviationPredictedPrices | null;
+  actual?: DeviationActualPrices | null;
+  deviations?: DeviationValues | null;
+  context?: { flags?: DeviationAlertFlags | null; summary?: string | null } | null;
+  secondary?: SecondaryForecast | null;
+  notified?: boolean;
+}
+
+export interface DeviationGuardSkippedItem {
+  code: string;
+  reason: string;
+}
+
+/** 手动执行结果（POST /deviation-guard/run） */
+export interface DeviationGuardRunResult {
+  tradeDate: string;
+  checkedAt: string;
+  enabled: boolean;
+  triggered: boolean;
+  codesChecked: number;
+  alerts: number;
+  critical: number;
+  warn: number;
+  skipped: number;
+  items: IntradayDeviationAlert[];
+  skippedItems: DeviationGuardSkippedItem[];
+  notified: boolean;
+  durationMs?: number | null;
+  skippedReason?: string | null;
+}
+
 export const intradayApi = {
   /**
    * 盯盘快照（只读）。缺省 codes = 后端盯盘池（锁仓 + INTRADAY_WATCH_CODES）；
@@ -170,5 +317,59 @@ export const intradayApi = {
       response.data,
     );
     return parsed?.data?.items ?? [];
+  },
+
+  /** 偏差校验状态（开关 / 触发窗口 / 阈值 / 今日告警计数） */
+  async getDeviationState(): Promise<DeviationGuardStatus | null> {
+    const response = await apiClient.get<Record<string, unknown>>(`${BASE}/deviation-guard/state`, {
+      silent: true,
+    });
+    const parsed = toCamelCase<{ success: boolean; data?: DeviationGuardStatus }>(response.data);
+    return parsed?.data ?? null;
+  },
+
+  /** 偏差告警台账（含二次推演结果） */
+  async getDeviationAlerts(options?: {
+    tradeDate?: string;
+    days?: number;
+    limit?: number;
+  }): Promise<IntradayDeviationAlert[]> {
+    const params: Record<string, string | number> = {};
+    if (options?.tradeDate) params.trade_date = options.tradeDate;
+    if (typeof options?.days === 'number') params.days = options.days;
+    if (typeof options?.limit === 'number') params.limit = options.limit;
+    const response = await apiClient.get<Record<string, unknown>>(`${BASE}/deviation-guard/alerts`, {
+      params,
+      silent: true,
+    });
+    const parsed = toCamelCase<{
+      success: boolean;
+      data?: { items?: IntradayDeviationAlert[] };
+    }>(response.data);
+    return parsed?.data?.items ?? [];
+  },
+
+  /**
+   * 手动执行一轮「开盘 25 分钟校验 + 二次推演」。
+   * force=true 忽略时间窗与当日已跑标记（面板按钮用于排障/补跑）；
+   * 面板默认 notify=false，避免手动刷新重复推送。
+   */
+  async runDeviationGuard(options?: {
+    codes?: string[];
+    notify?: boolean;
+    force?: boolean;
+  }): Promise<DeviationGuardRunResult | null> {
+    const params: Record<string, string | boolean> = {};
+    const codes = (options?.codes ?? []).map((c) => c.trim()).filter(Boolean);
+    if (codes.length > 0) params.codes = codes.join(',');
+    if (typeof options?.notify === 'boolean') params.notify = options.notify;
+    if (typeof options?.force === 'boolean') params.force = options.force;
+    const response = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/deviation-guard/run`,
+      null,
+      { params, timeout: 120_000, silent: true },
+    );
+    const parsed = toCamelCase<{ success: boolean; data?: DeviationGuardRunResult }>(response.data);
+    return parsed?.data ?? null;
   },
 };

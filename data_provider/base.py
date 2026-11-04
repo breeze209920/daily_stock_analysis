@@ -998,6 +998,10 @@ class DataFetcherManager:
     }
     _daily_source_health = CircuitBreaker(failure_threshold=3, cooldown_seconds=300.0)
     _bulk_daily_source_health = CircuitBreaker(failure_threshold=25, cooldown_seconds=90.0)
+    # 分钟级取数健康度：与日线熔断器**隔离**。分钟线盘中每只每分钟要取一次，
+    # 共用 key 会让两边互相拖死：日线某次失败 → 分钟端点被整体跳过；
+    # 分钟高频失败 → 把本来正常的日线源也熔断。
+    _minute_source_health = CircuitBreaker(failure_threshold=3, cooldown_seconds=300.0)
     # 按源限速用的令牌桶（key = daily_data:<market>:<fetcher>，value = 下一个可用时间戳）
     _daily_source_slot_lock = RLock()
     _daily_source_next_slot: Dict[str, float] = {}
@@ -1261,6 +1265,10 @@ class DataFetcherManager:
     @classmethod
     def _daily_health_key(cls, fetcher: BaseFetcher, market: str) -> str:
         return f"daily_data:{market}:{fetcher.name}"
+
+    @classmethod
+    def _minute_health_key(cls, fetcher: BaseFetcher, market: str) -> str:
+        return f"minute_data:{market}:{fetcher.name}"
 
     @classmethod
     def _throttle_daily_source(cls, fetcher: BaseFetcher, market: str) -> None:
@@ -2717,21 +2725,27 @@ class DataFetcherManager:
             raise DataFetchError("无可用数据源")
 
         err_logs = []
+        breaker = self._minute_source_health
         for fetcher in fetchers:
-            if not self._is_daily_source_available(fetcher, market):
+            key = self._minute_health_key(fetcher, market)
+            if not breaker.is_available(key):
+                logger.info(
+                    "[数据源健康度] %s 分钟级跳过短期熔断的数据源: %s", market, fetcher.name)
                 continue
-                
             try:
                 # 若 fetcher 不支持，它自己抛出 NotImplementedError
                 df = fetcher.get_minute_data(stock_code, days=days, interval=interval)
                 if df is not None and not df.empty:
-                    self._record_daily_source_success(fetcher, market)
+                    breaker.record_success(key)
                     logger.debug(f"[DataFetcherManager] 通过 {fetcher.name} 获取 {stock_code} {interval} 数据成功")
                     return df, fetcher.name
             except NotImplementedError:
                 pass # 数据源不支持分钟级，跳过
+            except (RateLimitError, DataSourceUnavailableError) as e:
+                breaker.record_failure(key, error=str(e))
+                err_logs.append(f"{fetcher.name}: {e}")
             except Exception as e:
-                self._record_daily_source_failure(fetcher, market, str(e))
+                # 个股级无数据/解析失败不熔断整个源，否则单只停牌股会拖垮整池分钟K
                 err_logs.append(f"{fetcher.name}: {e}")
 
         logger.error(f"[DataFetcherManager] {stock_code} 分钟级数据获取失败: {err_logs}")

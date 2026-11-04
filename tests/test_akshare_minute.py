@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 from data_provider import akshare_fetcher as af
-from data_provider.base import DataFetchError
+from data_provider.base import DataFetchError, DataSourceUnavailableError
 
 PAYLOAD = {
     "rc": 0,
@@ -49,6 +49,8 @@ def _stub(monkeypatch, payload=PAYLOAD, status: int = 200) -> dict:
         return _Resp(payload, status)
 
     monkeypatch.setattr(af.requests, "get", fake_get)
+    # 主源静默期是类级状态，跨用例必须重置，否则后续用例会跳过东财直接打兜底
+    monkeypatch.setattr(af.AkshareFetcher, "_minute_primary_blocked_until", 0.0)
     return calls
 
 
@@ -136,3 +138,119 @@ def test_minute_path_skips_broken_rows_and_drops_missing_amount(monkeypatch):
     assert len(df) == 2                      # 坏行被丢弃，不影响其余
     assert "amount" not in df.columns        # 成交额全缺 → 列不保留
     assert isinstance(df, pd.DataFrame)
+
+
+SINA_PAYLOAD = [
+    {"day": "2026-11-04 11:28:00", "open": "15.150", "high": "15.160",
+     "low": "15.120", "close": "15.150", "volume": "117700", "amount": "1781469.0000"},
+    {"day": "2026-11-04 11:29:00", "open": "15.150", "high": "15.150",
+     "low": "15.130", "close": "15.140", "volume": "98800", "amount": "1496000.0000"},
+]
+
+
+def test_minute_falls_back_to_sina_when_eastmoney_unreachable(monkeypatch):
+    """东财被机房拒绝时必须走新浪兜底，否则分钟级预测永远拿不到输入。"""
+    calls: list = []
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        calls.append({"url": url, "params": params or {}})
+        if url == af.EASTMONEY_MINUTE_ENDPOINT:
+            raise af.requests.ConnectionError("Connection aborted.")
+        return _Resp(SINA_PAYLOAD)
+
+    monkeypatch.setattr(af.requests, "get", fake_get)
+    monkeypatch.setattr(af.AkshareFetcher, "_minute_primary_blocked_until", 0.0)
+    try:
+        df = af.AkshareFetcher().get_minute_data("603278", days=1, interval="1m")
+
+        assert calls[-1]["url"] == af.SINA_MINUTE_ENDPOINT
+        assert calls[-1]["params"]["symbol"] == "sh603278"
+        assert calls[-1]["params"]["scale"] == 1
+        for column in ("code", "date", "open", "high", "low", "close", "volume"):
+            assert column in df.columns
+        first = df.iloc[0]
+        assert (float(first["open"]), float(first["close"])) == (15.15, 15.15)
+        assert float(first["high"]) == 15.16
+        assert float(first["low"]) == 15.12
+        # 东财网络级失败后进入静默期，后续请求别再打不可达端点
+        assert af.AkshareFetcher._minute_primary_blocked_until > 0
+    finally:
+        af.AkshareFetcher._minute_primary_blocked_until = 0.0
+
+
+def test_minute_raises_when_both_sources_fail(monkeypatch):
+    def fake_get(url, params=None, headers=None, timeout=None):
+        if url == af.EASTMONEY_MINUTE_ENDPOINT:
+            raise af.requests.ConnectionError("blocked")
+        return _Resp({"__ERROR": 3, "__ERRORMSG": "Service not valid"})
+
+    monkeypatch.setattr(af.requests, "get", fake_get)
+    monkeypatch.setattr(af.AkshareFetcher, "_minute_primary_blocked_until", 0.0)
+    try:
+        with pytest.raises(DataFetchError):
+            af.AkshareFetcher().get_minute_data("603278", days=1, interval="1m")
+    finally:
+        af.AkshareFetcher._minute_primary_blocked_until = 0.0
+
+
+def test_sina_minute_retries_once_on_timeout(monkeypatch):
+    """机房高峰期单次 Read timeout 不能让面板整行回退成「数据不足」。"""
+    import time
+
+    calls: list = []
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        calls.append(url)
+        if url == af.SINA_MINUTE_ENDPOINT:
+            if len(calls) == 1:
+                raise af.requests.Timeout("Read timed out.")
+            return _Resp(SINA_PAYLOAD)
+        raise af.requests.ConnectionError("blocked")
+
+    monkeypatch.setattr(af.requests, "get", fake_get)
+    # 模拟主源静默期内，直接走新浪
+    monkeypatch.setattr(af.AkshareFetcher, "_minute_primary_blocked_until",
+                        time.time() + 3600)
+    try:
+        df = af.AkshareFetcher().get_minute_data("603278", days=1, interval="1m")
+        assert len(df) == 2
+        assert calls.count(af.SINA_MINUTE_ENDPOINT) == 2
+    finally:
+        af.AkshareFetcher._minute_primary_blocked_until = 0.0
+
+
+def test_sina_minute_symbol_maps_markets():
+    assert af.AkshareFetcher._sina_minute_symbol("600519") == "sh600519"
+    assert af.AkshareFetcher._sina_minute_symbol("688981") == "sh688981"
+    assert af.AkshareFetcher._sina_minute_symbol("000001") == "sz000001"
+    assert af.AkshareFetcher._sina_minute_symbol("300750") == "sz300750"
+    assert af.AkshareFetcher._sina_minute_symbol("920690") == "bj920690"
+
+
+def test_minute_breaker_is_isolated_from_daily_breaker():
+    """分钟取数失败只应熔断分钟链路，不能把日线源一起判死（反之亦然）。"""
+    from data_provider.base import DataFetcherManager
+
+    class _BrokenMinuteFetcher:
+        name = "AkshareFetcher"
+        is_local_source = False
+
+        def get_minute_data(self, *args, **kwargs):
+            raise DataSourceUnavailableError("minute endpoint blocked")
+
+    manager = DataFetcherManager.__new__(DataFetcherManager)
+    manager._fetchers = [_BrokenMinuteFetcher()]
+    DataFetcherManager._minute_source_health.reset()
+    DataFetcherManager._daily_source_health.reset()
+    try:
+        for _ in range(3):
+            df, source = manager.get_minute_data("600519", days=1, interval="1m")
+            assert df is None and source is None
+        fetcher = manager._fetchers[0]
+        assert DataFetcherManager._daily_source_health.is_available(
+            DataFetcherManager._daily_health_key(fetcher, "cn"))
+        assert not DataFetcherManager._minute_source_health.is_available(
+            DataFetcherManager._minute_health_key(fetcher, "cn"))
+    finally:
+        DataFetcherManager._minute_source_health.reset()
+        DataFetcherManager._daily_source_health.reset()

@@ -119,6 +119,11 @@ export const IntradayWatchPanel = lazyHomePanel(() =>
     default: m.IntradayWatchPanel,
   })));
 
+export const PredictionDeviationGuardPanel = lazyHomePanel(() =>
+  import('../../components/dashboard/PredictionDeviationGuardPanel').then((m) => ({
+    default: m.PredictionDeviationGuardPanel,
+  })), { minHeight: 160 });
+
 export const MarketQuantPanel = lazyHomePanel(() =>
   import('../../components/dashboard/MarketQuantPanel').then((m) => ({
     default: m.MarketQuantPanel,

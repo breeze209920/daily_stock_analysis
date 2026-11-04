@@ -4,6 +4,8 @@
 
 - GET /api/v1/intraday/watch    盯盘快照：市场环境 + 个股分钟级预测/门槛/建议仓位（+今日已触发信号）
 - GET /api/v1/intraday/signals  信号台账：最近若干自然日的执行信号
+- GET /api/v1/intraday/deviation-guard/state|alerts  开盘后预测偏差校验状态与告警台账
+- POST /api/v1/intraday/deviation-guard/run          手动执行「开盘 25 分钟校验 + 二次推演」
 
 口径与算法见 ``docs/intraday-quant-standard.md``；服务实现见
 ``src/services/intraday_execution_service.py``。
@@ -19,7 +21,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -32,20 +33,17 @@ router = APIRouter()
 #: 单次请求最多允许显式指定的标的数（盯盘是逐只取分钟K + 行情，必须收敛）
 MAX_CODES = 30
 
+#: 测试/联调注入点；生产环境保持 None，走 ``get_shared_service()``
 _SERVICE: Optional[Any] = None
-_SERVICE_LOCK = threading.Lock()
 
 
 def _get_service():
-    """模块级单例：跨请求复用观测、快照缓存与引擎实例（冷启动才构造引擎）。"""
-    global _SERVICE
-    if _SERVICE is None:
-        with _SERVICE_LOCK:
-            if _SERVICE is None:
-                from src.services.intraday_execution_service import IntradayExecutionService
+    """模块级单例：与盘中调度线程共用同一实例（观测/快照缓存/运行状态才会互通）。"""
+    if _SERVICE is not None:
+        return _SERVICE
+    from src.services.intraday_execution_service import get_shared_service
 
-                _SERVICE = IntradayExecutionService()
-    return _SERVICE
+    return get_shared_service()
 
 
 def _normalize_codes(codes: Optional[str]) -> List[str]:
@@ -109,3 +107,55 @@ async def get_intraday_signals(
         logger.exception("[IntradayAPI] 信号台账读取失败")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return {"success": True, "data": {"items": items, "count": len(items), "days": days}}
+
+
+@router.get("/deviation-guard/state")
+async def get_deviation_guard_state():
+    """开盘后预测偏差校验的运行状态（开关、窗口、阈值、今日告警数）。"""
+    from src.services.prediction_deviation_guard import status
+
+    try:
+        data = await run_in_threadpool(status)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[IntradayAPI] 偏差校验状态读取失败")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"success": True, "data": data}
+
+
+@router.get("/deviation-guard/alerts")
+async def get_deviation_guard_alerts(
+    trade_date: Optional[str] = Query(default=None, description="交易日 YYYY-MM-DD；缺省=最近 days 天"),
+    days: int = Query(default=1, ge=1, le=30, description="回看自然日数（trade_date 缺省时生效）"),
+    limit: int = Query(default=50, ge=1, le=200, description="条数上限"),
+):
+    """偏差告警台账（含二次推演结果，只读）。"""
+    from src.services.prediction_deviation_guard import recent_alerts
+
+    try:
+        items = await run_in_threadpool(
+            lambda: recent_alerts(trade_date=trade_date, days=days, limit=limit))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[IntradayAPI] 偏差告警读取失败")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"success": True, "data": {"items": items, "count": len(items)}}
+
+
+@router.post("/deviation-guard/run")
+async def run_deviation_guard(
+    codes: Optional[str] = Query(
+        default=None,
+        description=f"逗号分隔股票代码（最多 {MAX_CODES} 只）；缺省=盯盘池/今日有预测标的"),
+    notify: bool = Query(default=True, description="是否推送告警通知"),
+    force: bool = Query(default=False, description="忽略 09:55 时间窗与当日已跑标记（排障用）"),
+):
+    """手动执行一轮「开盘 25 分钟预测校验 + 二次推演」。"""
+    from src.services.prediction_deviation_guard import run_guard
+
+    wanted = _normalize_codes(codes)
+    try:
+        result = await run_in_threadpool(
+            lambda: run_guard(wanted or None, notify=notify, force=force))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[IntradayAPI] 偏差校验执行失败")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"success": True, "data": result}

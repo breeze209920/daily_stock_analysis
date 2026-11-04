@@ -335,7 +335,7 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
         )
         service._reload_config = lambda: config
 
-        with patch.dict(sys.modules, {"schedule": fake_schedule}), patch(
+        with patch.dict(os.environ, {"PREDICTION_DEVIATION_GUARD_ENABLED": "false"}), patch.dict(sys.modules, {"schedule": fake_schedule}), patch(
             "src.services.runtime_scheduler.threading.Thread",
             _NoopThread,
         ):
@@ -371,7 +371,7 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
         )
         service._reload_config = lambda: config
 
-        with patch.dict(sys.modules, {"schedule": fake_schedule}), patch(
+        with patch.dict(os.environ, {"PREDICTION_DEVIATION_GUARD_ENABLED": "false"}), patch.dict(sys.modules, {"schedule": fake_schedule}), patch(
             "src.services.runtime_scheduler.threading.Thread",
             _NoopThread,
         ):
@@ -386,6 +386,7 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
             def __init__(self, **kwargs):
                 self.kwargs = kwargs
                 self.background_tasks = []
+                self.daily_tasks = []
                 self.daily_task = None
                 self.daily_task_run_immediately = None
                 self._jobs = []
@@ -405,6 +406,18 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
                     "task": task,
                     "interval_seconds": interval_seconds,
                     "run_immediately": run_immediately,
+                    "name": name,
+                })
+
+            def add_additional_daily_task(
+                self,
+                task: callable,
+                times,
+                name: str | None = None,
+            ) -> None:
+                self.daily_tasks.append({
+                    "task": task,
+                    "times": list(times),
                     "name": name,
                 })
 
@@ -463,6 +476,36 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
         monitor["task"]()  # type: ignore[index]
         fake_worker.run_once.assert_called_once()
 
+    def test_start_registers_deviation_guard_fixed_daily_task(self) -> None:
+        """Web/API 模式也必须注册固定 09:55 任务，不能只依赖 60s 轮询补跑。"""
+        fake_schedule = _FakeScheduleModule()
+        config = SimpleNamespace(
+            schedule_enabled=True,
+            schedule_time="18:00",
+            schedule_times=["18:00"],
+        )
+        service = RuntimeSchedulerService(config_provider=lambda: config)
+        service._reload_config = lambda: config
+
+        with patch.dict(os.environ, {
+            "PREDICTION_DEVIATION_GUARD_ENABLED": "true",
+            "PREDICTION_DEVIATION_GUARD_TIME": "09:55",
+        }), patch.dict(sys.modules, {"schedule": fake_schedule}), patch(
+            "src.services.runtime_scheduler.threading.Thread",
+            _NoopThread,
+        ):
+            self.assertEqual(service._current_deviation_guard_times(), ["09:55"])
+            service.start()
+
+        guard_jobs = [job for job in fake_schedule.get_jobs() if job.at_time == "09:55"]
+        self.assertEqual(len(guard_jobs), 1)
+
+    def test_deviation_guard_fixed_task_disabled_by_env(self) -> None:
+        with patch.dict(os.environ, {"PREDICTION_DEVIATION_GUARD_ENABLED": "false"}):
+            self.assertEqual(
+                RuntimeSchedulerService._current_deviation_guard_times(), [],
+            )
+
     def test_rebuild_reuses_event_monitor_without_immediate_rerun(self) -> None:
         schedulers = []
 
@@ -470,6 +513,7 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
             def __init__(self, **kwargs):
                 self.kwargs = kwargs
                 self.background_tasks = []
+                self.daily_tasks = []
                 self.daily_task = None
                 self.daily_task_run_immediately = None
                 self._jobs = []
@@ -490,6 +534,18 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
                     "task": task,
                     "interval_seconds": interval_seconds,
                     "run_immediately": run_immediately,
+                    "name": name,
+                })
+
+            def add_additional_daily_task(
+                self,
+                task: callable,
+                times,
+                name: str | None = None,
+            ) -> None:
+                self.daily_tasks.append({
+                    "task": task,
+                    "times": list(times),
                     "name": name,
                 })
 
@@ -565,7 +621,7 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
             force_enabled=True,
         )
 
-        with patch.dict(sys.modules, {"schedule": fake_schedule}), patch(
+        with patch.dict(os.environ, {"PREDICTION_DEVIATION_GUARD_ENABLED": "false"}), patch.dict(sys.modules, {"schedule": fake_schedule}), patch(
             "src.services.runtime_scheduler.threading.Thread",
             _NoopThread,
         ):

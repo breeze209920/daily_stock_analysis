@@ -95,6 +95,29 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 - **汇总与再校准**：`--weekly` 按自然周池化输出；`recalibration_advice()` 检测「80+ 档上涨概率低于 66-79 档」的过度自信并给出机器可读建议（落地走人工/后续自动路径）。
 - **CLI**：`python -m src.services.intraday_verification_service 600519 000001` / `--weekly`。
 
+## 七之二、开盘后预测偏差校验与二次推演（09:55）
+
+实现：`src/services/prediction_deviation_guard.py`，落库 `data/prediction_deviation_guard.db`。
+
+**为什么单列这一层**：`next_day_ledger` 的固定四价是收盘后生成、当日不再变化的；`prediction_verification_service` / `prediction_drift_alert_service` 都在**收盘后**才验证，无法阻止当天继续用一组已经失真的价位交易。本层在**开盘 25 分钟（09:55）**做一次盘中硬校验，并对失真的标的重算当日剩余时段四价。
+
+| 环节 | 口径 |
+|---|---|
+| 校验时间 | 交易日 09:55-14:50；09:55 为主触发（`--schedule` 与 Web/API 模式均注册 `prediction_deviation_guard_fixed`，时间取 `trigger_time_label()`），进程重启可在窗口内由 60s 轮询补跑，当日只跑一次（`guard_meta.last_run_date`）；两条触发通道共用 `run_if_due()` 的进程内非阻塞锁，后到的一轮返回 `already_running`，不会重复推送 |
+| 校验标的 | `PREDICTION_DEVIATION_GUARD_CODES` > 锁仓(active) + `INTRADAY_WATCH_CODES` > 今日有可用固定预测的标的；单轮上限 `PREDICTION_DEVIATION_GUARD_MAX_CODES`（默认 100） |
+| 对照字段 | 实际开/高/低/现价 vs 固定预测开/高/低/收；`prev_close` 优先取行情，缺失回退预测锚点 |
+| 触发阈值 | 开盘 `OPEN_PCT=1.0%`、现价 vs 预测收盘 `CLOSE_PCT=1.5%`、高低点突破 `RANGE_PCT=0.0%`、方向反向 `REVERSAL_PCT=0.8%` |
+| 严重级别 | `warn`：任一字段超阈值；`critical`：最大偏差 ≥ `CLOSE_PCT × CRITICAL_MULT`、方向反向且收盘偏差 ≥ `CLOSE_PCT`、高低点与收盘同时失效、**实际触及跌停但预测收盘高于跌停价 1%**、或前序交易日已连续跌停且当日再次跌停 |
+| 二次推演维度 | 已实现振幅/√进度外推（主）+ 量比热度修正（放量 ×1.15 / 缩量 ×0.85）+ 主力净流入占比偏移（`ratio × 0.05`，夹 ±0.5%）+ 分钟K VWAP 兜底 |
+| 输出 | 当日四价（open=真实开盘）+ 至 15:00 的剩余检查点序列 `remaining[{time,open,high,low,close}]`；全部受当日涨跌停物理边界钳制 |
+| 交易联动 | `active_alert_for(code)` 供 `IntradayExecutionService` 读取：`critical` → 当日禁止新开仓；`warn` → 入场理由附注「预测偏差预警」 |
+| 通知 | `route_type=alert`；落库幂等（`UNIQUE(trade_date, stock_code)`），严重级别升级时重置 `notified` 并再次推送 |
+| 接口 | `GET /api/v1/intraday/deviation-guard/state`、`GET .../alerts`、`POST .../run?codes=&notify=&force=` |
+| 面板 | 中控台 TAB「分钟预测」，`IntradayWatchPanel` 下方 `PredictionDeviationGuardPanel.tsx`：固定任务 `HH:MM` 与今日「已执行/待执行」、校验开关与窗口、严重与预警计数、固定预测 vs 实际盘口四价、偏差 chips、触发原因、二次推演剩余时段 OHLC 表、「立即校验」；时间取自 `status().trigger_time`，不可见时不请求 |
+| CLI | `python -m src.services.prediction_deviation_guard --run` / `--alerts`；真实盘口联调 `python scripts/e2e_prediction_deviation_guard.py [--codes ...] [--secondary-all] [--run-guard]`（退出码 0/1/2） |
+
+**诚实边界**：二次推演只对触发告警的标的额外拉取分钟K与资金流（避免全池高频取数）；资金流不可用时偏移记 0 并在 `capital_flow.status` 标注，不做臆造；非交易日、无当日固定预测、行情日期不一致均直接跳过并记 `skipped_items`。
+
 ## 八、环境变量速查
 
 见 `.env.example`「分钟级动态预测执行系统」区块；关键项：`INTRADAY_EXECUTION_ENABLED`、`INTRADAY_POLL_INTERVAL_SECONDS`、`INTRADAY_KLINE_INTERVAL`、`INTRADAY_HORIZON_BARS`、`INTRADAY_WATCH_CODES`、`INTRADAY_STOP_PCT`、`INTRADAY_TAKE_PROFIT_PCT`、`INTRADAY_SIGNAL_COOLDOWN_SECONDS`、`INTRADAY_MAX_SIGNALS_PER_DAY`、`INTRADAY_ENTRY_DEADLINE`、`INTRADAY_MONITOR_DEADLINE`、`INTRADAY_ENTRY_MIN_SCORE=70`、`INTRADAY_RSI_SUPPRESS_OVB`、`INTRADAY_MACD_ACCEL_REVERSED`、`INTRADAY_VOL_UP_SCORE=5`（放量上攻加分，原 10，归因下调可回退）及全部引擎阈值。
@@ -105,6 +128,7 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 
 - 定时任务模式（`main.py`）：`INTRADAY_EXECUTION_ENABLED=true` 时注册 `intraday_execution_monitor` 后台任务；
 - 服务模式（`api/app.py`）：`IntradayExecutionService.is_enabled()` 时启动 `start_background_scheduler()` 守护线程；
+- 偏差校验（独立于执行开关）：`PREDICTION_DEVIATION_GUARD_ENABLED`（默认 true）时，`main.py --schedule` 同时注册两个入口——① `additional_daily_tasks` 固定每日任务 `prediction_deviation_guard_fixed`，时间由 `PREDICTION_DEVIATION_GUARD_TIME`（默认 `09:55`）决定；② 60s 轮询 `prediction_deviation_guard`，只在固定任务被错过（进程重启、正好不在线）时补跑；两条入口进同一 runner，进程内锁 + `guard_meta.last_run_date` 保证当日只推一次。`api/app.py` 在服务模式下启动守护线程（60s 轮询）；`POST /api/v1/intraday/deviation-guard/run?force=true` 可手动补跑；
 - 手动执行：`python -c "from src.services.intraday_execution_service import run_intraday_execution_once; print(run_intraday_execution_once())"`。
 
 ## 九之二、产品接线（面板与接口）
@@ -112,6 +136,10 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 - **数据源要求（上线前必查）**：本引擎吃 1m/5m K线，而能取分钟K的三个源
   （Efinance / Pytdx / Baostock）在本机房被结构性禁用，因此**分钟K来自 `AkshareFetcher`**
   新增的东财 `klt` 路径（见 `data_provider/akshare_fetcher.py` 的 `EASTMONEY_MINUTE_ENDPOINT`）。
+  **东财被机房结构性拒绝时自动走新浪兜底**（`SINA_MINUTE_ENDPOINT`，具名 JSON 字段、
+  `AKSHARE_MINUTE_PRIMARY_COOLDOWN_SECONDS` 默认 300s 内不再重试主源）——线上实测东财
+  `push2his` 0.2s 内即 `RemoteDisconnected`，只有东财一条路时分钟级预测会长时间停在「数据不足」。
+  分钟级取数健康度与日线熔断器**隔离**（`_minute_source_health`），日线失败不会连带跳过分钟源，反之亦然。
   自检：`python -c "from data_provider.base import DataFetcherManager; print(DataFetcherManager().get_minute_data('600519',1,'1m')[1])"`
   应打印 `AkshareFetcher` 且行数 > 0；为 0 就说明这条线没有输入（引擎只会给“数据不足”）。
   另注：「该源不支持分钟」必须原样抛 `NotImplementedError`（`BaseFetcher.get_minute_data` 已修），
@@ -121,14 +149,25 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
   `GET /api/v1/intraday/signals?days=&limit=`（信号台账）。实现见 `api/v1/endpoints/intraday.py`；
 - **面板**：中控台 TAB「分钟预测」（`IntradayWatchPanel.tsx`）——市场环境/情绪、个股分钟级预测、
   入场门槛与建议仓位、今日执行信号、运行状态（轮次/用时/异常）；
+- **偏差校验面板**：同一 TAB 下半部分（`PredictionDeviationGuardPanel.tsx`）——校验开关与 09:55-14:50 窗口、
+  当日严重/预警计数、固定预测四价 vs 实际盘口四价与偏差 chips、触发原因与跌停/反向/前序跌停标签、
+  二次推演剩余时段 OHLC 表；「立即校验」走 `POST .../run?force=true`（默认 `notify=false`，不重复推送），
+  60s 自动刷新，`visible=false` 时不发请求；
 - **省数（为什么可以放心轮询）**：
   ① 只读快照带 TTL 缓存（盘中 `INTRADAY_SNAPSHOT_TTL_SECONDS=15`，非交易时段 `..._CLOSED_SECONDS=300`）
      并按 codes 单飞，并发请求只算一次；
   ② 个股行优先复用引擎圈（`run_once`）刚写下的观测（`INTRADAY_OBSERVATION_TTL_SECONDS=180`），
      **面板展示与信号依据同源**，且不为展示重复抓分钟K/行情；观测过期才回落实时计算；
   ③ 接口不产生信号、不落库、不推送；通知只由盘中调度线程发出；
+  ④ 跨休市段自动比对：非交易时段把当前快照（或上一段收盘的引擎观测）记成基线，交易时段逐行比对——
+     评分变动 ≥20 分（`PRE_OPEN_FLIP_SCORE`）或买入/卖出方向桶反转时，在个股「说明」列提示
+     「⚠ 较盘前/午间快照（11:29）翻转：评分 86→19（强烈买入→强烈卖出），请勿按旧快照执行」，
+     并附 `entry.pre_open_flip`（`from_score`/`to_score`/`from_action`/`to_action`/`captured_at`）；
+     基线超过 6 小时（隔夜）自动弃用，避免拿陈旧数据对比；
 - **可观测**：`status` 返回累计轮次 / 最近一轮时间与用时（ms）/ 覆盖只数 / 信号数 / 最近异常，
   面板与运维据此确认「这条线到底有没有在跑」（此前失效方式是静默不启用）。
+  调度线程与 `/api/v1/intraday/watch` 端点必须共用 `get_shared_service()` 单例，否则面板读到的
+  `cycles` 永远是 0、观测也永远为空（调度算完的行看不见），表现为「引擎已完成 0 轮」。
 
 ## 十、数据层与选股门禁（v1.2 修订）
 

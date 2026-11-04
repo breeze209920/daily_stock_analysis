@@ -793,12 +793,17 @@ async def app_lifespan(app: FastAPI):
 
     # --- 分钟级动态预测执行调度（交易日盘中 09:30-11:30 / 13:00-15:00）---
     # 周期轮询盯盘池（锁仓 + INTRADAY_WATCH_CODES），生成入场/离场/止损/止盈信号并推送。
+    # 必须与 /api/v1/intraday/watch 端点共用同一实例：否则面板读不到调度写下的观测，
+    # 「引擎已完成 N 轮」会永远显示 0，且每次轮询都对整池重抓分钟K/行情。
     try:
-        from src.services.intraday_execution_service import IntradayExecutionService
+        from src.services.intraday_execution_service import (
+            IntradayExecutionService,
+            get_shared_service,
+        )
 
         if IntradayExecutionService.is_enabled():
             app.state.intraday_exec_scheduler_thread = (
-                IntradayExecutionService().start_background_scheduler()
+                get_shared_service().start_background_scheduler()
             )
             logger.info("[IntradayExec] 盘中分钟级盯盘调度已启动（交易日 09:30-11:30 / 13:00-15:00）")
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
@@ -842,6 +847,18 @@ async def app_lifespan(app: FastAPI):
             logger.info("[DriftAlert] 预测漂移告警调度已启动")
     except Exception as exc:
         logger.warning("[DriftAlert] 预测漂移告警调度启动失败: %s", exc)
+
+    # --- 开盘后 25 分钟预测偏差校验 + 二次推演（交易日 09:55-14:50）---
+    # 固定预测 vs 实际开盘/高低/现价对照；超阈值 → 告警 + 用盘中量能/资金流重算
+    # 当日剩余时段四价，并向盘中交易模块推送「预测不准」提醒（PREDICTION_DEVIATION_GUARD_ENABLED）。
+    try:
+        from src.services.prediction_deviation_guard import start_background_scheduler
+
+        app.state.deviation_guard_scheduler_thread = start_background_scheduler()
+        if app.state.deviation_guard_scheduler_thread is not None:
+            logger.info("[DeviationGuard] 开盘 25 分钟预测偏差校验调度已启动（交易日 09:55-14:50）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[DeviationGuard] 偏差校验调度启动失败: %s", exc)
 
     # --- 大盘天气 / 次日预报公共池的后台刷新 ---
     # 全站共用一份快照（落 data/weather_pool.db）：读的人零计算，没人看的时候也在更新；

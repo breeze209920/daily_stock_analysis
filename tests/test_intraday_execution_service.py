@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import tempfile
+import time
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -452,6 +453,73 @@ class IntradayExecutionServiceTestCase(unittest.TestCase):
         self.assertIn("env_floor", stock["entry"])
         self.assertIn("position_pct", stock["entry"])
 
+    def test_watch_snapshot_annotates_pre_open_flip(self) -> None:
+        """开盘首轮：与盘前/午间快照相比评分大幅回落 → 行内提示 + 结构化字段。"""
+        service = self._service(_uptrend_df(), price=10.05)
+        service._pre_open_rows = {"TEST": {"score": 86.0, "action": "strong_buy", "price": 10.05}}
+        service._pre_open_at = time.time()
+        service._pre_open_label = "11:29"
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 13, 5, 0)):
+            snap = service.watch_snapshot(codes=["TEST"])
+        stock = snap["stocks"][0]
+        flip = stock["entry"]["pre_open_flip"]
+        self.assertEqual(flip["from_score"], 86.0)
+        self.assertEqual(flip["to_score"], stock["score"])
+        self.assertEqual(flip["from_action"], "strong_buy")
+        self.assertEqual(flip["captured_at"], "11:29")
+        self.assertTrue(any("翻转" in n for n in stock["entry"]["notes"]))
+        self.assertIn("请勿按旧快照执行", stock["entry"]["notes"][-1])
+
+    def test_watch_snapshot_ignores_stale_pre_open_baseline(self) -> None:
+        """基线超过 6 小时（隔夜）不参与对比，且顺手清理。"""
+        service = self._service(_uptrend_df(), price=10.05)
+        service._pre_open_rows = {"TEST": {"score": 5.0, "action": "strong_sell", "price": 9.0}}
+        service._pre_open_at = time.time() - 8 * 3600
+        service._pre_open_label = "15:05"
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 13, 5, 0)):
+            snap = service.watch_snapshot(codes=["TEST"])
+        self.assertNotIn("pre_open_flip", snap["stocks"][0]["entry"])
+        self.assertEqual(service._pre_open_rows, {})
+
+    def test_watch_snapshot_remembers_baseline_while_closed(self) -> None:
+        """非交易时段：把当前快照记成基线，供下一段开盘首轮比对。"""
+        service = self._service(_uptrend_df(), price=10.05)
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 11, 40, 0)):
+            snap = service.watch_snapshot(codes=["TEST"])
+        self.assertIn("TEST", service._pre_open_rows)
+        self.assertEqual(service._pre_open_rows["TEST"]["score"], snap["stocks"][0]["score"])
+        self.assertEqual(service._pre_open_label, "11:40")
+
+    def test_run_once_captures_baseline_from_stale_observations(self) -> None:
+        """午后首轮 run_once：把上午最后一轮观测（约 91 分钟前）记成比对基线。"""
+        service = self._service(_uptrend_df(), price=10.05)
+        stale_at = time.time() - 91 * 60
+        service._observations = {"TEST": {
+            "at": stale_at, "observed_at": "2026-08-14T11:29:00",
+            "score": 86.0, "action": "strong_buy", "price": 10.05, "entry": {},
+        }}
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 13, 1, 0)):
+            service.run_once(codes=["TEST"])
+        self.assertEqual(service._pre_open_rows["TEST"]["score"], 86.0)
+        self.assertEqual(service._pre_open_label, "11:29")
+
+    def test_run_once_ignores_stale_observations_mid_session(self) -> None:
+        """盘中停更（距开盘已超 20 分钟）不把旧观测误当「盘前快照」基线。"""
+        service = self._service(_uptrend_df(), price=10.05)
+        service._observations = {"TEST": {
+            "at": time.time() - 40 * 60, "observed_at": "2026-08-14T09:50:00",
+            "score": 86.0, "action": "strong_buy", "price": 10.05, "entry": {},
+        }}
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 10, 30, 0)):
+            service.run_once(codes=["TEST"])
+        self.assertEqual(service._pre_open_rows, {})
+        self.assertIsNone(service._pre_open_at)
+
     def test_watch_snapshot_passes_stats_source(self) -> None:
         """情绪统计来源（仓库对齐）透传到快照，供面板标注。"""
         service = self._service(
@@ -686,6 +754,21 @@ class IntradayExecutionServiceTestCase(unittest.TestCase):
         with patch("src.services.intraday_execution_service._cn_now",
                    return_value=datetime(2026, 8, 20, 10, 30, 0)):
             self.assertEqual(service.recent_signals(days=1, limit=10), [])
+
+
+    def test_shared_service_is_process_singleton(self) -> None:
+        """调度线程与 API 端点必须是同一实例，否则面板永远看到 cycles=0 / 无观测。"""
+        import src.services.intraday_execution_service as service_module
+        from api.v1.endpoints.intraday import _get_service
+
+        service_module._SHARED_SERVICE = None
+        try:
+            first = service_module.get_shared_service()
+            second = service_module.get_shared_service()
+            self.assertIs(first, second)
+            self.assertIs(_get_service(), first)
+        finally:
+            service_module._SHARED_SERVICE = None
 
 
 if __name__ == "__main__":
