@@ -1217,6 +1217,23 @@ class IntradayExecutionService:
         return thread
 
 
+#: 进程内共享实例：盘中调度线程与 /api/v1/intraday/watch 端点必须用**同一个对象**。
+#: 分成两个实例时，面板读到的 ``status.cycles`` 永远是 0、``_observations`` 永远是空的
+#: （调度线程刚算完的观测看不见），于是每次轮询都对整池重抓分钟K+行情。
+_SHARED_SERVICE: Optional["IntradayExecutionService"] = None
+_SHARED_SERVICE_LOCK = threading.Lock()
+
+
+def get_shared_service() -> "IntradayExecutionService":
+    """返回进程内共享的盯盘服务单例（调度与只读快照共用观测/缓存/运行状态）。"""
+    global _SHARED_SERVICE
+    if _SHARED_SERVICE is None:
+        with _SHARED_SERVICE_LOCK:
+            if _SHARED_SERVICE is None:
+                _SHARED_SERVICE = IntradayExecutionService()
+    return _SHARED_SERVICE
+
+
 def run_intraday_execution_once() -> Dict[str, Any]:
     """CLI/定时任务入口：执行一轮盘中盯盘（供 main.py / 脚本调用）。"""
     return IntradayExecutionService().run_once()

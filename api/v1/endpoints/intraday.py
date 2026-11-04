@@ -21,7 +21,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -34,20 +33,17 @@ router = APIRouter()
 #: 单次请求最多允许显式指定的标的数（盯盘是逐只取分钟K + 行情，必须收敛）
 MAX_CODES = 30
 
+#: 测试/联调注入点；生产环境保持 None，走 ``get_shared_service()``
 _SERVICE: Optional[Any] = None
-_SERVICE_LOCK = threading.Lock()
 
 
 def _get_service():
-    """模块级单例：跨请求复用观测、快照缓存与引擎实例（冷启动才构造引擎）。"""
-    global _SERVICE
-    if _SERVICE is None:
-        with _SERVICE_LOCK:
-            if _SERVICE is None:
-                from src.services.intraday_execution_service import IntradayExecutionService
+    """模块级单例：与盘中调度线程共用同一实例（观测/快照缓存/运行状态才会互通）。"""
+    if _SERVICE is not None:
+        return _SERVICE
+    from src.services.intraday_execution_service import get_shared_service
 
-                _SERVICE = IntradayExecutionService()
-    return _SERVICE
+    return get_shared_service()
 
 
 def _normalize_codes(codes: Optional[str]) -> List[str]:

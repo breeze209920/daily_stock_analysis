@@ -688,5 +688,20 @@ class IntradayExecutionServiceTestCase(unittest.TestCase):
             self.assertEqual(service.recent_signals(days=1, limit=10), [])
 
 
+    def test_shared_service_is_process_singleton(self) -> None:
+        """调度线程与 API 端点必须是同一实例，否则面板永远看到 cycles=0 / 无观测。"""
+        import src.services.intraday_execution_service as service_module
+        from api.v1.endpoints.intraday import _get_service
+
+        service_module._SHARED_SERVICE = None
+        try:
+            first = service_module.get_shared_service()
+            second = service_module.get_shared_service()
+            self.assertIs(first, second)
+            self.assertIs(_get_service(), first)
+        finally:
+            service_module._SHARED_SERVICE = None
+
+
 if __name__ == "__main__":
     unittest.main()
