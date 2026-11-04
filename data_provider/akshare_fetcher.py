@@ -98,6 +98,12 @@ _MINUTE_KLT = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
 _MINUTE_BARS_PER_DAY = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}
 #: 分钟K线单次请求超时（秒）：盘中每分钟都要取，不能像日线那样容忍 30s
 _MINUTE_HTTP_TIMEOUT = float(os.getenv("AKSHARE_MINUTE_HTTP_TIMEOUT_SECONDS", "15") or 15.0)
+#: 新浪兜底的超时与重试：机房高峰期实测偶发 ``Read timed out``（单次超时就会让面板
+#: 该标的回退成「数据不足」，评分/量比/止损全空），故比主源更短、允许重试一次。
+_MINUTE_SINA_HTTP_TIMEOUT = float(
+    os.getenv("AKSHARE_MINUTE_SINA_TIMEOUT_SECONDS", "10") or 10.0)
+_MINUTE_SINA_ATTEMPTS = max(1, int(
+    os.getenv("AKSHARE_MINUTE_SINA_RETRY_ATTEMPTS", "2") or 2))
 # 单次 akshare 历史调用的硬超时（秒）。
 #
 # 这个值**不能按「越短越好」来调**：线上实测 akshare 成功取一次日线需要 15~20 秒
@@ -1050,21 +1056,33 @@ class AkshareFetcher(BaseFetcher):
         logger.info(
             f"[API调用] 新浪分钟K线: stock_code={stock_code}, interval={interval}, "
             f"symbol={params['symbol']}, datalen={params['datalen']}")
-        try:
-            response = requests.get(
-                SINA_MINUTE_ENDPOINT,
-                params=params,
-                headers={
-                    "User-Agent": random.choice(USER_AGENTS),
-                    "Referer": "https://finance.sina.com.cn/",
-                },
-                timeout=_MINUTE_HTTP_TIMEOUT,
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except Exception as exc:  # noqa: BLE001 - 交给上层熔断/切换
+        payload = None
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, _MINUTE_SINA_ATTEMPTS + 1):
+            try:
+                response = requests.get(
+                    SINA_MINUTE_ENDPOINT,
+                    params=params,
+                    headers={
+                        "User-Agent": random.choice(USER_AGENTS),
+                        "Referer": "https://finance.sina.com.cn/",
+                    },
+                    timeout=_MINUTE_SINA_HTTP_TIMEOUT,
+                )
+                response.raise_for_status()
+                payload = response.json()
+                break
+            except Exception as exc:  # noqa: BLE001 - 交给上层熔断/切换
+                last_exc = exc
+                if attempt < _MINUTE_SINA_ATTEMPTS:
+                    logger.info(
+                        "[AkshareFetcher] 新浪分钟K线第 %s 次失败，重试: %s %s",
+                        attempt, stock_code, str(exc)[:80])
+                    time.sleep(0.5)
+        if payload is None:
             raise DataSourceUnavailableError(
-                f"[AkshareFetcher] {stock_code} {interval} 新浪分钟K线请求失败: {exc}") from exc
+                f"[AkshareFetcher] {stock_code} {interval} 新浪分钟K线请求失败: {last_exc}"
+            ) from last_exc
 
         if not isinstance(payload, list):
             raise DataFetchError(
