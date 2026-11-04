@@ -1050,6 +1050,43 @@ class AnalysisHistoryTestCase(unittest.TestCase):
         self.assertEqual(report.meta.current_price, 100.0)
         self.assertEqual(report.meta.change_pct, 0.0)
 
+    def test_history_detail_exposes_risk_blocked_marker(self) -> None:
+        """公共池预热旁路生成的报告，需在 meta 里明确标记 risk_blocked（2026-11-04）。
+
+        低市值/停牌标的平时会被前置风控直接拒掉，预热旁路放行后这些报告没有交易资格，
+        详情与公共池 payload 必须能把该标记透出，否则前端无从区分。
+        """
+        if get_history_detail is None:
+            self.skipTest("fastapi is not installed in this test environment")
+
+        result = self._build_result()
+        result.risk_blocked = True
+        result.risk_blocked_reason = "触发行情规则: 市值过低 (9.5亿 < 10亿)"
+        query_id = "query_risk_blocked"
+        saved = self.db.save_analysis_history(
+            result=result,
+            query_id=query_id,
+            report_type="simple",
+            news_content="新闻摘要",
+            context_snapshot=None,
+            save_snapshot=False,
+        )
+        self.assertGreater(saved, 0)
+
+        report = get_history_detail(str(saved), db_manager=self.db)
+        self.assertTrue(report.meta.risk_blocked)
+        self.assertEqual(report.meta.risk_blocked_reason, "触发行情规则: 市值过低 (9.5亿 < 10亿)")
+
+    def test_history_detail_defaults_risk_blocked_to_false(self) -> None:
+        """普通分析（未经风控旁路）默认 risk_blocked=False，不改变既有契约。"""
+        if get_history_detail is None:
+            self.skipTest("fastapi is not installed in this test environment")
+
+        record_id = self._save_history("query_risk_blocked_default")
+        report = get_history_detail(str(record_id), db_manager=self.db)
+        self.assertFalse(report.meta.risk_blocked)
+        self.assertIsNone(report.meta.risk_blocked_reason)
+
     def test_history_detail_falls_back_to_realtime_quote_raw_change_pct(self) -> None:
         """缺少 enhanced_context.realtime.change_pct 时，应回退到 realtime_quote_raw。
 

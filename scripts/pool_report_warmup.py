@@ -14,6 +14,8 @@
     python scripts/pool_report_warmup.py --limit 2                 # 只按条数
     python scripts/pool_report_warmup.py --codes 600000,000001     # 指定代码
     python scripts/pool_report_warmup.py --gaps-only --limit 0     # 一次性全市场回填（只补池内缺口）
+    python scripts/pool_report_warmup.py --gaps-only --limit 0 --risk-bypass
+                                       # 同上，且风控 REJECT（低市值/停牌）也出报告并标记 risk_blocked
 
 全市场口径（2026-10-31 用户诉求：全市场，而非小部分）：
     候选分母走 ``pool.warmup_priority_codes()``，其台账部分已改为与「四价强弱榜」同一条
@@ -137,7 +139,7 @@ def _print_coverage(tag: str) -> None:
     )
 
 
-def _analyze_one(code: str, *, query_source: str) -> bool:
+def _analyze_one(code: str, *, query_source: str, risk_bypass: bool = False) -> bool:
     """跑一只票的深度分析（与 API 队列里那一步同一个入口）。"""
     from src.services.analysis_service import AnalysisService
 
@@ -151,6 +153,7 @@ def _analyze_one(code: str, *, query_source: str) -> bool:
         send_notification=False,
         analysis_phase="auto",
         query_source=query_source,
+        risk_bypass=risk_bypass,
     )
     return bool(result)
 
@@ -184,6 +187,14 @@ def main() -> int:
         help="池里报告超过多久算过期、需要重跑",
     )
     ap.add_argument("--query-source", type=str, default="pool_warmup_ext")
+    ap.add_argument(
+        "--risk-bypass",
+        action="store_true",
+        help=(
+            "风控 REJECT（市值过低/疑似停牌等）时不短路，继续生成报告并标记 risk_blocked；"
+            "ST/退市仍在候选阶段被跳过。仅用于公共池预热，不影响 API 用户触发的分析。"
+        ),
+    )
     args = ap.parse_args()
 
     from src.services import pool_analysis_cache as pool
@@ -218,7 +229,11 @@ def main() -> int:
         """跑单只分析并验证写回，返回 (code, done, written, elapsed)。"""
         t0 = time.time()
         try:
-            done = _analyze_one(code, query_source=args.query_source)
+            done = _analyze_one(
+                code,
+                query_source=args.query_source,
+                risk_bypass=bool(args.risk_bypass),
+            )
         except Exception as exc:  # noqa: BLE001 - 单只失败不影响整批
             done = False
             print(f"  [warn] {code}: {exc}", flush=True)

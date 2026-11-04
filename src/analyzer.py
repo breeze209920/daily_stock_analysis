@@ -1808,6 +1808,11 @@ class AnalysisResult:
     # ========== 模型标记（Issue #528）==========
     model_used: Optional[str] = None  # 分析使用的 LLM 模型（完整名，如 gemini/gemini-2.0-flash）
 
+    # ========== 风控旁路标记（公共池预热专用，2026-11-04）==========
+    # 风控 REJECT 但预热旁路放行时置 True：报告仍生成，但页面/下游需识别它没有交易资格。
+    risk_blocked: bool = False
+    risk_blocked_reason: Optional[str] = None  # 被拒原因（如「市值过低 (9.16亿 < 10亿)」）
+
     # ========== 历史对比（Report Engine P0）==========
     query_id: Optional[str] = None  # 本次分析 query_id，用于历史对比时排除本次记录
 
@@ -1860,6 +1865,8 @@ class AnalysisResult:
             'current_price': self.current_price,
             'change_pct': self.change_pct,
             'model_used': self.model_used,
+            'risk_blocked': self.risk_blocked,
+            'risk_blocked_reason': self.risk_blocked_reason,
             'quant_score_result': self.quant_score_result,
             'comprehensive_analysis': self.comprehensive_analysis,
         }
