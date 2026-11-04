@@ -136,6 +136,10 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 - **数据源要求（上线前必查）**：本引擎吃 1m/5m K线，而能取分钟K的三个源
   （Efinance / Pytdx / Baostock）在本机房被结构性禁用，因此**分钟K来自 `AkshareFetcher`**
   新增的东财 `klt` 路径（见 `data_provider/akshare_fetcher.py` 的 `EASTMONEY_MINUTE_ENDPOINT`）。
+  **东财被机房结构性拒绝时自动走新浪兜底**（`SINA_MINUTE_ENDPOINT`，具名 JSON 字段、
+  `AKSHARE_MINUTE_PRIMARY_COOLDOWN_SECONDS` 默认 300s 内不再重试主源）——线上实测东财
+  `push2his` 0.2s 内即 `RemoteDisconnected`，只有东财一条路时分钟级预测会长时间停在「数据不足」。
+  分钟级取数健康度与日线熔断器**隔离**（`_minute_source_health`），日线失败不会连带跳过分钟源，反之亦然。
   自检：`python -c "from data_provider.base import DataFetcherManager; print(DataFetcherManager().get_minute_data('600519',1,'1m')[1])"`
   应打印 `AkshareFetcher` 且行数 > 0；为 0 就说明这条线没有输入（引擎只会给“数据不足”）。
   另注：「该源不支持分钟」必须原样抛 `NotImplementedError`（`BaseFetcher.get_minute_data` 已修），
@@ -157,6 +161,8 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
   ③ 接口不产生信号、不落库、不推送；通知只由盘中调度线程发出；
 - **可观测**：`status` 返回累计轮次 / 最近一轮时间与用时（ms）/ 覆盖只数 / 信号数 / 最近异常，
   面板与运维据此确认「这条线到底有没有在跑」（此前失效方式是静默不启用）。
+  调度线程与 `/api/v1/intraday/watch` 端点必须共用 `get_shared_service()` 单例，否则面板读到的
+  `cycles` 永远是 0、观测也永远为空（调度算完的行看不见），表现为「引擎已完成 0 轮」。
 
 ## 十、数据层与选股门禁（v1.2 修订）
 
