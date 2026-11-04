@@ -601,12 +601,12 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
               {/* 与上方「下一交易日 预测 OHLC」卡对齐：预测与实际都完整给到 开/高/低/收 */}
               <tr className="text-muted-text">
                 <th className="px-1 py-0.5 text-left align-bottom font-semibold">{uiText('auto.components.336')}</th>
-                <th className="px-1 py-0.5 text-left align-bottom font-semibold">{uiText('auto.components.289')}</th>
                 <th className="px-1 py-0.5 text-left align-bottom font-semibold">
                   <Tooltip content={BASE_SOURCE_HEADER_TIP}>
                     <span>{uiText('auto.components.220')}</span>
                   </Tooltip>
                 </th>
+                <th className="px-1 py-0.5 text-left align-bottom font-semibold">{uiText('auto.components.289')}</th>
                 <th
                   colSpan={8}
                   className="px-1 py-0.5 text-center font-semibold"
@@ -628,7 +628,6 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     <span className="font-mono font-semibold text-foreground/90">{it.stockCode}</span>
                     {it.stockName ? <span className="ml-1 text-muted-text">{it.stockName}</span> : null}
                   </td>
-                  <td className="px-1 py-0.5 text-left font-mono text-muted-text">{it.targetDate}</td>
                   <td className="px-1 py-0.5 text-left">
                     {baseMeta ? (
                       <Tooltip content={baseMeta.tip}>
@@ -643,6 +642,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       <span className="text-muted-text">--</span>
                     )}
                   </td>
+                  <td className="px-1 py-0.5 text-left font-mono text-muted-text">{it.targetDate}</td>
                   <td colSpan={8} className="px-1 py-0.5">
                     <div className="grid grid-cols-4 gap-0">
                       {[

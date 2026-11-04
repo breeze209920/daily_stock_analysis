@@ -68,6 +68,33 @@ describe('NextDayForecastHistory 预测/实际色块', () => {
   });
 });
 
+describe('NextDayForecastHistory 明细表列顺序', () => {
+  it('按 标的 → 口径 → 目标日 排列，四价表头保留「上=预测 下=实际」说明', async () => {
+    nextDayHistoryMock.mockResolvedValue({
+      days: 7,
+      count: 1,
+      items: [{ ...ITEM, baseSource: 'kronos' }],
+      stats: { verified: 1, grades: {} },
+    });
+
+    render(<NextDayForecastHistory />);
+    await waitFor(() => expect(document.querySelectorAll('[data-testid="ohlc-cell"]').length).toBeGreaterThan(0));
+
+    const headers = Array.from(document.querySelectorAll('thead th')).map((th) => th.textContent ?? '');
+    expect(headers[0]).toContain('标的');
+    expect(headers[1]).toContain('口径');
+    expect(headers[2]).toContain('目标日');
+    expect(headers[3]).toContain('开');
+    expect(headers[3]).toContain('上=预测 下=实际');
+
+    // 表体同一行保持同名顺序，并同时给出代码与名称
+    const firstRow = document.querySelector('tbody tr') as HTMLElement;
+    expect(firstRow.textContent).toContain('002805');
+    expect(firstRow.textContent).toContain('丰元股份');
+    expect(firstRow.textContent).toContain('Kronos');
+  });
+});
+
 describe('NextDayForecastHistory 基准口径徽标', () => {
   it('按 baseSource 标出每行用的口径：面板基准高亮，引擎对照为中性', async () => {
     nextDayHistoryMock.mockResolvedValue({

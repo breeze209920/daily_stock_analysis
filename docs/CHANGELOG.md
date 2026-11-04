@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **「近一月预测 vs 实际」台账列顺序改为 标的 → 口径 → 目标日**（`apps/dsa-web/src/components/common/NextDayForecastHistory.tsx`）：口径徽标（面板 / Kronos / 引擎）前置到目标日之前，表头与表体同步调整，四价分组仍标注「上=预测 下=实际」；每行保留「代码 + 名称」便于直接截图对照。补充列顺序回归用例。
 - [改进] **个股列表卡片 OHLC / LC 收进单行并增加异常兜底**（`apps/dsa-web/src/components/history/StockBarItem.tsx`、`apps/dsa-web/src/utils/predictionOhlc.ts`）：预测四价与实时四价统一过有限性/一致性校验，`NaN`/`Infinity`/非正价显示 `--`，高低价与开收实体矛盾时收紧到最小包络并标 ⚠；四价与 LC（低→收）合并为同一行，减少一行高度，窄卡片下数字仍等宽对齐；现价/涨跌幅非法时显示 `--` 并附「行情异常」，不再渲染 `NaN%`。
 - [改进] **中控台个股涨跌模块增加异常状态与可视化**（`apps/dsa-web/src/components/common/NextDayLiveMonitor.tsx`）：涨跌方向以实际 `changePct` 为准而非 label，概率/σ/区间位置/进度统一钳制到合法区间；盘中行情超过 60s 未更新显示「行情延迟 Ns」；请求失败或空数据提供「重试」按钮；新增盘中进度条，四价异常时显示「四价已校验」。
 - [修复] **预测 OHLC 数据链路加固：分片失败不丢数据、单票异常不拖垮整批、非有限值出库清洗**（`apps/dsa-web/src/api/jiayiScore.ts`、`api/v1/endpoints/jiayi_score.py`、`src/services/next_day_live_monitor.py`、`src/services/quant/jiayi_composite_score.py`）：批量监控改为分片独立请求 + 失败分片重试一次，成功批次照常合并；后端逐票隔离行情/监控异常，超 20 只代码显式进入 `missing`；价格口径统一拒绝 `Infinity`，涨跌幅改走带符号校验，`predict_ohlc` 输出统一把非有限 float 落为 `null`，避免 JSON 序列化 500。
