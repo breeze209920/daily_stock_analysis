@@ -77,7 +77,7 @@ describe('NextDayForecastHistory 明细表列顺序', () => {
       stats: { verified: 1, grades: {} },
     });
 
-    render(<NextDayForecastHistory />);
+    render(<NextDayForecastHistory code="002805" />);
     await waitFor(() => expect(document.querySelectorAll('[data-testid="ohlc-cell"]').length).toBeGreaterThan(0));
 
     const headers = Array.from(document.querySelectorAll('thead th')).map((th) => th.textContent ?? '');
@@ -85,6 +85,8 @@ describe('NextDayForecastHistory 明细表列顺序', () => {
     expect(headers[1]).toContain('口径');
     expect(headers[2]).toContain('目标日');
     expect(headers[3]).toContain('开');
+    expect(headers[3]).toContain('002805');
+    expect(headers[3]).toContain('丰元股份');
     expect(headers[3]).toContain('上=预测 下=实际');
 
     // 表体同一行保持同名顺序，并同时给出代码与名称

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **台账四价表头补充「代码 + 名称」标识**（`apps/dsa-web/src/components/common/NextDayForecastHistory.tsx`）：单票视图下把股票代码与名称放到「开/高/低/收」表头同一行、紧邻「上=预测 下=实际」说明，方便直接截图留证；全市场视图不显示，避免选错标的。回归用例同步断言表头包含代码与名称。
 - [改进] **「近一月预测 vs 实际」台账列顺序改为 标的 → 口径 → 目标日**（`apps/dsa-web/src/components/common/NextDayForecastHistory.tsx`）：口径徽标（面板 / Kronos / 引擎）前置到目标日之前，表头与表体同步调整，四价分组仍标注「上=预测 下=实际」；每行保留「代码 + 名称」便于直接截图对照。补充列顺序回归用例。
 - [新功能] **公共池预热增加风控旁路，缺口不再因风控被永久跳过**（`src/core/pipeline.py`、`src/analyzer.py`、`src/services/analysis_service.py`、`api/v1/schemas/history.py`、`api/v1/endpoints/history.py`、`scripts/pool_report_warmup.py`、`tests/test_pool_warmup_risk_bypass.py`、`tests/test_analysis_history.py`）：线上池内 89 只缺口全是前置风控 `REJECT`（66 只市值 < 10 亿、6 只疑似停牌、13 只 ST/退市），默认链路在 LLM 之前直接放弃，覆盖率卡在 98.3%。新增 `pool_report_warmup.py --risk-bypass`：仅预热调用时风控拒绝不再短路，照常出报告并写 `risk_blocked=true` / `risk_blocked_reason`，历史详情与公共池 payload 的 `meta` 同步透出这两个字段，`risk_warning` 追加「【风控旁路】…不作为交易依据」；API 用户触发的分析仍保持「风控命中即终止」的契约，ST/退市仍在候选阶段跳过。
 - [文档] **公共池报告保鲜期改为 72h 并补齐风控旁路口径说明**（`.env.example`、`docs/next-day-four-price-trading-rules.md`）：`POOL_ANALYSIS_MAX_AGE_HOURS` 线上按 72h 配置（12h 一轮的全市场刷新量远超单机吞吐），文档补充缺口构成、`--risk-bypass` 语义与真覆盖上限（`(universe − ST/退市) ≈ 99.7%`）。

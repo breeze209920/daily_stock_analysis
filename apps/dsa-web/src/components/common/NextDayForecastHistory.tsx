@@ -615,7 +615,15 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   <div className="grid grid-cols-4 gap-0 text-center">
                     <span>{uiText('auto.components.111')}</span><span>{uiText('auto.components.112')}</span><span>{uiText('auto.components.269')}</span><span>{uiText('auto.components.114')}</span>
                   </div>
-                  <div className="mt-0.5 text-[10px] font-normal text-muted-text">{uiText('auto.components.337')}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-[10px] font-normal text-muted-text">
+                    {stockCode ? (
+                      <span data-testid="ohlc-header-stock" className="font-semibold text-foreground/90">
+                        <span className="font-mono">{stockCode}</span>
+                        {stockName ? <span className="ml-1">{stockName}</span> : null}
+                      </span>
+                    ) : null}
+                    <span>{uiText('auto.components.337')}</span>
+                  </div>
                 </th>
               </tr>
             </thead>
