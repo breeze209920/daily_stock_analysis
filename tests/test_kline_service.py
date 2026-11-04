@@ -38,6 +38,25 @@ def _isolated_pool_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_manager_pool():
+    """manager 复用池是模块级全局状态：每个用例前后清空，避免桩件 manager 跨用例泄漏。"""
+    import queue as _queue
+
+    def _drain() -> None:
+        while True:
+            try:
+                kline_service._realtime_manager_pool.get_nowait()
+            except _queue.Empty:
+                break
+        with kline_service._realtime_manager_pool_lock:
+            kline_service._realtime_manager_created = 0
+
+    _drain()
+    yield
+    _drain()
+
+
+@pytest.fixture(autouse=True)
 def _clear_cache():
     with kline_service._realtime_cache_lock:
         kline_service._realtime_cache.clear()
@@ -174,6 +193,51 @@ def test_get_multi_realtime_quotes_returns_all_and_isolates_failures(monkeypatch
 
 def test_get_multi_realtime_quotes_empty_input():
     assert kline_service.get_multi_realtime_quotes([]) == {}
+
+
+def test_get_multi_realtime_quotes_respects_batch_deadline(monkeypatch):
+    """上游卡死时整批必须按 deadline 返回（剩余代码用占位补齐），不能无限期挂住请求。"""
+    import time as _time
+
+    class SlowMgr:
+        def get_realtime_quote(self, code):
+            _time.sleep(1.5)
+            return FakeQuote(code)
+
+    monkeypatch.setattr(kline_service, "_acquire_realtime_manager", lambda deadline=None: SlowMgr())
+    monkeypatch.setattr(kline_service, "_release_realtime_manager", lambda mgr: None)
+
+    # 用本文件其它用例不涉及的代码：超时后仍在跑的线程会把结果写进行情缓存，
+    # 不能用 600001 这类公共代码，避免污染后续用例。
+    codes = ["600901", "600902", "600903"]
+    started = _time.monotonic()
+    result = kline_service.get_multi_realtime_quotes(codes, deadline_s=0.2)
+    elapsed = _time.monotonic() - started
+
+    assert elapsed < 1.2  # 远小于上游单次耗时，证明没有等待未完成的任务
+    assert set(result.keys()) == set(codes)
+    assert all(q.data_source == "unavailable" for q in result.values())
+
+
+def test_get_multi_realtime_quotes_reuses_manager_pool(monkeypatch):
+    """manager 从复用池借用：N 只票不应构造 N 个 manager（线上批量超时的主要 CPU 来源）。"""
+    constructed = []
+
+    class CountingMgr:
+        def __init__(self):
+            constructed.append(self)
+
+        def get_realtime_quote(self, code):
+            return FakeQuote(code)
+
+    monkeypatch.setattr("data_provider.base.DataFetcherManager", lambda: CountingMgr())
+
+    codes = [f"600{i:03d}" for i in range(1, 21)]
+    result = kline_service.get_multi_realtime_quotes(codes)
+
+    assert len(result) == len(codes)
+    assert all(q.data_source == "em" for q in result.values())
+    assert len(constructed) <= kline_service._REALTIME_MANAGER_POOL_SIZE
 
 
 def test_fetch_realtime_quote_cache_serves_second_call(monkeypatch):

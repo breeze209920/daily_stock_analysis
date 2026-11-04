@@ -15,8 +15,9 @@ K 线 / 实时行情服务层
 
 import logging
 import os
+import queue
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as _wait_futures
 from datetime import datetime, timedelta
 from threading import Event, RLock, Semaphore
 from typing import Any, Dict, List, Optional, Tuple
@@ -48,6 +49,29 @@ _IDLE_MARKET_PHASES = {"postmarket", "non_trading"}
 _MAX_WORKERS = 100
 _MAX_CACHE_SIZE = 1000  # 最大缓存条目数
 
+# 批量接口的**批次总 deadline**（秒）。100 只票共用一份预算，到点就带着已拿到的
+# 部分结果返回（其余用旧缓存/占位补齐），不再让整批请求一路挂到前端或网关超时：
+# 线上实测 11/4 批量行情有 135 次 ≥60s、15 次 ≥90s，全部是这种尾部阻塞。
+# 可用 REALTIME_BATCH_DEADLINE_S 覆盖。
+_REALTIME_BATCH_DEADLINE_S = float(os.getenv("REALTIME_BATCH_DEADLINE_S", "15") or 15)
+
+# DataFetcherManager 复用池大小：此前批量接口对**每只票**都 `DataFetcherManager()`，
+# 每个实例都会重建 ~10 个数据源对象 + 基本面适配器，100 只票 = 100 次构造，
+# 是 2 核机器上批量请求的主要 CPU 开销。改为池内复用后只构造一次。
+_REALTIME_MANAGER_POOL_SIZE = max(
+    1, int(os.getenv("REALTIME_MANAGER_POOL_SIZE", "8") or 8)
+)
+
+# 单批次同时在跑的取数任务数：与 manager 池/上游闸门对齐，避免一次批量请求
+# 把 100 个线程全打出去（线程本身也要争抢 GIL 和上游连接）。
+_REALTIME_BATCH_MAX_INFLIGHT = max(
+    1,
+    int(
+        os.getenv("REALTIME_BATCH_MAX_INFLIGHT", str(_REALTIME_MANAGER_POOL_SIZE))
+        or _REALTIME_MANAGER_POOL_SIZE
+    ),
+)
+
 _realtime_cache: Dict[str, Tuple[float, RealtimeQuote]] = {}
 _realtime_cache_lock = RLock()
 
@@ -64,6 +88,70 @@ def _finish_realtime_flight(key: str) -> None:
         event = _realtime_inflight.pop(key, None)
     if event is not None:
         event.set()
+
+
+# ── DataFetcherManager 复用池 ────────────────────────────────────────────────
+# 池里的 manager 同一时刻只借给一个任务：manager 内部对每个 fetcher 实例加了
+# RLock（见 data_provider.base._call_fetcher_method），共用**一个** manager 会把
+# 全批次的取数串行化；复用**一组** manager 才能既省掉重复构造、又保留并发。
+_realtime_manager_pool: "queue.LifoQueue[Any]" = queue.LifoQueue()
+_realtime_manager_pool_lock = RLock()
+_realtime_manager_created = 0
+
+
+def _acquire_realtime_manager(deadline: Optional[float] = None) -> Optional[Any]:
+    """从复用池借一个 DataFetcherManager；池满时最多等到 deadline，超时返回 None。"""
+    global _realtime_manager_created
+    with _realtime_manager_pool_lock:
+        try:
+            return _realtime_manager_pool.get_nowait()
+        except queue.Empty:
+            should_create = _realtime_manager_created < _REALTIME_MANAGER_POOL_SIZE
+            if should_create:
+                _realtime_manager_created += 1
+    if should_create:
+        try:
+            from data_provider.base import DataFetcherManager
+
+            return DataFetcherManager()
+        except Exception:
+            with _realtime_manager_pool_lock:
+                _realtime_manager_created -= 1
+            raise
+
+    timeout: Optional[float] = None
+    if deadline is not None:
+        timeout = deadline - time.monotonic()
+        if timeout <= 0:
+            return None
+    try:
+        return _realtime_manager_pool.get(timeout=timeout)
+    except queue.Empty:
+        return None
+
+
+def _release_realtime_manager(manager: Optional[Any]) -> None:
+    """归还 manager（None 表示没借到，直接忽略）。"""
+    if manager is not None:
+        _realtime_manager_pool.put(manager)
+
+
+def _unavailable_quote(code: str, cache_key: Optional[str] = None) -> RealtimeQuote:
+    """降级行情：优先返回上一次的旧缓存（哪怕已过期），其次返回空行情占位。"""
+    if cache_key:
+        stale = _realtime_cache.get(cache_key)
+        if stale is not None:
+            return stale[1]
+    market_phase, is_trading = _get_market_phase(code)
+    return RealtimeQuote(
+        stock_code=code,
+        price=None,
+        market_phase=market_phase,
+        is_trading=is_trading,
+        trade_date=_get_trade_date(),
+        updated_at=datetime.now().isoformat(),
+        data_source="unavailable",
+    )
 
 
 # 上游并发闸门：行情源对并发比较敏感，同时打太多反而整体变慢。
@@ -283,8 +371,19 @@ def _build_quote(code: str, unified_quote: Any) -> RealtimeQuote:
     )
 
 
-def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
+def fetch_realtime_quote(
+    code: str,
+    *,
+    force: bool = False,
+    manager: Optional[Any] = None,
+    deadline: Optional[float] = None,
+) -> RealtimeQuote:
     """获取单只实时行情（带 10s TTL 缓存）。
+
+    Args:
+        manager: 可选的 DataFetcherManager（批量场景从复用池借，避免每只票重建一套数据源）。
+        deadline: 可选的 ``time.monotonic()`` 绝对截止时刻。已过期时不再发起新的上游请求，
+            直接返回旧缓存/空行情占位；单飞等待也会被压到剩余预算内。
 
     数据源全部失败时返回空行情占位（data_source="unavailable"），不抛异常。
     """
@@ -305,7 +404,15 @@ def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
                 if _get_market_phase(code)[0] in _IDLE_MARKET_PHASES:
                     return cached[1]
 
-        # 单飞：已有请求在取同一只票时，等它把结果写进缓存（最多 25s）
+        # 批次预算已用尽：不再等待单飞、也不再起新的上游请求
+        if deadline is not None and time.monotonic() >= deadline:
+            return _unavailable_quote(code, cache_key)
+
+        # 单飞：已有请求在取同一只票时，等它把结果写进缓存（最多 25s，
+        # 批量场景最多等到批次 deadline）
+        wait_timeout: Optional[float] = None if deadline is None else max(
+            0.05, deadline - time.monotonic()
+        )
         with _realtime_inflight_guard:
             flight = _realtime_inflight.get(cache_key)
             is_leader = flight is None
@@ -313,22 +420,21 @@ def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
                 flight = Event()
                 _realtime_inflight[cache_key] = flight
         if not is_leader:
-            flight.wait(timeout=25)
+            flight.wait(timeout=25 if wait_timeout is None else wait_timeout)
             with _realtime_cache_lock:
                 delivered = _realtime_cache.get(cache_key)
             if delivered is not None:
                 return delivered[1]
             # 等待超时且对方没落缓存：降级为自己去取一次
 
-    updated_at = datetime.now().isoformat()
-    market_phase, is_trading = _get_market_phase(code)
-
     quote: Optional[RealtimeQuote] = None
-    mgr = None
+    mgr = manager
+    borrowed = manager is None
     try:
-        from data_provider.base import DataFetcherManager
+        if mgr is None:
+            from data_provider.base import DataFetcherManager
 
-        mgr = DataFetcherManager()
+            mgr = DataFetcherManager()
         # 全局闸门：限制同时打上游的行情请求数，避免首屏并发把数据源打到限流
         with _realtime_upstream_gate:
             unified_quote = mgr.get_realtime_quote(code)
@@ -337,9 +443,10 @@ def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
     except Exception as exc:
         logger.warning("[Realtime] DataFetcherManager 获取行情失败 %s: %s", code, exc)
     finally:
-        # 显式释放 manager 持有的有状态连接（如 TickFlow），
-        # 不再依赖 __del__ / GC 时机，避免长连接 CLOSE_WAIT 累积。
-        if mgr is not None:
+        # 自己构造的 manager 需要显式释放（如 TickFlow 长连接），
+        # 不再依赖 __del__ / GC 时机，避免长连接 CLOSE_WAIT 累积；
+        # 批量场景借来的 manager 由调用方归还复用池，不能在这里 close。
+        if borrowed and mgr is not None:
             try:
                 mgr.close()
             except Exception:
@@ -347,20 +454,13 @@ def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
 
     if quote is None:
         # 上游超时/失败时优先回退到上一次的缓存（哪怕已过期），
-        # 比直接返回空行情对首屏体验更友好
+        # 比直接返回空行情对首屏体验更友好；旧缓存不刷新时间戳，
+        # 让下一次请求仍然去尝试上游。
+        _finish_realtime_flight(cache_key)
         stale = _realtime_cache.get(cache_key)
         if stale is not None:
-            _finish_realtime_flight(cache_key)
             return stale[1]
-        quote = RealtimeQuote(
-            stock_code=code,
-            price=None,
-            market_phase=market_phase,
-            is_trading=is_trading,
-            trade_date=_get_trade_date(),
-            updated_at=updated_at,
-            data_source="unavailable",
-        )
+        quote = _unavailable_quote(code)
 
     with _realtime_cache_lock:
         _realtime_cache[cache_key] = (time.monotonic(), quote)
@@ -404,29 +504,101 @@ def get_multi_realtime_quotes(
     codes: List[str],
     *,
     force: bool = False,
+    deadline_s: Optional[float] = None,
 ) -> Dict[str, RealtimeQuote]:
-    """批量获取实时行情，返回 {代码: RealtimeQuote}（并发 max_workers=10）。
+    """批量获取实时行情，返回 {代码: RealtimeQuote}。
 
     供 WebSocket 行情推送循环（market_ticker）与批量接口复用；单只失败不影响其他。
+
+    与之前版本的区别（2026-11-04 线上批量超时排查）：
+    - 整批共用一个 **deadline**（默认 REALTIME_BATCH_DEADLINE_S=15s），到点返回已拿到的
+      部分结果，其余用旧缓存/占位补齐，绝不让请求无限期挂在后端；
+    - manager 从复用池借，不再每只票构造一整套数据源；
+    - 同时在跑的任务数有上限（REALTIME_BATCH_MAX_INFLIGHT），避免一次批量请求
+      打出上百个线程互相争抢。
     """
     if not codes:
         return {}
 
-    def fetch_one(code: str):
+    # 去重（保序）：同一只票重复提交只会白白多打一次上游
+    unique_codes = list(dict.fromkeys(codes))
+
+    deadline = time.monotonic() + (
+        _REALTIME_BATCH_DEADLINE_S if deadline_s is None else float(deadline_s)
+    )
+
+    def fetch_one(raw_code: str) -> Optional[RealtimeQuote]:
+        """借 manager 取一只票；借不到（池满且预算用尽）时返回 None 交给降级逻辑。"""
+        mgr = _acquire_realtime_manager(deadline)
+        if mgr is None:
+            return None
         try:
-            return code, fetch_realtime_quote(code, force=force)
+            return fetch_realtime_quote(raw_code, force=force, manager=mgr, deadline=deadline)
         except Exception as exc:  # noqa: BLE001 - 批量场景单只失败需隔离
-            logger.warning("[Realtime] batch fetch error for %s: %s", code, exc)
-            return code, None
+            logger.warning("[Realtime] batch fetch error for %s: %s", raw_code, exc)
+            return None
+        finally:
+            _release_realtime_manager(mgr)
 
     results: Dict[str, RealtimeQuote] = {}
     executor = _get_executor()
-    for code, quote in executor.map(fetch_one, codes):
-        if quote is not None:
-            results[code] = quote
+    max_inflight = max(1, min(len(unique_codes), _REALTIME_BATCH_MAX_INFLIGHT))
+    pending: Dict[Any, str] = {}
+    next_index = 0
+
+    while next_index < len(unique_codes) or pending:
+        while next_index < len(unique_codes) and len(pending) < max_inflight:
+            raw_code = unique_codes[next_index]
+            next_index += 1
+            pending[executor.submit(fetch_one, raw_code)] = raw_code
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        done, _ = _wait_futures(
+            list(pending.keys()), timeout=remaining, return_when=FIRST_COMPLETED
+        )
+        for future in done:
+            raw_code = pending.pop(future)
+            try:
+                quote = future.result()
+            except Exception as exc:  # noqa: BLE001 - 单只失败不阻断整批
+                logger.warning("[Realtime] batch future error for %s: %s", raw_code, exc)
+                quote = None
+            if quote is not None:
+                results[raw_code] = quote
+        if not done:
+            # 等到 deadline 仍无任务完成：剩余代码全部走降级，别再空等
+            break
+
+    # 超时 / 未完成 / 单只失败的代码：用旧缓存或占位补齐，保证前端拿到完整数量
+    for raw_code in unique_codes:
+        if raw_code in results:
+            continue
+        try:
+            from data_provider.base import canonical_stock_code
+
+            canonical = canonical_stock_code(raw_code)
+        except Exception:  # noqa: BLE001 - 代码规范化失败时按原样兜底
+            canonical = raw_code
+        try:
+            results[raw_code] = _unavailable_quote(canonical, f"realtime:{canonical}")
+        except Exception:  # noqa: BLE001 - 占位构造失败只能放弃这只票
+            logger.warning("[Realtime] 占位行情构造失败 %s", raw_code)
+
     return results
 
 
 def is_trading_time() -> bool:
     """当前是否为 A 股交易时段（用于行情推送频率调节）。"""
     return _get_market_phase("000001")[1]
+
+
+# 价格仍在跳动的阶段：盘前集合竞价、连续竞价、收盘集合竞价。
+# 午间休市 / 盘后价格不再变化，聚焦个股也回到廉价节奏，避免空烧上游请求。
+_ACTIVE_QUOTE_PHASES = {"premarket", "intraday", "closing_auction"}
+
+
+def is_quote_active_time() -> bool:
+    """当前是否处于价格仍在变化的阶段（聚焦个股的高频推送判据）。"""
+    return _get_market_phase("000001")[0] in _ACTIVE_QUOTE_PHASES
