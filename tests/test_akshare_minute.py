@@ -193,6 +193,32 @@ def test_minute_raises_when_both_sources_fail(monkeypatch):
         af.AkshareFetcher._minute_primary_blocked_until = 0.0
 
 
+def test_sina_minute_retries_once_on_timeout(monkeypatch):
+    """机房高峰期单次 Read timeout 不能让面板整行回退成「数据不足」。"""
+    import time
+
+    calls: list = []
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        calls.append(url)
+        if url == af.SINA_MINUTE_ENDPOINT:
+            if len(calls) == 1:
+                raise af.requests.Timeout("Read timed out.")
+            return _Resp(SINA_PAYLOAD)
+        raise af.requests.ConnectionError("blocked")
+
+    monkeypatch.setattr(af.requests, "get", fake_get)
+    # 模拟主源静默期内，直接走新浪
+    monkeypatch.setattr(af.AkshareFetcher, "_minute_primary_blocked_until",
+                        time.time() + 3600)
+    try:
+        df = af.AkshareFetcher().get_minute_data("603278", days=1, interval="1m")
+        assert len(df) == 2
+        assert calls.count(af.SINA_MINUTE_ENDPOINT) == 2
+    finally:
+        af.AkshareFetcher._minute_primary_blocked_until = 0.0
+
+
 def test_sina_minute_symbol_maps_markets():
     assert af.AkshareFetcher._sina_minute_symbol("600519") == "sh600519"
     assert af.AkshareFetcher._sina_minute_symbol("688981") == "sh688981"
