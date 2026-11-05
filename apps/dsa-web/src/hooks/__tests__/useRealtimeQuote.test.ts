@@ -142,6 +142,25 @@ describe('useRealtimeQuote（单只行情自适应轮询）', () => {
     expect(second.result.current.quote?.changePct).toBe(9.87);
   });
 
+  it('聚焦个股（中控台当前查看）走 1s 兜底并带 ?fast=1，卸载时撤销聚焦', async () => {
+    // 固定到一个确定的盘中时刻：聚焦兜底节奏用的是墙钟交易时段判定
+    vi.setSystemTime(new Date('2026-11-04T10:00:00+08:00'));
+    mockGetRealtimeQuote.mockResolvedValue(makeQuote({ isTrading: true }));
+    const { unmount } = renderHook(() => useRealtimeQuote('600519', { focus: true }));
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // 首拉就要绕过服务端 10s 快照缓存
+    expect(mockGetRealtimeQuote).toHaveBeenCalledWith('600519', true);
+    expect(mockWsSend).toHaveBeenCalledWith({ type: 'focus_stock', code: '600519' });
+
+    // 推送未到达（WS 静默）时按 1s 兜底，而不是普通订阅的 3s
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(mockGetRealtimeQuote).toHaveBeenCalledTimes(2);
+
+    unmount();
+    expect(mockWsSend).toHaveBeenCalledWith({ type: 'focus_stock', code: '' });
+  });
+
   it('WS 推送是 snake_case 也要归一化成 camelCase（否则卡片全是 -- / 休市）', async () => {
     let subscriber: ((msg: any) => void) | null = null;
     mockWsSubscribe.mockImplementation((fn: (msg: any) => void) => {

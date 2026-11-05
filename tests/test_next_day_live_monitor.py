@@ -35,6 +35,19 @@ def test_stale_seconds_never_negative_on_clock_skew():
     assert out['dynamic']['stale_seconds'] == 0.0
 
 
+def test_non_finite_quote_fields_are_treated_as_missing():
+    """Infinity / NaN 不能被当成有效行情，否则会一路传到 JSON 与前端数字。"""
+    out = build_live_monitor(
+        PRED,
+        _live(price=float('inf'), open=float('nan'), high=-1.0, change_pct=float('inf')),
+    )
+    dynamic = out.get('dynamic') or {}
+    assert dynamic.get('last') is None
+    assert dynamic.get('open') is None
+    assert dynamic.get('high') is None
+    assert dynamic.get('change_pct') is None
+
+
 def _live(**overrides) -> dict:
     data = {
         "open": 7.45, "price": 7.50, "high": 7.58, "low": 7.41, "prev_close": 7.53,

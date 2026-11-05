@@ -4,13 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import { MarketForceContextHeader } from '../MarketForceContextHeader';
 
-const { getMock, getStocksMock } = vi.hoisted(() => ({
+const { getMock, getStocksMock, getValuationMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
   getStocksMock: vi.fn(),
+  getValuationMock: vi.fn(),
 }));
 
 vi.mock('../../../api/marketForceMap', () => ({
-  marketForceMapApi: { get: getMock, getStocks: getStocksMock },
+  marketForceMapApi: { get: getMock, getStocks: getStocksMock, getValuation: getValuationMock },
 }));
 
 // 快照 key 现在是全市场共享的（不随个股变化），测试之间必须各自新建缓存，
@@ -41,7 +42,9 @@ describe('MarketForceContextHeader', () => {
   beforeEach(() => {
     getMock.mockReset();
     getStocksMock.mockReset();
+    getValuationMock.mockReset();
     getStocksMock.mockResolvedValue({ '688655': STOCK_METRICS });
+    getValuationMock.mockResolvedValue({ stockCode: '688655', peTtm: 18.26, isLoss: false });
     getMock.mockResolvedValue({
       success: true,
       data: {
@@ -91,6 +94,9 @@ describe('MarketForceContextHeader', () => {
     expect(code.compareDocumentPosition(quote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByTestId('market-force-current-change')).toHaveTextContent('-0.54%');
     expect(screen.getByTestId('market-force-sparkline')).toBeInTheDocument();
+    const peTtm = await screen.findByTestId('market-force-pe-ttm');
+    expect(peTtm).toHaveTextContent('市盈(TTM)');
+    expect(peTtm).toHaveTextContent('18.26');
     expect(panel).toHaveTextContent('-8.99 亿');
     expect(panel).toHaveTextContent('机构席位');
     expect(panel).toHaveTextContent('+1.11 亿');
@@ -143,9 +149,50 @@ describe('MarketForceContextHeader', () => {
     expect(screen.getByText(/当前价格已同步/)).toBeInTheDocument();
   });
 
+  it('TTM 为正时即便静态 PE 为负也不能显示亏损', async () => {
+    // 科翔股份 300903 实测：静态 PE -133.38（上年报亏损），TTM 279.41（滚动已盈利）
+    getValuationMock.mockResolvedValue({
+      stockCode: '300903',
+      peTtm: 279.41,
+      peStatic: -133.38,
+      isLoss: false,
+    });
+    renderHeader(
+      <MarketForceContextHeader
+        stockCode="300903"
+        stockName="科翔股份"
+        currentPrice={75.46}
+        changePct={-3.26}
+      />,
+    );
+
+    const peTtm = await screen.findByTestId('market-force-pe-ttm');
+    expect(peTtm).toHaveTextContent('279.41');
+    expect(peTtm).not.toHaveTextContent('亏损');
+  });
+
+  it('市盈率(TTM)为负时显示亏损而不是负数', async () => {
+    getValuationMock.mockResolvedValue({ stockCode: '002238', peTtm: -24.43, isLoss: true });
+    renderHeader(
+      <MarketForceContextHeader
+        stockCode="002238"
+        stockName="天威视讯"
+        currentPrice={6.9}
+        changePct={3.76}
+      />,
+    );
+
+    const peTtm = await screen.findByTestId('market-force-pe-ttm');
+    expect(peTtm).toHaveTextContent('市盈(TTM)');
+    expect(peTtm).toHaveTextContent('亏损');
+    expect(peTtm).not.toHaveTextContent('-24.43');
+    await waitFor(() => expect(getValuationMock).toHaveBeenCalledWith('002238'));
+  });
+
   it('无当前标的时不渲染页眉入口', () => {
     const { container } = render(<MarketForceContextHeader stockCode={null} />);
     expect(container).toBeEmptyDOMElement();
     expect(getMock).not.toHaveBeenCalled();
+    expect(getValuationMock).not.toHaveBeenCalled();
   });
 });

@@ -718,6 +718,18 @@ def _close_mode() -> str:
     return mode if mode in ("model", "anchor", "blend") else "model"
 
 
+def _close_blend_k() -> float:
+    """``blend`` 口径下模型收盘的权重（0 = 纯昨收，1 = 纯模型）；默认 0.5 保持既有行为。
+
+    2026-11-05 全量台账复核（n=69,993，其中 engine 档 68,704，10-19~11-05，见
+    ``docs/agent-dashboard/ohlc-prediction-accuracy-evaluation-2026-11-05.md``）：
+    固定 0.5 的收盘 MAPE 2.967%，k=0.20 为 2.755%，k=0 为 2.72%；k=0.5 在上涨日
+    明显变差（11-02 4.24%、11-04 3.78%）。10-30 定 0.5 的样本只覆盖下跌趋势窗口，
+    属 regime 过拟合，故把权重显式化为可配置项，默认不变，便于线上按复核结论调整。
+    """
+    return _env_float("KRONOS_NEXT_DAY_CLOSE_BLEND_K", 0.5, minimum=0.0, maximum=1.0)
+
+
 def _finalize_display_prices(
     code: str,
     open_: Optional[float],
@@ -765,7 +777,7 @@ def _finalize_display_prices(
         floats = [float(open_), float(high), float(low), float(close)]
     except (TypeError, ValueError):
         return open_, high, low, close
-    if any((v != v) or v <= 0 for v in floats):  # NaN / 非正价
+    if any((not math.isfinite(v)) or v <= 0 for v in floats):  # NaN/Inf/非正价
         return open_, high, low, close
 
     from src.core.price_limit import board_limit_rate
@@ -850,7 +862,7 @@ def _finalize_display_prices(
         if close_mode == "anchor":
             snapped[3] = _snap_to_tick(anchor, tick)
         elif close_mode == "blend":
-            snapped[3] = _snap_to_tick(anchor + 0.5 * (snapped[3] - anchor), tick)
+            snapped[3] = _snap_to_tick(anchor + _close_blend_k() * (snapped[3] - anchor), tick)
 
     resolved_name = name or _cached_universe_name(code)
     rate: Optional[float] = None
@@ -1004,7 +1016,7 @@ def predict_ohlc(
     def _num(*keys: str) -> Optional[float]:
         for k in keys:
             v = summary.get(k)
-            if isinstance(v, (int, float)) and v == v:
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
                 return float(v)
         return None
 
@@ -1138,6 +1150,11 @@ def predict_ohlc(
             )
         ),
     }
+    # 出库统一清洗：任何非有限 float（Infinity / -Infinity / NaN）都落成 None，
+    # 避免 JSON 序列化失败导致整份预测 500，也避免前端渲染 Infinity。
+    for _key, _value in list(out.items()):
+        if isinstance(_value, float) and not math.isfinite(_value):
+            out[_key] = None
     if out["close"] is None or out["open"] is None:
         return None
     # 确定性引擎档没有 Kronos 的 model_raw_*；用引擎自身 raw_* 充当基准，

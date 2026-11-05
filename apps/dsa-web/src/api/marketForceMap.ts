@@ -169,6 +169,26 @@ export interface MarketForceStocksResponse {
   data?: { stocks?: Record<string, MarketForceStockMetrics> } | null;
 }
 
+export interface StockValuation {
+  stockCode: string;
+  /** 市盈率(TTM)；亏损股为负值 */
+  peTtm?: number | null;
+  /** 市盈率(静态)；与 TTM 口径不同，不参与亏损判定 */
+  peStatic?: number | null;
+  peDynamic?: number | null;
+  pb?: number | null;
+  /** peTtm 为负 = 亏损 */
+  isLoss?: boolean;
+  source?: string;
+  asOf?: string;
+}
+
+export interface StockValuationResponse {
+  success: boolean;
+  data?: StockValuation | null;
+  message?: string;
+}
+
 const FORCE_CACHE_TTL_MS = 60_000;
 const forceResponseCache = new Map<string, { at: number; response: MarketForceResponse }>();
 const forceInFlight = new Map<string, Promise<MarketForceResponse>>();
@@ -262,6 +282,15 @@ export const marketForceMapApi = {
       stockMetricsCache.set(code, metrics);
     }
     return fetched;
+  },
+  /** 单只 A 股估值（市盈率 TTM / 亏损标记）：势力图快照只覆盖重点股，普通个股按需查 */
+  getValuation: async (stockCode: string): Promise<StockValuation | null> => {
+    const { data } = await apiClient.get(
+      `/api/v1/market-review/stock-valuation/${encodeURIComponent(stockCode)}`,
+      { silent: true },
+    );
+    const payload = toCamelCase<StockValuationResponse>(data);
+    return payload.success ? payload.data ?? null : null;
   },
   refresh: async (): Promise<{ success: boolean; message?: string }> => {
     const { data } = await apiClient.post('/api/v1/market-review/market-force-map/refresh');

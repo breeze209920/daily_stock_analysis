@@ -36,7 +36,7 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
       <div className="flex flex-wrap items-center gap-3 text-[10px] leading-none">
         <span
           className="flex items-center gap-1 font-bold text-primary/90"
-          title="按下一交易日预测 OHLC 判定买入时机 / 做T机会 / 触及止损；无可用预测四价的个股回落到实时行情"
+          data-tooltip="按下一交易日预测 OHLC 判定买入时机 / 做T机会 / 触及止损；无可用预测四价的个股回落到实时行情"
         >
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
           {uiText('auto.components.671')}

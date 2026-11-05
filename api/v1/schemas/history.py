@@ -148,6 +148,14 @@ class ReportMeta(BaseModel):
         None,
         description="本次分析市场阶段低敏摘要",
     )
+    risk_blocked: bool = Field(
+        False,
+        description="风控 REJECT 但由公共池预热旁路放行（报告仅供覆盖与信息展示，不具备交易资格）",
+    )
+    risk_blocked_reason: Optional[str] = Field(
+        None,
+        description="风控拒绝原因，如「触发行情规则: 市值过低 (9.5亿 < 10亿)」",
+    )
 
 
 class ReportSummary(BaseModel):

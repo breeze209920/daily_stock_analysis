@@ -229,10 +229,51 @@ describe('StockBarItemComponent', () => {
     // 预LC =（预测收 11.0 - 预测低 10.0）/ 10.0 = +10.00%（LC 独立换行）
     expect(screen.getByTestId('stock-bar-pred-lc')).toHaveTextContent(/LC\s*\+10\.00%/);
 
+    // 双行展示：实时四价同样保留，与预测四价上下对照
     const dayRow = screen.getByTestId('stock-bar-day-ohlc');
     expect(within(dayRow).getByText('10.90')).toBeInTheDocument();
     // 今LC =（现价 10.9 - 今日低 10.2）/ 10.2 ≈ +6.86%
     expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent(/LC\s*\+6\.86%/);
+  });
+
+  it('行情或预测四价非法时降级为 --，不渲染 NaN / Infinity', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        quote={{
+          ...tradingQuote,
+          price: Number.NaN,
+          open: Number.NaN,
+          high: Number.POSITIVE_INFINITY,
+          low: -1,
+          changePct: Number.NaN,
+        }}
+        prediction={{
+          open: 10.2,
+          high: 9.9,
+          low: 10.4,
+          close: 10.1,
+          prevClose: 10,
+          confidence: 0.6,
+          probUp: 0.7,
+          changePct: 1,
+          source: 'panel',
+          targetDate: '2026-11-02',
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId('stock-bar-quote-price')).toHaveTextContent('--');
+    expect(screen.getByTestId('stock-bar-quote-change')).toHaveTextContent('(--)');
+    expect(screen.getByTestId('stock-bar-quote-invalid')).toBeInTheDocument();
+    const predRow = screen.getByTestId('stock-bar-pred-ohlc');
+    expect(predRow.textContent).not.toMatch(/NaN|Infinity/);
+    // 异常高低价被收紧到实体上下沿：high=10.20，low=10.10
+    expect(within(predRow).getAllByText('10.20')).toHaveLength(2);
+    expect(within(predRow).getAllByText('10.10')).toHaveLength(2);
+    expect(screen.getByTestId('stock-bar-pred-ohlc-warning')).toBeInTheDocument();
   });
 
   it('shows timing score and five-factor breakdown as the assessment basis', () => {
@@ -714,6 +755,9 @@ describe('StockBarItemComponent', () => {
     // 降级预测不参与任何判定，展示层同样不得出现
     expect(screen.queryByTestId('stock-bar-pred-ohlc')).not.toBeInTheDocument();
     expect(screen.queryByTestId('stock-bar-pred-lc')).not.toBeInTheDocument();
+    // 没有可用预测时回退展示实时四价：今LC =（现价 1500.5 - 今日低 1480）/ 1480 ≈ +1.39%
+    expect(screen.getByTestId('stock-bar-day-ohlc')).toBeInTheDocument();
+    expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent(/LC\s*\+1\.39%/);
   });
 
   it('置顶按钮点击触发 onPin（置顶状态由父级 store 持久化）', () => {

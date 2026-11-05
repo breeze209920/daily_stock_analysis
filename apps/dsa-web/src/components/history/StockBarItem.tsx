@@ -16,6 +16,14 @@ import { buildPredictionQuote, isUsablePrediction } from '../../utils/prediction
 import { resolveStopLoss, resolveT0Opportunity } from '../../utils/stockBarSignals';
 import { DEFAULT_ALERT_PREFS } from '../../utils/alertPrefs';
 import { isQuoteStale } from '../../utils/realtime';
+import {
+  changePctOf,
+  describeOhlcIssues,
+  lowToClosePct,
+  normalizeOhlc,
+  toFiniteNumber,
+  toFinitePrice,
+} from '../../utils/predictionOhlc';
 import { IntradayMiniChart } from '../charts/IntradayMiniChart';
 import type { MA5StrategyResult } from '../../utils/ma5Strategy';
 import type { TechIndicatorSnapshot } from '../../hooks/useStockBarTechnicalData';
@@ -43,15 +51,15 @@ function ohlcPointTone(value: number | null | undefined, base: number | null | u
   return 'text-muted-text';
 }
 
-/** LC（低→收）百分比文案：正值带 + 号，缺失显示 --。 */
+/** LC（低→收）百分比文案：正值带 + 号，缺失 / 非有限值显示 --。 */
 function formatLcPct(pct: number | null): string {
-  if (pct == null) return '--';
+  if (pct == null || !Number.isFinite(pct)) return '--';
   return `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`;
 }
 
 /** LC（低→收）百分比颜色：涨红跌绿，缺失弱化。 */
 function lcTone(pct: number | null): string {
-  if (pct == null) return 'text-muted-text/60';
+  if (pct == null || !Number.isFinite(pct)) return 'text-muted-text/60';
   if (pct > 0) return 'text-danger';
   if (pct < 0) return 'text-success';
   return 'text-muted-text';
@@ -222,48 +230,77 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   // 降级预测（新股统计先验）不参与任何判定，卡面也不展示，避免「看到的预测」与
   // 「参与 CES/做T/止损判定的行情」不是同一份数据。
   const usablePrediction = isUsablePrediction(prediction) ? prediction : null;
+  // 出库后的最后一道展示校验：非有限/非正价格显示 --，并修正高低价与实体矛盾，
+  // 避免历史快照或降级档把 NaN / Infinity / 倒挂区间直接画到卡面。
+  const predictionOhlc = React.useMemo(
+    () => normalizeOhlc(usablePrediction, usablePrediction?.prevClose),
+    [usablePrediction],
+  );
+  const dayOhlc = React.useMemo(
+    () => normalizeOhlc(
+      { open: quote?.open, high: quote?.high, low: quote?.low, close: quote?.price },
+      quote?.prevClose,
+      { maxDeviationPct: 0 },
+    ),
+    [quote],
+  );
   const predOhlcPoints = [
-    { key: 'open', label: 'O', value: usablePrediction?.open ?? null },
-    { key: 'high', label: 'H', value: usablePrediction?.high ?? null },
-    { key: 'low', label: 'L', value: usablePrediction?.low ?? null },
-    { key: 'close', label: 'C', value: usablePrediction?.close ?? null },
+    { key: 'open', label: 'O', value: predictionOhlc.open },
+    { key: 'high', label: 'H', value: predictionOhlc.high },
+    { key: 'low', label: 'L', value: predictionOhlc.low },
+    { key: 'close', label: 'C', value: predictionOhlc.close },
   ];
-  const hasPredOhlc = predOhlcPoints.some((point) => point.value != null && point.value > 0);
-  const predLcPct = usablePrediction?.low != null && usablePrediction.low > 0 && usablePrediction.close != null
-    ? ((usablePrediction.close - usablePrediction.low) / usablePrediction.low) * 100
-    : null;
+  const hasPredOhlc = predictionOhlc.hasAny;
+  const predLcPct = lowToClosePct(predictionOhlc.low, predictionOhlc.close);
   const dayOhlcPoints = [
-    { key: 'open', label: 'O', value: quote?.open ?? null },
-    { key: 'high', label: 'H', value: quote?.high ?? null },
-    { key: 'low', label: 'L', value: quote?.low ?? null },
-    { key: 'close', label: 'C', value: quote?.price ?? null },
+    { key: 'open', label: 'O', value: dayOhlc.open },
+    { key: 'high', label: 'H', value: dayOhlc.high },
+    { key: 'low', label: 'L', value: dayOhlc.low },
+    { key: 'close', label: 'C', value: dayOhlc.close },
   ];
-  const hasDayOhlc = dayOhlcPoints.some((point) => point.value != null && point.value > 0);
-  const dayLcPct = quote?.low != null && quote.low > 0 && quote.price != null
-    ? ((quote.price - quote.low) / quote.low) * 100
-    : null;
+  const hasDayOhlc = dayOhlc.hasAny;
+  const dayLcPct = lowToClosePct(dayOhlc.low, dayOhlc.close);
+  // 预测与实时各占一组两行：OHLC 独占一行，下一行是「预/实 + LC」；
+  // 两行都展示，便于上下对照预测价与实时价。
   const ohlcRows = [
     {
       key: 'pred',
       label: uiText('stockBar.ohlcPred'),
-      hint: `${uiText('stockBar.ohlcPredHint')}${usablePrediction?.targetDate ? ` · ${usablePrediction.targetDate}` : ''}`,
+      hint: [
+        `${uiText('stockBar.ohlcPredHint')}${usablePrediction?.targetDate ? ` · ${usablePrediction.targetDate}` : ''}`,
+        describeOhlcIssues(predictionOhlc.issues),
+        predictionOhlc.issues.includes('partial') ? '四价不完整，缺失值显示 --' : '',
+      ].filter(Boolean).join('；'),
       points: predOhlcPoints,
       base: usablePrediction?.prevClose ?? null,
       pct: predLcPct,
       accent: true,
       visible: hasPredOhlc,
+      anomalous: predictionOhlc.anomalous,
     },
     {
       key: 'day',
       label: uiText('stockBar.ohlcDay'),
-      hint: uiText('stockBar.ohlcDayHint'),
+      hint: [
+        uiText('stockBar.ohlcDayHint'),
+        describeOhlcIssues(dayOhlc.issues),
+      ].filter(Boolean).join('；'),
       points: dayOhlcPoints,
       base: quote?.prevClose ?? null,
       pct: dayLcPct,
       accent: false,
       visible: hasDayOhlc,
+      anomalous: dayOhlc.anomalous,
     },
   ];
+  // 实时报价同样过一遍有限性校验：非数/非正价格显示 --，缺失涨跌幅时用现价与昨收推导。
+  const quotePrice = toFinitePrice(quote?.price);
+  const quoteChangePct = toFiniteNumber(quote?.changePct) ?? changePctOf(quotePrice, quote?.prevClose);
+  // 只有「字段存在但不是有效价格」才算行情异常；字段整体缺失按加载中/无行情处理。
+  const quotePriceInvalid = quote != null
+    && quote.price !== undefined
+    && quote.price !== null
+    && quotePrice === null;
   // 悬停预取：池条目预取公共池那份报告（按代码），本账户记录预取历史详情（按 recordId）
   const prefetchItem = React.useCallback(() => {
     const store = useStockPoolStore.getState();
@@ -763,21 +800,33 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {!isMarketReview && (
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {quote ? (
-                <span 
+                <span
                   className="inline-flex items-center gap-1 font-mono text-[14px] font-bold tracking-tight tabular-nums"
                   style={
-                    quote.changePct !== undefined && quote.changePct !== 0 
-                      ? { color: quote.changePct > 0 ? 'var(--home-price-up)' : 'var(--home-price-down)' }
+                    quoteChangePct !== null && quoteChangePct !== 0
+                      ? { color: quoteChangePct > 0 ? 'var(--home-price-up)' : 'var(--home-price-down)' }
                       : { color: 'hsl(var(--foreground))' }
                   }
+                  data-tooltip={quotePriceInvalid ? '行情价格缺失或非法，暂不可用' : undefined}
                 >
-                  <span>{quote.price !== undefined && quote.price !== null ? quote.price.toFixed(2) : '--'}</span> 
-                  <span className="text-[13px]">({(quote.changePct ?? 0) > 0 ? '+' : ''}{(quote.changePct ?? 0).toFixed(2)}%)</span>
+                  <span data-testid="stock-bar-quote-price">{quotePrice !== null ? quotePrice.toFixed(2) : '--'}</span>
+                  <span className="text-[13px]" data-testid="stock-bar-quote-change">
+                    ({quoteChangePct !== null ? `${quoteChangePct > 0 ? '+' : ''}${quoteChangePct.toFixed(2)}%` : '--'})
+                  </span>
                 </span>
               ) : isQuoteLoading ? (
                 <div className="h-[20px] w-[120px] animate-pulse rounded bg-border/40" />
               ) : (
                 <span className="inline-block font-mono text-[14px] font-medium tracking-tight text-muted-foreground">--</span>
+              )}
+              {quotePriceInvalid && (
+                <span
+                  className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.5 text-[9px] font-medium leading-none text-amber-500"
+                  data-testid="stock-bar-quote-invalid"
+                  data-tooltip="行情返回的价格为空 / 非数 / 非正，已隐藏异常值"
+                >
+                  行情异常
+                </span>
               )}
               {engineSignal?.available && engineSignal.score != null && (
                 <Tooltip content={`K线引擎评分（日线多周期）· ${engineSignal.bias ?? uiText('auto.components.636')}${engineSignal.weekly_trend === 'up' ? uiText('auto.components.2558') : engineSignal.weekly_trend === 'down' ? uiText('auto.components.2559') : ''}`}>
@@ -794,41 +843,50 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             </div>
           )}
 
-          {/* 预测 / 实时 OHLC + LC（低→收）：照搬「T+0 实时监控矩阵」的展示口径，紧贴价格行下方；
-              LC 涨幅单独换行，避免和四价抢宽度导致数字被截断 */}
+          {/* 预测 / 实时 OHLC + LC（低→收）：OHLC 独占一行，不再带「预/实」前缀；
+              LC 单独换行，并把「预/实」放到 LC 前，避免前缀挤占四价格宽度 */}
           {!isMarketReview && (hasPredOhlc || hasDayOhlc) && (
             <div className="flex flex-col gap-1" data-testid="stock-bar-ohlc">
               {ohlcRows.filter((row) => row.visible).map((row) => (
                 <Tooltip key={row.key} content={row.hint} className="w-full">
-                  <div className="flex w-full flex-col gap-0.5" data-testid={`stock-bar-${row.key}-ohlc`}>
-                    <div className="flex w-full items-center gap-1 font-mono text-[9px] leading-none tabular-nums">
-                      <span className={`shrink-0 text-[9px] font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
-                        {row.label}
-                      </span>
-                      <div className="grid min-w-0 flex-1 grid-cols-4 gap-0.5">
-                        {row.points.map((point) => (
-                          <span
-                            key={point.key}
-                            className={`flex min-w-0 items-center justify-between gap-1 rounded px-0.5 py-0.5 ${
-                              row.accent
-                                ? 'border border-primary/25 bg-primary/5'
-                                : 'border border-border/35 bg-black/10 dark:bg-white/5'
-                            }`}
-                          >
-                            <span className="shrink-0 text-muted-text">{point.label}</span>
-                            <span className={`whitespace-nowrap font-semibold ${ohlcPointTone(point.value, row.base)}`}>
-                              {point.value != null ? point.value.toFixed(2) : '--'}
-                            </span>
+                  <div className="flex w-full min-w-0 flex-col gap-1" data-testid={`stock-bar-${row.key}-ohlc`}>
+                    <div className="flex w-full min-w-0 flex-wrap items-center gap-1 font-mono text-[10px] leading-none tabular-nums">
+                      {row.anomalous && (
+                        <span
+                          className="shrink-0 cursor-help text-[9px] leading-none text-amber-500"
+                          data-tooltip={row.hint}
+                          data-testid={`stock-bar-${row.key}-ohlc-warning`}
+                          aria-label="预测价格存在异常，已做最小校验"
+                        >
+                          ⚠
+                        </span>
+                      )}
+                      {row.points.map((point) => (
+                        <span
+                          key={point.key}
+                          className={`inline-flex shrink-0 flex-col items-center rounded px-1 py-0.5 ${
+                            row.accent
+                              ? 'border border-primary/25 bg-primary/5'
+                              : 'border border-border/35 bg-black/10 dark:bg-white/5'
+                          }`}
+                          data-tooltip={`${point.label} ${point.value != null ? point.value.toFixed(2) : '--'}`}
+                        >
+                          <span className="text-[8px] leading-none text-muted-text">{point.label}</span>
+                          <span className={`mt-0.5 whitespace-nowrap text-[11px] font-semibold leading-none ${ohlcPointTone(point.value, row.base)}`}>
+                            {point.value != null ? point.value.toFixed(2) : '--'}
                           </span>
-                        ))}
-                      </div>
+                        </span>
+                      ))}
                     </div>
                     <div
-                      className="flex w-full items-center justify-end gap-1 font-mono text-[9px] leading-none tabular-nums"
+                      className="flex items-center gap-1 font-mono text-[10px] leading-none tabular-nums"
                       data-testid={`stock-bar-${row.key}-lc`}
                     >
-                      <span className="text-muted-text">LC</span>
-                      <span className={`font-semibold ${lcTone(row.pct)}`}>{formatLcPct(row.pct)}</span>
+                      <span className={`text-[10px] font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
+                        {row.label}
+                      </span>
+                      <span className="text-[9px] leading-none text-muted-text">LC</span>
+                      <span className={`text-[11px] font-semibold leading-none ${lcTone(row.pct)}`}>{formatLcPct(row.pct)}</span>
                     </div>
                   </div>
                 </Tooltip>
@@ -931,8 +989,8 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 </span>
               )}
               {quote.tradeDate && <span className="font-mono">{quote.tradeDate.slice(5)}</span>}
-              {quote.isTrading && quote.open != null && (
-                <span className="font-mono">{uiText('auto.components.1459')} {quote.open.toFixed(2)}</span>
+              {quote.isTrading && toFinitePrice(quote.open) !== null && (
+                <span className="font-mono">{uiText('auto.components.1459')} {toFinitePrice(quote.open)!.toFixed(2)}</span>
               )}
             </div>
           )}
@@ -941,7 +999,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {(t0Opportunity.basis === 'prediction' || quote?.isTrading) && t0Signal && t0Signal.action !== 'NO_TRADE' && (
             <div
               className="flex flex-col gap-1 rounded-md border border-primary/15 bg-primary/5 px-2 py-1 text-[9px] leading-snug text-secondary-text"
-              title="做T信号按下一交易日预测四价判定（与顶部摘要同源）"
+              data-tooltip="做T信号按下一交易日预测四价判定（与顶部摘要同源）"
             >
               <div className="flex min-w-0 items-center justify-between gap-2">
                 <span className={`truncate font-semibold ${

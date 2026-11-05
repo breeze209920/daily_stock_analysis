@@ -57,6 +57,42 @@ def _item(payload):
     return payload["data"]["items"][0]
 
 
+def test_single_code_quote_failure_does_not_abort_batch(monkeypatch):
+    """单票行情异常只降级该票，其余标的仍返回，不整批 500。"""
+    import src.services.kline_service as kline_service
+
+    def _fetch(code: str):
+        if code == "600002":
+            raise RuntimeError("boom")
+        return dict(QUOTE)
+
+    monkeypatch.setattr(kline_service, "fetch_realtime_quote", _fetch)
+    monkeypatch.setattr(
+        ep,
+        "lookup_scores",
+        lambda codes: {c: SNAPSHOT["600001"] for c in codes if c in ("600001", "600002")},
+    )
+
+    payload = _call(codes="600001,600002")
+
+    assert [i["stock_code"] for i in payload["data"]["items"]] == ["600001", "600002"]
+
+
+def test_codes_beyond_batch_limit_are_reported_missing(monkeypatch):
+    """超过单批 20 只上限的代码显式进入 missing，不再静默丢弃。"""
+    codes = [f"6{index:05d}" for index in range(25)]
+    monkeypatch.setattr(
+        ep,
+        "lookup_scores",
+        lambda wanted: {c: SNAPSHOT["600001"] for c in wanted},
+    )
+
+    payload = _call(codes=",".join(codes))
+
+    assert len(payload["data"]["items"]) == 20
+    assert set(payload["data"]["missing"]) == set(codes[20:])
+
+
 def test_caller_reference_wins_over_snapshot():
     item = _item(_call())
 
