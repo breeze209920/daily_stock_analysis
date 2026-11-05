@@ -32,7 +32,7 @@ import {
   type DividendOpportunityItem,
 } from '../../api/stockForecast';
 import { StockAutocomplete } from '../StockAutocomplete';
-import { buildPredictionQuote } from '../../utils/predictionBasis';
+import { buildPredictionQuote, isUsablePrediction } from '../../utils/predictionBasis';
 import { resolveStopLoss, resolveT0Opportunity } from '../../utils/stockBarSignals';
 import { loadAlertPrefs } from '../../utils/alertPrefs';
 import { newsLinkApi, type NewsLinkStock } from '../../api/newsLink';
@@ -991,6 +991,108 @@ export const StockBar: React.FC<StockBarProps> = ({
     });
     return buildStockCodeIndex(entries);
   }, [fourPriceData]);
+
+  // ── 预测 OHLC 高低点（LH）分级预警 ──────────────────────────────────────
+  // L = 预测最低价（下沿支撑），H = 预测最高价（上沿压力）。
+  // 现价距 H/L ≤ 1.0% 记「接近」，≤ 0.3%（与后端 next_day_live_monitor 的
+  // band_warn_pct 同口径）记「即将到达」；同一只票同一侧同一档 10 分钟内只提醒一次，
+  // 避免 WebSocket 高频推送刷屏。
+  //
+  // 判定与卡片展示同源（predictionsByCode 即「下一交易日固定预测四价」）；
+  // 预测目标日与行情所属交易日不一致时不做对照，避免拿隔日预测对今天的价格误报。
+  useEffect(() => {
+    const now = Date.now();
+    const COOLDOWN = 10 * 60 * 1000;
+    const LH_NEAR_PCT = 1.0;
+    const LH_IMMINENT_PCT = 0.3;
+
+    const sameTradingDay = (targetDate?: string | null, tradeDate?: string | null) => {
+      // 缺任一日期不阻断：部分行情源不返回交易日，阻断会让预警整批失效
+      if (!targetDate || !tradeDate) return true;
+      return targetDate.slice(0, 10) === tradeDate.slice(0, 10);
+    };
+
+    const fire = (
+      item: StockBarItemType,
+      code: string,
+      side: 'high' | 'low',
+      level: 'near' | 'imminent',
+      price: number,
+      target: number,
+      distancePct: number,
+    ) => {
+      const key = `${code}_lh_${side}_${level}`;
+      if (now - (notifiedAlertsRef.current[key] || 0) <= COOLDOWN) return;
+      notifiedAlertsRef.current[key] = now;
+
+      const name = item.stockName || code;
+      const sideLabel = side === 'high' ? '预测最高 H' : '预测最低 L';
+      const levelLabel = level === 'near' ? '接近' : '即将到达';
+      const sideHint = side === 'high' ? '上沿压力临近，注意冲高回落' : '下沿支撑临近，注意破位风险';
+      const logMessage = `现价 ${price.toFixed(2)} ${levelLabel}${sideLabel} ${target.toFixed(2)}（差 ${distancePct.toFixed(2)}%），${sideHint}`;
+
+      addAlertLog(code, name, level === 'near' ? 'lh_near' : 'lh_imminent', logMessage);
+
+      const notify = level === 'near' ? notification.warning : notification.error;
+      notify({
+        message: `📐 ${name} [${levelLabel}LH${side === 'high' ? '上沿' : '下沿'}] ${sideHint}`,
+        groupKey: 'lh',
+        groupLabel: '📐 预测四价 LH 预警',
+        groupTitle: `${name} (${code})`,
+        groupDetail: `现价 ${price.toFixed(2)} · ${sideLabel} ${target.toFixed(2)} · 距 ${distancePct.toFixed(2)}%`,
+        description: (
+          <div className="space-y-1 mt-1 text-sm">
+            <div className="font-bold text-foreground">{name} ({code})</div>
+            <div className="text-secondary-text">
+              {uiText('auto.components.1432')}
+              <span className={side === 'high' ? 'text-danger font-bold' : 'text-success font-bold'}>{price.toFixed(2)}</span>
+              {' · '}{sideLabel} <span className="font-mono font-bold">{target.toFixed(2)}</span>
+            </div>
+            <div className={side === 'high' ? 'text-xs text-danger font-semibold mt-1' : 'text-xs text-success font-semibold mt-1'}>
+              {levelLabel}LH{side === 'high' ? '上沿' : '下沿'} · 距阈值 {distancePct.toFixed(2)}%，{sideHint}
+            </div>
+            <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{name}{uiText('auto.components.1403')}</div>
+          </div>
+        ),
+        duration: 15,
+        placement: 'topRight',
+        className: side === 'high'
+          ? 'backdrop-blur-md bg-background/85 border border-amber-500/35 shadow-lg cursor-pointer'
+          : 'backdrop-blur-md bg-background/85 border border-emerald-500/35 shadow-lg cursor-pointer',
+        onClick: () => onOpenStockConsole?.(code),
+      });
+    };
+
+    items.forEach((item) => {
+      const code = item.stockCode;
+      if (!code || isMarketReview(code)) return;
+
+      const quote = lookupStockCode(quotesByCode, code);
+      const price = quote?.price;
+      const prediction = lookupStockCode(predictionsByCode, code);
+      if (price == null || price <= 0 || !isUsablePrediction(prediction)) return;
+      if (!sameTradingDay(prediction.targetDate, quote?.tradeDate)) return;
+
+      const high = prediction.high as number;
+      const low = prediction.low as number;
+      if (high <= low) return;
+
+      // 只有现价仍在 H 下方才谈「接近 / 即将到达」；已突破 H 不降级误报，交回原有突破提示
+      const toHighPct = ((high - price) / high) * 100;
+      if (toHighPct > 0) {
+        if (toHighPct <= LH_IMMINENT_PCT) fire(item, code, 'high', 'imminent', price, high, toHighPct);
+        else if (toHighPct <= LH_NEAR_PCT) fire(item, code, 'high', 'near', price, high, toHighPct);
+      }
+
+      // 同理，只有现价仍在 L 上方才谈「接近 / 即将到达」；已跌破 L 不降级误报
+      const toLowPct = ((price - low) / low) * 100;
+      if (toLowPct > 0) {
+        if (toLowPct <= LH_IMMINENT_PCT) fire(item, code, 'low', 'imminent', price, low, toLowPct);
+        else if (toLowPct <= LH_NEAR_PCT) fire(item, code, 'low', 'near', price, low, toLowPct);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- onOpenStockConsole 为父级内联箭头函数，身份随父级渲染变化，纳入依赖会让预警扫描频繁重跑
+  }, [items, quotesByCode, predictionsByCode, isMarketReview, addAlertLog]);
 
   // 3. 分红红利机会与权益获取条件
   const { data: dividendData, mutate: mutateDividends } = useSWR(

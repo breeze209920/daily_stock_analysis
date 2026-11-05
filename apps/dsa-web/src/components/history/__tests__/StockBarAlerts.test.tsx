@@ -1,16 +1,25 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notification } from '../../common/Message';
 import { useAlertLogStore } from '../../../stores/alertLogStore';
 import { StockBar } from '../StockBar';
 import type { StockBarItem as StockBarItemType } from '../../../types/analysis';
 
-const { quotesRef, getLockedStocksMock, getStockPriceAlertsMock, removePriceAlertMock, sendNotificationMock } = vi.hoisted(() => ({
+const { quotesRef, getLockedStocksMock, getStockPriceAlertsMock, removePriceAlertMock, sendNotificationMock, predictionItemsRef, getStocksMock } = vi.hoisted(() => ({
   quotesRef: { value: new Map<string, any>() },
   getLockedStocksMock: vi.fn(),
   getStockPriceAlertsMock: vi.fn<() => any[]>(() => []),
   removePriceAlertMock: vi.fn(),
   sendNotificationMock: vi.fn(),
+  predictionItemsRef: { value: {} as Record<string, any> },
+  getStocksMock: vi.fn(),
+}));
+
+vi.mock('../../../api/jiayiScore', () => ({
+  jiayiScoreApi: {
+    getStocks: getStocksMock,
+    getMeta: vi.fn().mockResolvedValue(null),
+  },
 }));
 
 vi.mock('../../../api/valueAssessment', () => ({
@@ -119,6 +128,12 @@ describe('StockBar 实时风控预警', () => {
     // 「今日风控预警日志」已提升为全局 zustand store，跨用例共享，需显式重置
     useAlertLogStore.setState({ logs: [] });
     quotesRef.value = new Map();
+    predictionItemsRef.value = {};
+    getStocksMock.mockImplementation(async () => ({
+      items: predictionItemsRef.value,
+      missing: [],
+      meta: null,
+    }));
     getLockedStocksMock.mockResolvedValue({ success: true, data: [LOCKED] });
     vi.spyOn(notification, 'info').mockImplementation(() => () => {});
     vi.spyOn(notification, 'warning').mockImplementation(() => () => {});
@@ -305,5 +320,140 @@ describe('StockBar 实时风控预警', () => {
     const logEntry = await screen.findByTitle('点击打开该股控制台详情');
     fireEvent.click(logEntry);
     expect(onSelectAlertLog).toHaveBeenCalledWith(expect.objectContaining({ code: '600519', name: '贵州茅台' }));
+  });
+
+  // ── 预测四价高低点（LH）分级预警 ──────────────────────────────────────
+  const PREDICTION = (extra: Record<string, unknown> = {}) => ({
+    open: 10, high: 11, low: 9, close: 10.2, prevClose: 10,
+    confidence: 0.6, probUp: 60, changePct: 2, source: 'engine',
+    rawOpen: 10, rawHigh: 11, rawLow: 9, rawClose: 10.2, note: '',
+    ...extra,
+  });
+  const setPrediction = (code: string, pred: Record<string, unknown>) => {
+    predictionItemsRef.value = { [code]: { prediction: pred } };
+  };
+  const noLockedStocks = () => getLockedStocksMock.mockResolvedValue({ success: true, data: [] });
+
+  it('现价接近预测最高 H（1% 内）触发 LH 接近预警并写入日志', async () => {
+    noLockedStocks();
+    setPrediction('600030', PREDICTION());
+    quotesRef.value = new Map([['600030', { price: 10.95, changePct: 0 }]]);
+    renderBar([baseItem('600030', '中信证券')]);
+
+    await waitFor(() => {
+      expect(notification.warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('接近LH上沿'),
+      }));
+    });
+    expect(await screen.findByText('LH接近')).toBeInTheDocument();
+  });
+
+  it('现价即将到达预测最高 H（0.3% 内）触发更紧迫的 LH 预警', async () => {
+    noLockedStocks();
+    setPrediction('600000', PREDICTION());
+    quotesRef.value = new Map([['600000', { price: 10.98, changePct: 0 }]]);
+    renderBar([baseItem('600000', '浦发银行')]);
+
+    await waitFor(() => {
+      expect(notification.error).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('即将到达LH上沿'),
+      }));
+    });
+    expect(await screen.findByText('LH即将到达')).toBeInTheDocument();
+  });
+
+  it('现价接近预测最低 L（1% 内）触发下沿接近预警', async () => {
+    noLockedStocks();
+    setPrediction('000001', PREDICTION());
+    quotesRef.value = new Map([['000001', { price: 9.05, changePct: 0 }]]);
+    renderBar([baseItem('000001', '平安银行')]);
+
+    await waitFor(() => {
+      expect(notification.warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('接近LH下沿'),
+      }));
+    });
+  });
+
+  it('现价即将到达预测最低 L（0.3% 内）触发破位紧迫预警', async () => {
+    noLockedStocks();
+    setPrediction('300750', PREDICTION());
+    quotesRef.value = new Map([['300750', { price: 9.02, changePct: 0 }]]);
+    renderBar([baseItem('300750', '宁德时代')]);
+
+    await waitFor(() => {
+      expect(notification.error).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('即将到达LH下沿'),
+      }));
+    });
+  });
+
+  it('现价已突破预测最高 H 时不降级误报 LH 接近预警', async () => {
+    noLockedStocks();
+    setPrediction('002594', PREDICTION());
+    quotesRef.value = new Map([['002594', { price: 11.2, changePct: 0 }]]);
+    renderBar([baseItem('002594', '比亚迪')]);
+
+    await waitFor(() => expect(getStocksMock).toHaveBeenCalled());
+    // 等 SWR 数据落地后的预警扫描完成，确认没有产生 LH 提示
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(notification.warning).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('LH'),
+    }));
+    expect(notification.error).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('LH'),
+    }));
+  });
+
+  it('降级预测（degraded）不参与 LH 预警', async () => {
+    noLockedStocks();
+    setPrediction('002415', PREDICTION({ degraded: true }));
+    quotesRef.value = new Map([['002415', { price: 10.98, changePct: 0 }]]);
+    renderBar([baseItem('002415', '海康威视')]);
+
+    await waitFor(() => expect(getStocksMock).toHaveBeenCalled());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(notification.warning).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('LH'),
+    }));
+    expect(notification.error).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('LH'),
+    }));
+  });
+
+  it('预测目标日与行情交易日不一致时不做 LH 对照', async () => {
+    noLockedStocks();
+    setPrediction('601318', PREDICTION({ targetDate: '2026-11-04' }));
+    quotesRef.value = new Map([['601318', { price: 10.98, changePct: 0, tradeDate: '2026-11-05' }]]);
+    renderBar([baseItem('601318', '中国平安')]);
+
+    await waitFor(() => expect(getStocksMock).toHaveBeenCalled());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(notification.warning).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('LH'),
+    }));
+    expect(notification.error).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('LH'),
+    }));
+  });
+
+  it('同一档 LH 预警在冷却期内不重复提醒', async () => {
+    noLockedStocks();
+    setPrediction('600036', PREDICTION());
+    quotesRef.value = new Map([['600036', { price: 10.95, changePct: 0 }]]);
+    const { rerender } = renderBar([baseItem('600036', '招商银行')]);
+
+    await waitFor(() => {
+      expect(notification.warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('接近LH上沿'),
+      }));
+    });
+    const countLhWarnings = () => vi.mocked(notification.warning).mock.calls
+      .filter(([args]) => String((args as { message?: string }).message ?? '').includes('接近LH上沿'))
+      .length;
+    expect(countLhWarnings()).toBe(1);
+
+    rerender(<StockBar items={[baseItem('600036', '招商银行')]} isLoading={false} onItemClick={vi.fn()} />);
+    await waitFor(() => expect(countLhWarnings()).toBe(1));
   });
 });

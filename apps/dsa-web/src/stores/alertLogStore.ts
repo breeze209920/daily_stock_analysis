@@ -14,7 +14,10 @@
  */
 import { create } from 'zustand';
 
-/** 日志类型：前 7 个为原有类型（个股栏盯盘用），后 3 个为资金管理模块新增。 */
+/**
+ * 日志类型：前 7 个为原有类型（个股栏盯盘用），后 3 个为资金管理模块新增；
+ * `lh_near` / `lh_imminent` 为预测四价高低点（LH）分级预警。
+ */
 export type AlertLogType =
   | 'entry'
   | 'profit'
@@ -25,7 +28,9 @@ export type AlertLogType =
   | 'target'
   | 'buy'
   | 'sell'
-  | 'signal';
+  | 'signal'
+  | 'lh_near'
+  | 'lh_imminent';
 
 export interface AlertLogItem {
   id: string;

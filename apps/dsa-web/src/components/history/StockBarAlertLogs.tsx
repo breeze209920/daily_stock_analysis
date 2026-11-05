@@ -26,6 +26,9 @@ const BADGE_STYLE: Record<AlertLogType, string> = {
   buy: 'bg-red-500/10 text-red-400 border-red-500/25',
   sell: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25',
   signal: 'bg-sky-500/10 text-sky-400 border-sky-500/25',
+  // 预测四价 LH：接近=蓝色观察，即将到达=琥珀色紧迫
+  lh_near: 'bg-sky-500/10 text-sky-400 border-sky-500/25',
+  lh_imminent: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
 };
 
 /** 类型 → 中文标签 */
@@ -41,6 +44,8 @@ const TYPE_LABEL: Record<AlertLogType, string> = {
   buy: '买入',
   sell: '卖出',
   signal: '交易信号',
+  lh_near: 'LH接近',
+  lh_imminent: 'LH即将到达',
 };
 
 const fmtMoney = (value?: number) =>

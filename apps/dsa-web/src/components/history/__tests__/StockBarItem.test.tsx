@@ -204,6 +204,8 @@ describe('StockBarItemComponent', () => {
           low: 10.2,
           prevClose: 10.4,
           changePct: 4.81,
+          isTrading: true,
+          updatedAt: '',
         }}
         prediction={{
           open: 10.6,
@@ -220,6 +222,7 @@ describe('StockBarItemComponent', () => {
           rawHigh: 11.2,
           rawLow: 10.0,
           rawClose: 11.0,
+          note: '',
         }}
       />,
     );
@@ -261,6 +264,11 @@ describe('StockBarItemComponent', () => {
           changePct: 1,
           source: 'panel',
           targetDate: '2026-11-02',
+          rawOpen: 10.2,
+          rawHigh: 9.9,
+          rawLow: 10.4,
+          rawClose: 10.1,
+          note: '',
         }}
       />,
     );
@@ -749,6 +757,11 @@ describe('StockBarItemComponent', () => {
           changePct: 0.33,
           source: 'listing-prior',
           degraded: true,
+          rawOpen: 1501,
+          rawHigh: 1510,
+          rawLow: 1490,
+          rawClose: 1505,
+          note: '',
         }}
       />,
     );

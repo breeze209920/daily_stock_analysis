@@ -7,6 +7,7 @@ import {
   type MarketForceStockMetrics,
 } from '../../api/marketForceMap';
 import { uiText } from '../../i18n/translate';
+import { Tooltip } from '../common';
 
 interface MarketForceContextHeaderProps {
   stockCode?: string | null;
@@ -282,16 +283,17 @@ const MarketForceContextDetails: React.FC<{
             />
           ) : null}
           {valuation ? (
-            <span
-              data-testid="market-force-pe-ttm"
-              className="flex flex-col justify-center leading-none"
-              title={peTtmTooltip}
-            >
-              <span className="text-[9px] text-muted-text">市盈(TTM)</span>
-              <span className="mt-0.5 font-mono text-xs font-bold tabular-nums text-foreground">
-                {peTtmLabel}
+            <Tooltip content={peTtmTooltip} side="top">
+              <span
+                data-testid="market-force-pe-ttm"
+                className="flex flex-col justify-center leading-none"
+              >
+                <span className="text-[9px] text-muted-text">市盈(TTM)</span>
+                <span className="mt-0.5 font-mono text-xs font-bold tabular-nums text-foreground">
+                  {peTtmLabel}
+                </span>
               </span>
-            </span>
+            </Tooltip>
           ) : null}
         </span>
       </div>
