@@ -744,7 +744,7 @@ def _apply_close_mode(
     避免破坏 OHLC 物理一致性。
     """
     try:
-        from src.services.quant.jiayi_composite_score import _close_mode
+        from src.services.quant.jiayi_composite_score import _close_blend_k, _close_mode
         from src.services.kronos.service import _snap_to_tick, _tick_size_for
     except Exception as exc:  # noqa: BLE001 - 口径不可用时不改价
         logger.info("[NDL] %s 收盘口径不可用，按模型收盘落库: %s", code, exc)
@@ -760,7 +760,7 @@ def _apply_close_mode(
     if close <= 0:
         return summary
 
-    value = anchor_close if mode == "anchor" else anchor_close + 0.5 * (close - anchor_close)
+    value = anchor_close if mode == "anchor" else anchor_close + _close_blend_k() * (close - anchor_close)
     value = _snap_to_tick(value, _tick_size_for(code))
     bounds = [
         float(v)
