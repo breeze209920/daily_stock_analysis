@@ -182,6 +182,7 @@ vi.mock('../../api/marketForceMap', async () => {
           },
         },
       }),
+      getValuation: vi.fn().mockResolvedValue(null),
     },
   };
 });

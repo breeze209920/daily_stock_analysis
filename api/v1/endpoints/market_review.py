@@ -200,6 +200,25 @@ async def get_market_force_map_stocks(codes: str = "", limit: int = 0):
     return {"success": True, "data": {"stocks": data}}
 
 
+@router.get("/stock-valuation/{stock_code}")
+async def get_stock_valuation(stock_code: str):
+    """单只 A 股的估值快照（市盈率 TTM / 动态 / 市净率），供中控台资金画像页眉展示。
+
+    势力图快照只覆盖重点股（约 69 只），正在浏览的普通个股拿不到 PE；
+    这里按需查东财单股行情（进程内缓存 5 分钟），接口失败返回空字段而不是 500。
+    """
+    from src.services.stock_valuation_service import fetch_valuation
+
+    data = await run_in_threadpool(fetch_valuation, stock_code)
+    if data is None:
+        return {
+            "success": False,
+            "data": None,
+            "message": "暂不支持该市场或代码格式",
+        }
+    return {"success": True, "data": data}
+
+
 @router.post("/market-force-map/refresh", status_code=202)
 async def refresh_market_force_map(background_tasks: BackgroundTasks):
     """后台重建快照；外部数据抓取较慢，不阻塞当前请求。"""
