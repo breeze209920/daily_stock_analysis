@@ -229,6 +229,7 @@ describe('StockBarItemComponent', () => {
     // 预LC =（预测收 11.0 - 预测低 10.0）/ 10.0 = +10.00%（LC 独立换行）
     expect(screen.getByTestId('stock-bar-pred-lc')).toHaveTextContent(/LC\s*\+10\.00%/);
 
+    // 双行展示：实时四价同样保留，与预测四价上下对照
     const dayRow = screen.getByTestId('stock-bar-day-ohlc');
     expect(within(dayRow).getByText('10.90')).toBeInTheDocument();
     // 今LC =（现价 10.9 - 今日低 10.2）/ 10.2 ≈ +6.86%
@@ -754,6 +755,9 @@ describe('StockBarItemComponent', () => {
     // 降级预测不参与任何判定，展示层同样不得出现
     expect(screen.queryByTestId('stock-bar-pred-ohlc')).not.toBeInTheDocument();
     expect(screen.queryByTestId('stock-bar-pred-lc')).not.toBeInTheDocument();
+    // 没有可用预测时回退展示实时四价：今LC =（现价 1500.5 - 今日低 1480）/ 1480 ≈ +1.39%
+    expect(screen.getByTestId('stock-bar-day-ohlc')).toBeInTheDocument();
+    expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent(/LC\s*\+1\.39%/);
   });
 
   it('置顶按钮点击触发 onPin（置顶状态由父级 store 持久化）', () => {

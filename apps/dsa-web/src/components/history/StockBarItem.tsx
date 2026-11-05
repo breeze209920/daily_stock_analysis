@@ -260,6 +260,8 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   ];
   const hasDayOhlc = dayOhlc.hasAny;
   const dayLcPct = lowToClosePct(dayOhlc.low, dayOhlc.close);
+  // 预测与实时各占一组两行：OHLC 独占一行，下一行是「预/实 + LC」；
+  // 两行都展示，便于上下对照预测价与实时价。
   const ohlcRows = [
     {
       key: 'pred',
@@ -841,54 +843,51 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             </div>
           )}
 
-          {/* 预测 / 实时 OHLC + LC（低→收）：四价与 LC 收进同一行，减少一行高度；
-              每个价格用等宽数字，窄卡片也不会因为字宽跳动而错位 */}
+          {/* 预测 / 实时 OHLC + LC（低→收）：OHLC 独占一行，不再带「预/实」前缀；
+              LC 单独换行，并把「预/实」放到 LC 前，避免前缀挤占四价格宽度 */}
           {!isMarketReview && (hasPredOhlc || hasDayOhlc) && (
             <div className="flex flex-col gap-1" data-testid="stock-bar-ohlc">
               {ohlcRows.filter((row) => row.visible).map((row) => (
                 <Tooltip key={row.key} content={row.hint} className="w-full">
-                  <div
-                    className="flex w-full items-center gap-1 font-mono text-[10px] leading-none tabular-nums"
-                    data-testid={`stock-bar-${row.key}-ohlc`}
-                  >
-                    <span className={`shrink-0 text-[9px] font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
-                      {row.label}
-                    </span>
-                    {row.anomalous && (
-                      <span
-                        className="shrink-0 cursor-help text-[9px] leading-none text-amber-500"
-                        data-tooltip={row.hint}
-                        data-testid={`stock-bar-${row.key}-ohlc-warning`}
-                        aria-label="预测价格存在异常，已做最小校验"
-                      >
-                        ⚠
-                      </span>
-                    )}
-                    <div className="grid min-w-0 flex-1 grid-cols-4 gap-0.5">
+                  <div className="flex w-full min-w-0 flex-col gap-1" data-testid={`stock-bar-${row.key}-ohlc`}>
+                    <div className="flex w-full min-w-0 flex-wrap items-center gap-1 font-mono text-[10px] leading-none tabular-nums">
+                      {row.anomalous && (
+                        <span
+                          className="shrink-0 cursor-help text-[9px] leading-none text-amber-500"
+                          data-tooltip={row.hint}
+                          data-testid={`stock-bar-${row.key}-ohlc-warning`}
+                          aria-label="预测价格存在异常，已做最小校验"
+                        >
+                          ⚠
+                        </span>
+                      )}
                       {row.points.map((point) => (
                         <span
                           key={point.key}
-                          className={`flex min-w-0 items-center justify-between gap-0.5 rounded px-1 py-0.5 ${
+                          className={`inline-flex shrink-0 flex-col items-center rounded px-1 py-0.5 ${
                             row.accent
                               ? 'border border-primary/25 bg-primary/5'
                               : 'border border-border/35 bg-black/10 dark:bg-white/5'
                           }`}
                           data-tooltip={`${point.label} ${point.value != null ? point.value.toFixed(2) : '--'}`}
                         >
-                          <span className="shrink-0 text-muted-text">{point.label}</span>
-                          <span className={`whitespace-nowrap font-semibold ${ohlcPointTone(point.value, row.base)}`}>
+                          <span className="text-[8px] leading-none text-muted-text">{point.label}</span>
+                          <span className={`mt-0.5 whitespace-nowrap text-[11px] font-semibold leading-none ${ohlcPointTone(point.value, row.base)}`}>
                             {point.value != null ? point.value.toFixed(2) : '--'}
                           </span>
                         </span>
                       ))}
                     </div>
-                    <span
-                      className="flex shrink-0 items-center gap-1 rounded border border-border/40 bg-black/5 px-1 py-0.5 dark:bg-white/5"
+                    <div
+                      className="flex items-center gap-1 font-mono text-[10px] leading-none tabular-nums"
                       data-testid={`stock-bar-${row.key}-lc`}
                     >
-                      <span className="text-[9px] text-muted-text">LC</span>
-                      <span className={`font-semibold ${lcTone(row.pct)}`}>{formatLcPct(row.pct)}</span>
-                    </span>
+                      <span className={`text-[10px] font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
+                        {row.label}
+                      </span>
+                      <span className="text-[9px] leading-none text-muted-text">LC</span>
+                      <span className={`text-[11px] font-semibold leading-none ${lcTone(row.pct)}`}>{formatLcPct(row.pct)}</span>
+                    </div>
                   </div>
                 </Tooltip>
               ))}
