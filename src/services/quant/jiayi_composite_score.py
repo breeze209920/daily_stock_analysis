@@ -892,6 +892,7 @@ def predict_ohlc(
     error_out: Optional[Dict[str, Any]] = None,
     assessment: Optional[Dict[str, Any]] = None,
     enforce_assessment: bool = False,
+    record_ledger: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """取某只股票的「甲乙K线分析」次日预测四价。
 
@@ -1185,6 +1186,14 @@ def predict_ohlc(
         # （无采样样本时按 Φ(涨跌幅/σ) 计算，见 kronos.service._build_next_day_forecast）。
         "prob_source": summary.get("next_day_prob_up_source"),
         "prob_sigma_pct": _num("next_day_prob_sigma_pct"),
+        # L4：原始概率 + 校准口径（展示值 prob_up 已是校准后口径，见 range_probability）。
+        "prob_raw": _num("next_day_prob_raw"),
+        "prob_calibration": summary.get("next_day_prob_calibration"),
+        # L3：收盘区间只承担覆盖率 KPI，与四价展示严格分离。
+        "range_low": _num("next_day_range_low"),
+        "range_high": _num("next_day_range_high"),
+        "range_level": _num("next_day_range_level"),
+        "range_source": summary.get("next_day_range_source"),
         "change_pct": round(display_change_pct, 2) if display_change_pct is not None else None,
         "source": source,
         # 降级标记与先验元数据：前端据此标注「新股统计先验（样本 N）」，
@@ -1283,7 +1292,102 @@ def predict_ohlc(
                 }
         except Exception as exc:  # noqa: BLE001 - 引擎取样失败不影响主档
             logger.info("[JiayiScore] %s 引擎取样失败（不影响面板档）: %s", code, exc)
+    # ── L4 相对强弱（横截面）──────────────────────────────────────────────
+    # 单只预测本身没有「相对」信息，必须读当日全量产物的截面排名。
+    # 只在目标交易日一致时复用，避免把另一天的排名贴到这只票上。
+    try:
+        from src.services.quant.next_day_four_price_all import load_all
+        from src.services.quant.relative_strength import pick_fields
+
+        item = (load_all() or {}).get(code)
+        if (
+            item
+            and out.get("target_date")
+            and str(item.get("target_date") or "")[:10] == str(out.get("target_date"))[:10]
+        ):
+            out.update(pick_fields(item))
+    except Exception as exc:  # noqa: BLE001 - 截面不可用不影响单只预测
+        logger.debug("[JiayiScore] %s 相对强弱读取失败: %s", code, exc)
+    if record_ledger:
+        _record_display_prediction(code, out)
     return out
+
+
+def _record_display_prediction(code: str, out: Dict[str, Any]) -> None:
+    """把「即将展示的四价」连 provenance 一起落次日预测台账（P0f）。
+
+    为什么放在这里而不是每个 API 入口：``predict_ohlc`` 是评分快照、详情页、全量
+    产物共用的唯一四价出口。展示侧从这里出去，就必须在这里留痕，否则第二天回测
+    只能看到「另一条链路生成的值」，无法回答「当时页面上到底显示的是多少」。
+
+    只在锚点日已收盘时写：盘中快照的锚点是未完成 bar，按 ``record_forecast`` 的
+    窗口契约不应作为次日预测留存（``_anchor_is_unfinished`` 与主链路同口径）。
+    写库失败一律吞掉，展示不能被台账拖垮。
+    """
+    try:
+        from src.services.kronos.next_day_ledger import (
+            _anchor_is_unfinished,
+            is_write_disabled,
+            record_forecast,
+        )
+
+        if is_write_disabled():
+            return
+        anchor = str(out.get("as_of_date") or "")[:10]
+        target = str(out.get("target_date") or "")[:10]
+        if not anchor or not target:
+            return
+        try:
+            from src.core.trading_calendar import get_market_for_stock
+
+            market = get_market_for_stock(code) or "cn"
+        except Exception:  # noqa: BLE001
+            market = "cn"
+        if _anchor_is_unfinished(anchor, market):
+            return
+        source = str(out.get("source") or "engine")
+        summary = {
+            "last_close": out.get("prev_close"),
+            "next_day_open": out.get("open"),
+            "next_day_high": out.get("high"),
+            "next_day_low": out.get("low"),
+            "next_day_close": out.get("close"),
+            "next_day_raw_open": out.get("raw_open"),
+            "next_day_raw_high": out.get("raw_high"),
+            "next_day_raw_low": out.get("raw_low"),
+            "next_day_raw_close": out.get("raw_close"),
+            "next_day_model_raw_open": out.get("model_raw_open"),
+            "next_day_model_raw_high": out.get("model_raw_high"),
+            "next_day_model_raw_low": out.get("model_raw_low"),
+            "next_day_model_raw_close": out.get("model_raw_close"),
+            "next_day_confidence": out.get("confidence"),
+            "next_day_prob_up": out.get("prob_up"),
+            # 校准前原始值：没有它就无法区分「模型输出」与「校准结果」，再拟合会自我强化。
+            "next_day_prob_raw": out.get("prob_raw"),
+            "next_day_prob_up_source": out.get("prob_source"),
+            "next_day_prob_sigma_pct": out.get("prob_sigma_pct"),
+            # L3 区间与 L4 概率同批留痕：台账回测据此直接算覆盖率 / Brier，
+            # 不必再从四价反推（反推会把「展示口径」和「校准口径」混在一起）。
+            "next_day_range_low": out.get("range_low"),
+            "next_day_range_high": out.get("range_high"),
+            "next_day_regime": out.get("regime"),
+            "next_day_band_mode": out.get("band_mode"),
+            "next_day_band_width_pre_pct": out.get("band_width_pre_pct"),
+        }
+        record_forecast(
+            stock_code=code,
+            stock_name=None,
+            as_of_date=anchor,
+            target_date=target,
+            summary=summary,
+            market=market,
+            engine_tier=source,
+            verify_on_record=False,
+            model_version=source,
+            source_path="score-snapshot",
+        )
+    except Exception as exc:  # noqa: BLE001 - 台账不可用不得影响展示
+        logger.debug("[JiayiScore] %s 四价落台账失败: %s", code, exc)
 
 
 # ── 四维打分 ─────────────────────────────────────────────────────────────────
@@ -1310,7 +1414,7 @@ def score_prediction(
         return {"score": None, "reasons": ["暂无预测四价"]}
 
     prev_close = pred.get("prev_close") or (snapshot_row or {}).get("close") or (ladder_row or {}).get("price")
-    _open, high, low, close = pred.get("open"), pred.get("high"), pred.get("low"), pred.get("close")
+    high, low, close = pred.get("high"), pred.get("low"), pred.get("close")
     if not prev_close or close is None:
         return {"score": None, "reasons": ["缺少前收，无法计算预测空间"]}
 
@@ -2216,11 +2320,13 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
         ladder_row = ladder_by_code.get(code)
         tier = "panel" if code in panel_codes else "engine"
         pred = predict_ohlc(
-            code, tier=tier, collect_engine=True, assessment=assessment
+            code, tier=tier, collect_engine=True, assessment=assessment,
+            record_ledger=True,
         )
         if pred is None and tier == "panel":
             pred = predict_ohlc(
-                code, tier="engine", collect_engine=True, assessment=assessment
+                code, tier="engine", collect_engine=True, assessment=assessment,
+                record_ledger=True,
             )
         if pred is not None and not pred.get("prev_close"):
             # 涨停股当日收盘价即次日前收：量化快照未覆盖该标的时用涨停价兜底
@@ -2489,6 +2595,23 @@ def lookup_scores(codes: Iterable[str], *, allow_build: bool = False) -> Dict[st
                     "close": fp.get("close"),
                     "prev_close": fp.get("prev_close"),
                     "model_raw_close": fp.get("model_raw_close"),
+                    # L3/L4 旁路读数：全量产物里已有区间、概率与横截面强弱（含行业中性），
+                    # 未入选评分池的票也要能展示，不能只透出四价。
+                    "range_low": fp.get("range_low"),
+                    "range_high": fp.get("range_high"),
+                    "range_level": fp.get("range_level"),
+                    "prob_up": fp.get("prob_up"),
+                    "prob_raw": fp.get("prob_raw"),
+                    "prob_calibration": fp.get("prob_calibration"),
+                    "rel_strength_pct": fp.get("rel_strength_pct"),
+                    "rel_strength_rank": fp.get("rel_strength_rank"),
+                    "rel_strength_band": fp.get("rel_strength_band"),
+                    "rel_strength_n": fp.get("rel_strength_n"),
+                    "rel_strength_industry_pct": fp.get("rel_strength_industry_pct"),
+                    "rel_strength_industry_rank": fp.get("rel_strength_industry_rank"),
+                    "rel_strength_industry_band": fp.get("rel_strength_industry_band"),
+                    "rel_strength_industry_n": fp.get("rel_strength_industry_n"),
+                    "rel_strength_industry_name": fp.get("rel_strength_industry_name"),
                     "source": _fp_source,
                     "degraded": bool(fp.get("degraded")),
                     "prior_meta": fp.get("prior_meta"),

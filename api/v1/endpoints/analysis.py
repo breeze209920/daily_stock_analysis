@@ -1709,6 +1709,59 @@ def _is_kronos_dependency_missing(error: str) -> bool:
     return any(m in error for m in markers)
 
 
+def _ensure_display_recorded(stock_code: str, item: Dict[str, Any]) -> None:
+    """展示即落库（P0f）：兜底展示的四价若台账没有，就补一条带 provenance 的记录。
+
+    夜间全量生成本应已写台账；这里覆盖「文件由小样本/手工跑产生」或「台账写入失败」
+    造成的缺口，保证页面上出现过的预测次日都能被核对。任何失败都静默，不影响展示。
+    """
+    try:
+        from src.services.kronos.next_day_ledger import (
+            _anchor_is_unfinished,
+            forecast_for_day,
+            record_forecast,
+        )
+
+        anchor = str(item.get("as_of_date") or "")[:10]
+        target = str(item.get("target_date") or "")[:10]
+        if not anchor or not target or _anchor_is_unfinished(anchor, "cn"):
+            return
+        if forecast_for_day(stock_code, target):
+            return
+        open_px = item.get("open")
+        high_px = item.get("high")
+        low_px = item.get("low")
+        close_px = item.get("close")
+        record_forecast(
+            stock_code=stock_code,
+            stock_name=item.get("name") or None,
+            as_of_date=anchor,
+            target_date=target,
+            summary={
+                "last_close": item.get("prev_close"),
+                "next_day_open": open_px,
+                "next_day_high": high_px,
+                "next_day_low": low_px,
+                "next_day_close": close_px,
+                # 与展示值同源：不让台账按收缩系数反推一个从未存在过的原始价。
+                "next_day_raw_open": open_px,
+                "next_day_raw_high": high_px,
+                "next_day_raw_low": low_px,
+                "next_day_raw_close": close_px,
+                "next_day_model_raw_close": item.get("model_raw_close"),
+                "next_day_band_mode": item.get("band_mode"),
+                "next_day_band_width_pre_pct": item.get("band_width_pre_pct"),
+            },
+            market="cn",
+            engine_tier=str(item.get("source") or "engine"),
+            verify_on_record=False,
+            model_version=str(item.get("source") or "engine"),
+            source_path="fourprice-file-fallback",
+        )
+    except Exception as exc:  # noqa: BLE001 - 落库失败不影响展示
+        logger.debug("[forecast] 展示四价补写台账失败 %s: %s", stock_code, exc)
+
+
 def _today_prediction_for(stock_code: str) -> Optional[Dict[str, Any]]:
     """本交易日（今天）的预测四价：上一交易日**收盘后**已生成的那份。
 
@@ -1748,6 +1801,7 @@ def _today_prediction_for(stock_code: str) -> Optional[Dict[str, Any]]:
         if item and str(item.get("target_date") or "")[:10] == today:
             prices = [item.get(k) for k in ("open", "high", "low", "close")]
             if all(isinstance(v, (int, float)) and v == v and v > 0 for v in prices):
+                _ensure_display_recorded(bare, item)
                 return {
                     "open": item.get("open"),
                     "high": item.get("high"),
@@ -1757,6 +1811,17 @@ def _today_prediction_for(stock_code: str) -> Optional[Dict[str, Any]]:
                     "target_date": today,
                     "as_of_date": item.get("as_of_date"),
                     "source": item.get("source") or "engine",
+                    # L3/L4 追加字段：四价结构不变，区间/概率/强弱作为旁路读数，
+                    # 缺失时为 None，不影响旧客户端。
+                    "range_low": item.get("range_low"),
+                    "range_high": item.get("range_high"),
+                    "range_level": item.get("range_level"),
+                    "prob_up": item.get("prob_up"),
+                    "prob_raw": item.get("prob_raw"),
+                    "rel_strength_pct": item.get("rel_strength_pct"),
+                    "rel_strength_rank": item.get("rel_strength_rank"),
+                    "rel_strength_band": item.get("rel_strength_band"),
+                    "rel_strength_n": item.get("rel_strength_n"),
                 }
     except Exception as exc:  # noqa: BLE001 - 兜底失败不影响主预测
         logger.debug("[forecast] 今日预测（全量文件）不可用 %s: %s", bare, exc)
@@ -1776,6 +1841,12 @@ def _today_prediction_for(stock_code: str) -> Optional[Dict[str, Any]]:
                 "target_date": today,
                 "as_of_date": row.get("as_of_date"),
                 "source": row.get("source") or "engine",
+                # 台账行同样只追加旁路读数（range 为 L3 覆盖率口径）。
+                "range_low": row.get("range_low"),
+                "range_high": row.get("range_high"),
+                "range_level": row.get("range_level"),
+                "prob_up": row.get("prob_up"),
+                "prob_raw": row.get("prob_raw"),
             }
     except Exception as exc:  # noqa: BLE001 - 兜底失败不影响主预测
         logger.debug("[forecast] 今日预测（台账）不可用 %s: %s", bare, exc)

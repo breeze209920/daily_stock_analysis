@@ -156,7 +156,9 @@ def _load_pre_market_snapshot() -> Dict[str, Any]:
     row = rows[0]
     indices: Dict[str, float] = {}
     for group in row.get("index_groups") or []:
-        for item in group.get("items") or []:
+        # 盘前分析的 payload 用 `indices` 存分组明细；兼容历史 `items` 键。
+        entries = group.get("indices") or group.get("items") or []
+        for item in entries:
             code = str(item.get("code") or "").strip().upper()
             pct = item.get("change_pct")
             if code and isinstance(pct, (int, float)):

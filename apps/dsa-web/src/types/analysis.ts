@@ -74,6 +74,10 @@ export interface ForecastSummary {
   nextDayClose?: number;
   nextDayChangePct?: number;
   nextDayProbUp?: number;
+  /** 校准前的原始上涨概率（L4 留痕，缺失表示未启用校准）。 */
+  nextDayProbRaw?: number;
+  /** 概率校准口径：identity / isotonic:<version>。 */
+  nextDayProbCalibration?: string;
   nextDayDirection?: 'up' | 'down' | 'range';
   nextDayConfidence?: number;
   nextDayConfidenceComponents?: Record<string, unknown>;
@@ -113,8 +117,27 @@ export interface ForecastSummary {
     atrPct?: number;
     weights?: Record<string, number>;
   } | null;
+  /** L3 收盘区间（只考核覆盖率，与四价展示严格分离）。 */
   nextDayRangeLow?: number;
   nextDayRangeHigh?: number;
+  /** 区间覆盖目标（0.8 = 80%）。 */
+  nextDayRangeLevel?: number;
+  /** 区间口径来源：sigma-quantile:<version> / degraded。 */
+  nextDayRangeSource?: string;
+  /** L4 横截面相对强弱：只描述在当日全部预测里的排名，不承诺绝对方向。 */
+  nextDayRelStrengthPct?: number;
+  nextDayRelStrengthRank?: number;
+  nextDayRelStrengthBand?: string;
+  nextDayRelStrengthN?: number;
+  /**
+   * L4 行业中性相对强弱：只在同一行业内比较，抵消板块普涨带来的整体偏强。
+   * 组内样本不足或行业未收录时缺省，展示层整条不渲染。
+   */
+  nextDayRelStrengthIndustryPct?: number;
+  nextDayRelStrengthIndustryRank?: number;
+  nextDayRelStrengthIndustryBand?: string;
+  nextDayRelStrengthIndustryN?: number;
+  nextDayRelStrengthIndustryName?: string;
   nextDayConsensusScore?: number;
   nextDayDataQualityScore?: number;
   /** 次日预测盘中振幅 (高-低)/开（%） */

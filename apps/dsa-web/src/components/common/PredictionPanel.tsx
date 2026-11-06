@@ -109,6 +109,8 @@ interface ForecastSnapshotData {
     next_day_close?: number;
     next_day_change_pct?: number;
     next_day_prob_up?: number;
+    next_day_prob_raw?: number;
+    next_day_prob_calibration?: string;
     next_day_direction?: string;
     next_day_confidence?: number;
     next_day_confidence_components?: Record<string, unknown>;
@@ -117,6 +119,17 @@ interface ForecastSnapshotData {
     next_day_action_reason?: string;
     next_day_range_low?: number;
     next_day_range_high?: number;
+    next_day_range_level?: number;
+    next_day_range_source?: string;
+    next_day_rel_strength_pct?: number;
+    next_day_rel_strength_rank?: number;
+    next_day_rel_strength_band?: string;
+    next_day_rel_strength_n?: number;
+    next_day_rel_strength_industry_pct?: number;
+    next_day_rel_strength_industry_rank?: number;
+    next_day_rel_strength_industry_band?: string;
+    next_day_rel_strength_industry_n?: number;
+    next_day_rel_strength_industry_name?: string;
     next_day_consensus_score?: number;
     next_day_data_quality_score?: number;
     path_calibrated?: boolean;
@@ -249,6 +262,8 @@ function mapInitialForecast(initialData?: ForecastSnapshotData): ForecastRespons
       nextDayClose: initialData.summary.next_day_close,
       nextDayChangePct: initialData.summary.next_day_change_pct,
       nextDayProbUp: initialData.summary.next_day_prob_up,
+      nextDayProbRaw: initialData.summary.next_day_prob_raw,
+      nextDayProbCalibration: initialData.summary.next_day_prob_calibration,
       nextDayDirection: initialData.summary.next_day_direction as 'up' | 'down' | 'range' | undefined,
       nextDayConfidence: initialData.summary.next_day_confidence,
       nextDayConfidenceComponents: initialData.summary.next_day_confidence_components,
@@ -257,6 +272,17 @@ function mapInitialForecast(initialData?: ForecastSnapshotData): ForecastRespons
       nextDayActionReason: initialData.summary.next_day_action_reason,
       nextDayRangeLow: initialData.summary.next_day_range_low,
       nextDayRangeHigh: initialData.summary.next_day_range_high,
+      nextDayRangeLevel: initialData.summary.next_day_range_level,
+      nextDayRangeSource: initialData.summary.next_day_range_source,
+      nextDayRelStrengthPct: initialData.summary.next_day_rel_strength_pct,
+      nextDayRelStrengthRank: initialData.summary.next_day_rel_strength_rank,
+      nextDayRelStrengthBand: initialData.summary.next_day_rel_strength_band,
+      nextDayRelStrengthN: initialData.summary.next_day_rel_strength_n,
+      nextDayRelStrengthIndustryPct: initialData.summary.next_day_rel_strength_industry_pct,
+      nextDayRelStrengthIndustryRank: initialData.summary.next_day_rel_strength_industry_rank,
+      nextDayRelStrengthIndustryBand: initialData.summary.next_day_rel_strength_industry_band,
+      nextDayRelStrengthIndustryN: initialData.summary.next_day_rel_strength_industry_n,
+      nextDayRelStrengthIndustryName: initialData.summary.next_day_rel_strength_industry_name,
       nextDayConsensusScore: initialData.summary.next_day_consensus_score,
       nextDayDataQualityScore: initialData.summary.next_day_data_quality_score,
       pathCalibrated: initialData.summary.path_calibrated,
@@ -880,6 +906,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           nextDayClose:             initialData.summary.next_day_close,
           nextDayChangePct:         initialData.summary.next_day_change_pct,
           nextDayProbUp:            initialData.summary.next_day_prob_up,
+          nextDayProbRaw:           initialData.summary.next_day_prob_raw,
+          nextDayProbCalibration:   initialData.summary.next_day_prob_calibration,
           nextDayDirection:         initialData.summary.next_day_direction as 'up' | 'down' | 'range' | undefined,
           nextDayConfidence:        initialData.summary.next_day_confidence,
           nextDayConfidenceComponents: initialData.summary.next_day_confidence_components,
@@ -888,6 +916,17 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           nextDayActionReason:      initialData.summary.next_day_action_reason,
           nextDayRangeLow:          initialData.summary.next_day_range_low,
           nextDayRangeHigh:         initialData.summary.next_day_range_high,
+          nextDayRangeLevel:        initialData.summary.next_day_range_level,
+          nextDayRangeSource:       initialData.summary.next_day_range_source,
+          nextDayRelStrengthPct:    initialData.summary.next_day_rel_strength_pct,
+          nextDayRelStrengthRank:   initialData.summary.next_day_rel_strength_rank,
+          nextDayRelStrengthBand:   initialData.summary.next_day_rel_strength_band,
+          nextDayRelStrengthN:      initialData.summary.next_day_rel_strength_n,
+          nextDayRelStrengthIndustryPct:  initialData.summary.next_day_rel_strength_industry_pct,
+          nextDayRelStrengthIndustryRank: initialData.summary.next_day_rel_strength_industry_rank,
+          nextDayRelStrengthIndustryBand: initialData.summary.next_day_rel_strength_industry_band,
+          nextDayRelStrengthIndustryN:    initialData.summary.next_day_rel_strength_industry_n,
+          nextDayRelStrengthIndustryName: initialData.summary.next_day_rel_strength_industry_name,
           nextDayConsensusScore:    initialData.summary.next_day_consensus_score,
           nextDayDataQualityScore:  initialData.summary.next_day_data_quality_score,
           pathCalibrated:           initialData.summary.path_calibrated,
@@ -993,6 +1032,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       nextDayClose: close,
       nextDayChangePct: changePct,
       nextDayProbUp: snap.probUp ?? undefined,
+      nextDayProbRaw: snap.probRaw ?? undefined,
+      nextDayProbCalibration: snap.probCalibration ?? undefined,
       nextDayDirection: direction,
       nextDayConfidence: snap.confidence ?? undefined,
       nextDayRawOpen: snap.rawOpen ?? undefined,
@@ -1004,8 +1045,23 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       nextDayModelRawLow: snap.modelRawLow ?? undefined,
       nextDayModelRawClose: snap.modelRawClose ?? undefined,
       nextDayFusion: snap.fusion,
-      nextDayRangeLow: low,
-      nextDayRangeHigh: high,
+      // L3 收盘区间只认快照自带的 range_low/high；旧快照没有该字段时不拿
+      // 预测最高/最低冒充「80% 覆盖区间」，否则标签与实际口径不符。
+      nextDayRangeLow: snap.rangeLow ?? undefined,
+      nextDayRangeHigh: snap.rangeHigh ?? undefined,
+      nextDayRangeLevel: snap.rangeLevel ?? undefined,
+      nextDayRangeSource: snap.rangeSource ?? undefined,
+      // L4 全市场 + 行业中性：评分快照的 prediction 已带这两个口径，
+      // 面板只做透传，不在前端重算分位。
+      nextDayRelStrengthPct: snap.relStrengthPct ?? undefined,
+      nextDayRelStrengthRank: snap.relStrengthRank ?? undefined,
+      nextDayRelStrengthBand: snap.relStrengthBand ?? undefined,
+      nextDayRelStrengthN: snap.relStrengthN ?? undefined,
+      nextDayRelStrengthIndustryPct: snap.relStrengthIndustryPct ?? undefined,
+      nextDayRelStrengthIndustryRank: snap.relStrengthIndustryRank ?? undefined,
+      nextDayRelStrengthIndustryBand: snap.relStrengthIndustryBand ?? undefined,
+      nextDayRelStrengthIndustryN: snap.relStrengthIndustryN ?? undefined,
+      nextDayRelStrengthIndustryName: snap.relStrengthIndustryName ?? undefined,
       dataSource: '评分快照',
       dataFreshness: {
         asOfDate: snap.asOfDate ?? scoreLookup?.meta?.tradeDate,
@@ -1041,7 +1097,33 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     }
     // 只有「Kronos 面板」快照才与列表页同源；本地引擎兜底档按上面例外处理。
     if (snap.source !== 'panel') {
-      return liveProjection;
+      // 四价仍用本卡实时推理，但横截面强弱与四价来源无关：目标日一致时透出，
+      // 让引擎兜底档也能看到全市场 / 行业中性排名；日期不一致则不跨日拼接。
+      const sameTarget = Boolean(snap.targetDate && klineTargetDate)
+        && String(snap.targetDate).slice(0, 10) === String(klineTargetDate).slice(0, 10);
+      if (!sameTarget) {
+        return liveProjection;
+      }
+      return {
+        ...liveProjection,
+        summary: {
+          ...liveSummary,
+          nextDayRelStrengthPct: snap.relStrengthPct ?? liveSummary.nextDayRelStrengthPct,
+          nextDayRelStrengthRank: snap.relStrengthRank ?? liveSummary.nextDayRelStrengthRank,
+          nextDayRelStrengthBand: snap.relStrengthBand ?? liveSummary.nextDayRelStrengthBand,
+          nextDayRelStrengthN: snap.relStrengthN ?? liveSummary.nextDayRelStrengthN,
+          nextDayRelStrengthIndustryPct:
+            snap.relStrengthIndustryPct ?? liveSummary.nextDayRelStrengthIndustryPct,
+          nextDayRelStrengthIndustryRank:
+            snap.relStrengthIndustryRank ?? liveSummary.nextDayRelStrengthIndustryRank,
+          nextDayRelStrengthIndustryBand:
+            snap.relStrengthIndustryBand ?? liveSummary.nextDayRelStrengthIndustryBand,
+          nextDayRelStrengthIndustryN:
+            snap.relStrengthIndustryN ?? liveSummary.nextDayRelStrengthIndustryN,
+          nextDayRelStrengthIndustryName:
+            snap.relStrengthIndustryName ?? liveSummary.nextDayRelStrengthIndustryName,
+        },
+      };
     }
     const closeForPct = snap.close;
     return {
@@ -1071,10 +1153,30 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           ? (closeForPct / snap.prevClose - 1) * 100
           : snap.changePct ?? undefined,
         nextDayConfidence: snap.confidence ?? liveSummary.nextDayConfidence,
+        // L3/L4 与四价同源：快照有值就用快照，避免「四价来自快照、概率/区间来自实时推理」口径打架。
+        nextDayProbUp: snap.probUp ?? liveSummary.nextDayProbUp,
+        nextDayProbRaw: snap.probRaw ?? liveSummary.nextDayProbRaw,
+        nextDayProbCalibration: snap.probCalibration ?? liveSummary.nextDayProbCalibration,
+        nextDayRangeLow: snap.rangeLow ?? liveSummary.nextDayRangeLow,
+        nextDayRangeHigh: snap.rangeHigh ?? liveSummary.nextDayRangeHigh,
+        nextDayRangeLevel: snap.rangeLevel ?? liveSummary.nextDayRangeLevel,
+        nextDayRangeSource: snap.rangeSource ?? liveSummary.nextDayRangeSource,
+        nextDayRelStrengthPct: snap.relStrengthPct ?? liveSummary.nextDayRelStrengthPct,
+        nextDayRelStrengthRank: snap.relStrengthRank ?? liveSummary.nextDayRelStrengthRank,
+        nextDayRelStrengthBand: snap.relStrengthBand ?? liveSummary.nextDayRelStrengthBand,
+        nextDayRelStrengthN: snap.relStrengthN ?? liveSummary.nextDayRelStrengthN,
+        nextDayRelStrengthIndustryPct:
+          snap.relStrengthIndustryPct ?? liveSummary.nextDayRelStrengthIndustryPct,
+        nextDayRelStrengthIndustryRank:
+          snap.relStrengthIndustryRank ?? liveSummary.nextDayRelStrengthIndustryRank,
+        nextDayRelStrengthIndustryBand:
+          snap.relStrengthIndustryBand ?? liveSummary.nextDayRelStrengthIndustryBand,
+        nextDayRelStrengthIndustryN:
+          snap.relStrengthIndustryN ?? liveSummary.nextDayRelStrengthIndustryN,
+        nextDayRelStrengthIndustryName:
+          snap.relStrengthIndustryName ?? liveSummary.nextDayRelStrengthIndustryName,
         nextDayGapPct: undefined,
         maxIntradayAmplitudePct: undefined,
-        nextDayRangeLow: undefined,
-        nextDayRangeHigh: undefined,
         nextDayPredAmplitudePct: undefined,
         nextDayRecentAmplitudePct: undefined,
         nextDayAmplitudeRatio: undefined,

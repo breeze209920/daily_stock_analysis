@@ -278,7 +278,9 @@ class ForecastSummary(BaseModel):
     next_day_low: Optional[float] = Field(None, description="下一交易日预测最低价")
     next_day_close: Optional[float] = Field(None, description="下一交易日预测收盘价")
     next_day_change_pct: Optional[float] = Field(None, description="下一交易日预测涨跌幅（%）")
-    next_day_prob_up: Optional[float] = Field(None, description="下一交易日上涨概率（%）")
+    next_day_prob_up: Optional[float] = Field(None, description="下一交易日上涨概率（%，已校准）")
+    next_day_prob_raw: Optional[float] = Field(None, description="校准前的原始上涨概率（%）")
+    next_day_prob_calibration: Optional[str] = Field(None, description="概率校准口径（identity / isotonic:<version>）")
     next_day_direction: Optional[str] = Field(None, description="下一交易日方向：up/down/range")
     next_day_confidence: Optional[float] = Field(None, description="下一交易日置信度（0-100）")
     next_day_raw_open: Optional[float] = Field(
@@ -315,8 +317,31 @@ class ForecastSummary(BaseModel):
     next_day_action: Optional[str] = Field(None, description="下一交易日动作：buy/sell/hold")
     next_day_action_label: Optional[str] = Field(None, description="下一交易日动作中文标签")
     next_day_action_reason: Optional[str] = Field(None, description="下一交易日动作依据")
-    next_day_range_low: Optional[float] = Field(None, description="下一交易日置信区间下沿")
-    next_day_range_high: Optional[float] = Field(None, description="下一交易日置信区间上沿")
+    next_day_range_low: Optional[float] = Field(None, description="下一交易日收盘区间下沿（L3，只考核覆盖率）")
+    next_day_range_high: Optional[float] = Field(None, description="下一交易日收盘区间上沿（L3，只考核覆盖率）")
+    next_day_range_level: Optional[float] = Field(None, description="收盘区间覆盖目标（如 0.8 表示 80%）")
+    next_day_range_source: Optional[str] = Field(None, description="区间口径来源（sigma-quantile:<version>）")
+    # L4 横截面相对强弱：只描述「在当日全部预测里的排名」，不承诺绝对方向。
+    next_day_rel_strength_pct: Optional[float] = Field(None, description="横截面相对强弱分位（0-100）")
+    next_day_rel_strength_rank: Optional[int] = Field(None, description="横截面相对强弱排名（1 为最强）")
+    next_day_rel_strength_band: Optional[str] = Field(None, description="相对强弱档位：强势领涨/偏强/中性/偏弱/弱势领跌")
+    next_day_rel_strength_n: Optional[int] = Field(None, description="参与排名的样本数")
+    # 行业中性分位：与全市场分位并列透出，只在组内样本充足时才有值。
+    next_day_rel_strength_industry_pct: Optional[float] = Field(
+        None, description="行业内相对强弱分位（0-100，缺省表示未启用行业中性或组内样本不足）"
+    )
+    next_day_rel_strength_industry_rank: Optional[int] = Field(
+        None, description="行业内相对强弱排名（1 为行业内最强）"
+    )
+    next_day_rel_strength_industry_band: Optional[str] = Field(
+        None, description="行业内相对强弱档位：强势领涨/偏强/中性/偏弱/弱势领跌"
+    )
+    next_day_rel_strength_industry_n: Optional[int] = Field(
+        None, description="该行业参与排名的样本数"
+    )
+    next_day_rel_strength_industry_name: Optional[str] = Field(
+        None, description="行业名称（申万一级）"
+    )
     next_day_consensus_score: Optional[float] = Field(None, description="下一交易日技术面共识评分")
     next_day_data_quality_score: Optional[float] = Field(None, description="下一交易日输入数据质量评分")
     next_day_pred_amplitude_pct: Optional[float] = Field(

@@ -999,6 +999,7 @@ def _maybe_record_next_day_ledger(
                 summary=summary,
                 market=resolve_market_for_timestamps(stock_code),
                 engine_tier="kronos",
+                source_path="kronos-panel",
             )
         except Exception as exc:  # noqa: BLE001 - 留存失败不影响预测
             logger.warning("[Kronos] 次日预测留存失败 %s: %s", stock_code, exc)
@@ -1519,8 +1520,28 @@ def _build_next_day_forecast(
     s_high = max(s_high, s_open, s_close)
     s_low = min(s_low, s_open, s_close)
     s_low = max(s_low, tick_size)
-    s_range_low = min(max(_snap_to_tick(lower, tick_size), tick_size), s_close)
-    s_range_high = max(_snap_to_tick(upper, tick_size), s_close)
+    # ── L3 收盘区间（独立口径，2026-11-06）──────────────────────────────────
+    # 旧口径直接把「面板 1σ 带 / 引擎理论带」当展示区间，但它的覆盖率从未校准
+    # （台账实测采样档高低包住率仅 40.4% / 36.6%）。现改为：以**锚点收盘**为中枢、
+    # 单日相对 σ 为量纲、z(level) × 校准系数给出区间，只考核覆盖率与带宽比，
+    # 不再与点估计的展示高低混用同一组价格。σ 与概率同源（同一 σ、同一放大系数），
+    # 保证「区间 / 概率」两层不会互相打架。
+    from src.services.kronos.range_probability import canonical_close_range
+
+    sigma_rel_range = _theoretical_sigma_rel(ewma_vol, None) * _PROB_SIGMA_SCALE
+    _range_low, _range_high, range_level, range_source = canonical_close_range(
+        last_close, sigma_rel_range
+    )
+    _range_low, _range_high = clip_interval_to_price_limits(
+        _range_low,
+        _range_high,
+        prev_close=last_close,
+        days_ahead=1,
+        limit_rate=limit_rate,
+        ewma_vol=ewma_vol,
+    )
+    s_range_low = min(max(_snap_to_tick(_range_low, tick_size), tick_size), s_close)
+    s_range_high = max(_snap_to_tick(_range_high, tick_size), s_close)
     change_pct = (s_close - last_close) / last_close * 100.0
 
     # 盘中区间风险：预测振幅相对该股近 20 日实际振幅的缺口。
@@ -1538,13 +1559,26 @@ def _build_next_day_forecast(
         amplitude_ratio = round(float(recent_amplitude_pct) / pred_amplitude_pct, 2)
         range_risk = "high" if amplitude_ratio >= AMPLITUDE_RISK_RATIO else "normal"
 
+    # ── L4 概率再校准（2026-11-06）────────────────────────────────────────────
+    # 一只字段只承担一个 KPI：这里的 ``next_day_prob_up`` 是**展示/落库的校准概率**，
+    # 只考核 Brier 与分箱单调性；方向标签与动作语义仍用内部 ``prob_up``（原始口径），
+    # 避免校准把「方向判断」一起改掉而无法归因。未配置校准表时恒等映射。
+    from src.services.kronos.range_probability import calibrate_next_day_prob
+
+    prob_raw_pct = round(prob_up * 100.0, 1)
+    prob_out_pct, prob_calibration = calibrate_next_day_prob(prob_raw_pct)
+
     return {
         "next_day_open": s_open,
         "next_day_high": s_high,
         "next_day_low": s_low,
         "next_day_close": s_close,
         "next_day_change_pct": round(change_pct, 2),
-        "next_day_prob_up": round(prob_up * 100.0, 1),
+        "next_day_prob_up": round(prob_out_pct if prob_out_pct is not None else prob_up * 100.0, 1),
+        # 原始概率与校准口径留痕：台账/审计脚本据此复核「校准前后」的 Brier，
+        # 也保证任何一次回滚都能看到当时到底展示的是哪一档。
+        "next_day_prob_raw": prob_raw_pct,
+        "next_day_prob_calibration": prob_calibration,
         # 概率口径留痕：来源（sample-frequency = 采样频率 / model-band = 模型自身区间口径）
         # 与所用 σ，供台账落库后逐日核对与再校准（见 scripts/audit_next_day_probability.py）。
         "next_day_prob_up_source": prob_source,
@@ -1564,8 +1598,11 @@ def _build_next_day_forecast(
         "next_day_action": action,
         "next_day_action_label": action_label,
         "next_day_action_reason": action_reason,
+        # L3 收盘区间（覆盖率口径）：level 是覆盖目标，source 标识是否用了拟合系数。
         "next_day_range_low": s_range_low,
         "next_day_range_high": s_range_high,
+        "next_day_range_level": round(float(range_level), 4),
+        "next_day_range_source": range_source,
         "next_day_consensus_score": round(consensus, 1),
         "next_day_data_quality_score": round(quality, 1),
         "next_day_pred_amplitude_pct": pred_amplitude_pct,

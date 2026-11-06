@@ -229,7 +229,9 @@
 
 `INSERT OR IGNORE` + `UNIQUE(stock_code,target_date)` 使盘中/早批写入的行永久保留，20:53 的 canonical 产物无法覆盖（11-04 实测 `written=1 / skipped=5373`）。300903 目标 11-05 的 +13.15% 即由此产生（台账 85.38 / 产物 77.03 / 实际 75.46）。
 
-这是契约问题而非口径问题：任何参数优化都无法修正已锁定的行，且会让"口径前后对比"混入两套值。后续需单独决策（候选：早批只写 `engine` 档并标记 `provisional`、canonical 到达后按 `engine_tier` 升级覆盖、或改 `ON CONFLICT DO UPDATE` 且保留 `first_*` 审计列）。
+这是契约问题而非口径问题：任何参数优化都无法修正已锁定的行，且会让"口径前后对比"混入两套值。
+
+**2026-11-06 已修复**：台账写入改为「锚点新鲜度 + 行状态」契约——按交易日历判定锚点日是否为目标日的上一交易日，落 `anchor_source`（fresh/stale/unknown）与 `row_state`（canonical/provisional）；`stale` 行允许被 `fresh` 行覆盖，旧值原样写入 `next_day_supersedes` 审计表，已回填真实值的历史行与两条 fresh 行之间仍不可改写。开关：`KRONOS_NEXT_DAY_ALLOW_SUPERSEDE`（默认开）、`KRONOS_NEXT_DAY_REJECT_STALE_ANCHOR`（默认关）。同时 `predict_ohlc` 增加 `record_ledger`，评分快照展示的四价在锚点收盘后会带 `source_path=score-snapshot` 落库。
 
 ### 9.3 概率字段失真（不影响 OHLC）
 

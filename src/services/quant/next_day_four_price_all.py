@@ -135,6 +135,13 @@ def record_items_to_ledger(
             "next_day_raw_low": low_px,
             "next_day_raw_close": close_px,
             "next_day_model_raw_close": item.get("model_raw_close"),
+            # L3 / L4 口径：区间只考核覆盖率、概率只考核 Brier，与四价点估计分离。
+            "next_day_range_low": item.get("range_low"),
+            "next_day_range_high": item.get("range_high"),
+            "next_day_prob_up": item.get("prob_up"),
+            "next_day_prob_raw": item.get("prob_raw"),
+            "next_day_prob_up_source": item.get("prob_source"),
+            "next_day_prob_sigma_pct": item.get("prob_sigma_pct"),
             # 带宽口径留痕：加宽前宽度与生效加宽表（未加宽的档位为空）。
             "next_day_band_mode": item.get("band_mode"),
             "next_day_band_width_pre_pct": item.get("band_width_pre_pct"),
@@ -148,6 +155,8 @@ def record_items_to_ledger(
             market="cn",
             engine_tier=str(item.get("source") or "engine"),
             verify_on_record=verify_on_record,
+            model_version=str(item.get("source") or "engine"),
+            source_path="fourprice-all",
         )
         if ok:
             written += 1
@@ -301,6 +310,17 @@ def build_all(
                 # 前置类目影响评估留痕：类目方向/权重/实际偏置 + 方向一致性。
                 # 生成后校验与台账门禁直接消费这些字段，避免再从价格反推。
                 "change_pct": pred.get("change_pct"),
+                # L3 区间 / L4 概率：此前全量文件不落这两组字段，导致榜单与详情
+                # 只能看到四价、看不到覆盖率与概率口径，是「区间长期为空」的直接原因。
+                "range_low": pred.get("range_low"),
+                "range_high": pred.get("range_high"),
+                "range_level": pred.get("range_level"),
+                "range_source": pred.get("range_source"),
+                "prob_up": pred.get("prob_up"),
+                "prob_raw": pred.get("prob_raw"),
+                "prob_source": pred.get("prob_source"),
+                "prob_calibration": pred.get("prob_calibration"),
+                "prob_sigma_pct": pred.get("prob_sigma_pct"),
                 "category_code": pred.get("category_code"),
                 "category_name": pred.get("category_name"),
                 "category_impact": pred.get("category_impact"),
@@ -318,6 +338,27 @@ def build_all(
             items[code] = item
     if preload_enabled:
         logger.info("[FourPriceAll] 同批预取完成：%d 只命中仓库快照", preloaded_total)
+
+    # ── L4 相对强弱：横截面排名（追加字段，不改动四价）──────────────────────
+    # 必须在整批 items 组装完成后才算，单只预测本身没有「相对」信息。
+    try:
+        from src.services.quant.industry_map import industry_of
+        from src.services.quant.relative_strength import attach_relative_strength
+        from src.services.quant.strength_config import bands_of, load_config
+
+        config = load_config()
+        strength_cfg = config["strength"]
+        relative_strength = attach_relative_strength(
+            items,
+            # 行业中性：组内分位与全市场分位同时落盘（追加字段）。
+            industry_of=industry_of if strength_cfg.get("mode") == "industry" else None,
+            min_industry_size=int(strength_cfg.get("min_industry_size") or 5),
+            min_samples=int(strength_cfg.get("min_samples") or 20),
+            bands=bands_of(config),
+        )
+    except Exception as exc:  # noqa: BLE001 - 截面失败不阻断四价产物
+        logger.warning("[FourPriceAll] 相对强弱计算失败: %s", exc)
+        relative_strength = {"n": 0, "applied": False}
 
     # 生成后一致性校验：预测方向必须与前置类目评估方向匹配，匹配率不达标时
     # 不写台账（台账是交易侧消费的最终产物），产物本身保留并标记 validation_failed。
@@ -435,6 +476,8 @@ def build_all(
         else {"status": "skipped", "reason": "no_assessment"},
         "consistency": consistency,
         "coverage": coverage,
+        # 横截面相对强弱的样本范围与口径（不 applied 时 items 里不会出现 rel_* 字段）。
+        "relative_strength": relative_strength,
         "items": items,
     }
     tmp = path.with_suffix(".tmp")

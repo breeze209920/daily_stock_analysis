@@ -171,6 +171,9 @@ def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
         "low": low_px, "close": _f("pred_close"),
         "amplitude_pct": _f("model_raw_amplitude_pct"),
         "prob_up": _f("prob_up"),
+        # L3 收盘区间：榜单只做旁路展示，不参与 expected_pct 排序。
+        "range_low": _f("range_low"),
+        "range_high": _f("range_high"),
         "engine_tier": row["engine_tier"],
         "target_date": row["target_date"],
         "predicted_at": row["predicted_at"],
@@ -223,7 +226,20 @@ def _full_item_to_item(
         "low": round(low_px, 3),
         "close": round(close_px, 3),
         "amplitude_pct": round((high_px - low_px) / anchor * 100.0, 3),
-        "prob_up": None,
+        # 全量文件现在也带 L3/L4 字段；旧文件没有这些键时按 None 透出（前端不渲染）。
+        "prob_up": _num("prob_up"),
+        "range_low": _num("range_low"),
+        "range_high": _num("range_high"),
+        "rel_strength_pct": _num("rel_strength_pct"),
+        "rel_strength_rank": _num("rel_strength_rank"),
+        "rel_strength_band": raw.get("rel_strength_band"),
+        "rel_strength_n": _num("rel_strength_n"),
+        # 行业中性分位：与全市场分位并列透出，旧文件没有这些键时为 None。
+        "rel_strength_industry_pct": _num("rel_strength_industry_pct"),
+        "rel_strength_industry_rank": _num("rel_strength_industry_rank"),
+        "rel_strength_industry_band": raw.get("rel_strength_industry_band"),
+        "rel_strength_industry_n": _num("rel_strength_industry_n"),
+        "rel_strength_industry_name": raw.get("rel_strength_industry_name"),
         "engine_tier": raw.get("source") or "engine",
         "target_date": str(raw.get("target_date") or "")[:10],
         # 文件级生成时间：同一批全量跑写在同一时刻，作为该行的"写入时间"

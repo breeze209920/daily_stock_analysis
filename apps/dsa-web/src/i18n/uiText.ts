@@ -1072,6 +1072,14 @@ const zh = {
   'dashboard.insight.3': '戒暴富：不扛亏损，不乱加仓',
   'dashboard.insight.4': '守规则：不猜市场，只问执行',
   'dashboard.insight.5': '信系统：十年回测，只认曲线',
+
+  // ── 次日预测 · 区间 / 概率 / 相对强弱（L3/L4，追加读数，不改四价结构）──
+  'prediction.rps.range': '收盘区间 {low}~{high}（目标覆盖 {level}%）',
+  'prediction.rps.prob': '次日收涨概率 {prob}%',
+  'prediction.rps.rel': '截面强弱 第 {rank}/{n}（{pct}分位·{band}）',
+  'prediction.rps.rel.industry': '行业内 第 {rank}/{n}（{pct}分位·{band}）· {industry}',
+  'prediction.rps.rel.industry.tip': '行业内分位只与同行业个股比较，用于剔除板块普涨带来的整体偏强；组内样本不足或行业未收录时整条不展示。',
+  'prediction.rps.tip': '区间只考核覆盖率，概率只考核校准后的 Brier 分数，强弱只表示当日横截面排名；三者都不构成交易建议。',
 } as const;
 
 export type UiTextKey = keyof typeof zh | AutoUiTextKey;
@@ -2141,6 +2149,13 @@ const en: Record<keyof typeof zh, string> = {
   'dashboard.insight.3': 'No get-rich-quick: never hold losers, never add blindly',
   'dashboard.insight.4': 'Follow the rules: do not read the market, only ask if you executed',
   'dashboard.insight.5': 'Trust the system: a decade of backtests, only the equity curve counts',
+
+  'prediction.rps.range': 'Close range {low}~{high} (target coverage {level}%)',
+  'prediction.rps.prob': 'Next-day up probability {prob}%',
+  'prediction.rps.rel': 'Cross-section rank {rank}/{n} ({pct} pct · {band})',
+  'prediction.rps.rel.industry': 'Industry rank {rank}/{n} ({pct} pct · {band}) · {industry}',
+  'prediction.rps.rel.industry.tip': 'The industry percentile compares only against peers in the same industry, removing the sector-wide beta; it is hidden when the industry sample is too small or unmapped.',
+  'prediction.rps.tip': 'The range is scored only by coverage, the probability only by calibrated Brier score, and the strength only ranks the current cross-section; none of them is trading advice.',
 };
 
 /**

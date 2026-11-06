@@ -388,3 +388,88 @@ describe('KronosNextDayProjection 实时动态行与卡片同源', () => {
     );
   });
 });
+
+/**
+ * L3/L4 读数（区间 / 概率 / 相对强弱）的渲染契约（2026-11-06）。
+ *
+ * 三层是**追加**读数：四价的开/高/低/收布局不变，三条新文案只并排放在底部脚注；
+ * 任一字段缺失时整条不渲染，保证旧接口下的布局与接入前完全一致。
+ */
+describe('KronosNextDayProjection L3/L4 读数', () => {
+  it('有值时不改动四价，只追加收盘区间、概率与截面强弱', () => {
+    render(
+      <KronosNextDayProjection
+        summary={{
+          ...baseSummary,
+          nextDayRangeLow: 47.62,
+          nextDayRangeHigh: 50.32,
+          nextDayRangeLevel: 0.8,
+          nextDayProbUp: 57.3,
+          nextDayProbCalibration: 'isotonic:v1-2026-11-06',
+          nextDayRelStrengthRank: 128,
+          nextDayRelStrengthN: 5231,
+          nextDayRelStrengthPct: 88,
+          nextDayRelStrengthBand: '偏强',
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/收盘区间 47.62~50.32（目标覆盖 80%）/)).toBeInTheDocument();
+    expect(screen.getByText(/次日收涨概率 57.3%/)).toBeInTheDocument();
+    expect(screen.getByText(/截面强弱 第 128\/5231（88分位·偏强）/)).toBeInTheDocument();
+    // 四价仍在原位，没有被新读数替换或重排
+    expect(screen.getByText('48.45')).toBeInTheDocument();
+    expect(screen.getByText('50.28')).toBeInTheDocument();
+    expect(screen.getByText('48.10')).toBeInTheDocument();
+    expect(screen.getByText('48.81')).toBeInTheDocument();
+  });
+
+  it('行业中性字段有值时与全市场分位并列展示，并带上行业名', () => {
+    render(
+      <KronosNextDayProjection
+        summary={{
+          ...baseSummary,
+          nextDayRelStrengthRank: 128,
+          nextDayRelStrengthN: 5231,
+          nextDayRelStrengthPct: 88,
+          nextDayRelStrengthBand: '偏强',
+          nextDayRelStrengthIndustryPct: 72,
+          nextDayRelStrengthIndustryRank: 3,
+          nextDayRelStrengthIndustryBand: '偏强',
+          nextDayRelStrengthIndustryN: 42,
+          nextDayRelStrengthIndustryName: '电子',
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/截面强弱 第 128\/5231（88分位·偏强）/)).toBeInTheDocument();
+    const industry = screen.getByTestId('kronos-industry-strength');
+    expect(industry).toHaveTextContent('行业内 第 3/42（72分位·偏强）· 电子');
+  });
+
+  it('行业组样本不足（字段缺失）时只展示全市场分位，不渲染行业行', () => {
+    render(
+      <KronosNextDayProjection
+        summary={{
+          ...baseSummary,
+          nextDayRelStrengthRank: 128,
+          nextDayRelStrengthN: 5231,
+          nextDayRelStrengthPct: 88,
+          nextDayRelStrengthBand: '偏强',
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/截面强弱 第 128\/5231/)).toBeInTheDocument();
+    expect(screen.queryByTestId('kronos-industry-strength')).not.toBeInTheDocument();
+  });
+
+  it('旧数据没有 L3/L4 字段时不渲染任何新读数', () => {
+    render(<KronosNextDayProjection summary={baseSummary} />);
+
+    expect(screen.queryByText(/收盘区间/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/次日收涨概率/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/截面强弱/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/行业内/)).not.toBeInTheDocument();
+  });
+});

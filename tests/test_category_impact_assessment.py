@@ -52,6 +52,32 @@ def test_build_assessment_missing_without_external_snapshot(monkeypatch):
     assert payload["categories"] == {}
 
 
+def test_load_pre_market_snapshot_reads_index_groups_indices(monkeypatch):
+    """盘前分析 payload 的分组键是 `indices`；读取端必须兼容该键，否则闸门永远 missing。"""
+    from src.services import pre_market_service
+
+    class _FakeService:
+        def get_latest(self, limit: int = 1):
+            return [
+                {
+                    "record_date": "2026-11-06",
+                    "risk_posture": "risk_on",
+                    "global_score": 1.4,
+                    "index_groups": [
+                        {"region": "us", "indices": [{"code": "spx", "change_pct": 0.21}]},
+                        {"region": "hk", "items": [{"code": "HSI", "change_pct": 1.37}]},
+                    ],
+                    "macro": {"items": [{"code": "VIX", "change_pct": -2.0}]},
+                }
+            ]
+
+    monkeypatch.setattr(pre_market_service, "PreMarketAnalysisService", _FakeService)
+
+    snapshot = cia._load_pre_market_snapshot()
+
+    assert snapshot["indices"] == {"SPX": 0.21, "HSI": 1.37, "VIX": -2.0}
+
+
 def test_build_assessment_computes_weight_and_bias(monkeypatch):
     monkeypatch.setattr(
         cia,

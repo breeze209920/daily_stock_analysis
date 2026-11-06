@@ -522,6 +522,30 @@ export interface JiayiPrediction {
   prevClose: number | null;
   confidence: number | null;
   probUp: number | null;
+  /** 校准前的原始上涨概率（%）；与 probUp 同源，便于区分「模型输出」与「校准结果」 */
+  probRaw?: number | null;
+  /** 概率校准口径：identity / isotonic:<version> */
+  probCalibration?: string | null;
+  /** L3 收盘区间（只考核覆盖率，与四价展示分离） */
+  rangeLow?: number | null;
+  rangeHigh?: number | null;
+  /** 区间覆盖目标（0.8 = 80%） */
+  rangeLevel?: number | null;
+  rangeSource?: string | null;
+  /** L4 全市场横截面相对强弱：只描述排名，不承诺方向 */
+  relStrengthPct?: number | null;
+  relStrengthRank?: number | null;
+  relStrengthBand?: string | null;
+  relStrengthN?: number | null;
+  /**
+   * L4 行业中性相对强弱：只在同一行业内比较，抵消板块普涨带来的整体偏强。
+   * 组内样本不足或行业未收录时为 null（调用方整条不渲染）。
+   */
+  relStrengthIndustryPct?: number | null;
+  relStrengthIndustryRank?: number | null;
+  relStrengthIndustryBand?: string | null;
+  relStrengthIndustryN?: number | null;
+  relStrengthIndustryName?: string | null;
   changePct: number | null;
   /**
    * panel = Kronos 大模型面板口径；engine = 本地确定性引擎口径；

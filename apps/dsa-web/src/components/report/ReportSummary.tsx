@@ -92,6 +92,10 @@ function normalizeKronosHeaderForecast(
       nextDayClose,
       nextDayChangePct,
       nextDayProbUp: toFiniteNumber(rawSummary?.next_day_prob_up, predicted?.prob_up),
+      nextDayProbRaw: toFiniteNumber(rawSummary?.next_day_prob_raw),
+      nextDayProbCalibration: typeof rawSummary?.next_day_prob_calibration === 'string'
+        ? rawSummary.next_day_prob_calibration
+        : undefined,
       nextDayDirection: rawSummary?.next_day_direction as ForecastSummary['nextDayDirection'],
       nextDayConfidence: toFiniteNumber(rawSummary?.next_day_confidence),
       nextDayAction: rawSummary?.next_day_action as ForecastSummary['nextDayAction'],
@@ -103,6 +107,22 @@ function normalizeKronosHeaderForecast(
         : undefined,
       nextDayRangeLow: toFiniteNumber(rawSummary?.next_day_range_low),
       nextDayRangeHigh: toFiniteNumber(rawSummary?.next_day_range_high),
+      nextDayRangeLevel: toFiniteNumber(rawSummary?.next_day_range_level),
+      nextDayRelStrengthPct: toFiniteNumber(rawSummary?.next_day_rel_strength_pct),
+      nextDayRelStrengthRank: toFiniteNumber(rawSummary?.next_day_rel_strength_rank),
+      nextDayRelStrengthBand: typeof rawSummary?.next_day_rel_strength_band === 'string'
+        ? rawSummary.next_day_rel_strength_band
+        : undefined,
+      nextDayRelStrengthN: toFiniteNumber(rawSummary?.next_day_rel_strength_n),
+      nextDayRelStrengthIndustryPct: toFiniteNumber(rawSummary?.next_day_rel_strength_industry_pct),
+      nextDayRelStrengthIndustryRank: toFiniteNumber(rawSummary?.next_day_rel_strength_industry_rank),
+      nextDayRelStrengthIndustryBand: typeof rawSummary?.next_day_rel_strength_industry_band === 'string'
+        ? rawSummary.next_day_rel_strength_industry_band
+        : undefined,
+      nextDayRelStrengthIndustryN: toFiniteNumber(rawSummary?.next_day_rel_strength_industry_n),
+      nextDayRelStrengthIndustryName: typeof rawSummary?.next_day_rel_strength_industry_name === 'string'
+        ? rawSummary.next_day_rel_strength_industry_name
+        : undefined,
       nextDayConsensusScore: toFiniteNumber(rawSummary?.next_day_consensus_score),
       nextDayDataQualityScore: toFiniteNumber(rawSummary?.next_day_data_quality_score),
     },

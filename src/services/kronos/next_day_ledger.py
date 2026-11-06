@@ -216,7 +216,8 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     range_risk    TEXT,
     engine_tier   TEXT,               -- 预测来源层级：kronos(Tier1) / engine(Tier2，系统默认兜底)
     validation_status TEXT,           -- 入库校验状态：passed / warning / failed / pending / skipped
-    prob_up       REAL,               -- 次日收涨概率（%，口径见 prob_source）
+    prob_up       REAL,               -- 次日收涨概率（%，展示口径；启用校准时为校准后值）
+    prob_raw      REAL,               -- 校准前的原始概率（%），供再拟合与回滚归因
     prob_source   TEXT,               -- sample-frequency = 采样频率 / model-band = 模型自身区间口径
     prob_sigma_pct REAL,              -- 该概率使用的单日相对 σ（%），供逐日核对与再校准
     prob_market_prior REAL,           -- 次日大盘预报给出的市场先验概率（%），仅留痕
@@ -225,6 +226,13 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     sample_band_n INTEGER,            -- 参与分位计算的采样路径条数
     band_mode     TEXT,               -- 出库带宽口径：v3 / legacy / v2 / override；空 = 未加宽（面板/先验档）
     band_width_pre_pct REAL,          -- 加宽前预测带宽（占锚点 %）；空 = 未加宽或旧行
+    -- 口径契约（2026-11-06）：锚点是否新鲜、这一行是正式档还是临时档、生成参数快照。
+    -- 目的：让「预测为什么偏」可归因到锚点/参数，而不是只能看最终四价。
+    anchor_source TEXT,               -- fresh / stale / unknown，见 anchor_freshness()
+    row_state     TEXT,               -- canonical（锚点新鲜）/ provisional（锚点陈旧，可被覆盖）
+    model_version TEXT,               -- 生成侧版本标识（panel / engine / 具体模型名）
+    params_json   TEXT,               -- 生成时参数快照（JSON），供日后复现
+    source_path   TEXT,               -- 产物来源（api / fourprice-all / panel / ...）
     actual_open   REAL, actual_high REAL, actual_low REAL, actual_close REAL,
     dev_open_pct  REAL, dev_high_pct REAL, dev_low_pct REAL, dev_close_pct REAL,
     dev_close_abs REAL,
@@ -238,7 +246,39 @@ CREATE TABLE IF NOT EXISTS ledger_meta (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
+-- 覆盖审计（2026-11-06）：stale 锚点写入的行被新鲜锚点覆盖时，旧值不删除，
+-- 原样留在这里。这样既修复「早批错误值永久锁定」，又保住「当时到底给了什么」。
+CREATE TABLE IF NOT EXISTS next_day_supersedes (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    stock_code      TEXT NOT NULL,
+    target_date     TEXT NOT NULL,
+    superseded_at   TEXT NOT NULL,
+    old_as_of_date  TEXT,
+    old_anchor_close REAL,
+    old_pred_close  REAL,
+    old_predicted_at TEXT,
+    old_engine_tier TEXT,
+    old_anchor_source TEXT,
+    reason          TEXT
+);
 """
+
+#: 写入列顺序（与 record_forecast 的 ``row`` 元组严格一一对应）。
+_INSERT_COLUMNS = (
+    "stock_code", "stock_name", "as_of_date", "target_date", "predicted_at", "market",
+    "anchor_close", "shrink_k",
+    "pred_open", "pred_high", "pred_low", "pred_close",
+    "raw_open", "raw_high", "raw_low", "raw_close",
+    "model_raw_open", "model_raw_high", "model_raw_low", "model_raw_close",
+    "model_raw_physical_invalid", "model_raw_limit_clipped",
+    "model_raw_gap_pct", "model_raw_amplitude_pct", "model_raw_first_bar_dispersion_pct",
+    "consensus_score", "path_calibration_factor", "regime",
+    "confidence", "range_low", "range_high", "range_risk", "engine_tier", "pred_direction",
+    "validation_status",
+    "prob_up", "prob_raw", "prob_source", "prob_sigma_pct", "prob_market_prior",
+    "sample_high", "sample_low", "sample_band_n",
+    "band_mode", "band_width_pre_pct", "created_at",
+)
 
 
 def _ledger_path() -> Path:
@@ -286,6 +326,9 @@ _MIGRATION_COLUMNS = {
     "validation_status": "TEXT",
     "unavailable_reason": "TEXT",
     "prob_up": "REAL",
+    # 2026-11-06：概率再校准上线后，prob_up 是校准后的展示值；没有 prob_raw 就无法
+    # 区分「模型原始输出」与「校准结果」，再拟合会自我强化。旧库由 _ensure_columns 补列。
+    "prob_raw": "REAL",
     "prob_source": "TEXT",
     "prob_sigma_pct": "REAL",
     "prob_market_prior": "REAL",
@@ -301,6 +344,12 @@ _MIGRATION_COLUMNS = {
     # 带宽 4.5%~6% 区间存在两组解（实测 3,282/6,692 行），walk-forward 复核有歧义。
     "band_mode": "TEXT",
     "band_width_pre_pct": "REAL",
+    # 2026-11-06：锚点新鲜度 / 行状态 / 生成参数快照（口径契约，见 _SCHEMA 注释）。
+    "anchor_source": "TEXT",
+    "row_state": "TEXT",
+    "model_version": "TEXT",
+    "params_json": "TEXT",
+    "source_path": "TEXT",
 }
 
 
@@ -372,6 +421,49 @@ def _alias_row_exists(
     return row is not None
 
 
+def _supersede_reason(
+    existing: sqlite3.Row, *, new_anchor_day: str, freshness: str
+) -> Optional[str]:
+    """判断已有行是否允许被本次写入覆盖（仅针对「陈旧锚点」的临时行）。
+
+    契约边界（重要）：
+    - 只覆盖 ``anchor_source != fresh``（含历史 NULL 行）且锚点日**更早**的行；
+    - 已回填真实四价的行一律不改写（历史凭证不可变）；
+    - 新行必须自身是 fresh 锚点；
+    - 关闭 ``KRONOS_NEXT_DAY_ALLOW_SUPERSEDE`` 时完全回到「首写永久锁定」。
+    """
+    if not _ALLOW_SUPERSEDE or freshness != ANCHOR_FRESH:
+        return None
+    if existing["actual_close"] is not None:
+        return None
+    if str(existing["anchor_source"] or "") == ANCHOR_FRESH:
+        return None
+    if str(existing["as_of_date"] or "") >= new_anchor_day:
+        return None
+    return "fresh-anchor supersedes stale-anchor provisional row"
+
+
+def _archive_superseded(
+    conn: sqlite3.Connection, existing: sqlite3.Row, *, reason: str
+) -> None:
+    """把将被覆盖的旧值原样留档（覆盖不删除历史）。"""
+    conn.execute(
+        """
+        INSERT INTO next_day_supersedes (
+            stock_code, target_date, superseded_at, old_as_of_date, old_anchor_close,
+            old_pred_close, old_predicted_at, old_engine_tier, old_anchor_source, reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            existing["stock_code"], existing["target_date"],
+            datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),
+            existing["as_of_date"], existing["anchor_close"], existing["pred_close"],
+            existing["predicted_at"], existing["engine_tier"],
+            existing["anchor_source"], reason,
+        ),
+    )
+
+
 def _ensure_columns(conn: sqlite3.Connection) -> None:
     existing = {row[1] for row in conn.execute("PRAGMA table_info(next_day_forecasts)")}
     for name, col_type in _MIGRATION_COLUMNS.items():
@@ -411,6 +503,115 @@ def _iso_day(value: Any) -> Optional[str]:
         return value.isoformat()
     text = str(value)
     return text[:10]
+
+
+# ── 锚点新鲜度 / 行状态（2026-11-06）─────────────────────────────────────────
+# 口径：目标日的上一交易日才是合法锚点日。锚点日更早 = 这一行不是「下一交易日」
+# 预测，而是数据滞后时的替代值，必须标成 provisional，允许被新鲜锚点的行覆盖。
+ANCHOR_FRESH = "fresh"
+ANCHOR_STALE = "stale"
+ANCHOR_UNKNOWN = "unknown"
+ROW_CANONICAL = "canonical"
+ROW_PROVISIONAL = "provisional"
+
+#: 是否允许「stale 锚点的临时行」被「fresh 锚点的正式行」覆盖（默认开）。
+#: 关闭后回到旧的「首写永久锁定」语义。
+_ALLOW_SUPERSEDE = str(
+    os.getenv("KRONOS_NEXT_DAY_ALLOW_SUPERSEDE", "1")
+).strip().lower() not in ("0", "false", "no", "off")
+#: 锚点陈旧时是否直接拒写（默认关：宁可留一条带 provisional 标记的行，也不静默丢预测）。
+_REJECT_STALE_ANCHOR = str(
+    os.getenv("KRONOS_NEXT_DAY_REJECT_STALE_ANCHOR", "0")
+).strip().lower() in ("1", "true", "yes", "on")
+
+
+_PREV_TRADING_DAY_CACHE: Dict[tuple, Optional[date]] = {}
+
+
+def _previous_trading_day(day: date, market: str) -> Optional[date]:
+    """返回 ``day`` 之前最近的交易日；日历不可用时返回 ``None``（不阻断写入）。
+
+    结果按 ``(day, market)`` 缓存：全市场批量落库一轮有几千行，但目标日只有个位数，
+    逐个标的重复问交易日历会把「写台账」变成新的性能瓶颈。
+    """
+    key = (day, market)
+    if key in _PREV_TRADING_DAY_CACHE:
+        return _PREV_TRADING_DAY_CACHE[key]
+    result: Optional[date] = None
+    try:
+        from src.core.trading_calendar import is_market_open
+    except Exception:  # noqa: BLE001 - 日历不可用时不阻断主链路
+        _PREV_TRADING_DAY_CACHE[key] = None
+        return None
+    cursor = day - timedelta(days=1)
+    for _ in range(20):          # 覆盖春节/国庆长假
+        try:
+            if is_market_open(market, cursor):
+                result = cursor
+                break
+        except Exception:  # noqa: BLE001
+            result = None
+            break
+        cursor -= timedelta(days=1)
+    _PREV_TRADING_DAY_CACHE[key] = result
+    return result
+
+
+def anchor_freshness(
+    anchor_day: Any,
+    target_day: Any,
+    stock_code: str,
+    market: Optional[str] = None,
+) -> str:
+    """判断锚点日是否为目标日的上一交易日（fresh / stale / unknown）。
+
+    为什么必须单独成项：四价偏离的第一性来源是锚点，不是模型。锚点停在更早的
+    交易日时，任何参数调优都在修正一个本来就不成立的输入。这里只做判定与留痕，
+    是否拒写由 ``KRONOS_NEXT_DAY_REJECT_STALE_ANCHOR`` 决定。
+    """
+    try:
+        anchor = date.fromisoformat(str(anchor_day)[:10])
+        target = date.fromisoformat(str(target_day)[:10])
+    except (TypeError, ValueError):
+        return ANCHOR_UNKNOWN
+    if market is None:
+        try:
+            from src.core.trading_calendar import get_market_for_stock
+            market = get_market_for_stock(_canonical_code(stock_code)) or "cn"
+        except Exception:  # noqa: BLE001
+            market = "cn"
+    expected = _previous_trading_day(target, str(market))
+    if expected is None:
+        return ANCHOR_UNKNOWN
+    return ANCHOR_FRESH if anchor == expected else ANCHOR_STALE
+
+
+def _params_snapshot() -> str:
+    """记录生成时的四价参数快照（只收 KRONOS_NEXT_DAY_* 数值开关）。
+
+    目的：日后复盘「同一只股票同一目标日为什么给了两组值」时，能直接看到当时的
+    收缩系数/地板/带宽口径，而不是靠 .env 的当前值反推历史。
+    """
+    snapshot = {
+        key: value for key, value in os.environ.items()
+        if key.startswith("KRONOS_NEXT_DAY_") and value
+        and "LEDGER" not in key and "BACKTEST" not in key
+        and "LIVE_ACTUAL" not in key and "RETAIN" not in key
+    }
+    try:
+        from src.services.kronos.service import (
+            NEXT_DAY_HILO_SHRINK,
+            NEXT_DAY_OPEN_ANCHOR,
+            NEXT_DAY_SHRINK,
+        )
+        snapshot["_resolved"] = {
+            "shrink": NEXT_DAY_SHRINK,
+            "hilo_shrink": NEXT_DAY_HILO_SHRINK,
+            "open_anchor": NEXT_DAY_OPEN_ANCHOR,
+        }
+    except Exception:  # noqa: BLE001 - 取不到就只留环境变量
+        pass
+    return json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
 
 
 def _record_time(value: Any = None) -> datetime:
@@ -848,6 +1049,8 @@ def record_forecast(
     engine_tier: str = "",
     now: Any = None,
     verify_on_record: Optional[bool] = None,
+    model_version: Optional[str] = None,
+    source_path: Optional[str] = None,
 ) -> bool:
     """留存一条次日预测。返回是否实际写入（重复生成同一目标日时返回 False，且不改动原记录）。
 
@@ -937,6 +1140,15 @@ def record_forecast(
     # 入库校验状态：写入阶段按四价静态合规性定 passed / failed，
     # 盘后回测与 validate 命令再按偏离定级刷新为 passed / warning / failed。
     validation_status = _write_validation_status(summary, code=code)
+    # 锚点新鲜度：target 的上一交易日才合法。stale 行标 provisional，可被 fresh 行覆盖。
+    freshness = anchor_freshness(anchor_day, target, code, market)
+    if freshness == ANCHOR_STALE and _REJECT_STALE_ANCHOR:
+        logger.warning(
+            "[NDL] 拒绝写入陈旧锚点 %s：锚点 %s 不是目标日 %s 的上一交易日",
+            code, anchor_day, target,
+        )
+        return False
+    row_state = ROW_PROVISIONAL if freshness == ANCHOR_STALE else ROW_CANONICAL
     row = (
         code,
         stock_name,
@@ -983,6 +1195,7 @@ def record_forecast(
         pred_direction,
         validation_status,
         _round(summary.get("next_day_prob_up"), 2),
+        _round(summary.get("next_day_prob_raw"), 2),
         (str(summary.get("next_day_prob_up_source") or "").strip() or None),
         _round(summary.get("next_day_prob_sigma_pct"), 3),
         _round(summary.get("next_day_prob_market_prior"), 2),
@@ -998,6 +1211,8 @@ def record_forecast(
     )
 
     conn = _connect()
+    inserted = False
+    superseded = False
     try:
         alias_base = _alias_base_code(code)
         if alias_base and _alias_row_exists(conn, alias_base, target, anchor_close):
@@ -1007,28 +1222,54 @@ def record_forecast(
                 code, target, alias_base,
             )
             return False
-        cur = conn.execute(
-            """
-            INSERT OR IGNORE INTO next_day_forecasts (
-                stock_code, stock_name, as_of_date, target_date, predicted_at, market,
-                anchor_close, shrink_k,
-                pred_open, pred_high, pred_low, pred_close,
-                raw_open, raw_high, raw_low, raw_close,
-                model_raw_open, model_raw_high, model_raw_low, model_raw_close,
-                model_raw_physical_invalid, model_raw_limit_clipped,
-                model_raw_gap_pct, model_raw_amplitude_pct, model_raw_first_bar_dispersion_pct,
-                consensus_score, path_calibration_factor, regime,
-                confidence, range_low, range_high, range_risk, engine_tier, pred_direction,
-                validation_status,
-                prob_up, prob_source, prob_sigma_pct, prob_market_prior,
-                sample_high, sample_low, sample_band_n,
-                band_mode, band_width_pre_pct, created_at
-            ) VALUES (""" + ", ".join(["?"] * len(row)) + """)
-            """,
-            row,
+        existing = conn.execute(
+            "SELECT * FROM next_day_forecasts WHERE stock_code = ? AND target_date = ?",
+            (code, target),
+        ).fetchone()
+        reason = (
+            _supersede_reason(existing, new_anchor_day=anchor_day, freshness=freshness)
+            if existing is not None else None
         )
+        if existing is not None and reason:
+            # 旧行是陈旧锚点写入的临时值：留档后原地升级，避免早批错误值永久锁定。
+            _archive_superseded(conn, existing, reason=reason)
+            assignments = ", ".join(
+                f"{col} = ?" for col in _INSERT_COLUMNS if col != "created_at"
+            )
+            conn.execute(
+                f"UPDATE next_day_forecasts SET {assignments} WHERE id = ?",
+                (*row[:-1], existing["id"]),
+            )
+            superseded = True
+            inserted = True
+            logger.info(
+                "[NDL] 覆盖陈旧锚点行 %s %s→%s（旧锚点 %s）",
+                code, target, anchor_day, existing["as_of_date"],
+            )
+        elif existing is None:
+            cur = conn.execute(
+                f"INSERT OR IGNORE INTO next_day_forecasts ({', '.join(_INSERT_COLUMNS)}) "
+                f"VALUES ({', '.join(['?'] * len(_INSERT_COLUMNS))})",
+                row,
+            )
+            inserted = cur.rowcount > 0
+        # 口径契约：只在新写/升级时记录锚点新鲜度与生成参数快照；
+        # 重复写入被拒时不动原记录（保持「当时给了什么」）。
+        if inserted:
+            conn.execute(
+                "UPDATE next_day_forecasts SET anchor_source = ?, row_state = ?, "
+                "model_version = ?, params_json = ?, source_path = ? "
+                "WHERE stock_code = ? AND target_date = ?",
+                (
+                    freshness, row_state,
+                    (str(model_version).strip() or None) if model_version else None,
+                    _params_snapshot(),
+                    (str(source_path).strip() or None) if source_path else None,
+                    code, target,
+                ),
+            )
         conn.commit()
-        inserted = cur.rowcount > 0
+        inserted = inserted or superseded
     finally:
         prune(conn=conn)
         conn.close()
@@ -2192,7 +2433,7 @@ _CSV_COLUMNS = [
     "model_raw_gap_pct", "model_raw_amplitude_pct", "model_raw_first_bar_dispersion_pct",
     "consensus_score", "path_calibration_factor", "regime",
     "shrink_k", "confidence",
-    "prob_up", "prob_source", "prob_sigma_pct",
+    "prob_up", "prob_raw", "prob_source", "prob_sigma_pct",
     "prob_market_prior",
     "sample_high", "sample_low", "sample_band_n",
     "band_mode", "band_width_pre_pct",

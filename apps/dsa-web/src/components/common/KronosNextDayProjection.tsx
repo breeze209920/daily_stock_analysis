@@ -667,9 +667,58 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               </span>
             ) : null}
             {summary?.nextDayRangeLow != null && summary?.nextDayRangeHigh != null ? (
+              <Tooltip content={uiText('prediction.rps.tip')}>
+                <span className="cursor-help font-medium text-muted-text">
+                  {uiText('prediction.rps.range', {
+                    low: formatPrice(summary.nextDayRangeLow),
+                    high: formatPrice(summary.nextDayRangeHigh),
+                    level: Math.round((summary.nextDayRangeLevel ?? 0.8) * 100),
+                  })}
+                </span>
+              </Tooltip>
+            ) : null}
+            {/* L4 概率 / 相对强弱：与四价、区间并排的旁路读数，缺失时整条不渲染，
+                保证旧接口（没有这两组字段）下的布局与之前完全一致。 */}
+            {summary?.nextDayProbUp != null ? (
               <span className="font-medium text-muted-text">
-                {uiText('auto.components.271')} <span className="font-mono font-bold text-foreground">{formatPrice(summary.nextDayRangeLow)}~{formatPrice(summary.nextDayRangeHigh)}</span>
+                {uiText('prediction.rps.prob', { prob: summary.nextDayProbUp.toFixed(1) })}
+                {summary.nextDayProbCalibration && summary.nextDayProbCalibration !== 'identity' ? (
+                  <span className="ml-1 text-[9px] text-muted-text/70">· {summary.nextDayProbCalibration}</span>
+                ) : null}
               </span>
+            ) : null}
+            {summary?.nextDayRelStrengthRank != null && summary?.nextDayRelStrengthN != null ? (
+              <span className="font-medium text-muted-text">
+                {uiText('prediction.rps.rel', {
+                  rank: summary.nextDayRelStrengthRank,
+                  n: summary.nextDayRelStrengthN,
+                  pct: summary.nextDayRelStrengthPct != null
+                    ? summary.nextDayRelStrengthPct.toFixed(0)
+                    : '--',
+                  band: summary.nextDayRelStrengthBand ?? '--',
+                })}
+              </span>
+            ) : null}
+            {/* 行业中性分位：与全市场分位并列，专门剔除板块普涨带来的整体偏强；
+                组内样本不足或行业未收录时后端不下发，这里整条不渲染。 */}
+            {summary?.nextDayRelStrengthIndustryRank != null
+              && summary?.nextDayRelStrengthIndustryN != null ? (
+              <Tooltip content={uiText('prediction.rps.rel.industry.tip')}>
+                <span
+                  data-testid="kronos-industry-strength"
+                  className="cursor-help font-medium text-muted-text"
+                >
+                  {uiText('prediction.rps.rel.industry', {
+                    rank: summary.nextDayRelStrengthIndustryRank,
+                    n: summary.nextDayRelStrengthIndustryN,
+                    pct: summary.nextDayRelStrengthIndustryPct != null
+                      ? summary.nextDayRelStrengthIndustryPct.toFixed(0)
+                      : '--',
+                    band: summary.nextDayRelStrengthIndustryBand ?? '--',
+                    industry: summary.nextDayRelStrengthIndustryName ?? '--',
+                  })}
+                </span>
+              </Tooltip>
             ) : null}
             {/* 原「动作」徽章（逢低买入/逢高抛出）已下线：1 日回测显示其方向相反；
                 中性「非交易信号」标注亦已收敛至标题栏一处（见 SHOW_NON_TRADING_LABEL），
