@@ -1,0 +1,211 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# dorny/paths-filter 在 pull_request 事件下要调 GitHub API 列出变更文件，
+# 默认 GITHUB_TOKEN 没有 PR 读权限会报 "Resource not accessible by integration"。
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  changes:
+    name: 🔎 Change Detection
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+      - name: 🧭 Filter paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            frontend:
+              - 'apps/dsa-web/**'
+
+  ai-governance:
+    name: ai-governance
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: 🤖 Check AI governance assets
+        run: python scripts/check_ai_assets.py
+
+  backend-gate:
+    name: backend-gate
+    runs-on: ubuntu-latest
+    needs: [ai-governance]
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            .github/requirements-ci.txt
+      - name: 📦 Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          for attempt in 1 2 3; do
+            if python -m pip install -r .github/requirements-ci.txt; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Dependency install failed after ${attempt} attempts." >&2
+              exit 1
+            fi
+            echo "Dependency install attempt ${attempt} failed, retrying in 15s..." >&2
+            sleep 15
+          done
+      - name: ✅ Python syntax check
+        run: ./scripts/ci_gate.sh syntax
+      - name: ✅ Flake8 critical checks
+        run: ./scripts/ci_gate.sh flake8
+      - name: ✅ Local deterministic checks
+        run: ./scripts/ci_gate.sh deterministic
+      - name: ✅ Offline test suite
+        run: ./scripts/ci_gate.sh offline-tests
+
+  evaluation-baseline:
+    name: evaluation-baseline
+    runs-on: ubuntu-latest
+    needs: [ai-governance]
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: 📏 Evaluation baseline schema check
+        run: |
+          python3 scripts/eval_baseline.py --dry-run --out /tmp/baseline.json
+          python3 -c "
+          import json
+          d = json.load(open('/tmp/baseline.json'))
+          assert d['schema_version'] == 1, d
+          assert 'summary' in d and 'cumulative' in d['summary'], d
+          for h in ('short_term', 'medium_term'):
+              assert 'reverse_deviation_rate' in d['summary']['cumulative'][h], d
+          print('✅ evaluation baseline schema OK')
+          "
+      - name: 🚨 Evaluation gate thresholds self-test (3pp hit drop / 2pp reverse rise)
+        run: |
+          python3 - <<'PY'
+          import json
+          import sys
+          sys.path.insert(0, '.')
+          from scripts.eval_baseline import compare_metrics
+
+          def payload(hit, reverse):
+              return {"summary": {"cumulative": {"short_term": {
+                  "samples": 30, "directional": 30, "hit_rate": hit,
+                  "reverse_deviation_rate": reverse, "avg_return": 0.01}}}}
+
+          base = payload(60.0, 10.0)
+          assert compare_metrics(payload(56.0, 10.0), base), "命中率降 >3pp 未触发门禁"
+          assert compare_metrics(payload(60.0, 13.0), base), "反向偏离率升 >2pp 未触发门禁"
+          assert not compare_metrics(payload(59.0, 11.0), base), "小幅波动误报门禁"
+          assert not compare_metrics(payload(60.0, 10.0), base), "基线持平误报门禁"
+          print('✅ evaluation gate thresholds OK')
+          PY
+      - name: 📦 Committed evaluation baseline check
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          p = pathlib.Path('docs/eval-baseline/eval-baseline-latest.json')
+          assert p.exists(), '缺少 docs/eval-baseline/eval-baseline-latest.json'
+          d = json.load(open(p))
+          assert d['schema_version'] == 1, d
+          assert 'summary' in d and 'cumulative' in d['summary'], d
+          print('✅ committed evaluation baseline OK')
+          PY
+
+  docker-build:
+    name: docker-build
+    runs-on: ubuntu-latest
+    needs: [ai-governance]
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+      - name: 🧹 Free disk space
+        run: |
+          # ubuntu-latest 预装的 dotnet / Android SDK / GHC 等工具链占十几 GB，
+          # 镜像内 pip 安装 requirements.txt + requirements-ml.txt 时会报
+          # "OSError: [Errno 28] No space left on device"。本 job 只用 Docker，
+          # 构建前先清掉这些用不到的预装工具链。
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          docker system prune -af || true
+          df -h
+      - name: 🛠️ Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: 🐳 Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: stock-analysis:test
+          load: true
+          cache-from: type=gha,scope=stock-analysis-ci-docker
+          cache-to: type=gha,mode=max,scope=stock-analysis-ci-docker,ignore-error=true
+      - name: 🐳 Docker smoke
+        run: docker run --rm stock-analysis:test python -c "print('✅ Docker OK')"
+      - name: 🔍 Docker smoke imports
+        run: |
+          docker run --rm stock-analysis:test python -c "
+          from src.config import get_config; print('✅ config')
+          from src.storage import DatabaseManager; print('✅ storage')
+          from src.notification import NotificationService; print('✅ notification')
+          from data_provider import DataFetcherManager; print('✅ data_provider')
+          from src.analyzer import GeminiAnalyzer; print('✅ analyzer')
+          from src.patches.eastmoney_patch import eastmoney_patch; print('✅ patch')
+          from bot.dispatcher import CommandDispatcher; print('✅ bot')
+          from api.app import app; print('✅ api')
+          print('✅ All Docker imports OK')
+          "
+
+  web-gate:
+    name: web-gate
+    runs-on: ubuntu-latest
+    needs: [changes, ai-governance]
+    if: needs.changes.outputs.frontend == 'true'
+    defaults:
+      run:
+        working-directory: apps/dsa-web
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+      - name: 🟢 Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/dsa-web/package-lock.json
+      - name: 📦 Install
+        run: npm ci
+      - name: 🔎 Lint
+        run: npm run lint
+      - name: 🏗️ Build
+        run: npm run build
