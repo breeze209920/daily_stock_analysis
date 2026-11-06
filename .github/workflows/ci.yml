@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  # 面向 main 的 PR 每次更新都跑全量门禁；本分支此前因工作流文件删除/恢复
+  # 未被重新注册，改动本文件可让 GitHub 重新识别该 workflow。
   pull_request:
     branches: [main]
 
