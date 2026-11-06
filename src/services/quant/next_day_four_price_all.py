@@ -98,6 +98,27 @@ def _ledger_write_window_ok(now: Optional[datetime] = None) -> bool:
     return not (9 * 60 + 15 <= minutes < 15 * 60 + 5)
 
 
+#: 产物关键字段（构建后自检用）：缺失通常意味着旧进程/旧产物或上游数据未就绪。
+_AUDIT_FIELDS = (
+    "range_low", "range_high", "prob_up",
+    "rel_strength_pct", "rel_strength_industry_pct", "rel_strength_industry_name",
+)
+
+
+def _field_coverage(items: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """构建后自检：关键字段的非空只数与占比。
+
+    目的不是校验业务正确性，而是让「代码写了但没落盘」的静默缺失可见：
+    例如旧进程/旧产物只带四价、不带 L3/L4 字段时，``coverage.fields`` 会直接暴露。
+    """
+    total = len(items)
+    out: Dict[str, Dict[str, Any]] = {}
+    for key in _AUDIT_FIELDS:
+        n = sum(1 for it in items.values() if it.get(key) is not None)
+        out[key] = {"n": n, "pct": round(n / total * 100.0, 2) if total else 0.0}
+    return out
+
+
 def record_items_to_ledger(
     items: Dict[str, Dict[str, Any]],
     *,
@@ -454,7 +475,15 @@ def build_all(
         "expected_target_date": expected_target or None,
         "stale_anchor": stale_anchor,
         "failed_codes": failed[:200],
+        "fields": _field_coverage(items),
     }
+    for _key in ("range_low", "prob_up"):
+        _pct = coverage["fields"][_key]["pct"]
+        if items and _pct < 95.0:
+            logger.warning(
+                "[FourPriceAll] 关键字段 %s 完整率偏低: %.2f%%（count=%d）",
+                _key, _pct, len(items),
+            )
     payload = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "status": "validation_failed" if validation_failed else "ready",

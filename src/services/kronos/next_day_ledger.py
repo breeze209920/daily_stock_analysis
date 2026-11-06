@@ -2755,6 +2755,10 @@ def run_market_retention(
             summary=summary,
             market=market,
             engine_tier=str(result.get("engine_tier") or result.get("model_type") or "engine"),
+            # 写入来源审计：全盘留存先于 20:30 全量执行时，台账首写者会是本路径；
+            # 落 source_path 后可直接区分「market-retention」与「fourprice-all」的行，
+            # 避免展示值（全量产物）与台账值不同源却无从追溯。
+            source_path="market-retention",
             now=now,
         ):
             written += 1
