@@ -162,17 +162,64 @@ def build_all(
     limit: int = 0,
     out_path: Optional[str] = None,
     record_ledger: Optional[bool] = None,
+    assessment: Optional[Dict[str, Any]] = None,
+    enforce_assessment: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """为全量（或指定）个股生成次日四价；独立进程调用。
 
     ``record_ledger``：是否把结果写进次日预测台账（``next_day_forecasts``）。
     ``None`` = 只在**全量运行**（既没传 codes 也没限定 limit）时写——避免盘中的小样本
     冒烟跑在未收盘的锚点上写出台账行；显式传 True/False 可覆盖。
+
+    ``assessment`` / ``enforce_assessment``：前置类目影响评估。生产入口默认开启闸门
+    （``NEXT_DAY_CATEGORY_ASSESSMENT_GATE``），外盘整体快照缺失时不生成任何四价；
+    显式传入 ``enforce_assessment=False`` 可只做离线预览。
     """
+    from src.services.quant.category_impact_assessment import (
+        ensure_assessment,
+        gate_enabled,
+        summarize_consistency,
+    )
     from src.services.quant.jiayi_composite_score import (
         _load_quant_universe,
         predict_ohlc,
     )
+
+    if enforce_assessment is None:
+        enforce_assessment = gate_enabled()
+    if enforce_assessment and not assessment:
+        assessment, gate_error = ensure_assessment()
+        if assessment is None:
+            logger.error(
+                "[FourPriceAll] 前置类目影响评估缺失，阻断全量四价生成: %s", gate_error
+            )
+            # 不写产物、不写台账：未完成前置评估不得启动 OHLC 生成流程。
+            return {
+                "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "status": "blocked",
+                "blocked_reason": f"pre_assessment_missing: {gate_error}",
+                "elapsed_seconds": 0.0,
+                "count": 0,
+                "ledger": {},
+                "assessment": {"status": "missing", "reason": gate_error},
+                "consistency": {"status": "skipped", "reason": "assessment_missing"},
+                "coverage": {
+                    "universe": 0,
+                    "requested": 0,
+                    "succeeded": 0,
+                    "fresh": 0,
+                    "degraded": 0,
+                    "degraded_codes": [],
+                    "failed": 0,
+                    "coverage_pct": 0.0,
+                    "target_dates": {},
+                    "as_of_dates": {},
+                    "expected_target_date": None,
+                    "stale_anchor": 0,
+                    "failed_codes": [],
+                },
+                "items": {},
+            }
 
     quant_universe = _load_quant_universe()
     if codes is None:
@@ -210,12 +257,23 @@ def build_all(
             # ``prediction_unavailable`` 而看不出到底卡在哪。
             reason_box: Dict[str, Any] = {}
             try:
-                # 只有真正拿到预取帧时才传参数：既省掉一次查询，也避免给
-                # 只接受 (code, tier) 的旧调用方/测试替身带来签名变化。
+                # ``assessment`` 是前置评估产物，必须透传给定价逻辑；``preset_df`` 只在
+                # 真正拿到预取帧时传，省掉一次仓库查询。
                 pred = (
-                    predict_ohlc(code, tier="engine", preset_df=preset, error_out=reason_box)
+                    predict_ohlc(
+                        code,
+                        tier="engine",
+                        preset_df=preset,
+                        error_out=reason_box,
+                        assessment=assessment,
+                    )
                     if preset is not None
-                    else predict_ohlc(code, tier="engine", error_out=reason_box)
+                    else predict_ohlc(
+                        code,
+                        tier="engine",
+                        error_out=reason_box,
+                        assessment=assessment,
+                    )
                 )
             except Exception as exc:  # noqa: BLE001
                 failed.append({"code": code, "reason": f"{type(exc).__name__}: {exc}"[:300]})
@@ -240,6 +298,14 @@ def build_all(
                 "as_of_date": pred.get("as_of_date"),
                 "target_date": pred.get("target_date"),
                 "regime": pred.get("regime"),
+                # 前置类目影响评估留痕：类目方向/权重/实际偏置 + 方向一致性。
+                # 生成后校验与台账门禁直接消费这些字段，避免再从价格反推。
+                "change_pct": pred.get("change_pct"),
+                "category_code": pred.get("category_code"),
+                "category_name": pred.get("category_name"),
+                "category_impact": pred.get("category_impact"),
+                "category_consistency": pred.get("category_consistency"),
+                "assessment_id": pred.get("assessment_id"),
                 # 带宽口径留痕（供台账 walk-forward 复核，不再从最终四价多解反推）
                 "band_mode": pred.get("band_mode"),
                 "band_width_pre_pct": pred.get("band_width_pre_pct"),
@@ -253,6 +319,20 @@ def build_all(
     if preload_enabled:
         logger.info("[FourPriceAll] 同批预取完成：%d 只命中仓库快照", preloaded_total)
 
+    # 生成后一致性校验：预测方向必须与前置类目评估方向匹配，匹配率不达标时
+    # 不写台账（台账是交易侧消费的最终产物），产物本身保留并标记 validation_failed。
+    consistency = summarize_consistency(items) if assessment else {
+        "status": "skipped",
+        "reason": "no_assessment",
+    }
+    validation_failed = consistency.get("status") == "failed"
+    if validation_failed:
+        logger.error(
+            "[FourPriceAll] 四价与类目评估方向一致性不足（%.2f%% < %.2f%%），本次不写台账",
+            float(consistency.get("ratio") or 0.0) * 100.0,
+            float(consistency.get("threshold") or 0.0) * 100.0,
+        )
+
     path = Path(out_path) if out_path else _path()
     path.parent.mkdir(parents=True, exist_ok=True)
     full_run = codes is None and not limit
@@ -260,8 +340,11 @@ def build_all(
     if record_ledger is None:
         record_ledger = full_run
     ledger_stats: Dict[str, int] = {}
+    ledger_blocked_reason = ""
     if record_ledger and items:
-        if auto and not _ledger_write_window_ok():
+        if validation_failed:
+            ledger_blocked_reason = "category_consistency_failed"
+        elif auto and not _ledger_write_window_ok():
             logger.warning(
                 "[FourPriceAll] 当前在交易时段内（锚点未收盘），跳过台账写入 %d 只："
                 "写进去会因 (code,target_date) 幂等挡住收盘后的正确预测。",
@@ -333,15 +416,37 @@ def build_all(
     }
     payload = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "status": "validation_failed" if validation_failed else "ready",
         "elapsed_seconds": round(time.time() - started, 2),
         "count": len(items),
         "ledger": ledger_stats,
+        "ledger_blocked_reason": ledger_blocked_reason,
+        # 前置评估报告摘要 + 生成后一致性校验结果：两者都随产物落盘，便于复核
+        # 「为什么加了这个偏置」「哪些股票方向没对上」。
+        "assessment": {
+            "assessment_id": (assessment or {}).get("assessment_id"),
+            "status": (assessment or {}).get("status", "skipped"),
+            "as_of_date": (assessment or {}).get("as_of_date"),
+            "target_date": (assessment or {}).get("target_date"),
+            "report": (assessment or {}).get("report"),
+            "categories": (assessment or {}).get("categories"),
+        }
+        if assessment
+        else {"status": "skipped", "reason": "no_assessment"},
+        "consistency": consistency,
         "coverage": coverage,
         "items": items,
     }
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    if validation_failed:
+        # 一致性未通过不覆盖正式产物：先落 rejected 候选文件供排查，
+        # 正式文件保持上一版，避免不一致的四价进入下游。
+        rejected = path.with_name(f"{path.stem}.rejected{path.suffix}")
+        tmp.replace(rejected)
+        payload["rejected_path"] = str(rejected)
+    else:
+        tmp.replace(path)
     return payload
 
 
@@ -354,6 +459,8 @@ def _main() -> int:
                     help="只写文件、不写次日预测台账（回滚用；缺省全量运行会写台账）")
     ap.add_argument("--record-ledger", action="store_true",
                     help="强制写台账（冒烟/局部补写用；与 --no-ledger 同时给出时以 --no-ledger 为准）")
+    ap.add_argument("--no-assessment-gate", action="store_true",
+                    help="离线预览用：跳过前置类目影响评估闸门（生产环境不要使用）")
     args = ap.parse_args()
     codes = [c.strip() for c in args.codes.split(",") if c.strip()] or None
     record_ledger: Optional[bool] = None
@@ -362,12 +469,21 @@ def _main() -> int:
     if args.no_ledger:
         record_ledger = False
     payload = build_all(codes, limit=args.limit, out_path=args.out or None,
-                        record_ledger=record_ledger)
+                        record_ledger=record_ledger,
+                        enforce_assessment=False if args.no_assessment_gate else None)
     print(json.dumps(
-        {"count": payload["count"], "elapsed_seconds": payload["elapsed_seconds"],
-         "coverage": payload.get("coverage"), "ledger": payload.get("ledger")},
+        {"status": payload.get("status"), "count": payload["count"],
+         "elapsed_seconds": payload["elapsed_seconds"],
+         "coverage": payload.get("coverage"), "ledger": payload.get("ledger"),
+         "consistency": payload.get("consistency"),
+         "blocked_reason": payload.get("blocked_reason"),
+         "rejected_path": payload.get("rejected_path")},
         ensure_ascii=False,
     ))
+    if payload.get("status") == "blocked":
+        return 2
+    if payload.get("status") == "validation_failed":
+        return 3
     return 0
 
 

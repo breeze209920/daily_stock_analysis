@@ -516,6 +516,10 @@ def get_history_detail(
             change_pct=change_pct,
             model_used=normalize_model_used(result.get("model_used")),
             market_phase_summary=market_phase_summary,
+            risk_blocked=bool(result.get("risk_blocked") or raw_result.get("risk_blocked") or False),
+            risk_blocked_reason=(
+                result.get("risk_blocked_reason") or raw_result.get("risk_blocked_reason")
+            ),
         )
 
         summary = ReportSummary(

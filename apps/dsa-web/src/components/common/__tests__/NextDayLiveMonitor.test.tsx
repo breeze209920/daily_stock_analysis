@@ -91,6 +91,49 @@ describe('NextDayLiveMonitor', () => {
     expect(liveRefreshIntervalFor({ isTrading: false, session: 'lunch_break' })).toBe(60000);
   });
 
+  it('异常涨跌幅 / 概率被安全钳制，方向以实际涨跌幅为准', async () => {
+    liveMock.mockResolvedValue({
+      items: [
+        item({
+          todayBias: {
+            label: 'up',
+            changePct: -2,
+            strength: 'weak',
+            basis: 'vwap_to_last',
+            note: null,
+            upProbability: 140,
+            sigmaRemainingPct: Number.NaN,
+          },
+        }, '600664'),
+      ],
+      missing: [],
+      fetchedAt: null,
+    });
+
+    render(<NextDayLiveMonitor stockCode="600664" />);
+
+    const banner = await screen.findByTestId('next-day-today-bias');
+    // label 与 changePct 矛盾时以 changePct 为准，避免“写上涨却是绿字”
+    expect(banner).toHaveAttribute('data-bias', 'down');
+    expect(banner).toHaveTextContent('-2.00%');
+    const probability = screen.getByTestId('next-day-today-bias-probability');
+    expect(probability).toHaveTextContent('100%');
+    expect(probability.textContent).not.toMatch(/NaN|Infinity/);
+  });
+
+  it('盘中行情滞后时给出延迟提示', async () => {
+    liveMock.mockResolvedValue({
+      items: [item({}, '600664', { staleSeconds: 300 })],
+      missing: [],
+      fetchedAt: null,
+    });
+
+    render(<NextDayLiveMonitor stockCode="600664" />);
+
+    await waitFor(() => expect(screen.getByTestId('next-day-live-stale')).toBeInTheDocument());
+    expect(screen.getByTestId('next-day-live-stale')).toHaveTextContent('行情延迟 300s');
+  });
+
   it('盘中展示动态高/低/最新，并给出与固定预测的偏差', async () => {
     liveMock.mockResolvedValue({ items: [item({}, '600001')], missing: [], fetchedAt: '2026-10-16T10:30:05+08:00' });
 

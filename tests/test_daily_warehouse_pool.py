@@ -301,3 +301,75 @@ def test_incremental_refresh_wide_window_for_zero_bar_new_codes(monkeypatch) -> 
     assert result["skipped"] == 0
     assert result["days"] == 15
     assert sync_calls == [1]  # 增量刷新结束后触发一次上市日同步
+
+
+# ----------------------------------------------------------------------
+# ③ volume/amount 量纲互校（放量日不得误丢合法行）
+# ----------------------------------------------------------------------
+class _MedianRefConn:
+    """只实现 _guard_volume_amount 用到的「近 20 日量/额中位数」查询。"""
+
+    def __init__(self, med_vol: float, med_amt: float):
+        self._med_vol = med_vol
+        self._med_amt = med_amt
+
+    def execute(self, *_args, **_kwargs):
+        med_vol, med_amt = self._med_vol, self._med_amt
+        return _MedianRefResult(med_vol, med_amt)
+
+
+class _MedianRefResult:
+    def __init__(self, med_vol: float, med_amt: float):
+        self._row = (med_vol, med_amt)
+
+    def fetchone(self):
+        return self._row
+
+
+def _frame(rows):
+    import pandas as pd
+
+    return pd.DataFrame(rows, columns=["trade_date", "open", "high", "low", "close", "volume", "amount"])
+
+
+class TestVolumeAmountGuard:
+    def test_spike_day_is_scaled_not_dropped(self):
+        """放量日（当日量约为库内中位数 5 倍）仍需按 100 倍口径差修正，而不是丢弃。
+
+        回归 2026-11-06 全市场补跑：002390 的 10-30/11-02/11-03 因当日量显著放大，
+        「当日量 / 库内量中位数」不在 [0.005, 0.02] 区间，被判不自洽丢弃，留下单日缺口。
+        """
+        # 成交额单位元、成交量单位手：amount/volume ≈ close × 100
+        df = _frame([
+            ("2026-10-30", 2.92, 3.13, 2.90, 3.07, 776544, 236983532.52),
+        ])
+        con = _MedianRefConn(med_vol=14828500.0, med_amt=41193779.0)
+
+        out = warehouse._guard_volume_amount(con, "002390", df)
+
+        assert len(out) == 1
+        assert out["volume"].iloc[0] == pytest.approx(77654400.0)
+        assert out["amount"].iloc[0] == pytest.approx(236983532.52)
+
+    def test_unreconcilable_row_is_still_dropped(self):
+        """任何 100 倍口径组合都过不了「均价≈收盘」的行仍要丢弃，不能放行坏数据。"""
+        df = _frame([
+            ("2026-10-30", 9.9, 10.1, 9.8, 10.0, 100, 1_000_000_000.0),
+        ])
+        con = _MedianRefConn(med_vol=10000.0, med_amt=100000.0)
+
+        out = warehouse._guard_volume_amount(con, "600000", df)
+
+        assert out.empty
+
+    def test_consistent_row_is_untouched(self):
+        """本身已满足不变量（amount/volume ≈ close）的行不修正、不丢弃。"""
+        df = _frame([
+            ("2026-10-30", 9.9, 10.1, 9.8, 10.0, 2000000, 20000000.0),
+        ])
+        con = _MedianRefConn(med_vol=2000000.0, med_amt=20000000.0)
+
+        out = warehouse._guard_volume_amount(con, "600000", df)
+
+        assert len(out) == 1
+        assert out["volume"].iloc[0] == pytest.approx(2000000.0)

@@ -1,0 +1,269 @@
+# -*- coding: utf-8 -*-
+"""前置类目影响评估与 OHLC 闸门/一致性校验回归。"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from src.services.quant import category_impact_assessment as cia
+
+
+def _ready_assessment() -> dict:
+    return {
+        "schema_version": 1,
+        "assessment_id": "2026-11-05-120000",
+        "status": "ready",
+        "as_of_date": "2026-11-05",
+        "target_date": "2026-11-06",
+        "stock_categories": {"600519": "tech", "000001": "finance"},
+        "categories": {
+            "tech": {
+                "category_code": "tech",
+                "category_name": "科技",
+                "momentum_score": 1.0,
+                "direction": "up",
+                "impact_weight": 1.0,
+                "bias_pct": 0.30,
+            },
+            "finance": {
+                "category_code": "finance",
+                "category_name": "金融",
+                "momentum_score": -1.0,
+                "direction": "down",
+                "impact_weight": 1.0,
+                "bias_pct": -0.30,
+            },
+        },
+        "report": {"headline": "测试评估", "market_direction": "up"},
+    }
+
+
+def test_build_assessment_missing_without_external_snapshot(monkeypatch):
+    monkeypatch.setattr(cia, "_load_pre_market_snapshot", lambda: {})
+    monkeypatch.setattr(cia, "_load_category_trends", lambda: {})
+    monkeypatch.setattr(cia, "_load_stock_categories", lambda: {})
+
+    payload = cia.build_assessment(persist=False)
+
+    assert payload["status"] == "missing"
+    assert payload["missing_reason"] == "external_market_snapshot_unavailable"
+    assert payload["categories"] == {}
+
+
+def test_build_assessment_computes_weight_and_bias(monkeypatch):
+    monkeypatch.setattr(
+        cia,
+        "_load_pre_market_snapshot",
+        lambda: {"record_date": "2026-11-05", "indices": {"IXIC": 2.0, "HSI": -1.0}},
+    )
+    monkeypatch.setattr(
+        cia,
+        "_load_category_trends",
+        lambda: {
+            "tech": {
+                "category_code": "tech",
+                "momentum_score": 1.2,
+                "trend_status": "leading_bull",
+                "trend_label": "🔥 强势领涨",
+                "trend_direction": "up",
+                "trend_reason": "test",
+            },
+            "finance": {
+                "category_code": "finance",
+                "momentum_score": -0.8,
+                "trend_status": "moderate_bear",
+                "trend_label": "📉 承压整理",
+                "trend_direction": "down",
+                "trend_reason": "test",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        cia,
+        "_load_stock_categories",
+        lambda: {"600519": "tech", "000001": "tech", "601318": "finance"},
+    )
+
+    payload = cia.build_assessment(persist=False)
+
+    assert payload["status"] == "ready"
+    assert payload["target_date"]
+    tech = payload["categories"]["tech"]
+    finance = payload["categories"]["finance"]
+    assert tech["direction"] == "up"
+    assert tech["bias_pct"] > 0
+    assert tech["impact_weight"] > finance["impact_weight"]
+    assert finance["bias_pct"] < 0
+    assert "科技" in payload["report"]["headline"]
+
+
+def test_resolve_impact_and_bias(monkeypatch):
+    assessment = _ready_assessment()
+    assert cia.resolve_category_impact(assessment, "sh600519")["category_code"] == "tech"
+    assert cia.resolve_category_impact(assessment, "999999") is None
+    assert cia.category_bias_pct(assessment, "600519") == pytest.approx(0.30)
+
+
+def test_consistency_summary_marks_failed_below_threshold(monkeypatch):
+    monkeypatch.setenv("NEXT_DAY_CATEGORY_ASSESSMENT_CONSISTENCY_MIN", "0.9")
+    items = {
+        "a": {"category_consistency": {"status": "consistent"}},
+        "b": {"category_consistency": {"status": "consistent"}},
+        "c": {"category_consistency": {"status": "inconsistent"}},
+    }
+    summary = cia.summarize_consistency(items)
+
+    assert summary["status"] == "failed"
+    assert summary["consistent"] == 2
+    assert summary["inconsistent"] == 1
+    assert summary["ratio"] == pytest.approx(0.6667)
+
+
+def test_predict_ohlc_applies_category_bias(monkeypatch):
+    from src.services.quant import jiayi_composite_score as score
+
+    def _fake_forecast(code, **kwargs):
+        return {
+            "success": True,
+            "as_of_date": "2026-11-05",
+            "next_trading_date": "2026-11-06",
+            "summary": {
+                "last_close": 10.0,
+                "next_day_open": 10.05,
+                "next_day_high": 10.15,
+                "next_day_low": 9.95,
+                "next_day_close": 10.10,
+                "next_day_confidence": 0.6,
+                "next_day_prob_up": 0.6,
+            },
+        }
+
+    monkeypatch.setattr(
+        "src.services.kronos.deterministic.deterministic_forecast", _fake_forecast
+    )
+
+    base = score.predict_ohlc("600519")
+    pred = score.predict_ohlc("600519", assessment=_ready_assessment())
+
+    assert base is not None and pred is not None
+    assert pred["category_code"] == "tech"
+    assert pred["category_impact"]["applied_bias_pct"] == pytest.approx(0.30)
+    assert pred["close"] == pytest.approx(base["close"] * 1.003, abs=0.02)
+    assert pred["category_consistency"]["status"] == "consistent"
+    assert pred["assessment_id"] == "2026-11-05-120000"
+
+
+def test_consistency_summary_counts_overridden_separately():
+    items = {
+        "a": {"category_consistency": {"status": "consistent"}},
+        "b": {"category_consistency": {"status": "overridden"}},
+        "c": {"category_consistency": {"status": "inconsistent"}},
+    }
+    summary = cia.summarize_consistency(items)
+
+    assert summary["consistent"] == 1
+    assert summary["overridden"] == 1
+    assert summary["inconsistent"] == 1
+    assert summary["ratio"] == pytest.approx(0.5)
+
+
+def test_predict_ohlc_marks_strong_opposite_move_overridden(monkeypatch):
+    from src.services.quant import jiayi_composite_score as score
+
+    def _fake_forecast(code, **kwargs):
+        return {
+            "success": True,
+            "as_of_date": "2026-11-05",
+            "next_trading_date": "2026-11-06",
+            "summary": {
+                "last_close": 10.0,
+                "next_day_open": 9.4,
+                "next_day_high": 9.5,
+                "next_day_low": 9.3,
+                "next_day_close": 9.4,
+            },
+        }
+
+    monkeypatch.setattr(
+        "src.services.kronos.deterministic.deterministic_forecast", _fake_forecast
+    )
+    pred = score.predict_ohlc("600519", assessment=_ready_assessment())
+
+    assert pred is not None
+    assert pred["category_consistency"]["status"] == "overridden"
+
+
+def test_predict_ohlc_gate_blocks_without_assessment(monkeypatch):
+    from src.services.quant import jiayi_composite_score as score
+
+    monkeypatch.setenv("NEXT_DAY_CATEGORY_ASSESSMENT_GATE", "1")
+    monkeypatch.setattr(cia, "ensure_assessment", lambda **_: (None, "external_market_snapshot_unavailable"))
+
+    error_box: dict = {}
+    pred = score.predict_ohlc("600519", enforce_assessment=True, error_out=error_box)
+
+    assert pred is None
+    assert "pre_assessment_missing" in error_box["reason"]
+
+
+def test_build_all_gate_blocks_and_writes_nothing(monkeypatch, tmp_path):
+    from src.services.quant import next_day_four_price_all as fp_all
+    from src.services.quant import jiayi_composite_score as score
+
+    monkeypatch.setenv("NEXT_DAY_CATEGORY_ASSESSMENT_GATE", "1")
+    monkeypatch.setattr(
+        cia, "ensure_assessment", lambda **_: (None, "external_market_snapshot_unavailable")
+    )
+    monkeypatch.setattr(score, "_load_quant_universe", lambda: {"600519": {"name": "贵州茅台"}})
+
+    out = tmp_path / "four_price.json"
+    payload = fp_all.build_all(codes=["600519"], out_path=str(out), record_ledger=False)
+
+    assert payload["status"] == "blocked"
+    assert payload["count"] == 0
+    assert payload["items"] == {}
+    assert not out.exists()
+
+
+def test_build_all_rejects_output_when_consistency_fails(monkeypatch, tmp_path):
+    from src.services.quant import next_day_four_price_all as fp_all
+    from src.services.quant import jiayi_composite_score as score
+
+    assessment = _ready_assessment()
+    monkeypatch.setattr(cia, "ensure_assessment", lambda **_: (assessment, ""))
+    monkeypatch.setattr(score, "_load_quant_universe", lambda: {"600519": {"name": "贵州茅台"}})
+    monkeypatch.setattr(
+        score,
+        "predict_ohlc",
+        lambda code, **_: {
+            "open": 10.0,
+            "high": 10.1,
+            "low": 9.9,
+            "close": 9.9,
+            "prev_close": 10.0,
+            "change_pct": -1.0,
+            "source": "engine",
+            "category_consistency": {
+                "status": "inconsistent",
+                "predicted_direction": "down",
+                "category_direction": "up",
+                "category_code": "tech",
+            },
+        },
+    )
+
+    out = tmp_path / "four_price.json"
+    out.write_text('{"count": 99}', encoding="utf-8")
+
+    payload = fp_all.build_all(
+        codes=["600519"], out_path=str(out), record_ledger=True, assessment=assessment
+    )
+
+    assert payload["status"] == "validation_failed"
+    assert payload["ledger"] == {}
+    assert payload["ledger_blocked_reason"] == "category_consistency_failed"
+    # 正式产物保持上一版，候选写入 rejected 文件。
+    assert json.loads(out.read_text(encoding="utf-8"))["count"] == 99
+    assert (tmp_path / "four_price.rejected.json").exists()

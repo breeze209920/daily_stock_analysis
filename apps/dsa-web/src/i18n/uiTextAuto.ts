@@ -2698,6 +2698,7 @@ export const AUTO_ZH = {
   'auto.pages.140': "正在加载通知尝试记录",
   'auto.pages.141': "暂无通知尝试记录",
   'auto.pages.142': "当前没有可展示的通知尝试明细；告警触发仍会按已配置通知渠道发送。",
+  'auto.pages.143': "触发于",
   'auto.pages.144': "· 状态",
   'auto.pages.145': "· 观察值",
   'auto.pages.146': "正在加载通知明细",

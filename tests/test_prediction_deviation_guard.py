@@ -227,3 +227,131 @@ def test_alert_persistence_is_idempotent_and_upgrades(tmp_path, monkeypatch):
     assert len(items) == 1
     assert items[0]["stock_code"] == "600519"
     assert items[0]["severity"] == evaluation["severity"]
+
+
+def test_resolve_codes_prefers_user_t0_watchlist(monkeypatch):
+    """登录用户应自动取各自 T+0 实时监控矩阵，且只认 watch 层级。"""
+    monkeypatch.delenv("PREDICTION_DEVIATION_GUARD_CODES", raising=False)
+    monkeypatch.delenv("INTRADAY_WATCH_CODES", raising=False)
+    monkeypatch.setattr(guard, "_scope_user_id", lambda: 7)
+
+    class _FakeWatchlist:
+        def list_all(self, user_id):
+            assert user_id == 7
+            return [
+                {"symbol": "600519", "level": "watch"},
+                {"symbol": "000001", "level": "watch"},
+                {"symbol": "300750", "level": "special"},
+            ]
+
+    monkeypatch.setattr(
+        "src.stock_platform.user_watchlist.PlatformUserWatchlistService", _FakeWatchlist)
+
+    assert guard._resolve_codes(max_codes=2) == ["600519", "000001"]
+
+
+def test_alerts_are_isolated_per_user_and_filter_by_codes(tmp_path, monkeypatch):
+    monkeypatch.setenv("PREDICTION_DEVIATION_GUARD_DB", str(tmp_path / "guard.db"))
+    live = {"stock_code": "600519", "open": 10.4, "high": 10.6, "low": 10.3,
+            "price": 10.55, "prev_close": 10.0}
+    evaluation = guard.evaluate_deviation(_prediction(), live)
+
+    guard.record_alert(
+        trade_date="2026-11-03", stock_code="600519", stock_name="测试标的",
+        checked_at="2026-11-03T09:55:00+08:00", evaluation=evaluation, secondary=None, user_id=1)
+    guard.record_alert(
+        trade_date="2026-11-03", stock_code="000001", stock_name="测试标的2",
+        checked_at="2026-11-03T09:55:00+08:00", evaluation=evaluation, secondary=None, user_id=1)
+    guard.record_alert(
+        trade_date="2026-11-03", stock_code="600519", stock_name="测试标的",
+        checked_at="2026-11-03T09:55:00+08:00", evaluation=evaluation, secondary=None, user_id=2)
+
+    items = guard.recent_alerts(
+        trade_date="2026-11-03", limit=10, user_id=1, codes=["600519"])
+    assert [item["stock_code"] for item in items] == ["600519"]
+    assert all(item["user_id"] == 1 for item in items)
+    # 空监控矩阵不应回退成“全部告警”
+    assert guard.recent_alerts(trade_date="2026-11-03", limit=10, user_id=1, codes=[]) == []
+
+
+def test_legacy_alert_table_is_migrated_to_user_scope(tmp_path, monkeypatch):
+    """存量库只有 (trade_date, stock_code) 唯一键时，必须在建索引前完成重建迁移。"""
+    import sqlite3
+
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE deviation_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trade_date TEXT NOT NULL,
+            stock_code TEXT NOT NULL,
+            stock_name TEXT,
+            checked_at TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            trigger_reasons TEXT,
+            predicted_json TEXT,
+            actual_json TEXT,
+            deviations_json TEXT,
+            context_json TEXT,
+            secondary_json TEXT,
+            notified INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            UNIQUE(trade_date, stock_code)
+        );
+        CREATE INDEX idx_pdg_date ON deviation_alerts(trade_date, severity);
+        """
+    )
+    conn.execute(
+        "INSERT INTO deviation_alerts "
+        "(trade_date, stock_code, checked_at, severity, created_at) "
+        "VALUES ('2026-11-03', '600519', 'x', 'warn', 'x')"
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("PREDICTION_DEVIATION_GUARD_DB", str(db_path))
+    monkeypatch.setattr(guard, "_schema_ready_paths", set())
+
+    opened = guard._connect()
+    try:
+        columns = {row[1] for row in opened.execute("PRAGMA table_info(deviation_alerts)")}
+        indexes = {row[1] for row in opened.execute("PRAGMA index_list(deviation_alerts)")}
+        migrated = opened.execute(
+            "SELECT user_id FROM deviation_alerts WHERE stock_code = '600519'").fetchall()
+    finally:
+        opened.close()
+
+    assert "user_id" in columns
+    assert "idx_pdg_user_date" in indexes
+    # 存量告警归属全局（user_id=0），不丢数据
+    assert [int(row[0]) for row in migrated] == [0]
+    assert len(guard.recent_alerts(trade_date="2026-11-03", limit=10, user_id=0)) == 1
+
+
+def test_run_if_due_checks_each_active_user_scope(tmp_path, monkeypatch):
+    """后台调度需要遍历活跃用户，逐户绑定数据域，使用各自的 T+0 监控矩阵。"""
+    monkeypatch.setenv("PREDICTION_DEVIATION_GUARD_DB", str(tmp_path / "guard.db"))
+    monkeypatch.setenv("PREDICTION_DEVIATION_GUARD_ENABLED", "true")
+    monkeypatch.setattr("src.core.trading_calendar.is_market_open", lambda market, day: True)
+    monkeypatch.setattr(guard, "_LAST_RUN_DATE", None)
+    monkeypatch.setattr(guard, "_meta_get", lambda key: None)
+    monkeypatch.setattr(guard, "_meta_set", lambda key, value: None)
+    monkeypatch.setattr(guard, "_active_platform_user_ids", lambda: [1, 2])
+
+    seen = []
+
+    def _fake_run_guard(codes=None, *, now=None, notify=True, force=False):
+        seen.append(guard._scope_user_id())
+        return {
+            "user_id": guard._scope_user_id(), "codes_checked": 2, "alerts": 0,
+            "critical": 0, "warn": 0, "skipped": 0, "items": [], "skipped_items": [],
+            "notified": False, "triggered": False,
+        }
+
+    monkeypatch.setattr(guard, "run_guard", _fake_run_guard)
+
+    result = guard.run_if_due(notify=False, now=datetime(2026, 11, 3, 10, 0, tzinfo=CN))
+    assert seen == [1, 2]
+    assert result["user_count"] == 2
+    assert result["codes_checked"] == 4

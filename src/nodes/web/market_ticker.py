@@ -2,7 +2,11 @@ import asyncio
 import logging
 
 from src.nodes.web.websocket import manager
-from src.services.kline_service import get_multi_realtime_quotes, is_trading_time
+from src.services.kline_service import (
+    get_multi_realtime_quotes,
+    is_quote_active_time,
+    is_trading_time,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +18,9 @@ FAST_PUSH_INTERVAL = 0.5
 FAST_MAX_SUBSCRIPTIONS = 3
 MEDIUM_PUSH_INTERVAL = 1.0
 MEDIUM_MAX_SUBSCRIPTIONS = 20
+# 中控台聚焦个股的节拍：上游行情源本身约 2~3s 才刷新一次，
+# 1s 已快于数据源，再压缩到 0.5s 只会把上游请求与日志翻倍，肉眼无差别。
+FOCUS_PUSH_INTERVAL = 1.0
 
 
 def select_push_interval(subscription_count: int, trading: bool) -> tuple[float, bool]:
@@ -27,42 +34,70 @@ def select_push_interval(subscription_count: int, trading: bool) -> tuple[float,
     return TRADING_PUSH_INTERVAL, False
 
 
-async def market_ticker_loop():
-    """后台任务：定时拉取被订阅股票的实时行情并推送。
+async def _push_quotes(codes: list[str], force: bool) -> None:
+    """拉取一批行情并广播给各订阅者。"""
+    from starlette.concurrency import run_in_threadpool
 
-    交易时段每 5s 推送一次，非交易时段每 30s 兜底一次；
-    服务层自带 10s TTL 缓存，避免高频轮询重复请求外部数据源。
+    if not codes:
+        return
+    quotes = await run_in_threadpool(get_multi_realtime_quotes, codes, force=force)
+    for code, quote in quotes.items():
+        await manager.broadcast_stock_quote(code, quote.model_dump())
+
+
+async def _focus_ticker_loop():
+    """聚焦股快通道：竞价 / 盘中每 ``FOCUS_PUSH_INTERVAL`` 推一次，绕过 10s 快照缓存。
+
+    与全量轮询拆成两条独立循环，几百只盯盘股跑一轮（可能十几秒）时不阻塞
+    中控台正在看的那只票；价格不再跳动的阶段（午间休市 / 盘后）自动停推。
     """
-    logger.info("Market Ticker started.")
+    while True:
+        try:
+            if is_quote_active_time():
+                # 只推仍然有订阅的聚焦股：聚焦意图本身不建立订阅关系
+                focus = manager.get_focus_stocks() & manager.get_all_subscribed_stocks()
+                await _push_quotes(sorted(focus), force=True)
+            await asyncio.sleep(FOCUS_PUSH_INTERVAL)
+        except asyncio.CancelledError:
+            logger.info("Market Ticker (focus) cancelled.")
+            break
+        except Exception as e:
+            logger.error(f"Error in focus ticker loop: {e}", exc_info=True)
+            await asyncio.sleep(TRADING_PUSH_INTERVAL)
+
+
+async def _regular_ticker_loop():
+    """全量订阅股的自适应节奏（≤3 只 0.5s / ≤20 只 1s / 更多 5s 并吃缓存）。
+
+    聚焦股已由快通道负责，这里剔除它们，避免用 10s 快照缓存把新鲜单价覆盖掉。
+    """
     while True:
         try:
             subscribed_stocks = manager.get_all_subscribed_stocks()
-            interval, force = select_push_interval(0, False)
+            focus = (
+                manager.get_focus_stocks() & subscribed_stocks
+                if is_quote_active_time()
+                else set()
+            )
+            interval, force = IDLE_PUSH_INTERVAL, False
             if subscribed_stocks:
-                # 获取实时行情
-                codes = list(subscribed_stocks)
-                interval, force = select_push_interval(len(codes), is_trading_time())
-                # 使用 run_in_threadpool 避免阻塞异步循环
-                from starlette.concurrency import run_in_threadpool
-
-                quotes = await run_in_threadpool(
-                    get_multi_realtime_quotes,
-                    codes,
-                    force=force,
+                interval, force = select_push_interval(
+                    len(subscribed_stocks), is_trading_time()
                 )
-
-                if quotes:
-                    # 分发给订阅者
-                    for code, quote in quotes.items():
-                        await manager.broadcast_stock_quote(code, quote.model_dump())
-
+            await _push_quotes(sorted(subscribed_stocks - focus), force=force)
             await asyncio.sleep(interval)
         except asyncio.CancelledError:
-            logger.info("Market Ticker cancelled.")
+            logger.info("Market Ticker (regular) cancelled.")
             break
         except Exception as e:
             logger.error(f"Error in market ticker loop: {e}", exc_info=True)
             await asyncio.sleep(IDLE_PUSH_INTERVAL)
+
+
+async def market_ticker_loop():
+    """后台任务入口：同时跑聚焦快通道与全量轮询。"""
+    logger.info("Market Ticker started.")
+    await asyncio.gather(_focus_ticker_loop(), _regular_ticker_loop())
 
 
 def start_market_ticker():

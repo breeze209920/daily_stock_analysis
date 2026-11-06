@@ -678,9 +678,10 @@ class StockCategoryService:
         """
         global_indices: Dict[str, float] = {}
         try:
-            from src.services.pre_market_service import PreMarketService
-            pm = PreMarketService()
-            pm_data = pm.get_latest_analysis()
+            from src.services.pre_market_service import PreMarketAnalysisService
+
+            rows = PreMarketAnalysisService().get_latest(limit=1)
+            pm_data = rows[0] if rows else None
             if pm_data and isinstance(pm_data, dict):
                 for grp in pm_data.get("index_groups", []):
                     for it in grp.get("items", []):

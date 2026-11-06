@@ -429,8 +429,11 @@ describe('全善庄名单 × 开盘前研判（集成）', () => {
     render(<PreMarketAnalysisPanel />);
     expect(await screen.findByText('全善庄名单')).toBeInTheDocument();
 
-    await waitFor(() => expect(within(getZhuangPanel()).getAllByText('贵州茅台')).toHaveLength(1));
-    expect(screen.getByText('活跃席位 6 · 龙虎榜 12')).toBeInTheDocument();
+    // 面板初始会用「个股分析预测」的快照先渲染一行（降级态），游资接口成功返回后才会换成
+    // 「活跃席位 / 龙虎榜」计数；必须先等到成功态回填，再断言列表行，否则并行跑用例时
+    // 列表行已出现、游资响应尚未落地，同步 getByText 会偶发失败。
+    await waitFor(() => expect(screen.getByText('活跃席位 6 · 龙虎榜 12')).toBeInTheDocument());
+    expect(within(getZhuangPanel()).getAllByText('贵州茅台')).toHaveLength(1);
     // 成功路径不应回落到龙虎榜 / 量化快照
     expect(dragonTopMock).not.toHaveBeenCalled();
     expect(quantOverviewMock).not.toHaveBeenCalled();

@@ -223,7 +223,7 @@ def test_build_all_carries_predictor_failure_reason(ledger_path, monkeypatch, tm
 
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: {"301718": {"name": "某新股"}})
 
-    def insufficient(code, tier="engine", preset_df=None, *, error_out=None):
+    def insufficient(code, tier="engine", preset_df=None, *, error_out=None, assessment=None):
         if error_out is not None:
             error_out["reason"] = "已取到 5 个交易日的日线数据，量化引擎预测至少需要 30 个交易日"
         return None

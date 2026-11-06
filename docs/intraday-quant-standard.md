@@ -104,19 +104,20 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 | 环节 | 口径 |
 |---|---|
 | 校验时间 | 交易日 09:55-14:50；09:55 为主触发（`--schedule` 与 Web/API 模式均注册 `prediction_deviation_guard_fixed`，时间取 `trigger_time_label()`），进程重启可在窗口内由 60s 轮询补跑，当日只跑一次（`guard_meta.last_run_date`）；两条触发通道共用 `run_if_due()` 的进程内非阻塞锁，后到的一轮返回 `already_running`，不会重复推送 |
-| 校验标的 | `PREDICTION_DEVIATION_GUARD_CODES` > 锁仓(active) + `INTRADAY_WATCH_CODES` > 今日有可用固定预测的标的；单轮上限 `PREDICTION_DEVIATION_GUARD_MAX_CODES`（默认 100） |
+| 校验标的 | `PREDICTION_DEVIATION_GUARD_CODES`（显式覆盖）> **登录用户：各自「T+0 实时监控矩阵」（Web 端 `t0Watchlist`，API 端 `GET /api/v1/platform/watchlist` 持久化记录，仅 `level=watch`）** > 锁仓(active) + `INTRADAY_WATCH_CODES` > 今日有可用固定预测的标的；单轮上限 `PREDICTION_DEVIATION_GUARD_MAX_CODES`（默认 100） |
+| 用户隔离 | 后台调度遍历活跃平台用户（上限 `MAX_SCHEDULE_USERS=200`），逐户 `bind_user_data_scope` 执行，告警按 `user_id` 隔离；单用户失败只记 `user_scope_error`，不影响其他用户；无用户上下文（CLI/单用户部署）退回全局盯盘池 |
 | 对照字段 | 实际开/高/低/现价 vs 固定预测开/高/低/收；`prev_close` 优先取行情，缺失回退预测锚点 |
 | 触发阈值 | 开盘 `OPEN_PCT=1.0%`、现价 vs 预测收盘 `CLOSE_PCT=1.5%`、高低点突破 `RANGE_PCT=0.0%`、方向反向 `REVERSAL_PCT=0.8%` |
 | 严重级别 | `warn`：任一字段超阈值；`critical`：最大偏差 ≥ `CLOSE_PCT × CRITICAL_MULT`、方向反向且收盘偏差 ≥ `CLOSE_PCT`、高低点与收盘同时失效、**实际触及跌停但预测收盘高于跌停价 1%**、或前序交易日已连续跌停且当日再次跌停 |
 | 二次推演维度 | 已实现振幅/√进度外推（主）+ 量比热度修正（放量 ×1.15 / 缩量 ×0.85）+ 主力净流入占比偏移（`ratio × 0.05`，夹 ±0.5%）+ 分钟K VWAP 兜底 |
 | 输出 | 当日四价（open=真实开盘）+ 至 15:00 的剩余检查点序列 `remaining[{time,open,high,low,close}]`；全部受当日涨跌停物理边界钳制 |
 | 交易联动 | `active_alert_for(code)` 供 `IntradayExecutionService` 读取：`critical` → 当日禁止新开仓；`warn` → 入场理由附注「预测偏差预警」 |
-| 通知 | `route_type=alert`；落库幂等（`UNIQUE(trade_date, stock_code)`），严重级别升级时重置 `notified` 并再次推送 |
-| 接口 | `GET /api/v1/intraday/deviation-guard/state`、`GET .../alerts`、`POST .../run?codes=&notify=&force=` |
-| 面板 | 中控台 TAB「分钟预测」，`IntradayWatchPanel` 下方 `PredictionDeviationGuardPanel.tsx`：固定任务 `HH:MM` 与今日「已执行/待执行」、校验开关与窗口、严重与预警计数、固定预测 vs 实际盘口四价、偏差 chips、触发原因、二次推演剩余时段 OHLC 表、「立即校验」；时间取自 `status().trigger_time`，不可见时不请求 |
+| 通知 | `route_type=alert`；落库幂等（`UNIQUE(trade_date, stock_code, user_id)`），严重级别升级时重置 `notified` 并再次推送 |
+| 接口 | `GET /api/v1/intraday/deviation-guard/state`、`GET .../alerts?codes=`（缺省=当前用户全部告警，空 `codes` 返回空）、`POST .../run?codes=&notify=&force=`（缺省=当前用户 T+0 监控矩阵） |
+| 面板 | 中控台 TAB「分钟预测」，`IntradayWatchPanel` 下方 `PredictionDeviationGuardPanel.tsx`：固定任务 `HH:MM` 与今日「已执行/待执行」、核检范围（「我的 T+0 监控 N 只」/「默认盯盘池」）、校验开关与窗口、严重与预警计数、固定预测 vs 实际盘口四价、偏差 chips、触发原因、二次推演剩余时段 OHLC 表、「立即校验」；时间取自 `status().trigger_time`，不可见时不请求 |
 | CLI | `python -m src.services.prediction_deviation_guard --run` / `--alerts`；真实盘口联调 `python scripts/e2e_prediction_deviation_guard.py [--codes ...] [--secondary-all] [--run-guard]`（退出码 0/1/2） |
 
-**诚实边界**：二次推演只对触发告警的标的额外拉取分钟K与资金流（避免全池高频取数）；资金流不可用时偏移记 0 并在 `capital_flow.status` 标注，不做臆造；非交易日、无当日固定预测、行情日期不一致均直接跳过并记 `skipped_items`。
+**诚实边界**：二次推演只对触发告警的标的额外拉取分钟K与资金流（避免全池高频取数）；资金流不可用时偏移记 0 并在 `capital_flow.status` 标注，不做臆造；非交易日、无当日固定预测、行情日期不一致均直接跳过并记 `skipped_items`。T+0 监控矩阵仅取平台已持久化的 `level=watch` 记录：未登录/未同步的本地列表不会进入后台自动核检，可在面板「立即校验」时按当前本地矩阵即时补跑。
 
 ## 八、环境变量速查
 

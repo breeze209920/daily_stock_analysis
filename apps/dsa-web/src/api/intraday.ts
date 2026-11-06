@@ -333,11 +333,15 @@ export const intradayApi = {
     tradeDate?: string;
     days?: number;
     limit?: number;
+    /** 当前用户的 T+0 实时监控矩阵；传入时只返回这些标的的告警 */
+    codes?: string[];
   }): Promise<IntradayDeviationAlert[]> {
     const params: Record<string, string | number> = {};
     if (options?.tradeDate) params.trade_date = options.tradeDate;
     if (typeof options?.days === 'number') params.days = options.days;
     if (typeof options?.limit === 'number') params.limit = options.limit;
+    const codes = (options?.codes ?? []).map((c) => c.trim()).filter(Boolean);
+    if (codes.length > 0) params.codes = codes.join(',');
     const response = await apiClient.get<Record<string, unknown>>(`${BASE}/deviation-guard/alerts`, {
       params,
       silent: true,

@@ -182,6 +182,7 @@ vi.mock('../../api/marketForceMap', async () => {
           },
         },
       }),
+      getValuation: vi.fn().mockResolvedValue(null),
     },
   };
 });
@@ -1778,6 +1779,8 @@ describe('HomePage', () => {
       expect(screen.getByText('市场复盘报告示例文本')).toBeInTheDocument();
     });
 
+    // 大盘复盘完成会触发个股栏刷新，此刻列表处于加载态且页签暂未渲染，需等待回填。
+    fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
     const marketHistoryButton = await screen.findByRole('button', { name: /MARKET/ });
     fireEvent.click(marketHistoryButton);
 
@@ -2712,7 +2715,7 @@ describe('HomePage', () => {
     );
 
     await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
-    expect(realtimeQuoteMock).toHaveBeenCalledWith('600519');
+    expect(realtimeQuoteMock).toHaveBeenCalledWith('600519', expect.objectContaining({ focus: true }));
     expect(await screen.findByTestId('market-force-current-price')).toHaveTextContent('32.05');
     expect(screen.getByTestId('market-force-current-change')).toHaveTextContent('-4.39%');
   });

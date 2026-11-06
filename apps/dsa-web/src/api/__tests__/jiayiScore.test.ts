@@ -145,6 +145,37 @@ describe('jiayiScoreApi', () => {
     expect(result.fetchedAt).toBe('2026-10-20T14:00:00+08:00');
   });
 
+  it('keeps successful chunks when one batch keeps failing', async () => {
+    get.mockImplementation(async (_url: string, config: { params: { codes: string } }) => {
+      const chunk = config.params.codes.split(',');
+      if (chunk.includes('600000')) {
+        throw new Error('chunk failed');
+      }
+      return {
+        data: {
+          success: true,
+          data: {
+            items: chunk.map((code) => ({
+              stock_code: code,
+              monitor: { live_available: true },
+            })),
+            missing: [],
+            fetched_at: '2026-10-20T14:00:00+08:00',
+          },
+        },
+      };
+    });
+    const codes = Array.from({ length: 25 }, (_, index) => String(600000 + index));
+
+    const result = await jiayiScoreApi.getLiveMonitor(codes);
+
+    // 第一批失败 + 重试仍失败；第二批成功，不能因为一批失败把整组行情丢掉。
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(result.items).toHaveLength(5);
+    expect(result.items[0]?.stockCode).toBe('600020');
+    expect(result.fetchedAt).toBe('2026-10-20T14:00:00+08:00');
+  });
+
   it('returns meta from the dedicated meta endpoint', async () => {
     get.mockResolvedValueOnce({
       data: { success: true, data: { available: true, generated_at: 'x', ttl_seconds: 600 } },

@@ -19,6 +19,8 @@
        外推 + 量能热度修正 + 主力净流入偏移」重算当日剩余时段四价。
     ⑤ 输出：二次推演给出剩余检查点（至 15:00 收盘）的 OHLC，落库并通过
        通知通道推送；``active_alert_for`` 供盘中交易模块实时读取。
+    ⑥ 范围：登录用户自动校验各自「T+0 实时监控矩阵」中的个股（定时任务遍历
+       活跃平台用户并逐户隔离落库）；无用户上下文时退回全局盯盘池。
 
 环境变量
     ``PREDICTION_DEVIATION_GUARD_ENABLED``     开关（默认 true）
@@ -80,6 +82,7 @@ REMAINING_CHECKPOINTS: Tuple[Tuple[int, str], ...] = (
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS deviation_alerts (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL DEFAULT 0,
     trade_date      TEXT NOT NULL,
     stock_code      TEXT NOT NULL,
     stock_name      TEXT,
@@ -93,9 +96,11 @@ CREATE TABLE IF NOT EXISTS deviation_alerts (
     secondary_json  TEXT,
     notified        INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL,
-    UNIQUE(trade_date, stock_code)
+    UNIQUE(trade_date, stock_code, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_pdg_date ON deviation_alerts(trade_date, severity);
+-- idx_pdg_user_date 由 _connect 在完成存量迁移后创建：老库还没有 user_id 列，
+-- 在这里建索引会让 CREATE INDEX 在迁移前直接失败。
 CREATE TABLE IF NOT EXISTS guard_meta (
     key         TEXT PRIMARY KEY,
     value       TEXT,
@@ -103,15 +108,40 @@ CREATE TABLE IF NOT EXISTS guard_meta (
 );
 """
 
+#: 存量库没有 user_id 列时重建表（SQLite 无法直接修改内联 UNIQUE 约束）
+_ALERTS_TABLE_DDL = """
+CREATE TABLE deviation_alerts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL DEFAULT 0,
+    trade_date      TEXT NOT NULL,
+    stock_code      TEXT NOT NULL,
+    stock_name      TEXT,
+    checked_at      TEXT NOT NULL,
+    severity        TEXT NOT NULL,
+    trigger_reasons TEXT,
+    predicted_json  TEXT,
+    actual_json     TEXT,
+    deviations_json TEXT,
+    context_json    TEXT,
+    secondary_json  TEXT,
+    notified        INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    UNIQUE(trade_date, stock_code, user_id)
+)
+"""
+
+#: 后台调度单轮最多遍历的活跃用户数（防止异常账号数量把一轮校验拖长）
+MAX_SCHEDULE_USERS = 200
+
 _schema_ready_paths: set = set()
 _schema_lock = threading.Lock()
-#: 进程内告警缓存：{code: alert}，供盘中交易模块毫秒级读取
-_ACTIVE_ALERTS: Dict[str, Dict[str, Any]] = {}
+#: 进程内告警缓存：{(user_id, code): alert}，供盘中交易模块毫秒级读取
+_ACTIVE_ALERTS: Dict[Tuple[int, str], Dict[str, Any]] = {}
 #: 「今日已查过且无告警」的代码 → (交易日, 查询时刻)；短 TTL 兜底跨进程场景
-_NO_ALERT_CODES: Dict[str, Tuple[str, float]] = {}
+_NO_ALERT_CODES: Dict[Tuple[int, str], Tuple[str, float]] = {}
 _NO_ALERT_TTL_SECONDS = 60.0
 _active_lock = threading.Lock()
-#: 进程内「今天跑过」标记（避免每分钟查库）
+#: 进程内「今天跑过」标记（全局调度轮 + 无用户上下文场景）
 _LAST_RUN_DATE: Optional[str] = None
 
 
@@ -163,6 +193,34 @@ def _db_path() -> Path:
     return Path(__file__).resolve().parents[2] / "data" / "prediction_deviation_guard.db"
 
 
+def _migrate_alert_user_scope(conn: sqlite3.Connection) -> None:
+    """存量告警表补齐 ``user_id``：SQLite 不能直接改内联 UNIQUE，只能重建。"""
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(deviation_alerts)").fetchall()}
+    if "user_id" in columns:
+        return
+    conn.executescript(
+        "BEGIN;"
+        "DROP TABLE IF EXISTS deviation_alerts_v1;"
+        "ALTER TABLE deviation_alerts RENAME TO deviation_alerts_v1;"
+        "DROP INDEX IF EXISTS idx_pdg_date;"
+        "DROP INDEX IF EXISTS idx_pdg_user_date;"
+        + _ALERTS_TABLE_DDL + ";"
+        "INSERT INTO deviation_alerts ("
+        "id, user_id, trade_date, stock_code, stock_name, checked_at, severity,"
+        "trigger_reasons, predicted_json, actual_json, deviations_json, context_json,"
+        "secondary_json, notified, created_at"
+        ") SELECT "
+        "id, 0, trade_date, stock_code, stock_name, checked_at, severity,"
+        "trigger_reasons, predicted_json, actual_json, deviations_json, context_json,"
+        "secondary_json, notified, created_at FROM deviation_alerts_v1;"
+        "DROP TABLE deviation_alerts_v1;"
+        "CREATE INDEX IF NOT EXISTS idx_pdg_date ON deviation_alerts(trade_date, severity);"
+        "CREATE INDEX IF NOT EXISTS idx_pdg_user_date ON deviation_alerts(user_id, trade_date);"
+        "COMMIT;"
+    )
+    logger.info("[DeviationGuard] 告警表已补 user_id 列并重建唯一约束")
+
+
 def _connect() -> sqlite3.Connection:
     path = _db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -177,8 +235,33 @@ def _connect() -> sqlite3.Connection:
         with _schema_lock:
             if key not in _schema_ready_paths:
                 conn.executescript(_SCHEMA)
+                _migrate_alert_user_scope(conn)
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_pdg_user_date "
+                    "ON deviation_alerts(user_id, trade_date)"
+                )
+                conn.commit()
                 _schema_ready_paths.add(key)
     return conn
+
+
+# ----------------------------------------------------------------------
+# 用户作用域
+# ----------------------------------------------------------------------
+def _scope_user_id() -> Optional[int]:
+    """当前执行上下文绑定的平台用户；无绑定（CLI/后台全局）返回 None。"""
+    try:
+        from src.stock_platform.user_context import get_user_data_user_id
+
+        user_id = get_user_data_user_id()
+        return int(user_id) if user_id is not None else None
+    except Exception:  # noqa: BLE001 - 用户上下文不可用时退化为全局口径
+        return None
+
+
+def _meta_key(key: str) -> str:
+    user_id = _scope_user_id()
+    return key if user_id is None else "user:%d:%s" % (int(user_id), key)
 
 
 def load_thresholds() -> Dict[str, float]:
@@ -639,13 +722,16 @@ def record_alert(
     checked_at: str,
     evaluation: Dict[str, Any],
     secondary: Optional[Dict[str, Any]],
+    user_id: Optional[int] = None,
 ) -> bool:
-    """落库一条偏差告警（按 trade_date+code 幂等），返回是否新增/升级。"""
+    """落库一条偏差告警（按 trade_date+user_id+code 幂等），返回是否新增/升级。"""
+    uid = int(user_id) if user_id is not None else (_scope_user_id() or 0)
     conn = _connect()
     try:
         row = conn.execute(
-            "SELECT severity FROM deviation_alerts WHERE trade_date = ? AND stock_code = ?",
-            (trade_date, stock_code),
+            "SELECT severity FROM deviation_alerts "
+            "WHERE trade_date = ? AND stock_code = ? AND user_id = ?",
+            (trade_date, stock_code, uid),
         ).fetchone()
         previous = str(row[0]) if row else None
         effective_severity = evaluation["severity"]
@@ -658,11 +744,11 @@ def record_alert(
         conn.execute(
             """
             INSERT INTO deviation_alerts (
-                trade_date, stock_code, stock_name, checked_at, severity, trigger_reasons,
-                predicted_json, actual_json, deviations_json, context_json, secondary_json,
-                notified, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(trade_date, stock_code) DO UPDATE SET
+                user_id, trade_date, stock_code, stock_name, checked_at, severity,
+                trigger_reasons, predicted_json, actual_json, deviations_json, context_json,
+                secondary_json, notified, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(trade_date, stock_code, user_id) DO UPDATE SET
                 stock_name = excluded.stock_name,
                 checked_at = excluded.checked_at,
                 severity = excluded.severity,
@@ -675,7 +761,7 @@ def record_alert(
                 notified = CASE WHEN ? THEN 0 ELSE deviation_alerts.notified END
             """,
             (
-                trade_date, stock_code, stock_name, checked_at, effective_severity,
+                uid, trade_date, stock_code, stock_name, checked_at, effective_severity,
                 json.dumps(evaluation.get("reasons") or [], ensure_ascii=False),
                 json.dumps(evaluation.get("predicted") or {}, ensure_ascii=False),
                 json.dumps(evaluation.get("actual") or {}, ensure_ascii=False),
@@ -693,12 +779,14 @@ def record_alert(
         conn.close()
 
 
-def mark_notified(trade_date: str, stock_code: str) -> None:
+def mark_notified(trade_date: str, stock_code: str, user_id: Optional[int] = None) -> None:
+    uid = int(user_id) if user_id is not None else (_scope_user_id() or 0)
     conn = _connect()
     try:
         conn.execute(
-            "UPDATE deviation_alerts SET notified = 1 WHERE trade_date = ? AND stock_code = ?",
-            (trade_date, stock_code),
+            "UPDATE deviation_alerts SET notified = 1 "
+            "WHERE trade_date = ? AND stock_code = ? AND user_id = ?",
+            (trade_date, stock_code, uid),
         )
         conn.commit()
     finally:
@@ -715,6 +803,7 @@ def _row_to_alert(row: sqlite3.Row) -> Dict[str, Any]:
             return default
 
     return {
+        "user_id": int(row["user_id"]) if "user_id" in row.keys() else 0,
         "trade_date": row["trade_date"],
         "stock_code": row["stock_code"],
         "stock_name": row["stock_name"],
@@ -731,59 +820,101 @@ def _row_to_alert(row: sqlite3.Row) -> Dict[str, Any]:
 
 
 def recent_alerts(
-    *, trade_date: Optional[str] = None, days: int = 1, limit: int = 50
+    *,
+    trade_date: Optional[str] = None,
+    days: int = 1,
+    limit: int = 50,
+    user_id: Optional[int] = None,
+    codes: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
-    """按时间倒序读取偏差告警。"""
+    """按时间倒序读取偏差告警。
+
+    - 绑定平台用户时默认只看该用户自己的告警；
+    - 无用户上下文（CLI / 全局后台）返回全部告警；
+    - ``codes`` 用于按 T+0 监控矩阵过滤（空列表直接返回空）。
+    """
+    uid = int(user_id) if user_id is not None else _scope_user_id()
+    clauses: List[str] = []
+    params: List[Any] = []
+    if trade_date:
+        clauses.append("trade_date = ?")
+        params.append(trade_date)
+    else:
+        cutoff = (date.today() - timedelta(days=max(1, days) - 1)).isoformat()
+        clauses.append("trade_date >= ?")
+        params.append(cutoff)
+    if uid is not None and uid > 0:
+        clauses.append("user_id = ?")
+        params.append(uid)
+    if codes is not None:
+        normalized = [str(code or "").strip().upper() for code in codes]
+        normalized = [code for code in normalized if code]
+        if not normalized:
+            return []
+        placeholders = ", ".join("?" for _ in normalized)
+        clauses.append("stock_code IN (%s)" % placeholders)
+        params.extend(normalized)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     conn = _connect()
     try:
-        if trade_date:
-            rows = conn.execute(
-                "SELECT * FROM deviation_alerts WHERE trade_date = ? "
-                "ORDER BY checked_at DESC LIMIT ?", (trade_date, int(limit))).fetchall()
-        else:
-            cutoff = (date.today() - timedelta(days=max(1, days) - 1)).isoformat()
-            rows = conn.execute(
-                "SELECT * FROM deviation_alerts WHERE trade_date >= ? "
-                "ORDER BY trade_date DESC, checked_at DESC LIMIT ?",
-                (cutoff, int(limit))).fetchall()
+        rows = conn.execute(
+            "SELECT * FROM deviation_alerts%s ORDER BY trade_date DESC, "
+            "checked_at DESC LIMIT ?" % where,
+            (*params, int(limit)),
+        ).fetchall()
         return [_row_to_alert(r) for r in rows]
     finally:
         conn.close()
 
 
-def _alert_for_code(stock_code: str, trade_date: str) -> Optional[Dict[str, Any]]:
-    """按 (交易日, 标的) 精确取一条告警（比 recent_alerts 全表扫描轻）。"""
+def _alert_for_code(
+    stock_code: str, trade_date: str, user_id: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
+    """按 (交易日, 标的[, 用户]) 精确取一条告警（比 recent_alerts 全表扫描轻）。"""
+    uid = int(user_id) if user_id is not None else _scope_user_id()
     conn = _connect()
     try:
-        row = conn.execute(
-            "SELECT * FROM deviation_alerts WHERE trade_date = ? AND stock_code = ? LIMIT 1",
-            (trade_date, stock_code),
-        ).fetchone()
+        sql = (
+            "SELECT * FROM deviation_alerts WHERE trade_date = ? AND stock_code = ?"
+            + (" AND user_id = ?" if uid is not None and uid > 0 else "")
+            + " ORDER BY CASE severity WHEN 'critical' THEN 2 WHEN 'warn' THEN 1 ELSE 0 END DESC "
+            "LIMIT 1"
+        )
+        params: Tuple[Any, ...] = (trade_date, stock_code)
+        if uid is not None and uid > 0:
+            params = (trade_date, stock_code, uid)
+        row = conn.execute(sql, params).fetchone()
         return _row_to_alert(row) if row else None
     finally:
         conn.close()
 
 
 def active_alert_for(stock_code: str, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
-    """交易模块读取入口：返回该标的**今日**仍未失效的偏差告警（warn/critical）。"""
+    """交易模块读取入口：返回该标的**今日**仍未失效的偏差告警（warn/critical）。
+
+    绑定用户时只读该用户告警；全局盘中引擎无用户上下文时读取任意用户命中的告警
+    （偏差由同一份预测与实时行情算得，跨用户结果一致）。
+    """
     today = (now or _cn_now()).date().isoformat()
     code = str(stock_code or "").strip().upper()
     if not code:
         return None
+    uid = _scope_user_id()
+    cache_key = (int(uid) if uid else 0, code)
     with _active_lock:
-        cached = _ACTIVE_ALERTS.get(code)
+        cached = _ACTIVE_ALERTS.get(cache_key)
         if cached and cached.get("trade_date") == today:
             return cached
-        negative = _NO_ALERT_CODES.get(code)
+        negative = _NO_ALERT_CODES.get(cache_key)
         if negative and negative[0] == today and (time.monotonic() - negative[1]) < _NO_ALERT_TTL_SECONDS:
             return None
     alert = _alert_for_code(code, today)
     with _active_lock:
         if alert and alert.get("severity") in ("warn", "critical"):
-            _ACTIVE_ALERTS[code] = alert
-            _NO_ALERT_CODES.pop(code, None)
+            _ACTIVE_ALERTS[cache_key] = alert
+            _NO_ALERT_CODES.pop(cache_key, None)
         elif not alert:
-            _NO_ALERT_CODES[code] = (today, time.monotonic())
+            _NO_ALERT_CODES[cache_key] = (today, time.monotonic())
     if alert and alert.get("severity") not in ("warn", "critical"):
         return None
     return alert
@@ -793,15 +924,17 @@ def _remember_active(alert: Dict[str, Any]) -> None:
     if alert.get("severity") not in ("warn", "critical"):
         return
     code = str(alert["stock_code"]).upper()
+    uid = _scope_user_id()
+    cache_key = (int(uid) if uid else 0, code)
     with _active_lock:
-        _ACTIVE_ALERTS[code] = alert
-        _NO_ALERT_CODES.pop(code, None)
+        _ACTIVE_ALERTS[cache_key] = alert
+        _NO_ALERT_CODES.pop(cache_key, None)
 
 
 def _meta_get(key: str) -> Optional[str]:
     conn = _connect()
     try:
-        row = conn.execute("SELECT value FROM guard_meta WHERE key = ?", (key,)).fetchone()
+        row = conn.execute("SELECT value FROM guard_meta WHERE key = ?", (_meta_key(key),)).fetchone()
         return str(row[0]) if row else None
     finally:
         conn.close()
@@ -813,7 +946,7 @@ def _meta_set(key: str, value: str) -> None:
         conn.execute(
             "INSERT INTO guard_meta (key, value, updated_at) VALUES (?, ?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-            (key, value, _cn_now().isoformat(timespec="seconds")),
+            (_meta_key(key), value, _cn_now().isoformat(timespec="seconds")),
         )
         conn.commit()
     finally:
@@ -824,7 +957,7 @@ def _meta_set(key: str, value: str) -> None:
 # 主流程
 # ----------------------------------------------------------------------
 def _resolve_codes(max_codes: int) -> List[str]:
-    """校验范围：显式配置 > 盯盘池（锁仓 + INTRADAY_WATCH_CODES）> 今日有预测的标的。"""
+    """校验范围：显式配置 > 用户 T+0 监控矩阵 > 锁仓 + INTRADAY_WATCH_CODES > 今日预测。"""
     codes: List[str] = []
 
     def _add(raw: Any) -> None:
@@ -834,6 +967,17 @@ def _resolve_codes(max_codes: int) -> List[str]:
 
     for raw in str(os.getenv("PREDICTION_DEVIATION_GUARD_CODES", "") or "").split(","):
         _add(raw)
+    user_id = _scope_user_id()
+    if user_id is not None and len(codes) < max_codes:
+        try:
+            from src.stock_platform.user_watchlist import PlatformUserWatchlistService
+
+            for item in PlatformUserWatchlistService().list_all(int(user_id)):
+                if str(item.get("level") or "watch") != "watch":
+                    continue
+                _add(item.get("symbol") or item.get("code"))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[DeviationGuard] 读取用户 T+0 监控矩阵失败: %s", exc)
     if len(codes) < max_codes:
         try:
             from src.repositories.locked_stock_repo import LockedStockRepository
@@ -991,6 +1135,7 @@ def run_guard(
     ref = now or _cn_now()
     today = ref.date().isoformat()
     result: Dict[str, Any] = {
+        "user_id": _scope_user_id(),
         "trade_date": today,
         "checked_at": ref.isoformat(timespec="seconds"),
         "enabled": is_enabled(),
@@ -1087,6 +1232,7 @@ def run_guard(
             now=ref, minute_df=minute_df, capital_flow=capital_flow,
         )
         alert = {
+            "user_id": _scope_user_id(),
             "trade_date": today,
             "stock_code": code,
             "stock_name": prediction.get("stock_name"),
@@ -1117,6 +1263,7 @@ def run_guard(
     result["alerts"] = len(alerts)
     result["items"] = alerts
     result["triggered"] = bool(alerts)
+    result["user_id"] = _scope_user_id()
 
     if alerts and notify:
         result["notified"] = _push_notification(alerts)
@@ -1127,8 +1274,10 @@ def run_guard(
                 except Exception:  # noqa: BLE001
                     pass
 
-    global _LAST_RUN_DATE
-    _LAST_RUN_DATE = today
+    # 用户级校验只写各自 meta；全局批次完成后再由调度层统一标记
+    if _scope_user_id() is None:
+        global _LAST_RUN_DATE
+        _LAST_RUN_DATE = today
     try:
         _meta_set("last_run_date", today)
     except Exception as exc:  # noqa: BLE001
@@ -1139,6 +1288,61 @@ def run_guard(
         result["codes_checked"], result["alerts"], result["critical"], result["warn"],
         result["duration_ms"])
     return result
+
+
+def _active_platform_user_ids() -> List[int]:
+    """调度遍历用的活跃平台用户。平台未启用/不可用时返回空，退回全局口径。"""
+    try:
+        from src.config import get_config
+
+        if not bool(getattr(get_config(), "stock_platform_enabled", False)):
+            return []
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from sqlalchemy import select
+
+        from src.stock_platform.database import StockPlatformDatabase
+        from src.stock_platform.models import PlatformUser
+
+        db = StockPlatformDatabase.get_instance()
+        with db.session() as session:
+            rows = session.scalars(
+                select(PlatformUser)
+                .where(PlatformUser.status == "active")
+                .order_by(PlatformUser.id.asc())
+                .limit(MAX_SCHEDULE_USERS)
+            ).all()
+        return [int(row.id) for row in rows]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[DeviationGuard] 活跃用户枚举失败，退化为全局校验: %s", exc)
+        return []
+
+
+def _merge_user_results(results: List[Dict[str, Any]], ref: datetime) -> Dict[str, Any]:
+    """把逐用户校验结果汇总为一次调度输出。"""
+    checked = sum(int(item.get("codes_checked") or 0) for item in results)
+    alerts = [alert for item in results for alert in (item.get("items") or [])]
+    notified = any(bool(item.get("notified")) for item in results)
+    merged: Dict[str, Any] = {
+        "trade_date": ref.date().isoformat(),
+        "checked_at": ref.isoformat(timespec="seconds"),
+        "enabled": is_enabled(),
+        "triggered": bool(alerts),
+        "codes_checked": checked,
+        "alerts": len(alerts),
+        "critical": sum(1 for a in alerts if a.get("severity") == "critical"),
+        "warn": sum(1 for a in alerts if a.get("severity") == "warn"),
+        "skipped": sum(int(item.get("skipped") or 0) for item in results),
+        "items": alerts,
+        "notified": notified,
+        "users": results,
+        "user_count": len(results),
+    }
+    reasons = [item.get("skipped_reason") for item in results]
+    if all(reasons):
+        merged["skipped_reason"] = reasons[0]
+    return merged
 
 
 def should_run_now(now: Optional[datetime] = None) -> Tuple[bool, str]:
@@ -1156,7 +1360,7 @@ def should_run_now(now: Optional[datetime] = None) -> Tuple[bool, str]:
     if not in_trigger_window(ref):
         return False, "outside_trigger_window"
     today = ref.date().isoformat()
-    if _LAST_RUN_DATE == today:
+    if _scope_user_id() is None and _LAST_RUN_DATE == today:
         return False, "already_ran_today"
     try:
         if _meta_get("last_run_date") == today:
@@ -1171,6 +1375,9 @@ def run_if_due(*, notify: bool = True, now: Optional[datetime] = None) -> Dict[s
 
     两条调度线程都会在 09:55 附近命中同一时间窗，进程内非阻塞锁保证同一轮只有一个
     执行者；未抢到锁或时间窗/当日去重不通过时返回 ``skipped_reason``，不会重复推送。
+
+    无用户上下文的后台调度会遍历活跃平台用户，逐个绑定用户数据域执行，
+    使每个用户自动核检自己的 T+0 实时监控矩阵。
     """
     if not _RUN_LOCK.acquire(blocking=False):
         return {"skipped_reason": "already_running"}
@@ -1178,7 +1385,33 @@ def run_if_due(*, notify: bool = True, now: Optional[datetime] = None) -> Dict[s
         ready, reason = should_run_now(now)
         if not ready:
             return {"skipped_reason": reason}
-        return run_guard(notify=notify, now=now)
+        if _scope_user_id() is not None:
+            return run_guard(notify=notify, now=now)
+        user_ids = _active_platform_user_ids()
+        if not user_ids:
+            return run_guard(notify=notify, now=now)
+        ref = now or _cn_now()
+        results: List[Dict[str, Any]] = []
+        for user_id in user_ids:
+            item: Dict[str, Any]
+            try:
+                from src.stock_platform.user_context import bind_user_data_scope
+
+                with bind_user_data_scope(user_id):
+                    item = run_guard(notify=notify, now=ref)
+            except Exception as exc:  # noqa: BLE001 - 单用户失败不影响其他用户
+                logger.warning("[DeviationGuard] 用户 %s 校验失败: %s", user_id, exc)
+                item = {"user_id": user_id, "skipped_reason": "user_scope_error"}
+            item["user_id"] = user_id
+            results.append(item)
+        merged = _merge_user_results(results, ref)
+        global _LAST_RUN_DATE
+        _LAST_RUN_DATE = ref.date().isoformat()
+        try:
+            _meta_set("last_run_date", ref.date().isoformat())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[DeviationGuard] 记录批次运行日期失败: %s", exc)
+        return merged
     finally:
         _RUN_LOCK.release()
 
@@ -1206,10 +1439,13 @@ def start_background_scheduler(interval_seconds: int = 60) -> Optional[threading
 
 
 def status() -> Dict[str, Any]:
-    """运行状态（面板/运维只读）。"""
+    """运行状态（面板/运维只读）。绑定用户时只看该用户自己的告警与运行标记。"""
     today = _cn_now().date().isoformat()
-    items = recent_alerts(trade_date=today, limit=200)
-    last_run = _LAST_RUN_DATE or _meta_get("last_run_date")
+    user_id = _scope_user_id()
+    items = recent_alerts(trade_date=today, limit=200, user_id=user_id)
+    last_run = _meta_get("last_run_date")
+    if last_run is None and user_id is None:
+        last_run = _LAST_RUN_DATE
     return {
         "enabled": is_enabled(),
         "trigger_minute": _trigger_minute(),
@@ -1221,6 +1457,7 @@ def status() -> Dict[str, Any]:
         "today_alerts": len(items),
         "today_critical": sum(1 for i in items if i["severity"] == "critical"),
         "today_warn": sum(1 for i in items if i["severity"] == "warn"),
+        "scope_user_id": user_id,
     }
 
 

@@ -105,7 +105,8 @@ async def get_live_monitor(
     性能：本接口不触发任何模型推理；行情走 10s 缓存，单只冷启动约 1~3s，
     故行情取数放线程池执行，不阻塞事件循环。
     """
-    wanted: List[str] = [c.strip().upper() for c in codes.split(",") if c.strip()][:20]
+    requested: List[str] = [c.strip().upper() for c in codes.split(",") if c.strip()]
+    wanted: List[str] = requested[:20]
     if not wanted:
         raise HTTPException(status_code=400, detail="codes 不能为空")
 
@@ -118,8 +119,15 @@ async def get_live_monitor(
 
         from src.services.kline_service import fetch_realtime_quote
 
+        def _safe_quote(code: str):
+            """单票行情失败只丢这一只，不能让整批监控接口 500。"""
+            try:
+                return fetch_realtime_quote(code)
+            except Exception:  # noqa: BLE001 - 单票降级，保留其余行情
+                return None
+
         quotes = await run_in_threadpool(
-            lambda: {c: fetch_realtime_quote(c) for c in wanted})
+            lambda: {c: _safe_quote(c) for c in wanted})
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -127,18 +135,23 @@ async def get_live_monitor(
 
     fetched_at = datetime.now().isoformat()
     payload = []
-    missing: List[str] = []
+    # 超出单批 20 只上限的代码显式计入 missing，不再静默丢弃。
+    missing: List[str] = [c for c in requested if c not in wanted]
     for code in wanted:
         item = items.get(code)
         if not item:
             missing.append(code)
             continue
-        quote = quotes.get(code)
-        quote_dict = quote.model_dump() if hasattr(quote, "model_dump") else (quote or {})
-        # 有调用方给的四价就直接用（与其卡片同源），否则回落到评分快照
-        prediction = reference if reference is not None else (item.get("prediction") or {})
-        monitor = build_live_monitor(
-            prediction, quote_dict, band_warn_pct=band_warn_pct)
+        try:
+            quote = quotes.get(code)
+            quote_dict = quote.model_dump() if hasattr(quote, "model_dump") else (quote or {})
+            # 有调用方给的四价就直接用（与其卡片同源），否则回落到评分快照
+            prediction = reference if reference is not None else (item.get("prediction") or {})
+            monitor = build_live_monitor(
+                prediction, quote_dict, band_warn_pct=band_warn_pct)
+        except Exception:  # noqa: BLE001 - 单票数据异常不影响整批
+            missing.append(code)
+            continue
         payload.append({
             "stock_code": code,
             "stock_name": (item.get("name") or quote_dict.get("stock_name")),

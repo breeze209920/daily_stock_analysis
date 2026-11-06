@@ -160,11 +160,20 @@ KPI（n=3，§8 有样本量声明）：
     只补「池里完全没有」的标的、不限条数；之后由常规定时任务（每跳小批量、用户分析优先）
     滚动刷新过期报告。
   - 脚本每轮开始 / 结束都会打印 `池内 X/Y（Z%）`，分母即上面这条全市场口径，可直接验收。
+  - **风控旁路（2026-11-04）**：池内缺口并非取数失败，而是被前置风控 `REJECT`——
+    线上 89 只缺口里 66 只「市值 < 10 亿」、6 只「无成交量（疑似停牌）」、13 只 ST/退市，
+    默认链路会在 LLM 之前直接放弃，缺口永远补不上。预热脚本新增 `--risk-bypass`：
+    风控 `REJECT` 时不再短路，照常生成报告并在结果上写 `risk_blocked=true` /
+    `risk_blocked_reason`（API 响应的 `report.meta` 同步带这两个字段），`risk_warning`
+    追加「【风控旁路】…不作为交易依据」。**该开关只由预热脚本打开**，用户从 API 触发的
+    分析仍保持「风控命中即终止」的契约；ST/退市仍在候选阶段被跳过（名称含 `ST` / `退`
+    的票依旧不生成报告），因此真覆盖上限是 `(universe − ST/退市) / universe ≈ 99.7%`。
   - 吞吐现实：单只深度分析实测 147~418s，5000+ 只在 `--workers 1` 下需要数十小时；
     `--workers` 放大并行是唯一有效的加速手段（LLM 调用量同比例增加）。
     回填完成后报告会按 `POOL_ANALYSIS_MAX_AGE_HOURS`（默认 12h）过期，池表行数不会减少
     （覆盖率不回退，只是逐份报告变「已过期」）；若要全市场报告都保持新鲜，
     需要把该窗口放宽到 72~168h，否则 12h 一轮的刷新总量远超机器吞吐。
+    线上部署已按 72h 配置（见 `.env` 的 `POOL_ANALYSIS_MAX_AGE_HOURS`）。
 - **未分析个股的本交易日四价**：`GET /analysis/forecast` 的 `today_prediction` 依次取全量四价文件、
   次日预测台账，且只在 `target_date == 今天` 时采用；取不到就继续按 `anchorUnfinishedToday`
   显示「今日尚未收盘」提示，**不做外推**。
@@ -218,3 +227,40 @@ KPI（n=3，§8 有样本量声明）：
   状态文件中历史遗留的 `active_engine="fallback"` 会自动按 `engine` 继续（不回落 Kronos）。
 - **不是引擎档的降级层**：`listing-prior`（§10，新股统计先验）仍保留，
   仅用于全量覆盖审计的 `degraded` 区分，不参与引擎优先级与降级判定。
+
+## 12. 前置类目影响评估（2026-11-06）
+
+生成下一交易日 OHLC 前必须先完成外盘 / 类目评估，评估结果是定价的必要输入，
+而不是事后备注。实现见 `src/services/quant/category_impact_assessment.py`。
+
+### 12.1 执行顺序（强制）
+
+1. **前置评估**：读取最近一次盘前分析（`PreMarketAnalysisService`）的美股 / 亚太 /
+   大宗 / 汇率快照，结合 `StockCategoryService.get_category_market_trends()` 的
+   类目联动模型，计算各类目的动量、影响权重与方向偏置，落盘
+   `data/category_impact_assessment.json`。
+2. **闸门**：外盘整体快照缺失（`status=missing`）时，`next_day_four_price_all.build_all()`
+   与个股评分快照直接返回阻断结果，**不写四价文件、不写台账**。
+   单个类目缺失只降级为中性，不阻断。
+3. **生成**：把评估报告透传给 `predict_ohlc(assessment=...)`，按股票所属类目的
+   `bias_pct` 对展示四价做受限方向偏置（不含 `model_raw_*` / `raw_*` 对照口径，
+   不作用于 `listing-prior` 新股先验）。
+4. **校验**：生成后逐只比对「预测涨跌方向」与「类目评估方向」，
+   中性死区沿用 `KRONOS_NEXT_DAY_GRADE_FLAT_PCT`。方向相反但幅度超过偏置上限的，
+   记为 `overridden`（模型强信号覆盖受限偏置，可解释，不计入失败率）。
+   一致性低于 `NEXT_DAY_CATEGORY_ASSESSMENT_CONSISTENCY_MIN`（默认 70%）时，
+   **不覆盖正式产物**（候选写入 `*.rejected.json`），并跳过次日预测台账写入。
+
+### 12.2 口径
+
+- 类目动量：沿用 `get_category_market_trends()` 的指数权重模型。
+- 影响权重：`0.5 × 类目股票占比(归一) + 0.5 × 动量强度(归一)`。
+- 方向偏置：`clip(动量 × NEXT_DAY_CATEGORY_BIAS_SLOPE, ±NEXT_DAY_CATEGORY_BIAS_MAX_PCT) × 影响权重`。
+- 证据字段：产物与个股预测都会带 `assessment_id`、`category_code`、`category_impact`、
+  `category_consistency`，便于复盘「偏置从哪来、方向为什么没对上」。
+
+### 12.3 回滚
+
+- `NEXT_DAY_CATEGORY_ASSESSMENT_GATE=0`：关闭闸门（仅限离线预览 / 排障）。
+- `NEXT_DAY_CATEGORY_BIAS_ENABLED=0`：保留评估与校验，但不改价格。
+- 命令行预览可显式使用 `--no-assessment-gate`，生产任务不要带该参数。

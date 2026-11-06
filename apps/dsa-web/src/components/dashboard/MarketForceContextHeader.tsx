@@ -7,6 +7,7 @@ import {
   type MarketForceStockMetrics,
 } from '../../api/marketForceMap';
 import { uiText } from '../../i18n/translate';
+import { Tooltip } from '../common';
 
 interface MarketForceContextHeaderProps {
   stockCode?: string | null;
@@ -131,6 +132,12 @@ const MarketForceContextDetails: React.FC<{
     async () => (await marketForceMapApi.getStocks([stockCode]))[stockCode],
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
+  // 估值单独一路：势力图快照只覆盖重点股，普通个股的 PE(TTM) 需要按代码现查
+  const { data: valuation } = useSWR(
+    stockCode ? ['market-force-valuation', stockCode] : null,
+    () => marketForceMapApi.getValuation(stockCode),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
   const snapshot = snapshotResponse?.success ? snapshotResponse.data : undefined;
   const stock: MarketForceStockMetrics | undefined = stockDetail;
   const industry = snapshot
@@ -172,6 +179,16 @@ const MarketForceContextDetails: React.FC<{
     stockChange != null && industryChange != null
       ? Number((stockChange - industryChange).toFixed(2))
       : null;
+  const peTtm = num(valuation?.peTtm);
+  // 亏损判定以后端 isLoss 为准（仅由 TTM 为负触发），静态/动态 PE 为负不参与该判定
+  const peTtmIsLoss = valuation?.isLoss ?? (peTtm != null && peTtm < 0);
+  const peTtmLabel = peTtmIsLoss ? '亏损' : peTtm != null && peTtm !== 0 ? peTtm.toFixed(2) : '--';
+  const peTtmTooltip = [
+    '市盈率(TTM)',
+    valuation?.source ? `数据源：${valuation.source}` : null,
+    valuation?.asOf ? `更新：${valuation.asOf}` : null,
+    '静态市盈率为负不代表 TTM 亏损',
+  ].filter(Boolean).join('；');
 
   // tone 只对「方向性指标」（净流入 / 净买 / 变动金额）套用涨红跌绿；
   // 持仓占比、融资余额这类非方向性数值保持中性，避免「2.60% 持仓占比」被误读成上涨。
@@ -264,6 +281,19 @@ const MarketForceContextDetails: React.FC<{
               changePct={displayChange}
               color={displayPriceColor}
             />
+          ) : null}
+          {valuation ? (
+            <Tooltip content={peTtmTooltip} side="top">
+              <span
+                data-testid="market-force-pe-ttm"
+                className="flex flex-col justify-center leading-none"
+              >
+                <span className="text-[9px] text-muted-text">市盈(TTM)</span>
+                <span className="mt-0.5 font-mono text-xs font-bold tabular-nums text-foreground">
+                  {peTtmLabel}
+                </span>
+              </span>
+            </Tooltip>
           ) : null}
         </span>
       </div>

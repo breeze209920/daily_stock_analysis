@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 import time
-from typing import Dict, Set
+from typing import Dict, Optional, Set
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jose import JWTError, jwt
@@ -47,6 +47,8 @@ class ConnectionManager:
         self._stock_subscribers: Dict[str, Set[str]] = {}
         # stock_code -> [user_id, ...]（爬虫 OHLC 产物订阅）
         self._crawler_subscribers: Dict[str, Set[str]] = {}
+        # user_id -> 中控台当前查看的个股（空表示未聚焦）
+        self._focus_stocks: Dict[str, str] = {}
         # user_id -> 是否开启爬虫推送（前端 crawler_control）
         self._crawler_enabled: Dict[str, bool] = {}
 
@@ -73,6 +75,7 @@ class ConnectionManager:
         for stock_code in list(self._crawler_subscribers.keys()):
             self.unsubscribe_crawler(user_id, stock_code)
         self._crawler_enabled.pop(user_id, None)
+        self._focus_stocks.pop(user_id, None)
 
     async def send_to_user(self, user_id: str, message: dict) -> None:
         """发送消息给用户"""
@@ -112,6 +115,22 @@ class ConnectionManager:
     def get_all_subscribed_stocks(self) -> Set[str]:
         """获取当前所有被订阅的股票"""
         return set(self._stock_subscribers.keys())
+
+    # ── 聚焦个股（中控台当前查看的那只）────────────────────────────────────
+    # 全量订阅超过 20 只时，行情循环会退到「5s 一轮 + 10s 快照缓存」，
+    # 中控台的价格因此要 10s 以上才跳一次。前端把当前查看的个股报上来，
+    # 行情循环就能给它单独走 0.5s 快通道，其余股票维持廉价节奏。
+    def set_focus_stock(self, user_id: str, stock_code: Optional[str]) -> None:
+        """记录用户正在查看的个股；传空值即清除（同一用户同一时刻只看一只）。"""
+        code = str(stock_code or "").strip()
+        if code:
+            self._focus_stocks[user_id] = code
+        else:
+            self._focus_stocks.pop(user_id, None)
+
+    def get_focus_stocks(self) -> Set[str]:
+        """当前所有用户正在查看的个股（自动去重）。"""
+        return set(self._focus_stocks.values())
 
     # ── 爬虫 OHLC 推送 ────────────────────────────────────────────────────
     def set_crawler_enabled(self, user_id: str, enabled: bool) -> None:
@@ -444,6 +463,12 @@ async def websocket_endpoint(
                 codes = message.get("codes", [])
                 for code in codes:
                     manager.unsubscribe_stock(user_id, code)
+
+            elif msg_type == "focus_stock":
+                # 中控台聚焦个股：只影响推送节奏，不代替 subscribe_stock
+                code = str(message.get("code") or "").strip()
+                manager.set_focus_stock(user_id, code or None)
+                await websocket.send_json({"type": "focus_stock_ack", "code": code})
 
             elif msg_type == "crawler_control":
                 enabled = bool(message.get("enabled"))

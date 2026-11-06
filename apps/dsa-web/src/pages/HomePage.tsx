@@ -471,6 +471,8 @@ const HomePage: React.FC = () => {
   ).trim();
   const { quote: consoleLiveQuote } = useRealtimeQuote(
     isMarketReviewHistoryReport ? null : consoleStockCode || null,
+    // 中控台当前查看的个股：后端据此走 0.5s 行情快通道，价格不再被全量订阅的 5s/10s 节奏拖慢
+    { focus: true },
   );
   const consoleStockPrice = typeof consoleLiveQuote?.price === 'number'
     ? consoleLiveQuote.price

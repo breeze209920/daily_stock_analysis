@@ -9,7 +9,7 @@
  * 供数走 `GET /api/v1/intraday/deviation-guard/{state,alerts}`，面板只读展示；
  * 「立即校验」走 `POST /api/v1/intraday/deviation-guard/run`，默认不重复推送。
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import useSWR from 'swr';
 import {
   Activity,
@@ -27,6 +27,7 @@ import {
   type SecondaryForecast,
 } from '../../api/intraday';
 import { DashboardPanelHeader, DashboardStateBlock } from '../dashboard';
+import { normalizeT0Code, useT0Store } from '../../stores/t0Store';
 
 interface PredictionDeviationGuardPanelProps {
   onSelectStock?: (code: string, name?: string) => void;
@@ -260,12 +261,24 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
   const [runResult, setRunResult] = useState<DeviationGuardRunResult | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
 
+  // 每个用户自动取各自 T+0 实时监控矩阵作为核检范围
+  const t0Watchlist = useT0Store((s) => s.t0Watchlist);
+  const monitorCodes = useMemo(
+    () => t0Watchlist.map((code) => normalizeT0Code(code)).filter(Boolean),
+    [t0Watchlist],
+  );
+  const monitorCodesKey = monitorCodes.join(',');
+
   const { data, error, isLoading, mutate } = useSWR<GuardPanelData>(
-    visible ? ['prediction-deviation-guard'] : null,
+    visible ? ['prediction-deviation-guard', monitorCodesKey] : null,
     async () => {
       const [state, alerts] = await Promise.all([
         intradayApi.getDeviationState(),
-        intradayApi.getDeviationAlerts({ days: 1, limit: 50 }),
+        intradayApi.getDeviationAlerts({
+          days: 1,
+          limit: 50,
+          codes: monitorCodes.length > 0 ? monitorCodes : undefined,
+        }),
       ]);
       return { state, alerts };
     },
@@ -311,7 +324,11 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
     setRunning(true);
     setRunError(null);
     try {
-      const result = await intradayApi.runDeviationGuard({ force: true, notify: false });
+      const result = await intradayApi.runDeviationGuard({
+        codes: monitorCodes.length > 0 ? monitorCodes : undefined,
+        force: true,
+        notify: false,
+      });
       setRunResult(result);
       await mutate();
     } catch {
@@ -411,6 +428,12 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
         >
           {scheduleStateLabel}
         </span>
+        <span
+          data-testid="deviation-guard-scope"
+          className={monitorCodes.length > 0 ? 'text-foreground' : 'text-muted-text'}
+        >
+          核检范围：{monitorCodes.length > 0 ? `我的 T+0 监控 ${monitorCodes.length} 只` : '默认盯盘池'}
+        </span>
         <span>窗口 {state?.window ?? '09:55-14:50'}</span>
         <span>错过由 60s 轮询补跑至 14:50</span>
       </div>
@@ -459,7 +482,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
             compact
             icon={<ShieldCheck className="h-5 w-5 text-success" />}
             title="今日暂无预测偏差预警"
-            description="交易日 09:55 会比对固定预测四价与真实开盘/高低/现价；超过阈值才生成告警并触发二次推演。"
+            description="交易日 09:55 会自动核检你的 T+0 实时监控矩阵：比对固定预测四价与真实开盘/高低/现价，超过阈值才生成告警并触发二次推演。"
           />
         </div>
       ) : (

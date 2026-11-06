@@ -63,6 +63,7 @@ class AnalysisService:
         portfolio_context: Optional[Dict[str, Any]] = None,
         report_language: Optional[str] = None,
         config: Optional[Any] = None,
+        risk_bypass: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """
         执行股票分析
@@ -118,6 +119,7 @@ class AnalysisService:
                 analysis_skills=skills,
                 analysis_phase=analysis_phase,
                 portfolio_context=portfolio_context,
+                risk_bypass=risk_bypass,
             )
 
             # 确定报告类型 (API: simple/detailed/full/brief -> ReportType)
@@ -228,6 +230,8 @@ class AnalysisService:
                 "current_price": result.current_price,
                 "change_pct": result.change_pct,
                 "model_used": getattr(result, "model_used", None),
+                "risk_blocked": bool(getattr(result, "risk_blocked", False)),
+                "risk_blocked_reason": getattr(result, "risk_blocked_reason", None),
                 "market_phase_summary": market_phase_summary,
             },
             "summary": {

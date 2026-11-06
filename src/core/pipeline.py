@@ -193,6 +193,7 @@ class StockAnalysisPipeline:
         analysis_skills: Optional[List[str]] = None,
         analysis_phase: str = "auto",
         portfolio_context: Optional[Dict[str, Any]] = None,
+        risk_bypass: bool = False,
         daily_market_context_enabled: Optional[bool] = None,
         daily_market_context_allow_generate: bool = True,
     ):
@@ -216,6 +217,9 @@ class StockAnalysisPipeline:
         self.analysis_skills = list(analysis_skills) if analysis_skills is not None else None
         self.analysis_phase = analysis_phase or "auto"
         self.portfolio_context = dict(portfolio_context) if isinstance(portfolio_context, dict) else None
+        # 公共池预热专用：风控 REJECT 时仍继续分析，并在结果上打 risk_blocked 标记。
+        # 默认关闭，只由 scripts/pool_report_warmup.py --risk-bypass 打开。
+        self.risk_bypass = bool(risk_bypass)
         self.daily_market_context_enabled = (
             bool(getattr(self.config, "daily_market_context_enabled", True))
             if daily_market_context_enabled is None
@@ -522,6 +526,8 @@ class StockAnalysisPipeline:
             )
 
             # 企业级增强：前置风控与黑名单拦截 (如果命中黑名单或风控，直接终止分析，节省大模型 Token)
+            # 例外：公共池预热（risk_bypass=True）不在风控上短路，只在结果上打 risk_blocked 标记。
+            risk_bypass_reason: Optional[str] = None
             risk_result = risk_control_service.check_stock(
                 code=code,
                 stock_name=stock_name,
@@ -529,15 +535,20 @@ class StockAnalysisPipeline:
                 fundamental_context=fundamental_context
             )
             if not risk_result.passed and risk_result.risk_level == 'REJECT':
-                logger.warning(f"{stock_name}({code}) 被风控系统拦截，放弃分析: {risk_result.reason}")
-                return AnalysisResult(
-                    code=code,
-                    name=stock_name,
-                    sentiment_score=0,
-                    trend_prediction="看空",
-                    operation_advice="观望",
-                    success=False,
-                    error_message=f"触发风控拦截: {risk_result.reason}"
+                if not self.risk_bypass:
+                    logger.warning(f"{stock_name}({code}) 被风控系统拦截，放弃分析: {risk_result.reason}")
+                    return AnalysisResult(
+                        code=code,
+                        name=stock_name,
+                        sentiment_score=0,
+                        trend_prediction="看空",
+                        operation_advice="观望",
+                        success=False,
+                        error_message=f"触发风控拦截: {risk_result.reason}"
+                    )
+                risk_bypass_reason = risk_result.reason
+                logger.warning(
+                    f"{stock_name}({code}) 被风控系统拦截，预热旁路放行（报告标记 risk_blocked）: {risk_result.reason}"
                 )
 
             # P0: write-only snapshot, fail-open, no read dependency on this table.
@@ -602,7 +613,7 @@ class StockAnalysisPipeline:
             if use_agent:
                 logger.info(f"{stock_name}({code}) 启用 Agent 模式进行分析")
                 self._emit_progress(58, f"{stock_name}：正在切换 Agent 分析链路")
-                return self._analyze_with_agent(
+                agent_result = self._analyze_with_agent(
                     code,
                     report_type,
                     query_id,
@@ -617,6 +628,7 @@ class StockAnalysisPipeline:
                     portfolio_context=portfolio_context,
                     kronos_prediction=kronos_prediction,
                 )
+                return self._apply_risk_bypass_note(agent_result, risk_bypass_reason)
 
             # Step 4: 多维度情报搜索（最新消息+风险排查+业绩预期）
             news_context = None
@@ -813,6 +825,7 @@ class StockAnalysisPipeline:
                 # 手动挂载定量打分引擎的结果到 AnalysisResult，以便渲染
                 if result and hasattr(result, 'quant_score_result'):
                     result.quant_score_result = enhanced_context.get("quant_score_result")
+                result = self._apply_risk_bypass_note(result, risk_bypass_reason)
 
                 llm_duration_ms = int((time.monotonic() - llm_started_at) * 1000)
                 record_llm_run(
@@ -962,6 +975,28 @@ class StockAnalysisPipeline:
             logger.error(f"{stock_name}({code}) 分析失败: {e}")
             logger.exception(f"{stock_name}({code}) 详细错误信息:")
             return None
+
+    def _apply_risk_bypass_note(
+        self,
+        result: Optional[AnalysisResult],
+        reason: Optional[str],
+    ) -> Optional[AnalysisResult]:
+        """预热旁路：风控 REJECT 时给结果打 risk_blocked 标记并补一句风险提示。
+
+        只在 ``risk_bypass=True`` 且风控确实拒绝时生效；其余情况原样返回，
+        保证正常分析链路（API 用户点开的分析、定时任务）没有任何行为变化。
+        """
+        if not result or not reason:
+            return result
+        result.risk_blocked = True
+        result.risk_blocked_reason = reason
+        note = (
+            f"【风控旁路】该标的在风控系统中被拒绝：{reason}。"
+            "本报告由公共池预热生成，仅用于覆盖与信息展示，不作为交易依据。"
+        )
+        if note not in (result.risk_warning or ""):
+            result.risk_warning = f"{result.risk_warning}\n{note}".strip() if result.risk_warning else note
+        return result
 
     def _enhance_context(
         self,

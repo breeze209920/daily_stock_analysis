@@ -15,9 +15,12 @@ from src.storage import DatabaseManager
 
 
 @pytest.fixture()
-def db_manager():
+def db_manager(tmp_path):
+    # 内存库在 StaticPool 连接被回收后即销毁，CI 上会在 session.refresh 时丢表；
+    # 用临时文件库保证跨连接的表结构持久。
     DatabaseManager.reset_instance()
-    db = DatabaseManager(db_url="sqlite:///:memory:")
+    db_url = "sqlite:///" + (tmp_path / "locked_stock.db").as_posix()
+    db = DatabaseManager(db_url=db_url)
     yield db
     DatabaseManager.reset_instance()
 

@@ -64,7 +64,13 @@ class MainScheduleModeTestCase(unittest.TestCase):
         self.env_path.write_text("STOCK_LIST=600519\n", encoding="utf-8")
         self.original_cwd = os.getcwd()
         os.chdir(self.temp_dir.name)
-        self.env_patch = patch.dict(os.environ, {"ENV_FILE": str(self.env_path)}, clear=False)
+        # 调度任务集合断言只覆盖本文件约定的任务；盘中偏差护栏默认开启，
+        # 这里显式关闭，避免其注册的轮询任务改变 background_tasks 数量。
+        self.env_patch = patch.dict(
+            os.environ,
+            {"ENV_FILE": str(self.env_path), "PREDICTION_DEVIATION_GUARD_ENABLED": "0"},
+            clear=False,
+        )
         self.env_patch.start()
         Config.reset_instance()
         root_logger = logging.getLogger()
