@@ -721,9 +721,9 @@ def _close_mode() -> str:
 def _close_blend_k() -> float:
     """``blend`` 口径下模型收盘的权重（0 = 纯昨收，1 = 纯模型）；默认 0.5 保持既有行为。
 
-    2026-11-05 全量台账复核（n=69,993，其中 engine 档 68,704，10-19~11-05，见
+    2026-11-05 全量台账复核（n=75,245，其中 engine 档 73,846，10-19~11-05，见
     ``docs/agent-dashboard/ohlc-prediction-accuracy-evaluation-2026-11-05.md``）：
-    固定 0.5 的收盘 MAPE 2.967%，k=0.20 为 2.755%，k=0 为 2.72%；k=0.5 在上涨日
+    固定 0.5 的收盘 MAPE 2.973%，k=0.20 为 2.750%，k=0 为 2.740%；k=0.5 在上涨日
     明显变差（11-02 4.24%、11-04 3.78%）。10-30 定 0.5 的样本只覆盖下跌趋势窗口，
     属 regime 过拟合，故把权重显式化为可配置项，默认不变，便于线上按复核结论调整。
     """
@@ -890,6 +890,8 @@ def predict_ohlc(
     collect_engine: bool = False,
     preset_df: Any = None,
     error_out: Optional[Dict[str, Any]] = None,
+    assessment: Optional[Dict[str, Any]] = None,
+    enforce_assessment: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """取某只股票的「甲乙K线分析」次日预测四价。
 
@@ -907,7 +909,29 @@ def predict_ohlc(
     ``error_out``：可选出参。返回 ``None`` 时把失败原因（数据源告警 / 引擎门槛 /
     异常信息）写进 ``error_out["reason"]``，供批量任务把「为什么这只算不出来」落进清单，
     不再只剩统一的 ``prediction_unavailable``。
+
+    ``assessment``：前置类目影响评估结果（见 ``category_impact_assessment``）。传入后按
+    所属类目的 ``bias_pct`` 对展示四价做受限方向偏置，并把类目方向与预测方向的一致性
+    写入 ``category_consistency``。
+
+    ``enforce_assessment=True``（生产全量/个股链路使用）：未传 ``assessment`` 时先从持久化
+    报告加载；外盘整体快照缺失则直接返回 ``None``，不得在未完成前置评估的情况下生成四价。
     """
+    if enforce_assessment and not assessment:
+        from src.services.quant.category_impact_assessment import (
+            ensure_assessment,
+            gate_enabled,
+        )
+
+        if gate_enabled():
+            assessment, gate_error = ensure_assessment()
+            if assessment is None:
+                if error_out is not None:
+                    error_out["reason"] = f"pre_assessment_missing: {gate_error}"
+                logger.warning(
+                    "[JiayiScore] %s 前置类目影响评估缺失，阻断四价生成: %s", code, gate_error
+                )
+                return None
     summary: Optional[Dict[str, Any]] = None
     source = ""
     # 预测锚点日 / 目标交易日：必须与四价一起透出。
@@ -1081,10 +1105,55 @@ def predict_ohlc(
             band_meta_out=band_meta,
         )
     prev_close = _num("last_close")
+
+    # ── 前置类目影响评估 → OHLC 必要输入 ──
+    # 评估给出的方向偏置必须进入定价，而不是只做留痕；偏置只作用于展示四价（不含
+    # model_raw_* / raw_* 对照口径），且新股统计先验不参与交易性修正。
+    impact: Optional[Dict[str, Any]] = None
+    applied_bias_pct = 0.0
+    if assessment:
+        from src.services.quant.category_impact_assessment import (
+            category_bias_pct,
+            consistency_for_change,
+            resolve_category_impact,
+        )
+
+        impact = resolve_category_impact(assessment, code)
+        if impact and source != "listing-prior" and _four_price_mode != "raw":
+            applied_bias_pct = category_bias_pct(assessment, code)
+            if applied_bias_pct and None not in (display_open, display_high, display_low, display_close):
+                factor = 1.0 + applied_bias_pct / 100.0
+                display_open *= factor
+                display_high *= factor
+                display_low *= factor
+                display_close *= factor
+                display_open, display_high, display_low, display_close = _finalize_display_prices(
+                    code,
+                    display_open,
+                    display_high,
+                    display_low,
+                    display_close,
+                    prev_close=prev_close,
+                    # 偏置是中心平移，不再二次做幅度收缩
+                    band_calibration=False,
+                    skip_price_limit=prior_no_limit,
+                )
+
     display_change_pct = (
         (display_close / prev_close - 1.0) * 100.0
         if display_close is not None and prev_close else _num("next_day_change_pct")
     )
+    if assessment and impact:
+        if source == "listing-prior":
+            category_consistency = {
+                "status": "skipped",
+                "reason": "listing_prior_source",
+                "category_code": impact.get("category_code"),
+            }
+        else:
+            category_consistency = consistency_for_change(display_change_pct, impact)
+    else:
+        category_consistency = {"status": "skipped", "reason": "no_category_assessment"}
 
 # ⚠️ 重要（勿删）：calibrated_*/raw_* 是旧校准口径的对照字段，
 # 融合方案上线后仍保留，用于三线对比（模型原始 / 旧校准 / 融合）与回滚。
@@ -1132,6 +1201,22 @@ def predict_ohlc(
         # 前端据此渲染「数据截至 / 预测」两个标签，与四价同源，避免口径混装。
         "as_of_date": anchor_day,
         "target_date": target_day,
+        # 前置类目影响评估留痕：类目方向 / 权重 / 实际生效偏置，以及预测方向一致性。
+        "category_code": impact.get("category_code") if impact else None,
+        "category_name": impact.get("category_name") if impact else None,
+        "category_impact": (
+            {
+                "direction": impact.get("direction"),
+                "momentum_score": impact.get("momentum_score"),
+                "impact_weight": impact.get("impact_weight"),
+                "bias_pct": impact.get("bias_pct"),
+                "applied_bias_pct": round(applied_bias_pct, 4),
+            }
+            if impact
+            else None
+        ),
+        "category_consistency": category_consistency,
+        "assessment_id": assessment.get("assessment_id") if assessment else None,
         "note": (
             (
                 f"新股统计先验（listing-prior-v1）：上市第 {prior_meta.get('age')} 个交易日，"
@@ -2057,6 +2142,45 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
     ladder_by_code = {str(r.get("code") or "").strip(): r for r in ladder_rows if r.get("code")}
 
     codes = _collect_targets(quant_universe, ladder_rows)
+
+    # 前置类目影响评估：个股/面板/引擎全链路共用同一份报告，避免逐只重复构建。
+    # 外盘整体快照缺失时按生产闸门口径直接阻断，不产出任何四价预测。
+    from src.services.quant.category_impact_assessment import (
+        ensure_assessment,
+        gate_enabled,
+        summarize_consistency,
+    )
+
+    assessment: Optional[Dict[str, Any]] = None
+    assessment_error = ""
+    if gate_enabled():
+        try:
+            assessment, assessment_error = ensure_assessment()
+        except Exception as exc:  # noqa: BLE001
+            assessment_error = f"{type(exc).__name__}: {exc}"
+            logger.warning("[JiayiScore] 前置类目影响评估失败: %s", exc)
+    if assessment is None and gate_enabled():
+        logger.error("[JiayiScore] 前置类目影响评估缺失，阻断快照构建: %s", assessment_error)
+        payload = {
+            "success": False,
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "trade_date": (ladder_rows[0].get("trade_date") if ladder_rows else None),
+            "elapsed_seconds": round(time.time() - started, 2),
+            "blocked_reason": f"pre_assessment_missing: {assessment_error}",
+            "assessment": {"status": "missing", "reason": assessment_error},
+            "consistency": {"status": "skipped", "reason": "assessment_missing"},
+            "counts": {
+                "total": 0,
+                "prediction_panel": 0,
+                "prediction_engine": 0,
+                "prediction_missing": len(codes),
+                "fundamental_covered": 0,
+            },
+            "items": {},
+        }
+        # 不覆盖上一版快照：未完成前置评估时不产出新的个股四价。
+        return payload
+
     # 面板口径（Kronos，慢）只给重点集：涨停梯队（打板要看）+ 价值分最高的前 N 只
     ladder_codes = [c for c in ladder_by_code if c in codes]
     if _PANEL_UNLIMITED:
@@ -2083,6 +2207,7 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
     comprehensive_baseline = (sum(_scores) / len(_scores)) if _scores else 50.0
 
     items: Dict[str, Dict[str, Any]] = {}
+    consistency_items: Dict[str, Dict[str, Any]] = {}
     panel_used = 0
     engine_used = 0
     failed: List[str] = []
@@ -2090,9 +2215,13 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
         row = quant_universe.get(code)
         ladder_row = ladder_by_code.get(code)
         tier = "panel" if code in panel_codes else "engine"
-        pred = predict_ohlc(code, tier=tier, collect_engine=True)
+        pred = predict_ohlc(
+            code, tier=tier, collect_engine=True, assessment=assessment
+        )
         if pred is None and tier == "panel":
-            pred = predict_ohlc(code, tier="engine", collect_engine=True)
+            pred = predict_ohlc(
+                code, tier="engine", collect_engine=True, assessment=assessment
+            )
         if pred is not None and not pred.get("prev_close"):
             # 涨停股当日收盘价即次日前收：量化快照未覆盖该标的时用涨停价兜底
             pred["prev_close"] = (ladder_row or {}).get("price") or (row or {}).get("close")
@@ -2102,6 +2231,10 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
             panel_used += 1
         else:
             engine_used += 1
+        if pred is not None:
+            consistency_items[code] = {
+                "category_consistency": pred.get("category_consistency"),
+            }
         name = (row or {}).get("name") or (ladder_row or {}).get("name") or ""
         items[code] = compose(
             code=code,
@@ -2143,6 +2276,16 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
         "fundamental_reason": _fundamental_reason,
         "fundamental_source": _fundamental_source,
         "rating_bands": [{"floor": f, "rating": g, "label": label} for f, g, label in RATING_BANDS],
+        "assessment": {
+            "assessment_id": (assessment or {}).get("assessment_id"),
+            "status": (assessment or {}).get("status", "skipped"),
+            "report": (assessment or {}).get("report"),
+        }
+        if assessment
+        else {"status": "skipped", "reason": "no_assessment"},
+        "consistency": summarize_consistency(consistency_items)
+        if assessment
+        else {"status": "skipped", "reason": "no_assessment"},
         "items": items,
     }
     _write_snapshot(payload)

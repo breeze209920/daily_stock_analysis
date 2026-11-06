@@ -539,25 +539,23 @@ def _guard_volume_amount(con, code: str, d: pd.DataFrame) -> pd.DataFrame:
         v, a, c = float(vol.iloc[pos]), float(amt.iloc[pos]), float(close.iloc[pos])
         nv, na = v, a
         fixed = False
-        if ref_vol and ref_vol > 0:
-            r = v / ref_vol
-            if 0.005 <= r <= 0.02:
-                nv, fixed = v * 100, True
-            elif 50 <= r <= 200:
-                nv, fixed = v / 100, True
-        if not fixed and ref_amt and ref_amt > 0:
-            r = a / ref_amt
-            if 0.005 <= r <= 0.02:
-                na, fixed = a * 100, True
-            elif 50 <= r <= 200:
-                na, fixed = a / 100, True
-        ok = nv > 0 and na > 0 and 0.5 <= (na / nv) / c <= 2
-        if fixed and ok:
+        # 主判据用「均价 = amount/volume ≈ close」不变量，枚举常见的 ±100 倍口径差：
+        # 成交量「手→股」、成交额「万元→元」。旧实现要求「当日量 / 库内量中位数」落在
+        # [0.005, 0.02] 才判「volume 偏小 100 倍」，放量日（当日量是平时的数倍）比值会跑出
+        # 该区间，于是把合法行按「不自洽」丢弃 —— 2026-11-06 全市场补跑实测 002390 的
+        # 10-30 / 11-02 / 11-03 三行就是这样丢的，补跑后仍有单日缺口。
+        for cand_v, cand_a in ((v * 100, a), (v / 100, a), (v, a * 100), (v, a / 100)):
+            if cand_v > 0 and cand_a > 0 and 0.5 <= (cand_a / cand_v) / c <= 2:
+                nv, na, fixed = cand_v, cand_a, True
+                break
+        if fixed:
             vol_fixed[pos], amt_fixed[pos] = nv, na
             logger.warning(
-                "[量纲互校] %s %s 修正 volume %.0f->%.0f, amount %.0f->%.0f（参照量级 volume中位=%s）",
+                "[量纲互校] %s %s 修正 volume %.0f->%.0f, amount %.0f->%.0f"
+                "（库内量中位=%s，额中位=%s）",
                 code, d["trade_date"].iloc[pos], v, nv, a, na,
                 ("%.0f" % ref_vol) if ref_vol else "无",
+                ("%.0f" % ref_amt) if ref_amt else "无",
             )
         else:
             drop_vals.append(idx)

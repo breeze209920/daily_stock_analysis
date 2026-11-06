@@ -10,6 +10,7 @@ import type {
   DeviationGuardStatus,
   IntradayDeviationAlert,
 } from '../../../api/intraday';
+import { useT0Store } from '../../../stores/t0Store';
 import { PredictionDeviationGuardPanel } from '../PredictionDeviationGuardPanel';
 
 const { stateMock, alertsMock, runMock } = vi.hoisted(() => ({
@@ -102,6 +103,7 @@ describe('PredictionDeviationGuardPanel', () => {
     stateMock.mockReset();
     alertsMock.mockReset();
     runMock.mockReset();
+    useT0Store.setState({ t0Watchlist: [] });
   });
 
   const renderPanel = async (props: { visible?: boolean } = {}) => {
@@ -180,10 +182,31 @@ describe('PredictionDeviationGuardPanel', () => {
 
     fireEvent.click(screen.getByTestId('deviation-guard-run'));
 
-    await waitFor(() => expect(runMock).toHaveBeenCalledWith({ force: true, notify: false }));
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith(
+      expect.objectContaining({ force: true, notify: false }),
+    ));
     await screen.findByTestId('deviation-guard-run-result');
     expect(screen.getByText(/本轮校验 3 只/)).toBeInTheDocument();
     expect(screen.getByText(/耗时 42ms/)).toBeInTheDocument();
+  });
+
+  it('自动以当前用户的 T+0 监控矩阵作为核检范围', async () => {
+    useT0Store.setState({ t0Watchlist: ['600519', '00700'] });
+    stateMock.mockResolvedValue(status());
+    alertsMock.mockResolvedValue([]);
+    runMock.mockResolvedValue(runResult());
+    await renderPanel();
+    await screen.findByTestId('deviation-guard-empty');
+
+    expect(alertsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ codes: ['600519', '00700'] }),
+    );
+    expect(screen.getByTestId('deviation-guard-scope')).toHaveTextContent('我的 T+0 监控 2 只');
+
+    fireEvent.click(screen.getByTestId('deviation-guard-run'));
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith(
+      expect.objectContaining({ codes: ['600519', '00700'] }),
+    ));
   });
 
   it('不可见时不请求接口', async () => {

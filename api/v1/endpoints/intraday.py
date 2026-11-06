@@ -33,6 +33,10 @@ router = APIRouter()
 #: 单次请求最多允许显式指定的标的数（盯盘是逐只取分钟K + 行情，必须收敛）
 MAX_CODES = 30
 
+#: 偏差校验允许显式指定的标的数上限（与 guard 内部默认 max_codes 对齐）
+MAX_DEVIATION_CODES = 100
+
+
 #: 测试/联调注入点；生产环境保持 None，走 ``get_shared_service()``
 _SERVICE: Optional[Any] = None
 
@@ -46,13 +50,13 @@ def _get_service():
     return get_shared_service()
 
 
-def _normalize_codes(codes: Optional[str]) -> List[str]:
+def _normalize_codes(codes: Optional[str], limit: int = MAX_CODES) -> List[str]:
     seen: List[str] = []
     for raw in str(codes or "").split(","):
         code = raw.strip().upper()
         if code and code not in seen:
             seen.append(code)
-    return seen[:MAX_CODES]
+    return seen[:limit]
 
 
 @router.get("/watch")
@@ -127,13 +131,22 @@ async def get_deviation_guard_alerts(
     trade_date: Optional[str] = Query(default=None, description="交易日 YYYY-MM-DD；缺省=最近 days 天"),
     days: int = Query(default=1, ge=1, le=30, description="回看自然日数（trade_date 缺省时生效）"),
     limit: int = Query(default=50, ge=1, le=200, description="条数上限"),
+    codes: Optional[str] = Query(
+        default=None,
+        description="逗号分隔的 T+0 监控矩阵代码，仅返回这些标的的告警；缺省=当前用户全部告警"),
 ):
-    """偏差告警台账（含二次推演结果，只读）。"""
+    """偏差告警台账（含二次推演结果，只读）。
+
+    登录用户默认只返回自己的告警；显式传入 ``codes`` 时按监控矩阵过滤。
+    """
     from src.services.prediction_deviation_guard import recent_alerts
 
+    wanted = _normalize_codes(codes, MAX_DEVIATION_CODES)
     try:
         items = await run_in_threadpool(
-            lambda: recent_alerts(trade_date=trade_date, days=days, limit=limit))
+            lambda: recent_alerts(
+                trade_date=trade_date, days=days, limit=limit,
+                codes=wanted if codes is not None else None))
     except Exception as exc:  # noqa: BLE001
         logger.exception("[IntradayAPI] 偏差告警读取失败")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -144,14 +157,17 @@ async def get_deviation_guard_alerts(
 async def run_deviation_guard(
     codes: Optional[str] = Query(
         default=None,
-        description=f"逗号分隔股票代码（最多 {MAX_CODES} 只）；缺省=盯盘池/今日有预测标的"),
+        description=f"逗号分隔股票代码（最多 {MAX_DEVIATION_CODES} 只）；缺省=当前用户 T+0 监控矩阵/盯盘池"),
     notify: bool = Query(default=True, description="是否推送告警通知"),
     force: bool = Query(default=False, description="忽略 09:55 时间窗与当日已跑标记（排障用）"),
 ):
-    """手动执行一轮「开盘 25 分钟预测校验 + 二次推演」。"""
+    """手动执行一轮「开盘 25 分钟预测校验 + 二次推演」。
+
+    缺省检查范围由后端按当前登录用户的 T+0 实时监控矩阵自动解析。
+    """
     from src.services.prediction_deviation_guard import run_guard
 
-    wanted = _normalize_codes(codes)
+    wanted = _normalize_codes(codes, MAX_DEVIATION_CODES)
     try:
         result = await run_in_threadpool(
             lambda: run_guard(wanted or None, notify=notify, force=force))

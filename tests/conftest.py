@@ -140,6 +140,24 @@ def _disable_next_day_anchor_guard() -> None:
         os.environ[key] = saved
 
 
+@pytest.fixture(autouse=True)
+def _disable_category_assessment_gate() -> None:
+    """单测默认关闭「次日四价前置类目评估闸门」，专项测试自行开启。
+
+    生产入口默认要求先产出外盘/类目评估报告；测试环境没有盘前分析数据与仓库快照，
+    保持开启会让所有四价/快照单测被闸门阻断。需要验证闸门行为的测试显式设置
+    ``NEXT_DAY_CATEGORY_ASSESSMENT_GATE=1``。
+    """
+    key = "NEXT_DAY_CATEGORY_ASSESSMENT_GATE"
+    saved = os.environ.get(key)
+    os.environ[key] = "0"
+    yield
+    if saved is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = saved
+
+
 _original_call_soon_threadsafe = asyncio.BaseEventLoop.call_soon_threadsafe
 
 

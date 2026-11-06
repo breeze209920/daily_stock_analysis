@@ -227,3 +227,40 @@ KPI（n=3，§8 有样本量声明）：
   状态文件中历史遗留的 `active_engine="fallback"` 会自动按 `engine` 继续（不回落 Kronos）。
 - **不是引擎档的降级层**：`listing-prior`（§10，新股统计先验）仍保留，
   仅用于全量覆盖审计的 `degraded` 区分，不参与引擎优先级与降级判定。
+
+## 12. 前置类目影响评估（2026-11-06）
+
+生成下一交易日 OHLC 前必须先完成外盘 / 类目评估，评估结果是定价的必要输入，
+而不是事后备注。实现见 `src/services/quant/category_impact_assessment.py`。
+
+### 12.1 执行顺序（强制）
+
+1. **前置评估**：读取最近一次盘前分析（`PreMarketAnalysisService`）的美股 / 亚太 /
+   大宗 / 汇率快照，结合 `StockCategoryService.get_category_market_trends()` 的
+   类目联动模型，计算各类目的动量、影响权重与方向偏置，落盘
+   `data/category_impact_assessment.json`。
+2. **闸门**：外盘整体快照缺失（`status=missing`）时，`next_day_four_price_all.build_all()`
+   与个股评分快照直接返回阻断结果，**不写四价文件、不写台账**。
+   单个类目缺失只降级为中性，不阻断。
+3. **生成**：把评估报告透传给 `predict_ohlc(assessment=...)`，按股票所属类目的
+   `bias_pct` 对展示四价做受限方向偏置（不含 `model_raw_*` / `raw_*` 对照口径，
+   不作用于 `listing-prior` 新股先验）。
+4. **校验**：生成后逐只比对「预测涨跌方向」与「类目评估方向」，
+   中性死区沿用 `KRONOS_NEXT_DAY_GRADE_FLAT_PCT`。方向相反但幅度超过偏置上限的，
+   记为 `overridden`（模型强信号覆盖受限偏置，可解释，不计入失败率）。
+   一致性低于 `NEXT_DAY_CATEGORY_ASSESSMENT_CONSISTENCY_MIN`（默认 70%）时，
+   **不覆盖正式产物**（候选写入 `*.rejected.json`），并跳过次日预测台账写入。
+
+### 12.2 口径
+
+- 类目动量：沿用 `get_category_market_trends()` 的指数权重模型。
+- 影响权重：`0.5 × 类目股票占比(归一) + 0.5 × 动量强度(归一)`。
+- 方向偏置：`clip(动量 × NEXT_DAY_CATEGORY_BIAS_SLOPE, ±NEXT_DAY_CATEGORY_BIAS_MAX_PCT) × 影响权重`。
+- 证据字段：产物与个股预测都会带 `assessment_id`、`category_code`、`category_impact`、
+  `category_consistency`，便于复盘「偏置从哪来、方向为什么没对上」。
+
+### 12.3 回滚
+
+- `NEXT_DAY_CATEGORY_ASSESSMENT_GATE=0`：关闭闸门（仅限离线预览 / 排障）。
+- `NEXT_DAY_CATEGORY_BIAS_ENABLED=0`：保留评估与校验，但不改价格。
+- 命令行预览可显式使用 `--no-assessment-gate`，生产任务不要带该参数。
