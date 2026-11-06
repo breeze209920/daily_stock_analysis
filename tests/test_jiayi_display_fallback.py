@@ -54,3 +54,109 @@ def test_display_is_absent_when_no_source_available(monkeypatch) -> None:
     _patch_empty_pool_and_file(monkeypatch, all_fp={})
 
     assert jcs.lookup_scores(["600519"]) == {}
+
+
+def _snapshot_item(close: float) -> dict:
+    return {
+        "code": "600519",
+        "name": "贵州茅台",
+        "composite_score": 80,
+        "confidence": "high",
+        "scored": True,
+        "prediction": {
+            "open": close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "prev_close": close - 0.2,
+            "source": "panel",
+            "as_of_date": "2026-11-06",
+            "target_date": "2026-11-09",
+            "range_low": close - 0.8,
+            "range_high": close + 0.8,
+            "prob_up": 55,
+            "prob_raw": 0.55,
+            "note": "融合四价",
+        },
+        "reasons": ["原评分理由"],
+    }
+
+
+def _ledger_row(close: float, *, tier: str = "kronos") -> dict:
+    return {
+        "stock_code": "600519",
+        "stock_name": "贵州茅台",
+        "as_of_date": "2026-11-06",
+        "target_date": "2026-11-09",
+        "prev_close": close - 0.5,
+        "open": close,
+        "high": close + 2,
+        "low": close - 2,
+        "close": close,
+        "source": tier,
+        "range_low": close - 1.5,
+        "range_high": close + 1.5,
+        "prob_up": 61,
+        "prob_raw": 0.61,
+    }
+
+
+def test_prefer_ledger_overlays_ledger_row(monkeypatch) -> None:
+    """prefer_ledger=True：目标日精确命中台账时，四价/锚点/L3 全部改读入库值（与四强榜同源）。"""
+    snapshot_item = _snapshot_item(99.0)
+    monkeypatch.setattr(jcs, "peek_composite_snapshot", lambda: {"items": {"600519": snapshot_item}})
+    monkeypatch.setattr(
+        "src.services.kronos.next_day_ledger.forecast_for_day",
+        lambda code, day: _ledger_row(100.0),
+    )
+
+    items = jcs.lookup_scores(["600519"], prefer_ledger=True)
+
+    prediction = items["600519"]["prediction"]
+    assert prediction["close"] == 100.0
+    assert prediction["open"] == 100.0
+    assert prediction["prev_close"] == 99.5
+    assert prediction["source"] == "panel"  # 台账 kronos 档 → 面板口径
+    assert prediction["ledger_synced"] is True
+    assert prediction["range_low"] == 98.5
+    assert prediction["range_high"] == 101.5
+    assert prediction["prob_up"] == 61
+    assert prediction["prob_raw"] == 0.61
+    assert prediction["note"].startswith("入库台账口径·与四强榜同源；")
+    assert items["600519"]["reasons"] == ["原评分理由"]
+    # 快照缓存对象不被污染（交易链路等其它读取方仍看到原值）
+    assert snapshot_item["prediction"]["close"] == 99.0
+    assert "ledger_synced" not in snapshot_item["prediction"]
+
+
+def test_prefer_ledger_keeps_original_when_no_ledger_row(monkeypatch) -> None:
+    """台账无该目标日行：保持快照原值，不取 latest、不外推。"""
+    snapshot_item = _snapshot_item(99.0)
+    monkeypatch.setattr(jcs, "peek_composite_snapshot", lambda: {"items": {"600519": snapshot_item}})
+    monkeypatch.setattr(
+        "src.services.kronos.next_day_ledger.forecast_for_day",
+        lambda code, day: None,
+    )
+
+    items = jcs.lookup_scores(["600519"], prefer_ledger=True)
+
+    prediction = items["600519"]["prediction"]
+    assert prediction["close"] == 99.0
+    assert "ledger_synced" not in prediction
+
+
+def test_prefer_ledger_default_off_does_not_touch_ledger(monkeypatch) -> None:
+    """默认 prefer_ledger=False：交易链路口径不变，完全不读台账。"""
+    monkeypatch.setattr(jcs, "peek_composite_snapshot", lambda: {"items": {"600519": _snapshot_item(99.0)}})
+    calls = []
+
+    def _spy(code, day):
+        calls.append((code, day))
+        return _ledger_row(100.0)
+
+    monkeypatch.setattr("src.services.kronos.next_day_ledger.forecast_for_day", _spy)
+
+    items = jcs.lookup_scores(["600519"])
+
+    assert items["600519"]["prediction"]["close"] == 99.0
+    assert calls == []

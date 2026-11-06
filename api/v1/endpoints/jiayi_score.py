@@ -58,12 +58,16 @@ async def get_snapshot(force: bool = Query(default=False, description="强制重
 async def get_stocks(
     codes: str = Query(..., description="股票代码，逗号分隔，如 600825,002733"),
 ):
-    """按代码批量取综合评分；未收录的代码不会出现在返回里。"""
+    """按代码批量取综合评分；未收录的代码不会出现在返回里。
+
+    预测四价开启 ``prefer_ledger``：命中次日预测台账（与四强榜同源）时用入库值覆盖，
+    保证个股栏/中控台与四强榜显示同一组数。交易链路不经此端点，口径不受影响。
+    """
     wanted: List[str] = [c.strip() for c in codes.split(",") if c.strip()]
     if not wanted:
         raise HTTPException(status_code=400, detail="codes 不能为空")
     try:
-        items = lookup_scores(wanted)
+        items = lookup_scores(wanted, prefer_ledger=True)
         meta = snapshot_meta()
         return {
             "success": True,

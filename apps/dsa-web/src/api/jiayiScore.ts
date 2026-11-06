@@ -610,6 +610,11 @@ export interface JiayiPrediction {
   asOfDate?: string | null;
   /** 目标交易日（四价所预测的交易日，YYYY-MM-DD），与四价同源 */
   targetDate?: string | null;
+  /**
+   * 入库台账标记：为 true 时四价/锚点/L3 已被次日预测台账（next_day_forecasts）
+   * 入库值覆盖，与四强榜同源；调用方据此走「同源」展示分支，不再回落实时推理值。
+   */
+  ledgerSynced?: boolean;
   /** 口径说明：四价为融合口径（Kronos 基准 + 市场/新闻修正，已按涨跌停裁剪） */
   note: string;
 }

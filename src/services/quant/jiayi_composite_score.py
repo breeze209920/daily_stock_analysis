@@ -2517,11 +2517,27 @@ def peek_composite_snapshot() -> Dict[str, Any]:
     return snap or {}
 
 
-def lookup_scores(codes: Iterable[str], *, allow_build: bool = False) -> Dict[str, Dict[str, Any]]:
+#: 台账 engine_tier → prediction.source 映射（与评分快照口径一致：kronos 即面板档）
+_LEDGER_TIER_SOURCE = {"kronos": "panel", "listing-prior": "listing-prior"}
+#: 台账覆盖后的口径标注前缀（幂等：重复覆盖不重复叠加）
+_LEDGER_NOTE_PREFIX = "入库台账口径·与四强榜同源；"
+
+
+def lookup_scores(
+    codes: Iterable[str],
+    *,
+    allow_build: bool = False,
+    prefer_ledger: bool = False,
+) -> Dict[str, Dict[str, Any]]:
     """按代码取若干只的综合评分（供列表页/详情页）。
 
     ``allow_build=False``（默认）时只读缓存，绝不触发重算——接口抖动时返回空即可，
     前端按「暂无评分」降级展示。
+
+    ``prefer_ledger=True`` 时，对每只票按 ``prediction.target_date`` 精确匹配次日预测
+    台账（``next_day_forecasts``，与四强榜同源的首写者胜入库值），命中即覆盖
+    四价/锚点/L3 并置 ``ledger_synced=True``；台账无该目标日行则保持原值，
+    不取 latest、不外推。默认 False：交易链路（auto_trader/sim 等）读取口径不变。
     """
     snap = get_composite_snapshot() if allow_build else peek_composite_snapshot()
     items = (snap or {}).get("items") or {}
@@ -2627,6 +2643,56 @@ def lookup_scores(codes: Iterable[str], *, allow_build: bool = False) -> Dict[st
                 "missing_labels": [],
                 "reasons": [_fp_note],
             }
+    if prefer_ledger and result:
+        # 入库台账覆盖（与四强榜同源）：next_day_forecasts 首写者胜、不可变；
+        # 目标日精确匹配命中时，用入库值替换快照/公共池/全量文件的四价与 L3，
+        # 避免「榜单一组数、个股页另一组数」。台账无该目标日行 → 保持原值，绝不外推。
+        # 注意逐票拷贝 item/prediction 再改：result 引用的是快照缓存对象，
+        # 原地修改会污染缓存并波及交易链路等其它读取方。
+        try:
+            from src.services.kronos.next_day_ledger import forecast_for_day
+        except Exception:  # noqa: BLE001 - 台账模块不可用时保持原口径
+            forecast_for_day = None
+        if forecast_for_day is not None:
+            for code in list(result.keys()):
+                item = result[code] or {}
+                prediction = item.get("prediction") or {}
+                target = str(prediction.get("target_date") or "")[:10]
+                if not target:
+                    continue
+                try:
+                    row = forecast_for_day(code, target)
+                except Exception as exc:  # noqa: BLE001 - 单票失败不影响其余
+                    logger.debug("[lookup_scores] 台账覆盖读取失败 %s: %s", code, exc)
+                    continue
+                if not row or str(row.get("target_date") or "")[:10] != target:
+                    continue
+                prices = [row.get(k) for k in ("open", "high", "low", "close")]
+                if not all(isinstance(v, (int, float)) and v == v and v > 0 for v in prices):
+                    continue
+                merged = {
+                    **prediction,
+                    "open": row.get("open"),
+                    "high": row.get("high"),
+                    "low": row.get("low"),
+                    "close": row.get("close"),
+                    "prev_close": row.get("prev_close"),
+                    "as_of_date": row.get("as_of_date"),
+                    # L3 与四价同源覆盖；range_level 台账无此列，保留原值。
+                    # rel_strength_* 是快照期横截面产物，台账没有，不覆盖。
+                    "range_low": row.get("range_low"),
+                    "range_high": row.get("range_high"),
+                    "prob_up": row.get("prob_up"),
+                    "prob_raw": row.get("prob_raw"),
+                    "source": _LEDGER_TIER_SOURCE.get(
+                        str(row.get("source") or "").lower(), "engine"
+                    ),
+                    "ledger_synced": True,
+                }
+                note = str(merged.get("note") or "")
+                if not note.startswith(_LEDGER_NOTE_PREFIX):
+                    merged["note"] = f"{_LEDGER_NOTE_PREFIX}{note}"
+                result[code] = {**item, "prediction": merged}
     return result
 
 

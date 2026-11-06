@@ -1062,7 +1062,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       nextDayRelStrengthIndustryBand: snap.relStrengthIndustryBand ?? undefined,
       nextDayRelStrengthIndustryN: snap.relStrengthIndustryN ?? undefined,
       nextDayRelStrengthIndustryName: snap.relStrengthIndustryName ?? undefined,
-      dataSource: '评分快照',
+      // 数据源标注跟随四价来源：台账覆盖为「入库台账」，否则为「评分快照」
+      dataSource: snap.ledgerSynced ? '入库台账' : '评分快照',
       dataFreshness: {
         asOfDate: snap.asOfDate ?? scoreLookup?.meta?.tradeDate,
         effectiveTradingDate: snap.targetDate,
@@ -1096,7 +1097,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       return liveProjection;
     }
     // 只有「Kronos 面板」快照才与列表页同源；本地引擎兜底档按上面例外处理。
-    if (snap.source !== 'panel') {
+    // 例外：命中入库台账覆盖（ledgerSynced，与四强榜同源）时强制走下方同步分支，
+    // 不再因 source!=='panel'（如台账 engine 档）回退到本卡实时推理四价。
+    if (snap.source !== 'panel' && !snap.ledgerSynced) {
       // 四价仍用本卡实时推理，但横截面强弱与四价来源无关：目标日一致时透出，
       // 让引擎兜底档也能看到全市场 / 行业中性排名；日期不一致则不跨日拼接。
       const sameTarget = Boolean(snap.targetDate && klineTargetDate)
@@ -1128,6 +1131,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     const closeForPct = snap.close;
     return {
       synced: true,
+      // 入库台账标记：四价/锚点/L3 来自次日预测台账（与四强榜同源）
+      ledgerSynced: Boolean(snap.ledgerSynced),
       // 生成时间同步改为快照时间，否则「生成 x」与所显示的四价对不上
       generatedAt: scoreLookup?.meta?.generatedAt ?? data?.generatedAt,
       // 日期也必须跟着四价走：四价读的是评分快照（锚点 10-09、目标 10-12），
@@ -1175,6 +1180,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           snap.relStrengthIndustryN ?? liveSummary.nextDayRelStrengthIndustryN,
         nextDayRelStrengthIndustryName:
           snap.relStrengthIndustryName ?? liveSummary.nextDayRelStrengthIndustryName,
+        // 数据源标注跟随四价来源（spread 的 liveSummary.dataSource 描述的是实时推理，
+        // 与所显示的快照/台账四价不符）：台账覆盖为「入库台账」，否则为「评分快照」。
+        dataSource: snap.ledgerSynced ? '入库台账' : '评分快照',
         nextDayGapPct: undefined,
         maxIntradayAmplitudePct: undefined,
         nextDayPredAmplitudePct: undefined,
@@ -2353,7 +2361,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 }
                 sourceBadge={
                   projection.synced
-                    ? '四价与列表页同源 · 评分快照'
+                    ? (projection.ledgerSynced
+                        ? '四价与四强榜同源 · 入库台账'
+                        : '四价与列表页同源 · 评分快照')
                     : liveForecastIsKronos
                       ? 'Kronos 模型'
                       : undefined

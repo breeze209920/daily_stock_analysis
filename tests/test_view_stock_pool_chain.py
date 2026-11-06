@@ -322,3 +322,39 @@ class ScoreFallbackTests(_TempPoolCase):
         self.assertEqual(prediction["close"], 8.34)
         self.assertEqual(prediction["target_date"], "2026-10-16")
         self.assertIn("公共池", items["600519"]["reasons"][0])
+
+    def test_lookup_scores_prefer_ledger_overrides_pool_forecast(self):
+        """prefer_ledger=True：目标日精确命中台账时，入库值覆盖公共池 forecast（与四强榜同源）。"""
+        from src.services.quant import jiayi_composite_score as jcs
+        from src.services.kronos import next_day_ledger
+
+        stock_pool.upsert_stock(
+            "600519", name="贵州茅台",
+            payload={"forecast": {"open": 8.29, "high": 8.48, "low": 8.2, "close": 8.34,
+                                  "prev_close": 8.27, "target_date": "2026-10-16",
+                                  "engine_tier": "kronos", "source": "forecast"}},
+            data_ts=self._fresh_ts(), source="pool_batch",
+        )
+        ledger_row = {
+            "stock_code": "600519", "stock_name": "贵州茅台",
+            "as_of_date": "2026-10-15", "target_date": "2026-10-16",
+            "prev_close": 8.27, "open": 9.0, "high": 9.3, "low": 8.9, "close": 9.2,
+            "source": "engine",
+            "range_low": 8.95, "range_high": 9.25, "prob_up": 58, "prob_raw": 0.58,
+        }
+        prev_peek = jcs.peek_composite_snapshot
+        prev_forecast_for_day = next_day_ledger.forecast_for_day
+        jcs.peek_composite_snapshot = lambda: {"items": {}}
+        next_day_ledger.forecast_for_day = lambda code, day: ledger_row
+        try:
+            items = jcs.lookup_scores(["600519"], prefer_ledger=True)
+        finally:
+            jcs.peek_composite_snapshot = prev_peek
+            next_day_ledger.forecast_for_day = prev_forecast_for_day
+
+        prediction = items["600519"]["prediction"]
+        self.assertEqual(prediction["close"], 9.2)
+        self.assertEqual(prediction["source"], "engine")
+        self.assertEqual(prediction["prob_up"], 58)
+        self.assertTrue(prediction["ledger_synced"])
+        self.assertTrue(prediction["note"].startswith("入库台账口径·与四强榜同源；"))

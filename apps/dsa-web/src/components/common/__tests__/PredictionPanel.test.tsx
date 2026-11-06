@@ -1273,6 +1273,68 @@ describe('PredictionPanel', () => {
     expect(within(scoreCard).getByText('1845.00')).toBeInTheDocument();
   });
 
+  it('renders ledger four prices with the ledger badge when prediction carries ledgerSynced', async () => {
+    // 入库台账覆盖（后端 prefer_ledger）：即使档位是 engine，也必须展示台账那组四价
+    // （与四强榜同源），不再回退到本卡实时推理的 Kronos 四价。
+    getStocksMock.mockResolvedValue({
+      items: {
+        '600519': {
+          code: '600519',
+          name: '贵州茅台',
+          tradeDate: '2026-08-07',
+          compositeScore: 68.2,
+          rating: 'B',
+          ratingLabel: '上涨潜力较强',
+          // 故意与实时那份（开1828 高1885 低1815 收1880）取值不同，
+          // 用于验证详情页四价改读了入库台账值。
+          prediction: {
+            open: 1835,
+            high: 1860,
+            low: 1810,
+            close: 1845,
+            prevClose: 1824.5,
+            source: 'engine',
+            ledgerSynced: true,
+            note: '入库台账口径·与四强榜同源；确定性引擎',
+          },
+          dimensions: {},
+          weightsUsed: {},
+          missingDimensions: [],
+          missingLabels: [],
+          reasons: [],
+        },
+      },
+      missing: [],
+      meta: {
+        available: true,
+        generatedAt: '2026-08-07T15:30:00+08:00',
+        tradeDate: '2026-08-07',
+        counts: {},
+        ttlSeconds: 600,
+        weights: {},
+        ratingBands: [],
+      },
+    });
+    forecastMock.mockResolvedValue(makeResponse({ engineTier: 'kronos' }));
+
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <PredictionPanel stockCode="600519" />
+      </SWRConfig>,
+    );
+
+    const strip = await screen.findByTestId('kronos-next-day-strip');
+    // 台账四价入主显示，badge 标注入库口径
+    await waitFor(() => expect(within(strip).getByText('1835.00')).toBeInTheDocument());
+    expect(within(strip).getByText('1845.00')).toBeInTheDocument();
+    expect(within(strip).getByText('1860.00')).toBeInTheDocument();
+    expect(within(strip).getByText('1810.00')).toBeInTheDocument();
+    expect(within(strip).getByText('四价与四强榜同源 · 入库台账')).toBeInTheDocument();
+    // 实时推理那份（Kronos 开1828/收1880）不再出现在面板里
+    expect(within(strip).queryByText('1828.00')).toBeNull();
+    expect(within(strip).queryByText('1880.00')).toBeNull();
+  });
+
   it('hands the panel context to the hero slot without a collapse flag', async () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>

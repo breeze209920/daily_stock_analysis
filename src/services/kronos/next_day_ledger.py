@@ -1653,6 +1653,9 @@ def forecast_for_day(stock_code: str, target_day: Any):
     与 :func:`latest_forecast` 的区别：后者按 ``target_date DESC`` 取最近一条，盘中拿到
     的可能是**更晚的目标日**；本函数要求目标日精确匹配，用于「本交易日该有的预测四价」。
     取不到（无留存 / 标的非法 / 行不可用）返回 None，绝不外推。
+
+    返回除四价/锚点/档位外，还带 L3 旁路字段（``range_low/range_high/prob_up/prob_raw``），
+    供「入库口径」调用方连同区间/概率一起透出，避免四价与 L3 混用两套来源。
     """
     code = _canonical_code(stock_code)
     day = _iso_day(target_day)
@@ -1662,7 +1665,8 @@ def forecast_for_day(stock_code: str, target_day: Any):
     try:
         row = conn.execute(
             "SELECT stock_code, stock_name, as_of_date, target_date, anchor_close, "
-            "pred_open, pred_high, pred_low, pred_close, engine_tier "
+            "pred_open, pred_high, pred_low, pred_close, engine_tier, "
+            "range_low, range_high, prob_up, prob_raw "
             "FROM next_day_forecasts "
             "WHERE stock_code = ? AND target_date = ? "
             "AND unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0 "
@@ -1682,6 +1686,10 @@ def forecast_for_day(stock_code: str, target_day: Any):
             "low": row["pred_low"],
             "close": row["pred_close"],
             "source": row["engine_tier"],
+            "range_low": row["range_low"],
+            "range_high": row["range_high"],
+            "prob_up": row["prob_up"],
+            "prob_raw": row["prob_raw"],
         }
     finally:
         conn.close()

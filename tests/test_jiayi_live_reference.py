@@ -127,3 +127,35 @@ def test_partial_reference_does_not_borrow_snapshot_values():
     assert item["prediction"]["high"] is None and item["prediction"]["low"] is None
     assert item["monitor"]["compare"]["open_pct"] is None
     assert "prediction_unavailable" in [w["code"] for w in item["monitor"]["warnings"]]
+
+
+def test_stocks_endpoint_enables_prefer_ledger(monkeypatch):
+    """个股栏/中控台走的 /stocks：必须向 lookup_scores 传 prefer_ledger=True（入库口径）。"""
+    captured = {}
+
+    def _lookup(codes, **kwargs):
+        captured.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(ep, "lookup_scores", _lookup)
+    monkeypatch.setattr(ep, "snapshot_meta", lambda: {})
+
+    payload = asyncio.run(ep.get_stocks(codes="600001"))
+
+    assert captured.get("prefer_ledger") is True
+    assert payload["success"] is True
+
+
+def test_live_endpoint_does_not_enable_prefer_ledger(monkeypatch):
+    """/live 保持原契约：只传 codes，不带 prefer_ledger（对照由调用方 ref_* 决定）。"""
+    captured = {}
+
+    def _lookup(codes, **kwargs):
+        captured.update(kwargs)
+        return {c: SNAPSHOT[c] for c in codes if c in SNAPSHOT}
+
+    monkeypatch.setattr(ep, "lookup_scores", _lookup)
+
+    _call()
+
+    assert "prefer_ledger" not in captured
