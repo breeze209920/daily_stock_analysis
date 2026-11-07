@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CONSOLE_WATERMARK_DEFAULTS,
   CONSOLE_WATERMARK_LIMITS,
+  CONSOLE_WATERMARK_IRREGULAR_MIN_GAP,
   CONSOLE_WATERMARK_PREFIX_MAX_LENGTH,
   normalizeConsoleWatermark,
   useUIStore,
@@ -141,7 +142,7 @@ describe('uiStore 水印设置持久化', () => {
       state: { consoleWatermark: Record<string, unknown> };
       version: number;
     };
-    expect(parsed.version).toBe(4);
+    expect(parsed.version).toBe(5);
     expect(parsed.state.consoleWatermark).toMatchObject({
       size: 132,
       opacity: 9,
@@ -176,7 +177,7 @@ describe('uiStore 水印设置持久化', () => {
 
     await useUIStore.persist.rehydrate();
 
-    expect(useUIStore.getState().consoleWatermark).toMatchObject({ size: 176, rotate: -40, repeat: false });
+    expect(useUIStore.getState().consoleWatermark).toMatchObject({ size: 176, rotate: 320, repeat: false });
   });
 
   it('旧版本（version 3，没有文字前缀字段）升级后补齐前缀默认值', async () => {
@@ -217,5 +218,74 @@ describe('uiStore 水印设置持久化', () => {
 
     expect(useUIStore.getState().notificationsEnabled).toBe(true);
     expect(useUIStore.getState().consoleWatermark).toEqual(CONSOLE_WATERMARK_DEFAULTS);
+  });
+});
+
+describe('uiStore 水印扩展参数与预设', () => {
+  beforeEach(() => {
+    useUIStore.setState({
+      consoleWatermark: { ...CONSOLE_WATERMARK_DEFAULTS },
+      consoleWatermarkPresets: [],
+    });
+  });
+
+  it('密度与间距越界会夹到合法范围', () => {
+    useUIStore.getState().setConsoleWatermark({ density: 99, gapX: -20, gapY: 999 });
+    const settings = useUIStore.getState().consoleWatermark;
+    expect(settings.density).toBe(CONSOLE_WATERMARK_LIMITS.density.max);
+    expect(settings.gapX).toBe(CONSOLE_WATERMARK_LIMITS.gapX.min);
+    expect(settings.gapY).toBe(CONSOLE_WATERMARK_LIMITS.gapY.max);
+  });
+
+  it('旋转角归一到 0-360，旧的负角度换算成等价正角', () => {
+    useUIStore.getState().setConsoleWatermark({ rotate: -18 });
+    expect(useUIStore.getState().consoleWatermark.rotate).toBe(342);
+    useUIStore.getState().setConsoleWatermark({ rotate: 360 });
+    expect(useUIStore.getState().consoleWatermark.rotate).toBe(360);
+  });
+
+  it('开启不规则分布时自动抬高过小的间距', () => {
+    useUIStore.getState().setConsoleWatermark({ gapX: 4, gapY: 8 });
+    useUIStore.getState().setConsoleWatermark({ irregular: true });
+    const settings = useUIStore.getState().consoleWatermark;
+    expect(settings.gapX).toBeGreaterThanOrEqual(CONSOLE_WATERMARK_IRREGULAR_MIN_GAP);
+    expect(settings.gapY).toBeGreaterThanOrEqual(CONSOLE_WATERMARK_IRREGULAR_MIN_GAP);
+  });
+
+  it('同时显式指定间距时尊重用户输入，不强行抬高', () => {
+    useUIStore.getState().setConsoleWatermark({ irregular: true, gapX: 8, gapY: 12 });
+    const settings = useUIStore.getState().consoleWatermark;
+    expect(settings.gapX).toBe(8);
+    expect(settings.gapY).toBe(12);
+  });
+
+  it('预设可保存、同名覆盖、应用与删除', () => {
+    useUIStore.getState().setConsoleWatermark({ size: 120, density: 4, irregular: true });
+    useUIStore.getState().saveConsoleWatermarkPreset('稀疏版');
+    let presets = useUIStore.getState().consoleWatermarkPresets;
+    expect(presets).toHaveLength(1);
+    expect(presets[0].name).toBe('稀疏版');
+    expect(presets[0].settings.size).toBe(120);
+    expect(presets[0].settings.density).toBe(4);
+
+    useUIStore.getState().setConsoleWatermark({ size: 60, density: 1, irregular: false });
+    useUIStore.getState().applyConsoleWatermarkPreset(presets[0].id);
+    expect(useUIStore.getState().consoleWatermark.size).toBe(120);
+    expect(useUIStore.getState().consoleWatermark.density).toBe(4);
+
+    // 同名保存只更新快照，不新增第二份
+    useUIStore.getState().setConsoleWatermark({ size: 88 });
+    useUIStore.getState().saveConsoleWatermarkPreset('稀疏版');
+    presets = useUIStore.getState().consoleWatermarkPresets;
+    expect(presets).toHaveLength(1);
+    expect(presets[0].settings.size).toBe(88);
+
+    useUIStore.getState().deleteConsoleWatermarkPreset(presets[0].id);
+    expect(useUIStore.getState().consoleWatermarkPresets).toHaveLength(0);
+  });
+
+  it('空名称不会创建预设', () => {
+    useUIStore.getState().saveConsoleWatermarkPreset('   ');
+    expect(useUIStore.getState().consoleWatermarkPresets).toHaveLength(0);
   });
 });

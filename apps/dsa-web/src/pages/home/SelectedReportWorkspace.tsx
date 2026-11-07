@@ -12,6 +12,13 @@ import {
 } from './lazyHomePanels';
 import { ConsoleIconAction, formatPoolAge } from './homeConsoleUi';
 import { uiText } from '../../i18n/translate';
+import type { ConsoleWatermarkSettings } from '../../stores/uiStore';
+import {
+  buildWatermarkContainerStyle,
+  buildWatermarkItemWidthStyle,
+  buildWatermarkJitterStyle,
+  watermarkItemCount,
+} from '../../utils/watermarkLayout';
 
 type HistoryDrawerProps = React.ComponentProps<typeof StockHistoryTrendDrawer>;
 type SummaryProps = React.ComponentProps<typeof ReportSummary>;
@@ -24,13 +31,8 @@ export interface SelectedReportWorkspaceProps {
     generatedAt?: string | null;
     stale?: boolean;
   } | null;
-  watermark: {
-    enabled: boolean;
-    repeat: boolean;
-  };
-  watermarkCount: number;
+  watermark: ConsoleWatermarkSettings;
   watermarkText: string;
-  watermarkStyle: React.CSSProperties;
   consoleStockLabel: string;
   consoleStockName: string;
   consoleStockCode: string;
@@ -71,9 +73,7 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
   sectionRef,
   poolReport,
   watermark,
-  watermarkCount,
   watermarkText,
-  watermarkStyle,
   consoleStockLabel,
   consoleStockName,
   consoleStockCode,
@@ -129,16 +129,26 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
         aria-hidden="true"
         data-testid="console-stock-watermark"
         data-repeat={watermark.repeat ? 'true' : 'false'}
-        className={`pointer-events-none absolute inset-0 z-40 flex select-none flex-col items-center overflow-hidden ${
-          watermark.repeat ? 'justify-between py-10 sm:py-16' : 'justify-center'
-        }`}
+        data-density={watermark.density}
+        data-irregular={watermark.irregular ? 'true' : 'false'}
+        data-size-jitter={watermark.sizeJitter ? 'true' : 'false'}
+        className="pointer-events-none absolute inset-0 z-40 flex select-none flex-wrap overflow-hidden"
+        style={
+          {
+            ...buildWatermarkContainerStyle(watermark),
+            '--console-wm-size': `${watermark.size}px`,
+          } as React.CSSProperties
+        }
       >
-        {Array.from({ length: watermarkCount }).map((_, index) => (
+        {Array.from({ length: watermarkItemCount(watermark) }).map((_, index) => (
           <span
             key={index}
             data-testid="console-stock-watermark-item"
             className="whitespace-nowrap font-black leading-none tracking-tighter text-foreground text-[length:calc(var(--console-wm-size)*0.45)] sm:text-[length:calc(var(--console-wm-size)*0.7)] lg:text-[length:var(--console-wm-size)]"
-            style={watermarkStyle}
+            style={{
+              ...buildWatermarkItemWidthStyle(watermark),
+              ...buildWatermarkJitterStyle(watermark, index),
+            }}
           >
             {watermarkText}
           </span>

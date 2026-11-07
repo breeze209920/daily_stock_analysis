@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Button, Checkbox, Input } from '../common';
 import { SettingsSectionCard } from './SettingsSectionCard';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
@@ -7,7 +7,14 @@ import {
   CONSOLE_WATERMARK_LIMITS,
   CONSOLE_WATERMARK_PREFIX_MAX_LENGTH,
   useUIStore,
+  type ConsoleWatermarkSettings,
 } from '../../stores/uiStore';
+import {
+  buildWatermarkContainerStyle,
+  buildWatermarkItemWidthStyle,
+  buildWatermarkJitterStyle,
+  watermarkItemCount,
+} from '../../utils/watermarkLayout';
 import { cn } from '../../utils/cn';
 
 interface SliderRowProps {
@@ -54,8 +61,17 @@ const SliderRow: React.FC<SliderRowProps> = ({
   </div>
 );
 
+/** 预览按中控台的一半比例展示，避免设置面板被撑爆 */
+const previewSettings = (settings: ConsoleWatermarkSettings): ConsoleWatermarkSettings => ({
+  ...settings,
+  size: Math.max(14, Math.round(settings.size / 2)),
+  gapX: Math.round(settings.gapX * 0.5),
+  gapY: Math.round(settings.gapY * 0.5),
+});
+
 /**
- * 中控台「正在浏览」水印设置：开关 + 大小 / 不透明度 / 旋转 / 左右上下位置 + 是否铺满。
+ * 中控台「正在浏览」水印设置：开关 + 大小 / 不透明度 / 旋转 / 位置 / 铺满 /
+ * 密度 / 不规则分布 / 大小错落 / 水平垂直间距 + 预设管理。
  * 取值实时写入 uiStore（localStorage 持久化），中控台立即生效，无需保存按钮。
  */
 export const ConsoleWatermarkCard: React.FC = () => {
@@ -63,16 +79,21 @@ export const ConsoleWatermarkCard: React.FC = () => {
   const settings = useUIStore((state) => state.consoleWatermark);
   const setSettings = useUIStore((state) => state.setConsoleWatermark);
   const resetSettings = useUIStore((state) => state.resetConsoleWatermark);
+  const presets = useUIStore((state) => state.consoleWatermarkPresets);
+  const savePreset = useUIStore((state) => state.saveConsoleWatermarkPreset);
+  const applyPreset = useUIStore((state) => state.applyConsoleWatermarkPreset);
+  const deletePreset = useUIStore((state) => state.deleteConsoleWatermarkPreset);
 
-  // 预览按中控台的一半比例展示，避免设置面板被撑爆
-  const previewStyle = useMemo<React.CSSProperties>(
-    () => ({
-      fontSize: Math.max(14, Math.round(settings.size / 2)),
-      opacity: Math.max(0.05, settings.opacity / 100),
-      transform: `rotate(${settings.rotate}deg) translate(${settings.offsetX}%, ${settings.offsetY}%)`,
-    }),
-    [settings.opacity, settings.offsetX, settings.offsetY, settings.rotate, settings.size],
+  const [presetName, setPresetName] = useState('');
+
+  const preview = useMemo(() => previewSettings(settings), [settings]);
+  // 预览按一半比例展示：字号挂在容器上由子元素继承，与中控台 CSS 变量同义
+  const previewContainerStyle = useMemo<React.CSSProperties>(
+    () => ({ ...buildWatermarkContainerStyle(preview), fontSize: `${preview.size}px` }),
+    [preview],
   );
+  const previewItemWidthStyle = useMemo(() => buildWatermarkItemWidthStyle(preview), [preview]);
+  const previewCount = watermarkItemCount(preview);
 
   // 预览文字与中控台同一规则：开启前缀时显示「前缀 + 个股名」
   const previewText = useMemo(() => {
@@ -179,21 +200,131 @@ export const ConsoleWatermarkCard: React.FC = () => {
           onChange={(event) => setSettings({ repeat: event.target.checked })}
           label={t('settings.watermarkRepeat')}
         />
+        <SliderRow
+          label={t('settings.watermarkDensity')}
+          value={settings.density}
+          min={CONSOLE_WATERMARK_LIMITS.density.min}
+          max={CONSOLE_WATERMARK_LIMITS.density.max}
+          step={CONSOLE_WATERMARK_LIMITS.density.step}
+          suffix={t('settings.watermarkDensitySuffix')}
+          disabled={disabled || !settings.repeat}
+          onChange={(density) => setSettings({ density })}
+        />
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <SliderRow
+            label={t('settings.watermarkGapX')}
+            value={settings.gapX}
+            min={CONSOLE_WATERMARK_LIMITS.gapX.min}
+            max={CONSOLE_WATERMARK_LIMITS.gapX.max}
+            step={CONSOLE_WATERMARK_LIMITS.gapX.step}
+            suffix="px"
+            disabled={disabled || !settings.repeat}
+            onChange={(gapX) => setSettings({ gapX })}
+          />
+          <SliderRow
+            label={t('settings.watermarkGapY')}
+            value={settings.gapY}
+            min={CONSOLE_WATERMARK_LIMITS.gapY.min}
+            max={CONSOLE_WATERMARK_LIMITS.gapY.max}
+            step={CONSOLE_WATERMARK_LIMITS.gapY.step}
+            suffix="px"
+            disabled={disabled || !settings.repeat}
+            onChange={(gapY) => setSettings({ gapY })}
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <Checkbox
+            checked={settings.irregular}
+            disabled={disabled || !settings.repeat}
+            onChange={(event) => setSettings({ irregular: event.target.checked })}
+            label={t('settings.watermarkIrregular')}
+          />
+          <Checkbox
+            checked={settings.sizeJitter}
+            disabled={disabled || !settings.repeat}
+            onChange={(event) => setSettings({ sizeJitter: event.target.checked })}
+            label={t('settings.watermarkSizeJitter')}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-2xl border settings-border bg-background/35 px-4 py-4">
+        <p className="text-xs font-semibold text-foreground">{t('settings.watermarkPresets')}</p>
+        <div className="flex flex-col gap-3 md:flex-row md:items-end">
+          <div className="min-w-0 flex-1">
+            <Input
+              label={t('settings.watermarkPresetName')}
+              value={presetName}
+              maxLength={24}
+              placeholder={t('settings.watermarkPresetPlaceholder')}
+              onChange={(event) => setPresetName(event.target.value)}
+            />
+          </div>
+          <Button
+            variant="settings-secondary"
+            size="sm"
+            disabled={!presetName.trim()}
+            onClick={() => {
+              savePreset(presetName);
+              setPresetName('');
+            }}
+          >
+            {t('settings.watermarkPresetSave')}
+          </Button>
+        </div>
+        {presets.length === 0 ? (
+          <p className="text-xs text-muted-text">{t('settings.watermarkPresetEmpty')}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {presets.map((preset) => (
+              <div
+                key={preset.id}
+                className="flex items-center gap-1 rounded-full border settings-border bg-background/60 pl-3 pr-1"
+              >
+                <button
+                  type="button"
+                  className="py-1 text-xs text-foreground/80 hover:text-foreground"
+                  onClick={() => applyPreset(preset.id)}
+                >
+                  {preset.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`${t('settings.watermarkPresetDelete')} ${preset.name}`}
+                  className="rounded-full px-2 py-1 text-xs text-muted-text hover:text-red-400"
+                  onClick={() => deletePreset(preset.id)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="space-y-2">
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-text">
           {t('settings.watermarkPreview')}
         </p>
-        <div className="relative h-32 overflow-hidden rounded-2xl border settings-border bg-background/40">
-          <div className="absolute inset-0 flex items-center justify-center">
-            <span
-              data-testid="console-watermark-preview"
-              className="pointer-events-none select-none whitespace-nowrap font-black tracking-tighter text-foreground"
-              style={previewStyle}
-            >
-              {previewText}
-            </span>
+        <div className="relative h-40 overflow-hidden rounded-2xl border settings-border bg-background/40">
+          <div
+            data-testid="console-watermark-preview"
+            className="absolute inset-0 flex flex-wrap overflow-hidden"
+            style={previewContainerStyle}
+          >
+            {Array.from({ length: previewCount }).map((_, index) => (
+              <span
+                key={index}
+                data-testid="console-watermark-preview-item"
+                className="pointer-events-none select-none whitespace-nowrap font-black tracking-tighter text-foreground"
+                style={{
+                  ...previewItemWidthStyle,
+                  ...buildWatermarkJitterStyle(preview, index),
+                }}
+              >
+                {previewText}
+              </span>
+            ))}
           </div>
         </div>
       </div>

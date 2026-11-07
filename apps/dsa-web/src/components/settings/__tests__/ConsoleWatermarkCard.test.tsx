@@ -8,7 +8,7 @@ const readSettings = () => useUIStore.getState().consoleWatermark;
 describe('ConsoleWatermarkCard', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    useUIStore.setState({ consoleWatermark: { ...CONSOLE_WATERMARK_DEFAULTS } });
+    useUIStore.setState({ consoleWatermark: { ...CONSOLE_WATERMARK_DEFAULTS }, consoleWatermarkPresets: [] });
   });
 
   it('渲染开关与全部外观参数，初始值与默认设置一致', () => {
@@ -47,6 +47,59 @@ describe('ConsoleWatermarkCard', () => {
     expect(preview.style.fontSize).toBe('80px');
     expect(preview.style.opacity).toBe('0.12');
     expect(preview.style.transform).toBe('rotate(45deg) translate(20%, -15%)');
+  });
+
+  it('密度 / 间距 / 不规则 / 大小错落控件即时写回 store', () => {
+    render(<ConsoleWatermarkCard />);
+
+    expect(screen.getByLabelText('分布密度')).toHaveValue(String(CONSOLE_WATERMARK_DEFAULTS.density));
+    expect(screen.getByLabelText('水平间距')).toHaveValue(String(CONSOLE_WATERMARK_DEFAULTS.gapX));
+    expect(screen.getByLabelText('垂直间距')).toHaveValue(String(CONSOLE_WATERMARK_DEFAULTS.gapY));
+    expect(screen.getByLabelText('不规则分布')).not.toBeChecked();
+    expect(screen.getByLabelText('大小错落')).not.toBeChecked();
+
+    fireEvent.change(screen.getByLabelText('分布密度'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('水平间距'), { target: { value: '80' } });
+    fireEvent.change(screen.getByLabelText('垂直间距'), { target: { value: '100' } });
+    fireEvent.click(screen.getByLabelText('不规则分布'));
+    fireEvent.click(screen.getByLabelText('大小错落'));
+
+    expect(readSettings()).toMatchObject({
+      density: 4,
+      gapX: 80,
+      gapY: 100,
+      irregular: true,
+      sizeJitter: true,
+    });
+
+    // 预览按新密度渲染：4 列 × 4 行
+    expect(screen.getAllByTestId('console-watermark-preview-item')).toHaveLength(16);
+    // 不规则关闭后只是恢复规则网格，密度不受影响
+    fireEvent.click(screen.getByLabelText('不规则分布'));
+    expect(readSettings().density).toBe(4);
+    expect(screen.getAllByTestId('console-watermark-preview-item')).toHaveLength(16);
+  });
+
+  it('预设可保存、一键恢复并删除', () => {
+    render(<ConsoleWatermarkCard />);
+
+    fireEvent.change(screen.getByLabelText('分布密度'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('不透明度'), { target: { value: '18' } });
+    fireEvent.change(screen.getByLabelText('预设名称'), { target: { value: '密集版' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存当前为预设' }));
+
+    expect(screen.getByRole('button', { name: '密集版' })).toBeInTheDocument();
+
+    // 改到另一组参数，再点预设名恢复
+    fireEvent.change(screen.getByLabelText('分布密度'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('不透明度'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: '密集版' }));
+
+    expect(readSettings().density).toBe(4);
+    expect(readSettings().opacity).toBe(18);
+
+    fireEvent.click(screen.getByRole('button', { name: '删除预设 密集版' }));
+    expect(screen.queryByRole('button', { name: '密集版' })).not.toBeInTheDocument();
   });
 
   it('关闭开关后写入 enabled=false，参数区变灰但仍可恢复', () => {

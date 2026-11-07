@@ -64,7 +64,7 @@ import { useSmartVisibility } from '../hooks/useSmartVisibility';
 import { useOptionalAuth } from '../contexts/AuthContext';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { useStockPoolStore } from '../stores/stockPoolStore';
-import { useUIStore, CONSOLE_WATERMARK_REPEAT_COUNT } from '../stores/uiStore';
+import { useUIStore } from '../stores/uiStore';
 import { requestNotificationPermission, sendNotification } from '../utils/notificationUtils';
 import { areStockCodesEquivalent } from '../utils/stockCode';
 import { pollIntervalMs } from '../utils/realtime';
@@ -519,17 +519,6 @@ const HomePage: React.FC = () => {
     const prefix = consoleWatermark.prefixEnabled ? consoleWatermark.prefix.trim() : '';
     return prefix ? `${prefix} ${consoleStockLabel}` : consoleStockLabel;
   }, [consoleStockLabel, consoleWatermark.prefix, consoleWatermark.prefixEnabled]);
-  // 字号走 CSS 变量 + 断点类：窄屏按比例缩小，避免大字号水印糊住手机屏
-  const consoleWatermarkStyle = useMemo(
-    () =>
-      ({
-        opacity: consoleWatermark.opacity / 100,
-        transform: `rotate(${consoleWatermark.rotate}deg) translate(${consoleWatermark.offsetX}%, ${consoleWatermark.offsetY}%)`,
-        '--console-wm-size': `${consoleWatermark.size}px`,
-      }) as React.CSSProperties,
-    [consoleWatermark],
-  );
-  const consoleWatermarkCount = consoleWatermark.repeat ? CONSOLE_WATERMARK_REPEAT_COUNT : 1;
 
   useEffect(() => {
     if (!isHistoryTrendUnavailable || !isHistoryTrendOpen) {
@@ -1318,9 +1307,7 @@ const HomePage: React.FC = () => {
                   sectionRef={consoleSectionRef}
                   poolReport={poolReport}
                   watermark={consoleWatermark}
-                  watermarkCount={consoleWatermarkCount}
                   watermarkText={consoleWatermarkText}
-                  watermarkStyle={consoleWatermarkStyle}
                   consoleStockLabel={consoleStockLabel}
                   consoleStockName={consoleStockName}
                   consoleStockCode={consoleStockCode}

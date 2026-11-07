@@ -2782,6 +2782,114 @@ describe('HomePage', () => {
     useUIStore.getState().resetConsoleWatermark();
   });
 
+  it('中控台水印的密度 / 不规则分布 / 大小错落即时生效且不丢条目', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    useUIStore.getState().setConsoleWatermark({
+      density: 3,
+      gapX: 60,
+      gapY: 60,
+      irregular: true,
+      sizeJitter: true,
+    });
+    const view = render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
+
+    const layer = screen.getByTestId('console-stock-watermark');
+    expect(layer).toHaveAttribute('data-density', '3');
+    expect(layer).toHaveAttribute('data-irregular', 'true');
+    expect(layer).toHaveAttribute('data-size-jitter', 'true');
+    expect(layer.style.gap).toBe('60px 60px');
+
+    // 3 列 × 4 行 = 12 份，数量与密度严格对应，既不重复也不遗漏
+    const items = screen.getAllByTestId('console-stock-watermark-item');
+    expect(items).toHaveLength(12);
+    // 每份宽度按 3 列均分并扣掉间距占位
+    expect(items[0].style.flexBasis).toContain('33.33');
+    // 不规则 + 大小错落：确定性散列让每份的位移/缩放各不相同
+    const transforms = items.map((item) => item.style.transform);
+    expect(new Set(transforms).size).toBeGreaterThan(1);
+    expect(transforms.every((value) => value.includes('rotate'))).toBe(true);
+    expect(transforms.some((value) => value.includes('scale'))).toBe(true);
+
+    // 关掉两个效果后回到规则网格，仍保留 12 份
+    act(() => {
+      useUIStore.getState().setConsoleWatermark({ irregular: false, sizeJitter: false });
+    });
+    expect(screen.getAllByTestId('console-stock-watermark-item')).toHaveLength(12);
+    expect(
+      screen.getAllByTestId('console-stock-watermark-item').every((item) => item.style.transform === ''),
+    ).toBe(true);
+
+    view.unmount();
+    useUIStore.getState().resetConsoleWatermark();
+  });
+
+  it('极限参数组合下水印仍完整渲染，且样式不含 NaN / undefined', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    useUIStore.getState().setConsoleWatermark({
+      density: 5,
+      gapX: 0,
+      gapY: 0,
+      irregular: true,
+      sizeJitter: true,
+      opacity: 0,
+      rotate: 360,
+      offsetX: 50,
+      offsetY: -50,
+    });
+    const view = render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
+
+    const layer = screen.getByTestId('console-stock-watermark');
+    expect(layer.style.opacity).toBe('0');
+    expect(layer.style.transform).toBe('rotate(360deg) translate(50%, -50%)');
+    expect(layer.style.gap).toBe('0px 0px');
+
+    // 密度上限 5 列 × 4 行 = 20 份，全部渲染且样式合法
+    const items = screen.getAllByTestId('console-stock-watermark-item');
+    expect(items).toHaveLength(20);
+    items.forEach((item) => {
+      expect(item.style.transform).not.toContain('NaN');
+      expect(item.style.transform).not.toContain('undefined');
+      expect(item.style.flexBasis).not.toContain('NaN');
+    });
+
+    // 确定性散列：再次触发渲染后每个位置的 transform 保持一致，不会闪跳
+    const before = items.map((item) => item.style.transform);
+    act(() => {
+      useUIStore.getState().setConsoleWatermark({ size: 97 });
+    });
+    const after = screen
+      .getAllByTestId('console-stock-watermark-item')
+      .map((item) => item.style.transform);
+    expect(after).toEqual(before);
+
+    view.unmount();
+    useUIStore.getState().resetConsoleWatermark();
+  });
+
   it('大盘复盘报告中不显示个股「正在浏览」标识与水印', async () => {
     vi.mocked(historyApi.getList).mockResolvedValue({
       total: 1,
