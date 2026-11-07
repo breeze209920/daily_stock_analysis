@@ -174,6 +174,120 @@ describe('StockBar LC 排序', () => {
   });
 });
 
+describe('StockBar 预LC 排序边界与脏数据', () => {
+  const renderBar = () =>
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar items={items} isLoading={false} onItemClick={vi.fn()} />
+      </SWRConfig>,
+    );
+
+  /** 读当前渲染顺序（卡片 aria-label 里含股票代码） */
+  const readOrderedLabels = async (): Promise<string[]> => {
+    fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
+    let labels: string[] = [];
+    await waitFor(
+      () => {
+        expect(getStocksMock).toHaveBeenCalled();
+        labels = screen
+          .getAllByRole('button', { name: /历史记录$/ })
+          .map((b) => b.getAttribute('aria-label') || '');
+        // 4 条卡片全部渲染：不重复、不遗漏
+        expect(labels).toHaveLength(items.length);
+        const codes = items.map((i) => i.stockCode);
+        codes.forEach((code) => expect(labels.filter((l) => l.includes(code))).toHaveLength(1));
+      },
+      { timeout: 4000 },
+    );
+    return labels;
+  };
+
+  const indexOfCode = (labels: string[], code: string) =>
+    labels.findIndex((label) => label.includes(code));
+
+  beforeEach(() => {
+    mockQuotes = new Map();
+    mockLockedStocks = [];
+    getEngineSignalsMock.mockReset();
+    getEngineSignalsMock.mockResolvedValue({ items: [], cached: false });
+    vi.mocked(screeningApi.getLatestTask).mockReset();
+    vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
+  });
+
+  it('脏数据（Infinity / 0 / 超上限 / 收<低 / NaN）一律沉底，与卡片展示 -- 口径一致', async () => {
+    const dirtyCases: Array<{ low: unknown; close: unknown; label: string }> = [
+      { low: 10, close: Infinity, label: 'close=Infinity' },
+      { low: 0, close: 12, label: 'low=0' },
+      { low: 1e10, close: 1.2e10, label: '超 MAX_PRICE' },
+      { low: 12, close: 10, label: '收<低' },
+      { low: Number.NaN, close: 12, label: 'low=NaN' },
+    ];
+
+    for (const dirty of dirtyCases) {
+      getStocksMock.mockResolvedValue({
+        items: {
+          '600519': { prediction: { low: 10, close: 12 } },
+          '300750': { prediction: { low: 10, close: 11 } },
+          '000001': { prediction: { low: 10, close: 10.5 } },
+          '002594': { prediction: { low: dirty.low, close: dirty.close } },
+        },
+        missing: [],
+        meta: null,
+      });
+
+      const view = renderBar();
+      const labels = await readOrderedLabels();
+
+      // 有效预LC 降序：茅台 +20% > 宁德 +10% > 平安 +5%；脏数据必须垫底
+      expect(indexOfCode(labels, '600519'), dirty.label).toBeLessThan(indexOfCode(labels, '300750'));
+      expect(indexOfCode(labels, '300750'), dirty.label).toBeLessThan(indexOfCode(labels, '000001'));
+      expect(indexOfCode(labels, '000001'), dirty.label).toBeLessThan(indexOfCode(labels, '002594'));
+      view.unmount();
+    }
+  });
+
+  it('预LC 完全相同的卡片按股票代码升序稳定排列，多次渲染不抖动', async () => {
+    getStocksMock.mockResolvedValue({
+      items: {
+        '600519': { prediction: { low: 10, close: 11 } },
+        '300750': { prediction: { low: 10, close: 11 } },
+        '000001': { prediction: { low: 10, close: 11 } },
+        '002594': { prediction: { low: 10, close: 11 } },
+      },
+      missing: [],
+      meta: null,
+    });
+
+    const expected = ['000001', '002594', '300750', '600519'];
+    renderBar();
+    const labels = await readOrderedLabels();
+    expected.slice(1).forEach((code, i) => {
+      expect(indexOfCode(labels, expected[i])).toBeLessThan(indexOfCode(labels, code));
+    });
+  });
+
+  it('字符串形式的预测价按数值参与排序，不出现字典序错排', async () => {
+    getStocksMock.mockResolvedValue({
+      items: {
+        // 字符串 '9' 与 '12' 若按字典序会误判大小，这里必须是数值比较
+        '600519': { prediction: { low: '10', close: '12' } },
+        '300750': { prediction: { low: '9', close: '10' } },
+        '000001': { prediction: { low: '10', close: '10.5' } },
+        '002594': { prediction: { low: '100', close: '101' } },
+      },
+      missing: [],
+      meta: null,
+    });
+
+    renderBar();
+    const labels = await readOrderedLabels();
+    // 预LC：比亚迪 +1% < 平安 +5% < 宁德 +11.11% < 茅台 +20%（数值比较，非字典序）
+    expect(indexOfCode(labels, '600519')).toBeLessThan(indexOfCode(labels, '300750'));
+    expect(indexOfCode(labels, '300750')).toBeLessThan(indexOfCode(labels, '000001'));
+    expect(indexOfCode(labels, '000001')).toBeLessThan(indexOfCode(labels, '002594'));
+  });
+});
+
 describe('StockBar 排序方式与切换稳定性', () => {
   const sortItems: StockBarItemType[] = [
     { ...baseItem(1, '600519', '贵州茅台'), lastAnalysisTime: '2026-08-04T02:00:00Z' },

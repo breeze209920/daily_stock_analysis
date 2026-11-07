@@ -33,6 +33,7 @@ import {
 } from '../../api/stockForecast';
 import { StockAutocomplete } from '../StockAutocomplete';
 import { buildPredictionQuote, isUsablePrediction } from '../../utils/predictionBasis';
+import { lowToClosePct } from '../../utils/predictionOhlc';
 import { resolveStopLoss, resolveT0Opportunity } from '../../utils/stockBarSignals';
 import { loadAlertPrefs } from '../../utils/alertPrefs';
 import { newsLinkApi, type NewsLinkStock } from '../../api/newsLink';
@@ -191,10 +192,10 @@ const StockBarSortMenu: React.FC<{
  * 注意：按用户口径，排名不参与实时 LC 兜底——实时 LC 只用于卡片展示。
  */
 function computeForecastLcPct(prediction: JiayiPrediction | null | undefined): number | null {
-  if (prediction?.low != null && prediction.low > 0 && prediction.close != null) {
-    return ((prediction.close - prediction.low) / prediction.low) * 100;
-  }
-  return null;
+  // 必须与卡片展示同源：StockBarItem 用 lowToClosePct 渲染预LC，这里若另写一套，
+  // 脏数据（NaN / Infinity / 非正 / 超上限 / 收 < 低）会出现「卡片显示 -- 却参与排名」
+  // 或「显示 +5% 却按另一个值排序」。lowToClosePct 已内置这些校验，失败即返回 null 沉底。
+  return lowToClosePct(prediction?.low, prediction?.close);
 }
 
 /**
