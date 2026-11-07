@@ -172,6 +172,32 @@ def test_render_csv_covers_every_exported_row(ledger):
     assert len(lines) == 1 + len(rows)
     assert lines[1].split(",")[0] == "600001"
     assert lines[1].split(",")[10] == "10.0"               # expected_pct 列
+    # 开→收 / 低→收 独立成列，导出后可在 Excel 里分别排序复核
+    columns = lines[0].split(",")
+    assert columns[11] == "open_to_close_pct"
+    assert columns[12] == "low_to_close_pct"
+
+
+def test_export_rows_supports_independent_basis_sorting(ledger):
+    """导出支持三种排序口径；开→收 / 低→收 两列同时存在，互不覆盖。"""
+    out = rank_mod.export_rows(basis="low_to_close")
+
+    assert out["basis"] == "low_to_close"
+    assert out["cohort_size"] == 4
+    low_values = [it["low_to_close_pct"] for it in out["rows"]]
+    assert low_values == sorted(low_values, reverse=True)
+    top = out["rows"][0]
+    assert top["stock_code"] == "600001"
+    assert top["low_to_close_pct"] == pytest.approx(12.24, abs=1e-2)
+    assert top["open_to_close_pct"] == pytest.approx(8.91, abs=1e-2)
+
+    # 同一份全量样本，仅排序键不同
+    open_out = rank_mod.export_rows(basis="open_to_close")
+    assert open_out["basis"] == "open_to_close"
+    assert open_out["cohort_size"] == out["cohort_size"]
+    assert [it["open_to_close_pct"] for it in open_out["rows"]] == sorted(
+        [it["open_to_close_pct"] for it in open_out["rows"]], reverse=True,
+    )
 
 
 def test_csv_endpoint_streams_full_board_as_attachment(ledger):
@@ -189,6 +215,11 @@ def test_csv_endpoint_streams_full_board_as_attachment(ledger):
     )
     assert body.startswith("\ufeff")                      # Excel 直接打开不乱码
     assert len(body.strip().splitlines()) == 5            # 表头 + 4 只全量
+
+    # 导出排序口径可切换，且与列表接口共用同一份全量样本
+    low = asyncio.run(ep.export_four_price_rank_csv(target_date=None, basis="low_to_close"))
+    assert low.status_code == 200
+    assert len(low.body.decode("utf-8").strip().splitlines()) == 5
 
 
 def test_self_check_quantifies_sample_and_ledger(ledger, monkeypatch):

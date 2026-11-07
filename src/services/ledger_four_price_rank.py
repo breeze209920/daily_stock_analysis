@@ -1065,6 +1065,8 @@ def rank(
 _CSV_COLUMNS = [
     "stock_code", "stock_name", "target_date", "predicted_at", "engine_tier",
     "anchor_close", "open", "high", "low", "close", "expected_pct",
+    # 日内两条路径单独成列：开→收与低→收各自可排序、可筛选，不再只存在于展示文案里
+    "open_to_close_pct", "low_to_close_pct",
     "amplitude_pct", "prob_up", "dev_close_pct", "dev_high_pct", "dev_low_pct",
 ]
 
@@ -1082,15 +1084,23 @@ def render_csv(rows: List[Dict[str, Any]]) -> str:
     return buf.getvalue()
 
 
-def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[str, Any]:
-    """返回**全量**可用标的（每只票取最新一次写入），按预期涨跌幅从高到低。
+def export_rows(
+    target_date: Optional[str] = None,
+    tier: str = "all",
+    basis: str = "prev_close",
+) -> Dict[str, Any]:
+    """返回**全量**可用标的（每只票取最新一次写入），按 ``basis`` 从高到低。
 
     为什么单独给一个出口：``rank()`` 的 ``limit`` 上限是 50（面板只展示前 5/后 5），
     但"想看全市场 5373 只的预期涨跌"是合理诉求（导出后自己排、自己过滤档位）。
     口径与 ``rank()`` **完全一致**（同一段 SQL / 同一个 `_row_to_item`），不另算一套。
     ``tier='strict'`` 时同样只导引擎/面板两档。
+
+    ``basis`` 与榜单的排序口径同源：``prev_close``（默认）/ ``open_to_close`` /
+    ``low_to_close``。导出文件同时包含三列，便于在 Excel 里独立复核任一排序。
     """
     tier_filter = _normalize_tier(tier)
+    basis_filter = _normalize_basis(basis)
     path = _ledger_path()
     latest_ledger_target = None
     try:
@@ -1102,7 +1112,7 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
             conn.close()
         if not resolved:
             return {"target_date": None, "cohort_size": 0, "as_of": None, "rows": [],
-                    "caliber": "台账为空", "tier": tier_filter}
+                    "caliber": "台账为空", "tier": tier_filter, "basis": basis_filter}
         # 复制一份再排序：缓存里的 items 是多个口径共享的，不能被原地排序污染
         snapshot = _load_snapshot(path, resolved, tier_filter)
         items = list(snapshot["items"])
@@ -1111,10 +1121,14 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
         logger.warning("[four-price-rank] 导出读取台账失败(%s): %s", error_code, exc)
         return {"target_date": target_date, "cohort_size": 0, "as_of": None, "rows": [],
                 "error": str(exc), "error_code": error_code, "caliber": "台账读取失败",
-                "tier": tier_filter}
+                "tier": tier_filter, "basis": basis_filter}
 
-    items.sort(key=lambda it: it["expected_pct"] if it["expected_pct"] is not None else 0.0,
-               reverse=True)
+    # 与 rank() 共用 `_BASIS_FIELDS`：排序依据缺失的行沉底，不折成 0% 混进榜首/榜尾。
+    sort_key = _BASIS_FIELDS[basis_filter]
+    items.sort(
+        key=lambda it: it[sort_key] if it[sort_key] is not None else float("-inf"),
+        reverse=True,
+    )
     return {
         "target_date": resolved,
         "cohort_size": len(items),
@@ -1122,6 +1136,7 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
         "rows": items,
         "caliber": CALIBER,
         "tier": tier_filter,
+        "basis": basis_filter,
         "cohort_source": "ledger+full" if snapshot.get("file_cohort") else "ledger",
         "file_cohort_size": int(snapshot.get("file_cohort") or 0),
         "universe_size": int(snapshot.get("universe_size") or 0),

@@ -48,7 +48,7 @@ const item = (over: Record<string, unknown> = {}) => ({
 });
 
 const payload = (over: Record<string, unknown> = {}) => ({
-  basis: 'open_to_close',
+  basis: 'low_to_close',
   targetDate: '2026-10-19',
   asOf: '2026-10-16T17:29:05',
   cohortSize: 5361,
@@ -146,7 +146,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
 
     const link = await screen.findByTestId('four-price-rank-csv');
     expect(link.getAttribute('href')).toBe(
-      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19',
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=low_to_close',
     );
     expect(link.getAttribute('download')).not.toBeNull();
     expect(link.getAttribute('aria-label')).toBe(
@@ -181,10 +181,10 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(getFourPriceRankMock).toHaveBeenCalledWith({
       limit: 10,
       tier: 'all',
-      basis: 'open_to_close',
+      basis: 'low_to_close',
     });
     expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
-      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19',
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=low_to_close',
     );
 
     fireEvent.click(screen.getByTestId('four-price-tier-strict'));
@@ -193,31 +193,50 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
       expect(getFourPriceRankMock).toHaveBeenCalledWith({
         limit: 10,
         tier: 'strict',
-        basis: 'open_to_close',
+        basis: 'low_to_close',
       });
     });
     expect(screen.getByTestId('four-price-tier-strict').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('four-price-tier-all').getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
-      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&tier=strict',
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&tier=strict&basis=low_to_close',
     );
   });
 
-  it('默认显示开→收、低→收两项同日路径，并可切回前收→收盘单值口径', async () => {
+  it('默认低→收（预LC）；开→收 / 低→收 各自独立成榜，行内只显示当前口径', async () => {
     getFourPriceRankMock.mockResolvedValue(payload());
 
     renderPanel();
 
     const gainers = await screen.findByTestId('four-price-rank-gainers');
+    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期跌幅前 5')).toBeInTheDocument();
+    const lowGains = within(gainers).getAllByTestId(/four-price-day-gains-/)[0];
+    expect(lowGains.textContent).toContain('低→收');
+    expect(lowGains.textContent).toContain('+2.92%');
+    // 开→收 不再作为副指标并排展示，避免被误读成同一榜单的名次
+    expect(lowGains.textContent).not.toContain('开→收');
+    expect(lowGains.textContent).not.toContain('+1.44%');
+    expect(lowGains.textContent).not.toContain('8.46');
+    expect(screen.getByTestId('four-price-gain-low-ohlc').getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('four-price-gain-day-ohlc'));
+
+    expect(screen.getByTestId('four-price-gain-day-ohlc').getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(getFourPriceRankMock).toHaveBeenCalledWith({
+      limit: 10,
+      tier: 'all',
+      basis: 'open_to_close',
+    }));
     expect(screen.getByText('开→收预期涨幅前 5')).toBeInTheDocument();
     expect(screen.getByText('开→收预期跌幅前 5')).toBeInTheDocument();
-    const dayGains = within(gainers).getAllByTestId(/four-price-day-gains-/)[0];
-    expect(dayGains.textContent).toContain('开→收');
-    expect(dayGains.textContent).toContain('低→收');
-    expect(dayGains.textContent).toContain('+1.44%');
-    expect(dayGains.textContent).toContain('+2.92%');
-    expect(dayGains.textContent).not.toContain('8.46');
-    expect(screen.getByTestId('four-price-gain-day-ohlc').getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => {
+      const dayGains = within(screen.getByTestId('four-price-rank-gainers'))
+        .getAllByTestId(/four-price-day-gains-/)[0];
+      expect(dayGains.textContent).toContain('开→收');
+      expect(dayGains.textContent).toContain('+1.44%');
+      expect(dayGains.textContent).not.toContain('低→收');
+    });
 
     fireEvent.click(screen.getByTestId('four-price-gain-prev-close'));
 
@@ -241,26 +260,35 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(prevCloseGainers.textContent).toContain('+2.30%');
   });
 
-  it('首屏后预取另一种口径，切换时直接命中缓存、不出现空列表', async () => {
+  it('首屏后预取另外两种口径，切换时直接命中缓存、不出现空列表', async () => {
     getFourPriceRankMock.mockImplementation(async ({ basis }: { basis?: string }) => (
       payload({
         basis,
         gainers: [
-          item({
-            stockCode: basis === 'open_to_close' ? '600901' : '600902',
-            stockName: basis === 'open_to_close' ? '日内冠军' : '持仓冠军',
-          }),
+          item(
+            basis === 'open_to_close'
+              ? { stockCode: '600901', stockName: '日内冠军' }
+              : basis === 'low_to_close'
+                ? { stockCode: '600902', stockName: '低收冠军' }
+                : { stockCode: '600903', stockName: '持仓冠军' },
+          ),
         ],
         losers: [],
       })
     ));
 
     renderPanel();
-    expect(await screen.findByText('日内冠军')).toBeInTheDocument();
-    // 首屏回来后会在后台把「前收→收盘」也取进来（同一 SWR 缓存）
+    expect(await screen.findByText('低收冠军')).toBeInTheDocument();
+    // 首屏回来后会在后台把「开→收」和「前收→收盘」都取进来（同一 SWR 缓存）
+    await waitFor(() => expect(getFourPriceRankMock).toHaveBeenCalledWith(
+      expect.objectContaining({ basis: 'open_to_close' }),
+    ));
     await waitFor(() => expect(getFourPriceRankMock).toHaveBeenCalledWith(
       expect.objectContaining({ basis: 'prev_close' }),
     ));
+
+    fireEvent.click(screen.getByTestId('four-price-gain-day-ohlc'));
+    expect(screen.getByText('日内冠军')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('four-price-gain-prev-close'));
     // 命中预取缓存：同步即可看到新口径结果，不用等待网络
@@ -272,17 +300,25 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
       payload({
         basis,
         gainers: [
-          item({
-            stockCode: basis === 'open_to_close' ? '600901' : '600902',
-            stockName: basis === 'open_to_close' ? '日内冠军' : '持仓冠军',
-          }),
+          item(
+            basis === 'open_to_close'
+              ? { stockCode: '600901', stockName: '日内冠军' }
+              : basis === 'low_to_close'
+                ? { stockCode: '600902', stockName: '低收冠军' }
+                : { stockCode: '600903', stockName: '持仓冠军' },
+          ),
         ],
         losers: [],
       })
     ));
 
     renderPanel();
+    expect(await screen.findByText('低收冠军')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('four-price-gain-day-ohlc'));
+
     expect(await screen.findByText('日内冠军')).toBeInTheDocument();
+    expect(screen.queryByText('低收冠军')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('four-price-gain-prev-close'));
 
@@ -308,7 +344,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     const losers = screen.getByTestId('four-price-rank-losers');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(5));
     expect(within(losers).getAllByRole('button')).toHaveLength(5);
-    expect(screen.getByText('开→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
 
     const toggle = screen.getByTestId('four-price-top10-toggle');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
@@ -321,13 +357,13 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(10));
     expect(within(losers).getAllByRole('button')).toHaveLength(10);
-    expect(screen.getByText('开→收预期涨幅前 10')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期涨幅前 10')).toBeInTheDocument();
     expect(getFourPriceRankMock.mock.calls.length).toBe(callsBeforeToggle);
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(5));
-    expect(screen.getByText('开→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
   });
 
   it('档位与涨幅口径选项都位于台账自检摘要行内', async () => {
@@ -340,7 +376,8 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(within(selfCheckRow).getByTestId('four-price-gain-mode')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('同时全部')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('引擎+面板')).toBeInTheDocument();
-    expect(within(selfCheckRow).getByText('日内 开→收 / 低→收')).toBeInTheDocument();
+    expect(within(selfCheckRow).getByText('日内 开→收')).toBeInTheDocument();
+    expect(within(selfCheckRow).getByText('日内 低→收（预LC）')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('持仓 前收→收盘')).toBeInTheDocument();
   });
 

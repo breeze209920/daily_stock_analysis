@@ -68,7 +68,19 @@ const UNKNOWN_TIER = {
   tip: '台账没写档位（老批次写入）｜预期涨幅按 (预测收盘−锚定价)/锚定价 计',
 };
 
-type GainDisplayMode = 'day-ohlc' | 'prev-close';
+type GainDisplayMode = 'day-ohlc' | 'low-ohlc' | 'prev-close';
+
+/**
+ * 三种排序口径互相独立：开→收 / 低→收（预LC）/ 前收→收。
+ *
+ * 每条榜单都在后端全量样本上按各自 basis 排序后再截取，前端不做二次重排；
+ * 因此「开→收 TOP1」行里的低→收读数不能当低→收榜第一名用（两者是不同榜单）。
+ */
+const GAIN_MODE_BASIS: Record<GainDisplayMode, FourPriceRankBasis> = {
+  'day-ohlc': 'open_to_close',
+  'low-ohlc': 'low_to_close',
+  'prev-close': 'prev_close',
+};
 
 /** 榜单默认展示条数 / 展开后的条数（排名始终在后端全量样本上完成，这里只截取展示） */
 const DEFAULT_VISIBLE = 5;
@@ -97,10 +109,12 @@ const pctBetween = (value: number | null, reference: number | null) => {
  *
  * 口径（与后端 `ledger_four_price_rank` 一致，前端只展示不另算）：
  *   · 默认取台账**最新目标交易日**；每只票只取**最新一次写入**（盘中重算的旧批次不参与排名）；
+ *   · 「开→收」按 (预测收盘 − 预测开盘) / 预测开盘排序；
+ *   · 「低→收（预LC）」按 (预测收盘 − 预测最低) / 预测最低排序；
  *   · 「前收→收盘」按 (预测收盘 − 锚定价) / 锚定价排序；
- *   · 「开→收 / 低→收」按 (预测收盘 − 预测开盘) / 预测开盘排序；
- *   · 展示口径默认「开→收 / 低→收」：只计算同日预测路径，不显示单独预测收盘；
- *     可切回「前收→收盘」沿用原单值展示。
+ *   · 三种口径各自在后端全量样本上独立排序、独立成榜，切换时整榜换数据；
+ *     行内只展示当前口径那一条路径，不再把另一口径的读数并排展示造成误读；
+ *   · 默认展示「低→收（预LC）」，与 T+0 监控的预LC同口径，首屏即可直接对照。
  *
  * 两档都收，但**逐行标档位**、并在顶部标明面板档的实测精度——因为面板档（kronos）在台账上
  * 实测 close MAPE 4.9%、高低包住率仅 38%（engine 档 2.16% / 63%），不标注会让读者把
@@ -116,11 +130,13 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
    * 兜底/未标档整行剔除——那批票没有全市场量化快照，跌幅榜前 5 里经常占 3 席。
    */
   const [tierFilter, setTierFilter] = useState<FourPriceTier>('all');
-  const [gainMode, setGainMode] = useState<GainDisplayMode>('day-ohlc');
+  // 默认与 T+0 监控的「预LC」同口径：低→收，避免首屏把开→收强度误读成低收强度
+  const [gainMode, setGainMode] = useState<GainDisplayMode>('low-ohlc');
   /** TOP10 展开开关：默认关闭 → 首屏只展示 TOP5 */
   const [expanded, setExpanded] = useState(false);
   const visibleCount = expanded ? EXPANDED_VISIBLE : DEFAULT_VISIBLE;
-  const rankBasis = gainMode === 'day-ohlc' ? 'open_to_close' : 'prev_close';
+  const rankBasis = GAIN_MODE_BASIS[gainMode];
+  const gainModeLabel = gainMode === 'day-ohlc' ? '开→收' : gainMode === 'low-ohlc' ? '低→收' : '收盘';
   // 一次取满 TOP10，展开/收起只是本地截取 → 切换零请求、零等待
   const { data, error, isLoading, isValidating, mutate } = useSWR<FourPriceRank>(
     ['four-price-rank:latest', tierFilter, rankBasis],
@@ -147,10 +163,16 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
    * 用 useSWR 而不是全局 `preload`，是为了让预取与本组件共用同一个 provider，
    * 不会绕开 SWRConfig 写进全局缓存（测试与多实例场景都会互相污染）。
    */
-  const otherBasis: FourPriceRankBasis = rankBasis === 'open_to_close' ? 'prev_close' : 'open_to_close';
+  const otherBases = (Object.values(GAIN_MODE_BASIS) as FourPriceRankBasis[])
+    .filter((basis) => basis !== rankBasis);
   useSWR(
-    data ? ['four-price-rank:latest', tierFilter, otherBasis] : null,
-    () => getFourPriceRank({ limit: EXPANDED_VISIBLE, tier: tierFilter, basis: otherBasis }),
+    data ? ['four-price-rank:latest', tierFilter, otherBases[0]] : null,
+    () => getFourPriceRank({ limit: EXPANDED_VISIBLE, tier: tierFilter, basis: otherBases[0] }),
+    { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 0 },
+  );
+  useSWR(
+    data ? ['four-price-rank:latest', tierFilter, otherBases[1]] : null,
+    () => getFourPriceRank({ limit: EXPANDED_VISIBLE, tier: tierFilter, basis: otherBases[1] }),
     { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 0 },
   );
 
@@ -286,9 +308,15 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         {([
           {
             value: 'day-ohlc' as GainDisplayMode,
-            label: '日内 开→收 / 低→收',
+            label: '日内 开→收',
             short: '📈开→收',
-            tip: '日内交易口径：按预测开盘到预测收盘的全市场涨幅排序；最低到收盘仅展示回升幅度',
+            tip: '日内开→收：按预测开盘到预测收盘的全市场涨幅独立排序（不与低→收混排）',
+          },
+          {
+            value: 'low-ohlc' as GainDisplayMode,
+            label: '日内 低→收（预LC）',
+            short: '📉低→收',
+            tip: '日内低→收（预LC）：按预测最低到预测收盘的全市场涨幅独立排序，与 T+0 监控的预LC同口径',
           },
           {
             value: 'prev-close' as GainDisplayMode,
@@ -323,6 +351,10 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     const pct = item.expectedPct ?? 0;
     const openToClosePct = item.openToClosePct ?? pctBetween(item.close, item.open);
     const lowToClosePct = item.lowToClosePct ?? pctBetween(item.close, item.low);
+    // 开→收 / 低→收 共用同一套渲染，靠 path* 决定当前榜单展示哪条路径
+    const pathLabel = gainMode === 'day-ohlc' ? '开→收' : '低→收';
+    const pathPrice = gainMode === 'day-ohlc' ? item.open : item.low;
+    const pathPct = gainMode === 'day-ohlc' ? openToClosePct : lowToClosePct;
     const tier = (item.engineTier || '').toLowerCase();
     const tierMeta = TIER_META[tier] ?? UNKNOWN_TIER;
     // 低价待核：锚定价过低（<1 元）常见于面值退市风险股或行情错价，只标注不删除
@@ -356,40 +388,37 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </Tooltip>
           ) : null}
         </span>
-        {gainMode === 'day-ohlc' ? (
+        {gainMode !== 'prev-close' ? (
+          // 开→收 / 低→收 各自独立成榜：只展示当前排序依据那一条路径，避免把另一口径的读数误当名次。
           <Tooltip
-            content={uiText('auto.components.654')}
+            content={
+              gainMode === 'day-ohlc'
+                ? '日内开→收：(预测收盘 − 预测开盘) / 预测开盘'
+                : '日内低→收（预LC）：(预测收盘 − 预测最低) / 预测最低'
+            }
             className="shrink-0"
           >
             <span
               data-testid={`four-price-day-gains-${item.stockCode}`}
-              className="flex shrink-0 flex-nowrap items-center gap-x-2 whitespace-nowrap font-mono text-[9px] tabular-nums"
+              className="flex shrink-0 flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-[9px] tabular-nums"
             >
-              {[
-                { label: '开→收', price: item.open, value: openToClosePct },
-                { label: '低→收', price: item.low, value: lowToClosePct },
-              ].map((point) => (
-                <span
-                  key={point.label}
-                  className="inline-flex items-center gap-x-1 whitespace-nowrap"
-                >
-                  <span className="text-muted-text">{point.label}</span>
-                  {/* 窄屏（<640px）只留涨跌幅，价格数值让位给股票名，避免右侧列被 overflow-hidden 裁掉 */}
-                  <span className="hidden text-foreground sm:inline">{point.price != null ? point.price.toFixed(2) : '--'}</span>
-                  <span
-                    className={cn(
-                      'font-bold',
-                      point.value == null || point.value === 0
-                        ? 'text-muted-text'
-                        : point.value > 0
-                          ? 'text-danger'
-                          : 'text-success',
-                    )}
-                  >
-                    {formatPct(point.value)}
-                  </span>
-                </span>
-              ))}
+              <span className="text-muted-text">{pathLabel}</span>
+              {/* 窄屏（<640px）只留涨跌幅，价格数值让位给股票名，避免右侧列被 overflow-hidden 裁掉 */}
+              <span className="hidden text-foreground sm:inline">
+                {pathPrice != null ? pathPrice.toFixed(2) : '--'}
+              </span>
+              <span
+                className={cn(
+                  'font-bold',
+                  pathPct == null || pathPct === 0
+                    ? 'text-muted-text'
+                    : pathPct > 0
+                      ? 'text-danger'
+                      : 'text-success',
+                )}
+              >
+                {formatPct(pathPct)}
+              </span>
             </span>
           </Tooltip>
         ) : (
@@ -449,7 +478,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <Tooltip content={uiText('auto.components.661')}>
             <a
-              href={fourPriceRankCsvUrl(data?.targetDate, tierFilter)}
+              href={fourPriceRankCsvUrl(data?.targetDate, tierFilter, rankBasis)}
               download
               data-testid="four-price-rank-csv"
               aria-label={uiText('auto.components.662')}
@@ -612,7 +641,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-danger">
               <TrendingUp className="h-3 w-3" />
-              {gainMode === 'day-ohlc' ? `开→收预期涨幅前 ${visibleCount}` : `收盘预期涨幅前 ${visibleCount}`}
+              {`${gainModeLabel}预期涨幅前 ${visibleCount}`}
             </div>
             <div className="space-y-1" data-testid="four-price-rank-gainers">
               {gainers.length > 0 ? gainers.map((item) => renderRow(item, 'up')) : (
@@ -623,7 +652,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-success">
               <TrendingDown className="h-3 w-3" />
-              {gainMode === 'day-ohlc' ? `开→收预期跌幅前 ${visibleCount}` : `收盘预期跌幅前 ${visibleCount}`}
+              {`${gainModeLabel}预期跌幅前 ${visibleCount}`}
             </div>
             <div className="space-y-1" data-testid="four-price-rank-losers">
               {losers.length > 0 ? losers.map((item) => renderRow(item, 'down')) : (

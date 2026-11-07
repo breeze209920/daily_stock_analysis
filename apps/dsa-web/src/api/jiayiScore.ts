@@ -163,7 +163,7 @@ export interface FourPriceRank {
   selfCheck?: FourPriceSelfCheck | null;
 }
 
-export type FourPriceRankBasis = 'prev_close' | 'open_to_close';
+export type FourPriceRankBasis = 'prev_close' | 'open_to_close' | 'low_to_close';
 
 /**
  * 「四价强弱榜」：从生产台账里取四价最优涨幅 / 最差跌幅前 N。
@@ -204,10 +204,13 @@ export const getFourPriceRank = async (
 export const fourPriceRankCsvUrl = (
   targetDate?: string | null,
   tier?: FourPriceTier | null,
+  basis?: FourPriceRankBasis | null,
 ): string => {
   const params = new URLSearchParams();
   if (targetDate) params.set('target_date', targetDate);
   if (tier && tier !== 'all') params.set('tier', tier);
+  // 默认口径（前收→收）不写进 URL，保持旧下载链接契约不变
+  if (basis && basis !== 'prev_close') params.set('basis', basis);
   const query = params.toString();
   return `/api/v1/jiayi-score/four-price-rank.csv${query ? `?${query}` : ''}`;
 };

@@ -235,18 +235,27 @@ async def export_four_price_rank_csv(
         pattern="^(all|strict)$",
         description="all=全量；strict=只要引擎/面板两档",
     ),
+    basis: str = Query(
+        default="prev_close",
+        pattern="^(prev_close|open_to_close|low_to_close)$",
+        description="导出行排序口径：prev_close=前收→收盘；open_to_close=开→收；low_to_close=低→收",
+    ),
 ) -> Response:
     """导出该目标日**全量**可用标的（每只票最新一次写入）为 CSV。
 
     为什么单独给一个出口：列表接口的 ``limit`` 上限是 50（面板只展示前 5/后 5），
     而"想看全量 5000+ 只的预期涨跌、自己排序/过滤档位"只能靠导出。
     口径与 `/four-price-rank` 完全一致（同一段 SQL、同一个 `_row_to_item`）。
+    文件同时包含前收→收、开→收、低→收三列，可按 ``basis`` 决定导出行顺序。
     """
     from src.services.ledger_four_price_rank import export_rows, render_csv
 
-    # 直接调用（非 FastAPI 路由）时 tier 可能是 Query 默认对象，别让它拼进文件名/响应头
+    # 直接调用（非 FastAPI 路由）时 tier/basis 可能是 Query 默认对象，先落地成字符串
     tier_value = tier if tier in ("all", "strict") else "all"
-    payload = await run_in_threadpool(export_rows, target_date, tier_value)
+    basis_value = (
+        basis if basis in ("prev_close", "open_to_close", "low_to_close") else "prev_close"
+    )
+    payload = await run_in_threadpool(export_rows, target_date, tier_value, basis_value)
     text = "\ufeff" + render_csv(payload.get("rows") or [])
     stamp = payload.get("target_date") or "latest"
     suffix = "" if tier_value == "all" else f"_{tier_value}"
