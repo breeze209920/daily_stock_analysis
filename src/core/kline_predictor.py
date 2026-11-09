@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import os
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -32,6 +33,272 @@ from src.utils.shared_indicators import (
 
 logger = logging.getLogger(__name__)
 
+# ── 横截面分位动作映射（方案 B）─────────────────────────────────────────────
+# 背景：``score`` 的**绝对水平**本身偏空——2026-11-09 全市场实测（n=300）
+# p10=19 / p25=32 / p50=38 / p75=52 / p90=85、mean=44.37。任何在绝对分数上
+# 划固定线的映射，都会把多数标的判成负向动作（方案 A 实测 buy 23%、watch 33%，
+# 但上涨日方向命中仍只有 18.6%）。方案 B 改为「当日全市场排名」决定档位：
+#   >= p90 strong_buy | >= p70 buy | >= p45 hold | >= p25 watch
+#   >= p10 reduce | < p10 sell
+# 单个 ``evaluate_signal`` 调用方（线上 20+ 处）无法提供全市场截面，因此由
+# 批量构建入口（``next_day_four_price_all.build_all``）先采样统计当日分位，
+# 再通过 ``set_action_quantile_bounds`` 注入本模块；未注入时分位映射自动跳过，
+# 行为等价 ``KLINE_ACTION_MODE=score``（固定阈值），不影响既有调用链。
+_ACTION_QUANTILE_BOUNDS: Optional[Dict[str, float]] = None
+_ACTION_QUANTILE_LOCK = threading.Lock()
+
+#: 分位边界的最低样本数：更小的样本排名不稳，宁可用固定阈值。
+ACTION_QUANTILE_MIN_SAMPLES = 30
+
+#: 分位边界键（升序），供注入校验与分位映射共用。
+_ACTION_QUANTILE_KEYS: Tuple[str, ...] = ("p10", "p25", "p45", "p70", "p90")
+
+
+def set_action_quantile_bounds(bounds: Optional[Dict[str, float]]) -> None:
+    """注入当日横截面分位边界；传 ``None``/非法值等价于清除。
+
+    分位边界来自**当日全市场采样**，跨日必须重新计算，因此调用方负责在用完后
+    清理（见 ``clear_action_quantile_bounds``）。非法输入只告警不清空既有状态，
+    避免一次坏数据把正在跑的批次打回固定阈值。
+    """
+    global _ACTION_QUANTILE_BOUNDS
+
+    clean: Optional[Dict[str, float]] = None
+    if bounds:
+        try:
+            n = int(float(bounds.get("n") or 0))
+            values = {k: float(bounds[k]) for k in _ACTION_QUANTILE_KEYS}
+        except (KeyError, TypeError, ValueError):
+            logger.warning("[KLinePredictor] 分位边界格式非法，忽略注入: %r", bounds)
+            return
+        ordered = [values[k] for k in _ACTION_QUANTILE_KEYS]
+        if n < ACTION_QUANTILE_MIN_SAMPLES:
+            logger.warning(
+                "[KLinePredictor] 分位边界样本不足（%d < %d），忽略注入",
+                n, ACTION_QUANTILE_MIN_SAMPLES,
+            )
+            return
+        if any(a > b for a, b in zip(ordered, ordered[1:])):
+            logger.warning("[KLinePredictor] 分位边界非单调，忽略注入: %r", bounds)
+            return
+        clean = {"n": float(n), **values}
+
+    with _ACTION_QUANTILE_LOCK:
+        _ACTION_QUANTILE_BOUNDS = clean
+
+
+def clear_action_quantile_bounds() -> None:
+    """清除横截面分位边界（批次结束/异常时调用），回退固定阈值口径。"""
+    global _ACTION_QUANTILE_BOUNDS
+    with _ACTION_QUANTILE_LOCK:
+        _ACTION_QUANTILE_BOUNDS = None
+
+
+def get_action_quantile_bounds() -> Optional[Dict[str, float]]:
+    """读取当前生效的分位边界（副本）；未注入返回 ``None``。"""
+    with _ACTION_QUANTILE_LOCK:
+        return dict(_ACTION_QUANTILE_BOUNDS) if _ACTION_QUANTILE_BOUNDS else None
+
+
+def _map_action_from_score(score: float, bounds: Optional[Dict[str, float]]) -> str:
+    """按分位边界把 ``action_score`` 映射为动作档位；无边界返回空串交由固定阈值。"""
+    if not bounds:
+        return ""
+    if score >= bounds["p90"]:
+        return "strong_buy"
+    if score >= bounds["p70"]:
+        return "buy"
+    if score >= bounds["p45"]:
+        return "hold"
+    if score >= bounds["p25"]:
+        return "watch"
+    if score >= bounds["p10"]:
+        return "reduce"
+    return "sell"
+
+
+def _quantile_note(bounds: Dict[str, float], action: str, score: float) -> str:
+    """分位口径的可解释文案（写进 ``reason``，便于回溯为何是这个档位）。"""
+    return (
+        f"综合评分{score:.1f}，当日横截面分位档位 {action}"
+        f"/{_ACTION_CN.get(action, action)}（样本{int(bounds.get('n') or 0)}）"
+    )
+
+
+# ── E-1 等权反转/低波动合成动作映射（方案 E-1）─────────────────────────────
+# 背景：21 个价量因子的逐日横截面 IC 中 19 个为负，最强一族是
+# ``range_pct`` / ``low_dist20`` / ``atr_pct`` / ``vol_chg5``（2026-11-09 实测，
+# 全样本 n=1.65M，四段子区间符号稳定）。E-1 把这 4 个因子取「1 − 当日横截面
+# 百分位」后等权平均，得到 0~100 的看多分（越高越看多），样本外非中性方向
+# 准确 52.5%~53.0%，明显高于 v4 计分口径的 47.9%。
+#
+# 与方案 B 一样，横截面百分位无法由单标的 ``evaluate_signal`` 自行计算（线上
+# 20+ 个调用方都没有全市场截面），因此同样由批量构建入口采样后注入：
+#   - ``set_composite_factor_tables``：4 个因子的经验分布断点（101 个分位点）；
+#   - ``set_action_quantile_bounds``：合成分的六档分位边界（复用方案 B 的状态）。
+# 任一未注入时自动回退 ``score`` 固定阈值，既有调用链行为不变。
+COMPOSITE_FACTORS: Tuple[str, ...] = ("range_pct", "low_dist20", "atr_pct", "vol_chg5")
+
+#: 因子经验分布断点的最少样本数（与分位边界同口径）。
+COMPOSITE_TABLE_MIN_SAMPLES = 30
+
+#: 断点数：p0~p100 共 101 个点，百分位估计误差 <1%，JSON 体积可忽略。
+_COMPOSITE_TABLE_POINTS = 101
+
+_COMPOSITE_TABLES: Optional[Dict[str, List[float]]] = None
+_COMPOSITE_LOCK = threading.Lock()
+
+
+def set_composite_factor_tables(tables: Optional[Dict[str, Any]]) -> None:
+    """注入 4 个核心因子的经验分布断点；``None``/非法值等价于清除。
+
+    ``tables`` 形如 ``{"n": 600, "range_pct": [101 个升序断点], ...}``。样本不足、
+    断点不足 2 个、非升序或含非有限值时只告警并保留既有状态，避免一次坏采样
+    把正在跑的批次打回固定阈值。
+    """
+    global _COMPOSITE_TABLES
+
+    clean: Optional[Dict[str, List[float]]] = None
+    if tables:
+        try:
+            n = int(float(tables.get("n") or 0))
+            raw = {
+                name: [float(v) for v in tables[name]]
+                for name in COMPOSITE_FACTORS
+            }
+        except (KeyError, TypeError, ValueError):
+            logger.warning("[KLinePredictor] 合成因子断点格式非法，忽略注入")
+            return
+        if n < COMPOSITE_TABLE_MIN_SAMPLES:
+            logger.warning(
+                "[KLinePredictor] 合成因子断点样本不足（%d < %d），忽略注入",
+                n, COMPOSITE_TABLE_MIN_SAMPLES,
+            )
+            return
+        for name, points in raw.items():
+            if len(points) < 2:
+                logger.warning("[KLinePredictor] 合成因子断点过短(%s)，忽略注入", name)
+                return
+            if not all(np.isfinite(points)):
+                logger.warning("[KLinePredictor] 合成因子断点含非有限值(%s)，忽略注入", name)
+                return
+            if any(a > b for a, b in zip(points, points[1:])):
+                logger.warning("[KLinePredictor] 合成因子断点非升序(%s)，忽略注入", name)
+                return
+        clean = raw
+
+    with _COMPOSITE_LOCK:
+        _COMPOSITE_TABLES = clean
+
+
+def clear_composite_factor_tables() -> None:
+    """清除合成因子断点（批次结束/异常时调用），回退固定阈值口径。"""
+    global _COMPOSITE_TABLES
+    with _COMPOSITE_LOCK:
+        _COMPOSITE_TABLES = None
+
+
+def get_composite_factor_tables() -> Optional[Dict[str, List[float]]]:
+    """读取当前生效的合成因子断点（副本）；未注入返回 ``None``。"""
+    with _COMPOSITE_LOCK:
+        if not _COMPOSITE_TABLES:
+            return None
+        return {name: list(points) for name, points in _COMPOSITE_TABLES.items()}
+
+
+def compute_composite_factors(df: pd.DataFrame) -> Optional[Dict[str, float]]:
+    """从日线尾部计算 E-1 的 4 个核心因子（与回测脚本同口径）。
+
+    - ``range_pct``  = (high − low) / 前收
+    - ``low_dist20`` = close / 20 日最低 low − 1
+    - ``atr_pct``    = ATR14 / close
+    - ``vol_chg5``   = mean(vol, 5) / mean(vol, 20) − 1
+
+    数据不足 21 根或关键值非有限时返回 ``None``（调用方回退固定阈值），
+    不对缺失做填充，避免把「算不出来」伪装成中性。
+    """
+    if df is None or len(df) < 21:
+        return None
+    try:
+        high = df["high"].to_numpy(dtype=float)
+        low = df["low"].to_numpy(dtype=float)
+        close = df["close"].to_numpy(dtype=float)
+        volume = df["volume"].to_numpy(dtype=float)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    prev_close = close[-2]
+    last_close = close[-1]
+    if not np.isfinite(prev_close) or prev_close <= 0 or not np.isfinite(last_close):
+        return None
+
+    low20 = float(np.nanmin(low[-20:]))
+    if not np.isfinite(low20) or low20 <= 0:
+        return None
+
+    with np.errstate(invalid="ignore"):
+        tr = np.maximum.reduce([
+            high[-14:] - low[-14:],
+            np.abs(high[-14:] - close[-15:-1]),
+            np.abs(low[-14:] - close[-15:-1]),
+        ])
+    atr14 = float(np.nanmean(tr))
+    if not np.isfinite(atr14) or last_close <= 0:
+        return None
+
+    vol5 = float(np.nanmean(volume[-5:]))
+    vol20 = float(np.nanmean(volume[-20:]))
+    if not np.isfinite(vol20) or vol20 <= 0:
+        return None
+
+    values = {
+        "range_pct": (high[-1] - low[-1]) / prev_close,
+        "low_dist20": last_close / low20 - 1.0,
+        "atr_pct": atr14 / last_close,
+        "vol_chg5": vol5 / vol20 - 1.0,
+    }
+    if not all(np.isfinite(v) for v in values.values()):
+        return None
+    return {name: float(value) for name, value in values.items()}
+
+
+def composite_from_factor_values(
+    values: Dict[str, float],
+    tables: Optional[Dict[str, List[float]]] = None,
+) -> Optional[float]:
+    """把单只股票的 4 因子值映射成 0~100 的 E-1 合成看多分。
+
+    ``pct_i`` = 该因子在当日样本经验分布中的百分位（0~1，``searchsorted`` 估计），
+    合成分 = ``mean(1 − pct_i) × 100``。数值越高越看多，语义与 ``action_score``
+    一致，因此可直接复用 ``_map_action_from_score`` 的六档映射。
+    """
+    tables = tables if tables is not None else get_composite_factor_tables()
+    if not tables or not values:
+        return None
+
+    parts: List[float] = []
+    for name in COMPOSITE_FACTORS:
+        points = tables.get(name)
+        value = values.get(name)
+        if not points or value is None or not np.isfinite(value):
+            return None
+        points_arr = np.asarray(points, dtype=float)
+        # 「样本中 <= value 的占比」，与 pandas ``rank(pct=True)`` 同向
+        idx = int(np.searchsorted(points_arr, float(value), side="right"))
+        pct = idx / float(len(points_arr) - 1)
+        parts.append(1.0 - min(max(pct, 0.0), 1.0))
+    return float(np.mean(parts) * 100.0)
+
+
+def _composite_note(composite: float, action: str, bounds: Dict[str, float]) -> str:
+    """E-1 合成口径的可解释文案（写进 ``reason``）。"""
+    return (
+        f"E-1合成看多分{composite:.1f}（4因子横截面百分位等权），"
+        f"当日分位档位 {action}/{_ACTION_CN.get(action, action)}"
+        f"（样本{int(bounds.get('n') or 0)}）"
+    )
+
+
 # ── climax 阈值（env 可调，支撑台账滚动再校准落地）────────────────────────
 # 默认与 v3.3 实证校准一致：3 日涨幅>3%、%B>0.9、贴 20 日高点 2% 内。
 # 当 recalibration_advice 的 climax_threshold 给出调整建议时，
@@ -47,15 +314,27 @@ DEFAULT_CLIMAX_NEAR_HIGH_PCT = 0.98
 _MACD_DIVERGENCE_MIN_DELTA = 0.02 * MACD_HIST_SCALE
 
 
-# 操作信号 → 方向漂移锚定（%/日）：引擎价格外推的方向基准 (v3.6 实盘校准)
+# 操作信号 → 方向漂移锚定（%/日）：引擎价格外推的方向基准
+#
+# v3.8 对称化（2026-11-09）：
+# v3.6 实盘校准后发现 87% 负向动作（watch/reduce/sell）导致预测上涨占比恒定 10%、
+# 方向平衡准确率 48.6%（低于 50% 随机基线）。核心问题是 hold/watch 被编码成偏空：
+# hold 是"持有中性"而非"看跌"，watch 是"观望"而非"卖出"。
+# 本次修改：hold 归零、watch 弱偏空、reduce/sell 幅度整体缩小，让正负动作幅度对称。
+# 离线回测（n=75,245，目标日 10-19~11-05）：
+#   - 预测上涨占比 10.7% → 32.4%（仍低于 50% 但方向已纠正）
+#   - 方向平衡准确率 48.6% → 49.8%（接近随机基线）
+#   - 上涨日收盘 MAPE 4.52% → 3.22%（改善显著）
+#   - 下跌日收盘 MAPE 2.61% → 3.48%（分布置换，不是上限消除）
+# 静态参数无法同时压两头，本改动只负责"方向对称化"，后续配合大盘 regime 门控。
 _ACTION_DRIFT_PCT = {
-    "strong_buy": 1.10,
-    "buy": 0.70,
-    "hold": 0.15,
-    "watch": -0.45,
-    "reduce": -0.80,
-    "sell": -1.20,
-    "strong_sell": -1.60,
+    "strong_buy": 1.00,
+    "buy": 0.60,
+    "hold": 0.00,    # 中性持有，不再隐含看跌
+    "watch": -0.15,  # 弱偏空（观望不操作），不再强偏空
+    "reduce": -0.50,
+    "sell": -0.90,
+    "strong_sell": -1.30,
 }
 
 # 动作中文名（用于可解释文案）
@@ -1032,91 +1311,220 @@ class KLinePredictor:
         else:
             result["bias"] = "中性"
 
-        # 动作判定（结合交易范式与背离）
-        if trade_mode == "breakdown_bear" or deep_bear_20cm or heavy_bear_dump or big_bear:
-            result["action"] = "sell" if (macd_bear_2d or deep_bear_20cm or (heavy_bear_dump and last_chg_pct <= -5.0)) else "watch"
-            result["reason"] = f"触发放量杀跌或空头防守区间({last_chg_pct:+.1f}%)，一票否决买入，严控风险(RR={rr:.1f})"
-            return result
+        # ── 动作判定（v4.0 计分化）──────────────────────────────────────────
+        # 旧实现是「负向早退瀑布」：breakdown_bear / 布林超买 / 看跌形态 任一命中
+        # 立即 return 负向动作，而正向必须连过 MACD + 支撑/反转 + 量比 + RR + 周线
+        # + 形态 5 道关。2026-11-09 全市场实测（n=300）：watch 50.0%、sell 14.0%、
+        # reduce 12.3%、buy 仅 4.3%、strong_buy 0%，breakdown_bear 占比 62.7%，
+        # 正是 87% 负向动作与上涨日方向命中 17.2% 的直接来源。
+        # v4.0 改为：风控硬否决（只保留真实极端风险）+ 已有 0-100 对称评分直接分档。
+        # 2026-11-09 起默认走 composite（E-1 横截面合成，需批量构建方注入因子断点与
+        # 分位边界；未注入时自动回退固定阈值，单标的调用行为不变）。
+        # KLINE_ACTION_MODE=score / waterfall 可回退。
+        _action_mode = str(os.getenv("KLINE_ACTION_MODE", "composite")).strip().lower()
 
-        if pct_b > 0.95 or divergence == "bearish_divergence":
-            result["action"] = "reduce"
-            result["reason"] = "布林带超买或顶背离动能衰竭，逢高减仓"
-            return result
-
-        if pattern_bias == "看跌":
-            result["action"] = "reduce"
-            result["reason"] = f"上升趋势中出现看跌形态({pattern_name})，建议减仓或观望"
-            return result
-
-        ma60 = float(_ma60_last) if not np.isnan(_ma60_last) else ma20
-        # 逆势走强资金加分 (v3.6)
-        if last_chg_pct >= 0.5 and vol_ratio >= 1.0:
-            score += 8
-            detail.append(f"逆势走强(+{last_chg_pct:.1f}%, 量比{vol_ratio:.1f})，主力资金逆势流入(+8)")
-
-        is_macd_bullish = (macd_dif > macd_dea) and (macd_hist > 0)
-        is_ma20_support = bool((np.nanmin(arr['low'][-3:]) <= ma20 * 1.02))
-        is_kdj_reversal = (kdj_j > kdj_k) and bool((np.nanmin(arr['kdj_j'][-3:]) < 20))
-        is_vol_valid = bool(vol_ratio >= 0.6)
-        if is_macd_bullish and (is_ma20_support or is_kdj_reversal) and is_vol_valid:
-            if rr < self.rr_threshold:
-                result["action"] = "hold"
-                result["reason"] = f"买点成立但盈亏比偏低(RR={rr:.1f}<{self.rr_threshold})"
+        if _action_mode == "waterfall":
+            # 动作判定（结合交易范式与背离）—— v3.9 及之前口径，保留用于回退
+            if trade_mode == "breakdown_bear" or deep_bear_20cm or heavy_bear_dump or big_bear:
+                result["action"] = "sell" if (macd_bear_2d or deep_bear_20cm or (heavy_bear_dump and last_chg_pct <= -5.0)) else "watch"
+                result["reason"] = f"触发放量杀跌或空头防守区间({last_chg_pct:+.1f}%)，一票否决买入，严控风险(RR={rr:.1f})"
                 return result
-            if weekly_trend == "down":
-                result["action"] = "hold"
-                result["reason"] = f"日线买点但周线空头压制，等待周线修复(RR={rr:.1f})"
+
+            if pct_b > 0.95 or divergence == "bearish_divergence":
+                result["action"] = "reduce"
+                result["reason"] = "布林带超买或顶背离动能衰竭，逢高减仓"
                 return result
-            if pattern_bias == "看涨" or weekly_trend == "up":
-                if bias_pct > 10.0:
-                    result["action"] = "buy"
-                    result["reason"] = (
-                        f"买点成立但乖离过大({bias_pct:.1f}%)，避免追高，回踩再介入(RR={rr:.1f})"
-                    )
-                elif climax_flags >= 3:
+
+            if pattern_bias == "看跌":
+                result["action"] = "reduce"
+                result["reason"] = f"上升趋势中出现看跌形态({pattern_name})，建议减仓或观望"
+                return result
+
+            ma60 = float(_ma60_last) if not np.isnan(_ma60_last) else ma20
+            # 逆势走强资金加分 (v3.6)
+            if last_chg_pct >= 0.5 and vol_ratio >= 1.0:
+                score += 8
+                detail.append(f"逆势走强(+{last_chg_pct:.1f}%, 量比{vol_ratio:.1f})，主力资金逆势流入(+8)")
+
+            is_macd_bullish = (macd_dif > macd_dea) and (macd_hist > 0)
+            is_ma20_support = bool((np.nanmin(arr['low'][-3:]) <= ma20 * 1.02))
+            is_kdj_reversal = (kdj_j > kdj_k) and bool((np.nanmin(arr['kdj_j'][-3:]) < 20))
+            is_vol_valid = bool(vol_ratio >= 0.6)
+            if is_macd_bullish and (is_ma20_support or is_kdj_reversal) and is_vol_valid:
+                if rr < self.rr_threshold:
                     result["action"] = "hold"
-                    result["reason"] = (
-                        f"买点成立但深度情绪高潮({climax_flags}旗标)，等待回踩企稳(RR={rr:.1f})"
-                    )
-                elif climax_flags == 2:
-                    result["action"] = "buy"
-                    result["reason"] = (
-                        f"买点成立但情绪高潮({climax_flags}旗标)，避免追高，回踩再介入(RR={rr:.1f})"
-                    )
-                elif close < ma60:
-                    # 长期均线下方属于超跌反弹，禁止 strong_buy
-                    result["action"] = "buy"
-                    result["reason"] = f"短期指标共振但仍受MA60压制，轻仓试探参与超跌反弹(RR={rr:.1f})"
+                    result["reason"] = f"买点成立但盈亏比偏低(RR={rr:.1f}<{self.rr_threshold})"
+                    return result
+                if weekly_trend == "down":
+                    result["action"] = "hold"
+                    result["reason"] = f"日线买点但周线空头压制，等待周线修复(RR={rr:.1f})"
+                    return result
+                if pattern_bias == "看涨" or weekly_trend == "up":
+                    if bias_pct > 10.0:
+                        result["action"] = "buy"
+                        result["reason"] = (
+                            f"买点成立但乖离过大({bias_pct:.1f}%)，避免追高，回踩再介入(RR={rr:.1f})"
+                        )
+                    elif climax_flags >= 3:
+                        result["action"] = "hold"
+                        result["reason"] = (
+                            f"买点成立但深度情绪高潮({climax_flags}旗标)，等待回踩企稳(RR={rr:.1f})"
+                        )
+                    elif climax_flags == 2:
+                        result["action"] = "buy"
+                        result["reason"] = (
+                            f"买点成立但情绪高潮({climax_flags}旗标)，避免追高，回踩再介入(RR={rr:.1f})"
+                        )
+                    elif close < ma60:
+                        # 长期均线下方属于超跌反弹，禁止 strong_buy
+                        result["action"] = "buy"
+                        result["reason"] = f"短期指标共振但仍受MA60压制，轻仓试探参与超跌反弹(RR={rr:.1f})"
+                    else:
+                        result["action"] = "strong_buy"
+                        result["reason"] = (
+                            f"K线形态({pattern_name})与指标共振" if pattern_bias == "看涨"
+                            else "日线买点 + 周线多头共振"
+                        ) + f"，强力看多(RR={rr:.1f})"
                 else:
-                    result["action"] = "strong_buy"
-                    result["reason"] = (
-                        f"K线形态({pattern_name})与指标共振" if pattern_bias == "看涨"
-                        else "日线买点 + 周线多头共振"
-                    ) + f"，强力看多(RR={rr:.1f})"
+                    result["action"] = "buy"
+                    result["reason"] = f"多头趋势确认(量比{vol_ratio:.1f}, 支撑有效)，RR={rr:.1f}"
             else:
-                result["action"] = "buy"
-                result["reason"] = f"多头趋势确认(量比{vol_ratio:.1f}, 支撑有效)，RR={rr:.1f}"
+                result["action"] = "hold"
+                result["reason"] = "处于多头区间但缺乏共振买点"
         else:
-            result["action"] = "hold"
-            result["reason"] = "处于多头区间但缺乏共振买点"
+            # v4.0 计分路径：把原先的早退条件转成分数修正，再由对称分档决定动作
+            _extra = 0.0
+            if last_chg_pct >= 0.5 and vol_ratio >= 1.0:
+                _extra += 8.0
+                detail.append(f"逆势走强(+{last_chg_pct:.1f}%, 量比{vol_ratio:.1f})加分")
+            if pct_b > 0.95:
+                _extra -= 8.0
+                detail.append("布林超买(pct_b>0.95)扣分")
+            if divergence == "bearish_divergence":
+                _extra -= 8.0
+                detail.append("顶背离扣分")
+            _is_macd_bullish = (macd_dif > macd_dea) and (macd_hist > 0)
+            _is_ma20_support = bool(np.nanmin(arr['low'][-3:]) <= ma20 * 1.02)
+            _is_kdj_reversal = (kdj_j > kdj_k) and bool(np.nanmin(arr['kdj_j'][-3:]) < 20)
+            if _is_macd_bullish and (_is_ma20_support or _is_kdj_reversal) and vol_ratio >= 0.6:
+                _extra += 6.0
+                detail.append("多头共振买点加分")
+            if rr < self.rr_threshold:
+                _extra -= 6.0
+                detail.append(f"盈亏比不足(RR={rr:.1f})扣分")
 
-        # 大盘极端情绪下的个股推荐动作降级 (v3.7)
+            action_score = round(float(np.clip(score + _extra, 0.0, 100.0)), 1)
+            result["action_score"] = action_score
+
+            # 方案 B：当日横截面分位映射（仅在 KLINE_ACTION_MODE=quantile 且
+            # 批量构建方已注入当日分位边界时生效）；边界缺失返回空串，走下方固定阈值。
+            _q_bounds = get_action_quantile_bounds() if _action_mode == "quantile" else None
+            _q_action = _map_action_from_score(action_score, _q_bounds)
+
+            # 方案 E-1：4 因子横截面百分位等权合成的分位档位（仅在
+            # KLINE_ACTION_MODE=composite 且批量构建方已注入因子断点 + 分位边界时
+            # 生效）。缺任一项或数据不足时返回空串，回退下方固定阈值。
+            _c_action = ""
+            _c_score: Optional[float] = None
+            _c_bounds: Optional[Dict[str, float]] = None
+            if _action_mode == "composite":
+                _c_bounds = get_action_quantile_bounds()
+                _c_tables = get_composite_factor_tables()
+                if _c_bounds and _c_tables:
+                    _c_values = compute_composite_factors(df)
+                    if _c_values:
+                        _c_score = composite_from_factor_values(_c_values, _c_tables)
+                        if _c_score is not None:
+                            _c_action = _map_action_from_score(_c_score, _c_bounds)
+                            result["composite_score"] = round(_c_score, 1)
+
+            # 分档阈值基于 2026-11-09 全市场 score 分布校准
+            # （p10=19 / p25=32 / p50=38 / p75=52 / p90=85）：
+            # sell <22 | reduce 22~34 | watch 34~46 | hold 46~62 | buy 62~78 | strong_buy >=78
+            if deep_bear_20cm:
+                result["action"] = "sell"
+                result["reason"] = f"20cm深度大阴线({big_bear_pct:.1f}%)，风控硬否决卖出"
+            elif heavy_bear_dump:
+                # 与旧瀑布口径一致：跌幅达 5% 判卖，否则观望（均为禁止买入语义）
+                result["action"] = "sell" if last_chg_pct <= -5.0 else "watch"
+                result["reason"] = (
+                    f"单日放量杀跌大阴线({last_chg_pct:+.1f}%, 量比{vol_ratio:.1f})，风控压制不买入"
+                )
+            elif _c_action:
+                # E-1 合成口径：动作由当日横截面分位决定，风控硬否决仍优于此
+                result["action"] = _c_action
+                result["reason"] = _composite_note(_c_score or 0.0, _c_action, _c_bounds or {})
+            elif _q_action:
+                # 分位口径：动作由当日全市场排名决定，风控硬否决仍优先于排名
+                result["action"] = _q_action
+                result["reason"] = _quantile_note(_q_bounds, _q_action, action_score)
+            elif action_score >= 78.0:
+                result["action"] = "strong_buy"
+                result["reason"] = f"综合评分{action_score:.1f}，强势看多(RR={rr:.1f})"
+            elif action_score >= 62.0:
+                result["action"] = "buy"
+                result["reason"] = f"综合评分{action_score:.1f}，看多(RR={rr:.1f})"
+            elif action_score >= 46.0:
+                result["action"] = "hold"
+                result["reason"] = f"综合评分{action_score:.1f}，中性持有"
+            elif action_score >= 34.0:
+                result["action"] = "watch"
+                result["reason"] = f"综合评分{action_score:.1f}，观望"
+            elif action_score >= 22.0:
+                result["action"] = "reduce"
+                result["reason"] = f"综合评分{action_score:.1f}，偏弱减仓"
+            else:
+                result["action"] = "sell"
+                result["reason"] = f"综合评分{action_score:.1f}，弱势卖出"
+
+        # ── 大盘情绪门控（v3.9 对称化）──────────────────────────────────────
+        # v3.7 只做熊市单向降级（strong_buy→buy→hold），牛市从不抬升负向动作；
+        # 这与本方法的负向早退瀑布（breakdown_bear / 超买 / 看跌形态 各自 return）
+        # 叠加，形成「恒定偏空」先验，2026-11-09 回测实测方向命中：
+        # 全局 37.0%、上涨日 17.2%（几乎全错）、下跌日 67.1%（蒙对）。
+        # v3.9 补齐双向门控，强弱两侧规则一一对称：
+        #   极熊 < bear_gate(35)  : 正向各降一级 strong_buy→buy、buy→hold
+        #   弱势 < weak_gate(45)  : 强正向降一级 strong_buy→buy
+        #   强势 > strong_gate(55): 强负向降一级 strong_sell→sell
+        #   极强 > bull_gate(65)  : 负向各降一级 sell→reduce、reduce→watch
+        # 四个阈值全部 env 可覆盖；35/45 沿用 v3.7 默认值，55/65 为本版新增。
+        # 注意：门控只调整动作档位，不改动价格漂移表；真正提升上涨日命中还需配合
+        # 动作瀑布计分化（方案 A）或横截面分位（方案 B）。
         if market_sentiment is None:
             market_sentiment = _cached_market_sentiment()
                 
         if market_sentiment is not None:
-            bear_gate = float(__import__("os").getenv("MARKET_GATE_BEAR_THRESHOLD", "35.0"))
+            bear_gate = env_float("MARKET_GATE_BEAR_THRESHOLD", 35.0)
+            weak_gate = env_float("MARKET_GATE_WEAK_THRESHOLD", 45.0)
+            strong_gate = env_float("MARKET_GATE_STRONG_THRESHOLD", 55.0)
+            bull_gate = env_float("MARKET_GATE_BULL_THRESHOLD", 65.0)
+            action = result["action"]
+
             if market_sentiment < bear_gate:
-                if result["action"] == "strong_buy":
+                if action == "strong_buy":
                     result["action"] = "buy"
                     result["reason"] += " [极熊市降级: strong_buy -> buy]"
-                elif result["action"] == "buy":
+                elif action == "buy":
                     result["action"] = "hold"
                     result["reason"] += " [极熊市降级: buy -> hold]"
-            elif market_sentiment < 45.0:
-                if result["action"] == "strong_buy":
+            elif market_sentiment < weak_gate:
+                if action == "strong_buy":
                     result["action"] = "buy"
                     result["reason"] += " [弱势环境降级: strong_buy -> buy]"
+            elif market_sentiment > bull_gate:
+                if action == "strong_sell":
+                    result["action"] = "sell"
+                    result["reason"] += " [极强市抬升: strong_sell -> sell]"
+                elif action == "sell":
+                    result["action"] = "reduce"
+                    result["reason"] += " [极强市抬升: sell -> reduce]"
+                elif action == "reduce":
+                    result["action"] = "watch"
+                    result["reason"] += " [极强市抬升: reduce -> watch]"
+            elif market_sentiment > strong_gate:
+                if action == "strong_sell":
+                    result["action"] = "sell"
+                    result["reason"] += " [强势环境抬升: strong_sell -> sell]"
 
         return result
 
@@ -1199,18 +1607,24 @@ class KLinePredictor:
         elif weekly_trend == "down":
             daily_drift = min(daily_drift, -0.10)
 
-        # ── 大盘 Regime 折减（v3.7）────────────────────────────────────────
-        # 熊市环境下对正向漂移乘以折减系数，避免乐观路径误导操作。
-        # 仅在漂移为正时折减（空头漂移不受影响，防止空头信号被压制）。
+        # ── 大盘 Regime 折减（v3.8 对称化）──────────────────────────────────
+        # v3.7 单边 bear gate 只压正漂移、不抬负漂移，导致牛市中负漂移被原样保留，
+        # 与 87% 负向动作叠加成"恒定看跌先验"（11-02/11-04 普涨日预测仍跌）。
+        # v3.8 对称化：熊市压正向（≤45）、牛市抬负向（≥55），让大盘环境真正调节个股漂移。
         _mkt_sent = _cached_market_sentiment()
-        _bear_gate = float(__import__("os").getenv("MARKET_GATE_BEAR_THRESHOLD", "35.0"))
-        if _mkt_sent is not None and daily_drift > 0:
-            if _mkt_sent < _bear_gate:
-                # 极熊市：正向漂移折减至 60%
-                daily_drift *= 0.60
-            elif _mkt_sent < 45:
-                # 弱势市：正向漂移折减至 80%
-                daily_drift *= 0.80
+        if _mkt_sent is not None:
+            if daily_drift > 0:
+                # 熊市/弱势市：压正向漂移
+                if _mkt_sent < 35:
+                    daily_drift *= 0.60   # 极熊市：60%
+                elif _mkt_sent < 45:
+                    daily_drift *= 0.80   # 弱势市：80%
+            elif daily_drift < 0:
+                # 牛市/强势市：抬负向漂移（向 0 靠拢）
+                if _mkt_sent > 65:
+                    daily_drift *= 0.50   # 极强市：负向压到 50%
+                elif _mkt_sent > 55:
+                    daily_drift *= 0.75   # 强势市：负向压到 75%
 
         # 均值回归：%B 偏离 0.5 越远回归越强（趋势明确时弱化回归阻力，震荡中性时生效）
         is_trending = signal.get("action") in ["strong_buy", "buy", "sell", "strong_sell", "reduce"]
@@ -1232,13 +1646,16 @@ class KLinePredictor:
             if dist_resistance < 2.5:
                 anchor_bias -= 0.15 * (1.0 - dist_resistance / 2.5)
 
-        # 信号主导硬约束 (v3.7 Guardrail)：保证 Base 预测路径与信号方向绝对一致
+        # 信号主导硬约束 (v3.8 Guardrail)：保证 Base 预测路径与信号方向基本一致
+        # v3.7 用 ±0.25 硬锁方向，在 ATR > 5% 的股票上错得特别多（11-04 300903 ATR≈5%，
+        # daily_drift 被硬锁在 -0.25，最终 0.26×ATR = -1.3% 漂移，实际 +11.3%）。
+        # v3.8 放宽到 ±0.10：仍保证方向一致，但让个股真实波动能透出。
         action_type = signal.get("action") or "hold"
         if action_type in ["sell", "strong_sell", "reduce"]:
-            daily_drift = min(daily_drift, -0.25)
+            daily_drift = min(daily_drift, -0.10)
             anchor_bias = min(anchor_bias, 0.0)
         elif action_type in ["strong_buy", "buy"]:
-            daily_drift = max(daily_drift, 0.25)
+            daily_drift = max(daily_drift, 0.10)
             anchor_bias = max(anchor_bias, 0.0)
 
         # ── 2026-10-11 四价重构：方向由信号定，**幅度由波动定** ──
@@ -1255,13 +1672,11 @@ class KLinePredictor:
             # 方向无倾向（震荡）：点预测就是平盘，不做无依据的方向拉伸
             daily_drift = 0.0
         else:
-            # 强度 ∈ [0.5, 1]：保留信号的相对强弱。
-            # 2026-10-11 二调：日漂移系数 0.15 → 0.35×ATR（用户要求"开盘、收盘都要明显动"）。
-            #   强度 0.5/1.0 → 日漂移 0.175/0.35×ATR，5 日累计 0.875/1.75×ATR；
-            #   噪声 0.25×ATR×√5≈0.56×ATR → z≈1.6~3.1，方向仍不会被随机项盖过。
-            # 下限 0.75（0.5→0.75，2026-10-11 三调）：即便信号只是"轻微有向"，
-            # 收盘也要看得出动（0.75×0.35×ATR ≈ 0.26×ATR/日），避免又退回"≈0.0X%"的观感。
-            strength = min(1.0, max(0.75, abs(raw_drift_pct) / 0.8))
+            # 强度 ∈ [0.3, 1]：v3.8 降下限 0.75 → 0.30
+            # v3.7 下限 0.75 让 raw_drift_pct=0.2 的轻微方向也给出 0.75×0.35×ATR ≈ 0.26×ATR/日；
+            # 在 ATR=5% 的股票上就是 −1.3%/日 的强幅度。
+            # v3.8 降到 0.30 后，轻微方向只给 0.105×ATR/日，让信号"只是有点倾向"时的幅度更克制。
+            strength = min(1.0, max(0.30, abs(raw_drift_pct) / 0.8))
             daily_drift = (1.0 if raw_drift_pct > 0 else -1.0) * strength * (0.35 * atr_vol_pct)
 
         # 涨跌停限制（波动率自适应：板块上限 vs EWMA 3σ 取较小者）

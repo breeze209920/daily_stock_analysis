@@ -20,13 +20,186 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 logger = logging.getLogger("NextDayFourPriceAll")
 
 #: 同批预取分块大小：每块一次仓库查询（500 只实测 ~0.4s，内存增量 ~50MB）。
 #: 置 0 关闭预取，回退为「每只一次 DuckDB 查询」的原路径。
 PRELOAD_CHUNK = int(os.getenv("SIM_FOURPRICE_PRELOAD_CHUNK", "500") or 0)
+
+#: 方案 B 横截面分位采样只数：全市场约 5.4k，600 只足以稳定 p10~p90 且耗时可控。
+#: 置 0 关闭采样（等价于分位映射永不生效，动作回到固定阈值口径）。
+ACTION_QUANTILE_SAMPLE = int(os.getenv("KLINE_ACTION_QUANTILE_SAMPLE", "600") or 0)
+
+#: 方案 E-1 横截面采样只数：用于构建 4 个核心因子的经验分布断点，置 0 关闭。
+COMPOSITE_SAMPLE = int(os.getenv("KLINE_COMPOSITE_SAMPLE", "600") or 0)
+
+
+def _collect_action_quantiles(code_list: List[str]) -> Optional[Dict[str, float]]:
+    """采样统计当日全市场 ``action_score`` 分位边界（方案 B）。
+
+    为什么需要两阶段：``evaluate_signal`` 是单标的接口，线上有 20+ 个调用方
+    （API / 服务层 / 测试），不可能要求它们各自提供全市场截面。因此由全量构建
+    入口先采样算一次当日分位，注入 ``kline_predictor`` 模块级状态，主循环再正常
+    逐只预测即可拿到「按当日排名」的动作档位。
+
+    返回 ``{"n", "p10", "p25", "p45", "p70", "p90"}``；``KLINE_ACTION_MODE`` 不是
+    ``quantile``、采样关闭或有效样本不足 ``ACTION_QUANTILE_MIN_SAMPLES`` 时返回
+    ``None``（调用方保持固定阈值口径，不阻断构建）。
+    """
+    if str(os.getenv("KLINE_ACTION_MODE", "composite")).strip().lower() != "quantile":
+        return None
+    if ACTION_QUANTILE_SAMPLE <= 0 or not code_list:
+        return None
+
+    step = max(1, len(code_list) // ACTION_QUANTILE_SAMPLE)
+    sample = code_list[::step][:ACTION_QUANTILE_SAMPLE]
+    if not sample:
+        return None
+
+    import numpy as np
+
+    from src.core.kline_predictor import (
+        ACTION_QUANTILE_MIN_SAMPLES,
+        KLinePredictor,
+    )
+    from src.services.kronos.service import load_warehouse_history_bulk
+
+    predictor = KLinePredictor()
+    scores: List[float] = []
+    chunk_size = max(1, PRELOAD_CHUNK or 500)
+    started = time.time()
+    for start in range(0, len(sample), chunk_size):
+        chunk = sample[start:start + chunk_size]
+        frames = load_warehouse_history_bulk(chunk)
+        for code in chunk:
+            df = frames.get(code)
+            if df is None or len(df) < 30:
+                continue
+            try:
+                res = predictor.evaluate_signal(df)
+            except Exception as exc:  # noqa: BLE001 - 单只失败不影响分位统计
+                logger.debug("[FourPriceAll] 分位采样单只失败 %s: %s", code, exc)
+                continue
+            value = res.get("action_score")
+            if value is not None:
+                scores.append(float(value))
+
+    if len(scores) < ACTION_QUANTILE_MIN_SAMPLES:
+        logger.warning(
+            "[FourPriceAll] 横截面分位样本不足（%d < %d），动作回退固定阈值",
+            len(scores), ACTION_QUANTILE_MIN_SAMPLES,
+        )
+        return None
+
+    p10, p25, p45, p70, p90 = np.percentile(
+        np.asarray(scores, dtype=float), [10, 25, 45, 70, 90]
+    )
+    bounds = {
+        "n": float(len(scores)),
+        "p10": round(float(p10), 2),
+        "p25": round(float(p25), 2),
+        "p45": round(float(p45), 2),
+        "p70": round(float(p70), 2),
+        "p90": round(float(p90), 2),
+    }
+    logger.info(
+        "[FourPriceAll] 横截面分位就绪 n=%d p10=%.1f p25=%.1f p45=%.1f p70=%.1f p90=%.1f（%.1fs）",
+        len(scores), bounds["p10"], bounds["p25"], bounds["p45"], bounds["p70"],
+        bounds["p90"], time.time() - started,
+    )
+    return bounds
+
+
+def _collect_composite_tables(
+    code_list: List[str],
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, float]]]:
+    """采样统计当日 4 个核心因子的经验分布断点与合成看多分的六档边界（方案 E-1）。
+
+    返回 ``(tables, bounds)``：
+
+    - ``tables``：``{"n": 采样数, "<因子>": [101 个升序断点]}``，供
+      ``kline_predictor.composite_from_factor_values`` 把任意个股的因子值换算成
+      横截面百分位；
+    - ``bounds``：合成看多分（0~100，越高越看多）的 p10/p25/p45/p70/p90，
+      直接复用方案 B 的注入通道。
+
+    ``KLINE_ACTION_MODE`` 不是 ``composite``、采样关闭或有效样本不足时返回
+    ``(None, None)``（调用方保持固定阈值口径，不阻断构建）。
+    """
+    if str(os.getenv("KLINE_ACTION_MODE", "composite")).strip().lower() != "composite":
+        return None, None
+    if COMPOSITE_SAMPLE <= 0 or not code_list:
+        return None, None
+
+    step = max(1, len(code_list) // COMPOSITE_SAMPLE)
+    sample = code_list[::step][:COMPOSITE_SAMPLE]
+    if not sample:
+        return None, None
+
+    import numpy as np
+
+    from src.core.kline_predictor import (
+        COMPOSITE_FACTORS,
+        COMPOSITE_TABLE_MIN_SAMPLES,
+        _COMPOSITE_TABLE_POINTS,
+        composite_from_factor_values,
+        compute_composite_factors,
+    )
+    from src.services.kronos.service import load_warehouse_history_bulk
+
+    rows: List[Dict[str, float]] = []
+    chunk_size = max(1, PRELOAD_CHUNK or 500)
+    started = time.time()
+    for start in range(0, len(sample), chunk_size):
+        chunk = sample[start:start + chunk_size]
+        frames = load_warehouse_history_bulk(chunk)
+        for code in chunk:
+            df = frames.get(code)
+            if df is None:
+                continue
+            values = compute_composite_factors(df)
+            if values:
+                rows.append(values)
+
+    if len(rows) < COMPOSITE_TABLE_MIN_SAMPLES:
+        logger.warning(
+            "[FourPriceAll] E-1 合成因子样本不足（%d < %d），动作回退固定阈值",
+            len(rows), COMPOSITE_TABLE_MIN_SAMPLES,
+        )
+        return None, None
+
+    tables: Dict[str, Any] = {"n": float(len(rows))}
+    for name in COMPOSITE_FACTORS:
+        values = np.asarray([row[name] for row in rows], dtype=float)
+        tables[name] = np.percentile(
+            values, np.linspace(0.0, 100.0, _COMPOSITE_TABLE_POINTS)
+        ).tolist()
+
+    composites = [
+        score for score in (composite_from_factor_values(row, tables) for row in rows)
+        if score is not None
+    ]
+    if len(composites) < COMPOSITE_TABLE_MIN_SAMPLES:
+        return None, None
+    p10, p25, p45, p70, p90 = np.percentile(
+        np.asarray(composites, dtype=float), [10, 25, 45, 70, 90]
+    )
+    bounds = {
+        "n": float(len(composites)),
+        "p10": round(float(p10), 2),
+        "p25": round(float(p25), 2),
+        "p45": round(float(p45), 2),
+        "p70": round(float(p70), 2),
+        "p90": round(float(p90), 2),
+    }
+    logger.info(
+        "[FourPriceAll] E-1 合成因子断点就绪 n=%d p10=%.1f p25=%.1f p45=%.1f p70=%.1f p90=%.1f（%.1fs）",
+        len(composites), bounds["p10"], bounds["p25"], bounds["p45"], bounds["p70"],
+        bounds["p90"], time.time() - started,
+    )
+    return tables, bounds
 
 
 def data_path() -> Path:
@@ -262,6 +435,49 @@ def build_all(
     items: Dict[str, Dict[str, Any]] = {}
     failed: List[Dict[str, str]] = []
     started = time.time()
+
+    # ── 方案 B / E-1：横截面动作映射（KLINE_ACTION_MODE=quantile|composite 生效）──
+    # 顺序：先清空上一轮可能残留的边界（异常退出不会执行清理），再按当日样本注入；
+    # 主循环结束后清理，避免长期存活的进程（API / serve）把当日分位沿用到下一交易日。
+    # 任何一步失败都只告警，动作回退固定阈值，不阻断四价构建。
+    quantile_bounds: Optional[Dict[str, float]] = None
+    composite_info: Optional[Dict[str, float]] = None
+    try:
+        from src.core.kline_predictor import (
+            clear_action_quantile_bounds,
+            clear_composite_factor_tables,
+            get_action_quantile_bounds,
+            get_composite_factor_tables,
+            set_action_quantile_bounds,
+            set_composite_factor_tables,
+        )
+
+        clear_action_quantile_bounds()
+        clear_composite_factor_tables()
+        if str(os.getenv("KLINE_ACTION_MODE", "composite")).strip().lower() == "composite":
+            # 方案 E-1：先注入因子经验分布断点，再注入合成分的六档边界
+            composite_tables, composite_bounds = _collect_composite_tables(code_list)
+            if composite_tables and composite_bounds:
+                set_composite_factor_tables(composite_tables)
+                set_action_quantile_bounds(composite_bounds)
+                # 回读校验：setter 会对样本量/单调性/有限值做守卫，被拒绝时必须让
+                # 产物字段为空，否则会留下「声称已注入、实际仍在用固定阈值」的假证据。
+                if get_composite_factor_tables() is not None and get_action_quantile_bounds() is not None:
+                    composite_info = dict(composite_bounds)
+                else:
+                    logger.warning("[FourPriceAll] E-1 断点/边界注入被拒绝，动作回退固定阈值")
+        else:
+            quantile_bounds = _collect_action_quantiles(code_list)
+            if quantile_bounds:
+                set_action_quantile_bounds(quantile_bounds)
+                if get_action_quantile_bounds() is None:
+                    logger.warning("[FourPriceAll] 横截面分位边界注入被拒绝，动作回退固定阈值")
+                    quantile_bounds = None
+    except Exception as exc:  # noqa: BLE001 - 分位失败不阻断四价构建
+        logger.warning("[FourPriceAll] 横截面动作注入失败，动作沿用固定阈值: %s", exc)
+        quantile_bounds = None
+        composite_info = None
+
     # 盘后批量：按块从仓库一次预取日线，省掉每只一次 DuckDB 查询（线上 45–93ms/只）。
     # 交易时段不启用——那边锚点要靠实时行情注入，静态预取会绕过该分支。
     preload_enabled = PRELOAD_CHUNK > 0 and _ledger_write_window_ok()
@@ -357,6 +573,18 @@ def build_all(
                 item["degraded"] = True
                 item["prior_meta"] = pred.get("prior_meta")
             items[code] = item
+    # 当日分位/因子断点只对本批有效：无论本批是否注入成功都清理一次
+    # （注入中途异常可能留下半套状态），避免后续单只调用沿用过期边界。
+    try:
+        from src.core.kline_predictor import (
+            clear_action_quantile_bounds,
+            clear_composite_factor_tables,
+        )
+
+        clear_action_quantile_bounds()
+        clear_composite_factor_tables()
+    except Exception as exc:  # noqa: BLE001 - 清理失败只告警
+        logger.warning("[FourPriceAll] 横截面动作清理失败: %s", exc)
     if preload_enabled:
         logger.info("[FourPriceAll] 同批预取完成：%d 只命中仓库快照", preloaded_total)
 
@@ -505,6 +733,11 @@ def build_all(
         else {"status": "skipped", "reason": "no_assessment"},
         "consistency": consistency,
         "coverage": coverage,
+        # 方案 B 当日横截面分位边界（KLINE_ACTION_MODE=quantile 且样本足够时才有值）：
+        # 落盘后可直接复核「为什么同一分数在不同日子映射成了不同动作」。
+        "action_quantile": quantile_bounds,
+        # 方案 E-1 合成看多分的六档边界（KLINE_ACTION_MODE=composite 时才有值）。
+        "action_composite": composite_info,
         # 横截面相对强弱的样本范围与口径（不 applied 时 items 里不会出现 rel_* 字段）。
         "relative_strength": relative_strength,
         "items": items,

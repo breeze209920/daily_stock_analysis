@@ -42,8 +42,11 @@ GOLDEN = {
     'next_day_prob_up_source': 'sample-frequency',
     'next_day_direction': 'range',
     'next_day_confidence': 43.5,
+    # L3 收盘区间（2026-11-06 起）以锚点收盘 last_close=6.5732 为中枢对称生成，
+    # 故 (6.56 + 6.59) / 2 ≈ 6.5732；旧的 6.60 是 L3 上线前「展示高低带」口径的残留，
+    # 中枢偏到 6.58，与本口径不一致。
     'next_day_range_low': 6.56,
-    'next_day_range_high': 6.6,
+    'next_day_range_high': 6.59,
     'next_day_range_risk': 'normal',
     'next_day_consensus_score': 75.0,
     'next_day_sample_high': 6.66,

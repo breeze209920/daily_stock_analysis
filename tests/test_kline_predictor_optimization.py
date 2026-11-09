@@ -3,6 +3,7 @@
 单元测试：KLinePredictor 优化打磨验证（放量大阴线一票否决、高潮抑制与大盘联动）
 """
 
+import numpy as np
 import pandas as pd
 
 from src.core.kline_predictor import KLinePredictor
@@ -119,3 +120,154 @@ def test_projection_scenarios_bracket_base_path_in_bearish_regime():
     optimistic_final = float(paths["optimistic"]["close"].iloc[-1])
     pessimistic_final = float(paths["pessimistic"]["close"].iloc[-1])
     assert optimistic_final >= base_final >= pessimistic_final
+
+
+def test_action_quantile_bounds_injection_and_mapping():
+    """方案 B：分位边界注入/清除与六档映射，非法边界不得污染既有状态。"""
+    from src.core.kline_predictor import (
+        _map_action_from_score,
+        clear_action_quantile_bounds,
+        get_action_quantile_bounds,
+        set_action_quantile_bounds,
+    )
+
+    try:
+        clear_action_quantile_bounds()
+        assert get_action_quantile_bounds() is None
+
+        bounds = {"n": 600.0, "p10": 10.0, "p25": 20.0, "p45": 30.0, "p70": 40.0, "p90": 50.0}
+        set_action_quantile_bounds(bounds)
+        applied = get_action_quantile_bounds()
+        assert applied is not None and applied["p90"] == 50.0
+
+        assert _map_action_from_score(55.0, applied) == "strong_buy"
+        assert _map_action_from_score(45.0, applied) == "buy"
+        assert _map_action_from_score(35.0, applied) == "hold"
+        assert _map_action_from_score(25.0, applied) == "watch"
+        assert _map_action_from_score(15.0, applied) == "reduce"
+        assert _map_action_from_score(5.0, applied) == "sell"
+        # 无边界时返回空串，由固定阈值分支接管
+        assert _map_action_from_score(55.0, None) == ""
+
+        # 样本不足 / 非单调：只告警不覆盖已注入状态
+        set_action_quantile_bounds({"n": 5, "p10": 1, "p25": 2, "p45": 3, "p70": 4, "p90": 5})
+        set_action_quantile_bounds({"n": 600, "p10": 50, "p25": 20, "p45": 30, "p70": 40, "p90": 45})
+        assert get_action_quantile_bounds()["p90"] == 50.0
+
+        set_action_quantile_bounds(None)
+        assert get_action_quantile_bounds() is None
+    finally:
+        clear_action_quantile_bounds()
+
+
+def test_composite_factors_match_backtest_definition():
+    """方案 E-1：4 个核心因子必须与回测脚本同口径（含 TR 对齐）。"""
+    from src.core.kline_predictor import compute_composite_factors
+
+    df = _generate_synthetic_kline(trend="up", days=60)
+    values = compute_composite_factors(df)
+    assert values is not None
+
+    expected_range = (df["high"].iloc[-1] - df["low"].iloc[-1]) / df["close"].iloc[-2]
+    expected_low_dist = df["close"].iloc[-1] / df["low"].tail(20).min() - 1.0
+    expected_vol_chg = (
+        df["volume"].tail(5).mean() / df["volume"].tail(20).mean() - 1.0
+    )
+    assert abs(values["range_pct"] - expected_range) < 1e-12
+    assert abs(values["low_dist20"] - expected_low_dist) < 1e-12
+    assert abs(values["vol_chg5"] - expected_vol_chg) < 1e-12
+
+    # 数据不足 21 根时不得伪造中性值
+    assert compute_composite_factors(df.tail(10)) is None
+    assert compute_composite_factors(None) is None
+
+
+def test_composite_factor_tables_injection_and_guards():
+    """方案 E-1：因子断点注入/清除与非法输入守卫。"""
+    from src.core.kline_predictor import (
+        COMPOSITE_FACTORS,
+        clear_composite_factor_tables,
+        composite_from_factor_values,
+        compute_composite_factors,
+        get_composite_factor_tables,
+        set_composite_factor_tables,
+    )
+
+    df = _generate_synthetic_kline(trend="up", days=60)
+    values = compute_composite_factors(df)
+    assert values is not None and set(values) == set(COMPOSITE_FACTORS)
+
+    tables = {"n": 200}
+    for name, value in values.items():
+        tables[name] = np.linspace(value - 1.0, value + 1.0, 101).tolist()
+
+    try:
+        clear_composite_factor_tables()
+        assert get_composite_factor_tables() is None
+
+        set_composite_factor_tables(tables)
+        applied = get_composite_factor_tables()
+        assert applied is not None and len(applied["atr_pct"]) == 101
+
+        score = composite_from_factor_values(values, applied)
+        assert score is not None and 0.0 <= score <= 100.0
+
+        # 非升序断点：拒绝注入，保留既有状态
+        set_composite_factor_tables(
+            {**tables, "atr_pct": list(reversed(tables["atr_pct"]))}
+        )
+        assert get_composite_factor_tables() is not None
+
+        # 样本不足：拒绝注入，保留既有状态
+        set_composite_factor_tables({**tables, "n": 5})
+        assert get_composite_factor_tables() is not None
+
+        # 缺因子：拒绝注入，保留既有状态
+        set_composite_factor_tables({k: v for k, v in tables.items() if k != "vol_chg5"})
+        assert get_composite_factor_tables() is not None
+
+        set_composite_factor_tables(None)
+        assert get_composite_factor_tables() is None
+    finally:
+        clear_composite_factor_tables()
+
+
+def test_composite_mode_maps_action_from_cross_section(monkeypatch):
+    """方案 E-1：注入断点与分位边界后，动作由合成看多分的当日分位决定。"""
+    from src.core.kline_predictor import (
+        clear_action_quantile_bounds,
+        clear_composite_factor_tables,
+        compute_composite_factors,
+        set_action_quantile_bounds,
+        set_composite_factor_tables,
+    )
+
+    predictor = KLinePredictor()
+    df = _generate_synthetic_kline(trend="up", days=60)
+    values = compute_composite_factors(df)
+    assert values is not None
+
+    tables = {"n": 600}
+    for name, value in values.items():
+        tables[name] = np.linspace(value - 1.0, value + 1.0, 101).tolist()
+
+    monkeypatch.setenv("KLINE_ACTION_MODE", "composite")
+    try:
+        set_composite_factor_tables(tables)
+        # 每个因子的百分位约 0.5 → 合成分约 50，落在 hold 档（30~70）
+        set_action_quantile_bounds(
+            {"n": 600, "p10": 10.0, "p25": 20.0, "p45": 30.0, "p70": 70.0, "p90": 90.0}
+        )
+        res = predictor.evaluate_signal(df, market_sentiment=50.0)
+        assert res["action"] == "hold"
+        assert res.get("composite_score") is not None
+        assert "E-1合成看多分" in res.get("reason", "")
+
+        # 断点缺失（未注入/已清理）时回退固定阈值，且不产出合成字段
+        clear_composite_factor_tables()
+        fallback = predictor.evaluate_signal(df, market_sentiment=50.0)
+        assert "composite_score" not in fallback
+        assert "E-1合成看多分" not in fallback.get("reason", "")
+    finally:
+        clear_action_quantile_bounds()
+        clear_composite_factor_tables()
