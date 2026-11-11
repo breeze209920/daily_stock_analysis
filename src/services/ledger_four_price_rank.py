@@ -937,18 +937,27 @@ def _aggregate_stats(
     这里与排序共用 ``rankable`` / ``sort_key``，保证「名次、分布、榜单聚合」三者同源。
 
     聚合口径：
-      · 涨/跌/平 按当前 basis 的符号统计，``median/mean/p10/p90`` 也只对该口径；
+      · 涨/跌/平 固定按「前收→收」统计——低→收 天然恒正（低点必低于收盘），
+        用它算会得到「涨 100% / 跌 0」的假宽度；
+      · ``median/mean/p10/p90`` 按当前排序口径；
       · ``low_to_close_median_pct`` / ``fill_prob_median`` / ``amplitude_median_pct`` 是
         与 basis 无关的旁路读数，用于判断「今天低点整体挂得深不深、区间宽不宽」；
+        振幅优先取台账值，引擎档该列为空时由预测高/低与锚点现算；
       · ``gainers_multiple`` = 榜单中位 / 全市场中位，仅在全市场中位为正时有意义（否则为 ``None``）。
     """
     values = [
         float(it[sort_key]) for it in rankable
         if it.get(sort_key) is not None and math.isfinite(float(it[sort_key]))
     ]
-    n = len(values)
-    up = sum(1 for v in values if v > 0)
-    down = sum(1 for v in values if v < 0)
+    # 涨跌家数固定按「前收→收」统计：低→收 天然恒正（低点必低于收盘），用它算会得到
+    # 「涨 100% / 跌 0」的假宽度；方向必须反映收盘相对昨收的涨跌。
+    direction = [
+        float(it["expected_pct"]) for it in rankable
+        if it.get("expected_pct") is not None and math.isfinite(float(it["expected_pct"]))
+    ]
+    up = sum(1 for v in direction if v > 0)
+    down = sum(1 for v in direction if v < 0)
+    flat = len(direction) - up - down
     market_median = _median(values)
 
     def _basis_values(rows: List[Dict[str, Any]]) -> List[float]:
@@ -979,19 +988,41 @@ def _aggregate_stats(
             if it.get(field) is not None and math.isfinite(float(it[field]))
         ])
 
+    def _amplitude(item: Dict[str, Any]) -> Optional[float]:
+        """振幅优先取台账值；引擎档按设计不写该列，改用预测高/低与锚点现算。"""
+        raw = item.get("amplitude_pct")
+        if raw is not None:
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                value = float("nan")
+            if math.isfinite(value):
+                return value
+        high, low, anchor = item.get("high"), item.get("low"), item.get("anchor_close")
+        try:
+            high, low, anchor = float(high), float(low), float(anchor)
+        except (TypeError, ValueError):
+            return None
+        if not anchor or not math.isfinite(high) or not math.isfinite(low):
+            return None
+        return (high - low) / anchor * 100.0
+
+    amplitudes = [a for a in (_amplitude(it) for it in rankable) if a is not None]
+    n = len(values)
+
     return {
         "basis": basis,
         "n": n,
         "up": up,
         "down": down,
-        "flat": n - up - down,
+        "flat": flat,
         "median_pct": _round2(market_median),
         "mean_pct": _round2(sum(values) / n) if n else None,
         "p10_pct": _round2(_quantile(values, 0.10)),
         "p90_pct": _round2(_quantile(values, 0.90)),
         "low_to_close_median_pct": _round2(_side_median("low_to_close_pct")),
         "fill_prob_median": _round2(_side_median("fill_prob")),
-        "amplitude_median_pct": _round2(_side_median("amplitude_pct")),
+        "amplitude_median_pct": _round2(_median(amplitudes)),
         "tier_counts": tier_counts,
         # 榜单聚合：只统计本次实际回传的 TOP N（与 gainers / losers 完全同一批行）
         "top_n": max(len(gainers), len(losers)),

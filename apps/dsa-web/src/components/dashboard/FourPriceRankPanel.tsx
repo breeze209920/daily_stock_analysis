@@ -661,7 +661,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 }`}
               </div>
               <div className="pt-0.5 text-muted-text">
-                涨/跌/平与中位、分位都取当前排序口径；低→收中位、可成交概率、振幅是口径无关的旁路读数。
+                涨/跌/平 固定按前收→收；中位、分位按当前排序口径；低→收中位、可成交概率、振幅是口径无关的旁路读数。
               </div>
             </div>
           }

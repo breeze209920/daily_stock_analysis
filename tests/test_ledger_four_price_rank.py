@@ -840,7 +840,27 @@ def test_rank_stats_follow_basis_and_ignore_display_limit(tmp_path, monkeypatch)
 
     # 开→收：600011 +4.76%、600012 +5%、600013 −1.04%、600014 0%
     assert stats["basis"] == "open_to_close"
-    assert (stats["up"], stats["down"], stats["flat"]) == (2, 1, 1)
+    # 涨跌家数固定按前收→收（+10/+5/−5/−10），不随排序口径变化
+    assert (stats["up"], stats["down"], stats["flat"]) == (2, 2, 0)
+    # 中位/分位则切到开→收：[−1.04, 0, 4.76, 5] → 中位 2.38
+    assert stats["median_pct"] == pytest.approx(2.38, abs=0.01)
     assert stats["n"] == 4 and stats["top_n"] == 1
     assert stats["gainers_median_pct"] == pytest.approx(5.0, abs=1e-9)
     assert [it["stock_code"] for it in day["gainers"]] == ["600012"]
+
+
+def test_stats_amplitude_falls_back_to_predicted_high_low(tmp_path, monkeypatch):
+    """引擎档不写 ``model_raw_amplitude_pct``：振幅中位必须由预测高/低与锚点算出来。"""
+    path = tmp_path / "amp.db"
+    _write_ledger(path, [
+        ("600021", "振幅二十", "2026-11-12", "2026-11-11T20:31:00",
+         10.0, 10.0, 11.0, 9.0, 10.0, None, 50.0, "engine", None, None, None, None),
+        ("600022", "振幅十", "2026-11-12", "2026-11-11T20:31:00",
+         10.0, 10.0, 10.5, 9.5, 10.0, None, 50.0, "engine", None, None, None, None),
+    ])
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+
+    stats = rank_mod.rank(limit=1, basis="prev_close")["stats"]
+
+    # (11−9)/10 = 20%，(10.5−9.5)/10 = 10% → 中位 15%
+    assert stats["amplitude_median_pct"] == pytest.approx(15.0, abs=0.01)

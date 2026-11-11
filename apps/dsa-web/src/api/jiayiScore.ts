@@ -135,6 +135,7 @@ export interface FourPriceRankStats {
   basis: FourPriceRankBasis;
   /** 参与统计的只数（= rankedSize） */
   n: number;
+  /** 涨/跌/平固定按「前收→收」：低→收 天然恒正，按它统计会得到「涨 100%」的假宽度 */
   up: number;
   down: number;
   flat: number;
@@ -146,6 +147,7 @@ export interface FourPriceRankStats {
   /** 与口径无关的旁路读数：低→收中位（%）、可成交概率中位（0~1）、预测振幅中位（%） */
   lowToCloseMedianPct: number | null;
   fillProbMedian: number | null;
+  /** 振幅优先取台账值；引擎档该列为空时由预测高/低与锚点现算 */
   amplitudeMedianPct: number | null;
   /** 档位构成：engine / kronos / fallback（兜底 + 未标档） */
   tierCounts: Record<string, number>;
