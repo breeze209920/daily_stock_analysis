@@ -213,12 +213,12 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     renderPanel();
 
     const gainers = await screen.findByTestId('four-price-rank-gainers');
-    expect(screen.getByText('低→收（加权）预期涨幅前 5')).toBeInTheDocument();
-    expect(screen.getByText('低→收（加权）预期跌幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期跌幅前 5')).toBeInTheDocument();
     const lowGains = within(gainers).getAllByTestId(/four-price-day-gains-/)[0];
     expect(lowGains.textContent).toContain('低→收');
     expect(lowGains.textContent).toContain('+2.92%');
-    // 名次依据是「LC × 可成交概率」：行内必须给出加权值，否则原始 LC 看起来没排序
+    // 名次按原始 LC，加权值只作可成交性提示：行内必须有，但不能顶替原始值
     expect(within(gainers).getByTestId('four-price-lc-weighted-600623').textContent).toBe('加权 +1.46%');
     // 开→收 不再作为副指标并排展示，避免被误读成同一榜单的名次
     expect(lowGains.textContent).not.toContain('开→收');
@@ -350,7 +350,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     const losers = screen.getByTestId('four-price-rank-losers');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(5));
     expect(within(losers).getAllByRole('button')).toHaveLength(5);
-    expect(screen.getByText('低→收（加权）预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
 
     const toggle = screen.getByTestId('four-price-top10-toggle');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
@@ -363,13 +363,13 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(10));
     expect(within(losers).getAllByRole('button')).toHaveLength(10);
-    expect(screen.getByText('低→收（加权）预期涨幅前 10')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期涨幅前 10')).toBeInTheDocument();
     expect(getFourPriceRankMock.mock.calls.length).toBe(callsBeforeToggle);
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(5));
-    expect(screen.getByText('低→收（加权）预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
   });
 
   it('档位与涨幅口径选项都位于台账自检摘要行内', async () => {
@@ -473,7 +473,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     });
   });
 
-  it('全市场分布 + 榜单聚合：涨跌家数、加权中位、低→收原始中位、可成交概率一行给全', async () => {
+  it('全市场分布 + 榜单聚合：涨跌家数、中位、可成交概率一行给全（低→收中位即原始值）', async () => {
     getFourPriceRankMock.mockResolvedValue(
       payload({
         stats: {
@@ -507,8 +507,9 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(row.textContent).toContain('全市场 5361 只');
     expect(row.textContent).toContain('涨 4102');
     expect(row.textContent).toContain('跌 1210');
-    expect(row.textContent).toContain('低→收加权中位 +0.42%');
-    expect(row.textContent).toContain('低→收原始中位 +1.28%');
+    expect(row.textContent).toContain('低→收中位 +0.42%');
+    // 名次回到原始 LC 后，中位就是原始值，不再单列「低→收原始中位」造成重复读数
+    expect(row.textContent).not.toContain('原始中位');
     expect(row.textContent).toContain('可成交中位 51%');
   });
 

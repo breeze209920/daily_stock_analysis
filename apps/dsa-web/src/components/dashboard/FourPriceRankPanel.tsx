@@ -146,8 +146,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const visibleCount = expanded ? EXPANDED_VISIBLE : DEFAULT_VISIBLE;
   const rankBasis = GAIN_MODE_BASIS[gainMode];
   const gainModeLabel = gainMode === 'day-ohlc' ? '开→收' : gainMode === 'low-ohlc' ? '低→收' : '收盘';
-  // 低→收名次按「LC × 可成交概率」加权：标题必须点明，否则行内的原始 LC 看起来没排序
-  const gainModeRankLabel = gainMode === 'low-ohlc' ? '低→收（加权）' : gainModeLabel;
+  // 低→收按原始涨幅排名（与 T+0 预LC 同口径），行内另给「LC × 可成交概率」加权值供参考
   // 一次取满 TOP10，展开/收起只是本地截取 → 切换零请求、零等待
   const { data, error, isLoading, isValidating, mutate } = useSWR<FourPriceRank>(
     ['four-price-rank:latest', tierFilter, rankBasis],
@@ -256,7 +255,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     ? stats.basis === 'open_to_close'
       ? '开→收'
       : stats.basis === 'low_to_close'
-        ? '低→收加权'
+        ? '低→收'
         : '前收→收'
     : '';
   const ledgerControls = (
@@ -362,7 +361,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             value: 'low-ohlc' as GainDisplayMode,
             label: '日内 低→收（预LC）',
             short: '📉低→收',
-            tip: '日内低→收（预LC）：按「预测最低→预测收盘涨幅 × 可成交概率」加权后独立排序（防止低点挂得过深的票霸榜），行内同时给出原始低→收与加权值',
+            tip: '日内低→收（预LC）：按预测最低→预测收盘涨幅（原始 LC）独立排序，行内另给「LC × 可成交概率」加权值，提示这个低点大概率的可成交性',
           },
           {
             value: 'prev-close' as GainDisplayMode,
@@ -401,8 +400,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     const pathLabel = gainMode === 'day-ohlc' ? '开→收' : '低→收';
     const pathPrice = gainMode === 'day-ohlc' ? item.open : item.low;
     const pathPct = gainMode === 'day-ohlc' ? openToClosePct : lowToClosePct;
-    // 低→收榜单的名次键是「原始 LC × 可成交概率」：只展示原始 LC 会看起来没排序
-    // （深低点的票 LC 很大但可成交概率低），故行内同时给出加权值。
+    // 名次按原始 LC；加权值（LC × 可成交概率）只提示这个低点大概率买不买得到。
     const lowToCloseAdjPct =
       item.lowToCloseAdjPct ??
       (lowToClosePct != null && item.fillProb != null ? lowToClosePct * item.fillProb : null);
@@ -482,12 +480,12 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 >
                   {formatPct(pathPct)}
                 </span>
-                {/* 名次键（低→收时为加权值）：不显示它，原始 LC 列看起来就是乱序 */}
+                {/* 可成交性参考（低→收时）：原始 LC 挂得深的票，加权值会明显缩水 */}
                 {gainMode === 'low-ohlc' && lowToCloseAdjPct != null ? (
                   <Tooltip
-                    content={`名次依据：低→收 × 可成交概率 = ${formatPct(lowToClosePct)} × ${
+                    content={`可成交性参考：低→收 × 可成交概率 = ${formatPct(lowToClosePct)} × ${
                       item.fillProb != null ? `${Math.round(item.fillProb * 100)}%` : '--'
-                    } = ${formatPct(lowToCloseAdjPct)}（左侧仍展示原始低→收）`}
+                    } = ${formatPct(lowToCloseAdjPct)}（名次仍按左侧原始低→收排序）`}
                     className="shrink-0"
                   >
                     <span
@@ -733,7 +731,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 {`${statsBasisLabel}全市场分布（n=${stats.n}）：均值 ${formatPct(stats.meanPct)} · 中位 ${formatPct(stats.medianPct)} · p90 ${formatPct(stats.p90Pct)} · p10 ${formatPct(stats.p10Pct)}`}
               </div>
               <div>
-                {`低→收原始中位 ${formatPct(stats.lowToCloseMedianPct)} · 预测振幅中位 ${formatPct(stats.amplitudeMedianPct)} · 可成交概率中位 ${
+                {`预测振幅中位 ${formatPct(stats.amplitudeMedianPct)} · 可成交概率中位 ${
                   stats.fillProbMedian != null ? `${Math.round(stats.fillProbMedian * 100)}%` : '--'
                 }`}
               </div>
@@ -749,7 +747,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 }`}
               </div>
               <div className="pt-0.5 text-muted-text">
-                涨/跌/平 固定按前收→收；中位、分位按当前排序口径（低→收口径下为「LC × 可成交概率」加权值，原始低→收中位单列）；低→收原始中位、可成交概率、振幅是口径无关的旁路读数。
+                涨/跌/平 固定按前收→收；中位、分位按当前排序口径；可成交概率、振幅是口径无关的旁路读数；行内加权值（LC × 可成交概率）只提示可成交性，不参与排名。
               </div>
             </div>
           }
@@ -770,7 +768,6 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             <span className="hidden sm:inline">
               {`p90 ${formatPct(stats.p90Pct)} / p10 ${formatPct(stats.p10Pct)}`}
             </span>
-            <span className="hidden md:inline">{`低→收原始中位 ${formatPct(stats.lowToCloseMedianPct)}`}</span>
             <span className="hidden md:inline">
               {`可成交中位 ${
                 stats.fillProbMedian != null ? `${Math.round(stats.fillProbMedian * 100)}%` : '--'
@@ -792,14 +789,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         </div>
       ) : holdingOnly && gainers.length === 0 && losers.length === 0 ? (
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">
-          当前「{gainModeRankLabel}」TOP{visibleCount} 内没有你的持仓标的（持仓只做叠加标识，不参与排名计算）
+          当前「{gainModeLabel}」TOP{visibleCount} 内没有你的持仓标的（持仓只做叠加标识，不参与排名计算）
         </div>
       ) : (
         <div className="mt-2 flex flex-col gap-2 lg:flex-row lg:items-start lg:gap-3">
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-danger">
               <TrendingUp className="h-3 w-3" />
-              {`${gainModeRankLabel}预期涨幅前 ${visibleCount}`}
+              {`${gainModeLabel}预期涨幅前 ${visibleCount}`}
             </div>
             <div className="space-y-1" data-testid="four-price-rank-gainers">
               {gainers.length > 0 ? gainers.map((item) => renderRow(item, 'up')) : (
@@ -812,7 +809,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-success">
               <TrendingDown className="h-3 w-3" />
-              {`${gainModeRankLabel}预期跌幅前 ${visibleCount}`}
+              {`${gainModeLabel}预期跌幅前 ${visibleCount}`}
             </div>
             <div className="space-y-1" data-testid="four-price-rank-losers">
               {losers.length > 0 ? losers.map((item) => renderRow(item, 'down')) : (

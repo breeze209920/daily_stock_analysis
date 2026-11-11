@@ -61,13 +61,13 @@ _FALLBACK_TIER_SQL = (
 _EXCLUDE_PRIOR_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) <> 'listing-prior'"
 
 #: 排序口径 → 参与排序的字段名（字段在 `_row_to_item` 里算好，排名与展示同源）
-#: ``low_to_close`` 用**可成交概率加权**后的值排序：原始「低-收」隐含"一定能买在
-#: 最低点"，会把低点挂得最深（最不可能成交）的票顶到榜首，制造 +15%~+25% 的虚高
-#: 涨幅。加权后 `low_to_close_pct` 仍原样展示，只是不再决定名次。
+#: ``low_to_close`` 按**原始低→收涨幅**排序（用户 2026-11-11 确认：榜单要的是「LC 前 N」，
+#: 与 T+0 预LC 直接对照），`low_to_close_adj_pct`（LC × 可成交概率）仅随行展示、
+#: 不再决定名次——它只用来提示"这个低点挂得深不深、大概率买不买得到"。
 _BASIS_FIELDS = {
     "prev_close": "expected_pct",
     "open_to_close": "open_to_close_pct",
-    "low_to_close": "low_to_close_adj_pct",
+    "low_to_close": "low_to_close_pct",
 }
 
 # Sample / ledger self-check thresholds (see _self_check docstring).
@@ -194,7 +194,7 @@ def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
         "expected_pct": expected_pct,
         "open_to_close_pct": _pct(open_px),
         "low_to_close_pct": low_to_close,
-        # 可成交概率（0~1）与加权后的低-收：榜单排序用 adj，展示仍用原始值。
+        # 可成交概率（0~1）与加权后的低-收：名次按原始低→收涨幅，adj 只作随行参考。
         "fill_prob": fill_prob,
         "low_to_close_adj_pct": low_to_close_adj,
         "open": open_px, "high": _f("pred_high"),
@@ -933,7 +933,7 @@ def _aggregate_stats(
     """全市场分布 + 榜单聚合，全部在**当前 basis 的同一样本**上算。
 
     为什么必须放在服务端：榜单只回传前 N 行，前端拿不到全市场分布；若前端自己按
-    当前口径重算，口径一切换就会与名次错位（低→收 名次按可成交概率加权，展示值却是原始涨幅）。
+    当前口径重算，口径一切换就会与名次错位（低→收 名次按原始低→收涨幅，前端却只拿到前 N 行）。
     这里与排序共用 ``rankable`` / ``sort_key``，保证「名次、分布、榜单聚合」三者同源。
 
     聚合口径：

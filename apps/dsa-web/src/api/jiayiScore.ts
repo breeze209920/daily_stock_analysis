@@ -73,9 +73,9 @@ export interface FourPriceRankItem {
   /** 同日路径：预测收盘相对预测开盘 / 预测最低（%） */
   openToClosePct?: number | null;
   lowToClosePct?: number | null;
-  /** 低→收 × 可成交概率（%）：“低→收”榜单的**名次依据**，展示值仍是原始 lowToClosePct */
+  /** 低→收 × 可成交概率（%）：“低→收”榜单的可成交性参考，不参与名次（名次按原始 lowToClosePct） */
   lowToCloseAdjPct?: number | null;
-  /** 可成交概率 0~1（预测最低价当日被打到的概率），加权名次用 */
+  /** 可成交概率 0~1（预测最低价当日被打到的概率），加权值派生用 */
   fillProb?: number | null;
   open: number | null;
   high: number | null;
