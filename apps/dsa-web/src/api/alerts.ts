@@ -97,6 +97,15 @@ export const alertsApi = {
     return toCamelCase<AlertRuleItem>(response.data);
   },
 
+  /** 局部更新（后端 PATCH 只改显式传入的字段），用于持仓止盈止损阈值原位修改 */
+  async updateRule(ruleId: number, payload: Partial<AlertRuleCreateRequest>): Promise<AlertRuleItem> {
+    const response = await apiClient.patch<Record<string, unknown>>(
+      `/api/v1/alerts/rules/${ruleId}`,
+      toSnakeRulePayload(payload as AlertRuleCreateRequest),
+    );
+    return toCamelCase<AlertRuleItem>(response.data);
+  },
+
   async deleteRule(ruleId: number): Promise<AlertDeleteResponse> {
     const response = await apiClient.delete<Record<string, unknown>>(`/api/v1/alerts/rules/${ruleId}`);
     return toCamelCase<AlertDeleteResponse>(response.data);

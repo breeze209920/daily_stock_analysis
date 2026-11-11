@@ -19,6 +19,10 @@ import { getParsedApiError } from '../../api/error';
 import { Badge, Button, Drawer, EmptyState, InlineAlert, Loading } from '../common';
 import { cn } from '../../utils/cn';
 import { formatNumberGrouped } from '../../utils/format';
+import { useHoldingsOverview, normalizeHoldingCode } from '../../hooks/useHoldingsOverview';
+import { HoldingBadge } from '../holdings/HoldingBadge';
+import { PositionQuickActions } from '../holdings/PositionQuickActions';
+import { fmtPct, fmtPrice, fmtQty, pctToneClass } from '../holdings/formatters';
 import {
   deriveTrendSwingSummary,
   PlatformTrendSwingChart,
@@ -160,6 +164,10 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
 
   const summary = useMemo(() => deriveTrendSwingSummary(bars), [bars]);
   const market = target ? normalizeMarket(target.market) : 'cn';
+  const holdingsOverview = useHoldingsOverview();
+  const holding = target
+    ? holdingsOverview.byCode.get(normalizeHoldingCode(target.symbol)) ?? null
+    : null;
   const titleName = target?.name?.trim() || target?.symbol || '--';
   const changePercent = quote?.change_percent ?? null;
   const swingHint = summary?.swingPositionPct == null
@@ -184,6 +192,105 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
     >
       {!target ? null : (
         <div className="space-y-4">
+          {/* 持仓卡：成本/数量/浮盈/今日 + 止盈止损状态 + 一键操作，和强弱榜/多股盯盘同一份持仓快照 */}
+          {holding ? (
+            <section
+              className={cn(
+                'rounded-2xl border bg-card/75 p-4',
+                holding.alertState === 'breach'
+                  ? 'border-danger/50'
+                  : holding.alertState === 'near'
+                    ? 'border-warning/40'
+                    : 'border-cyan/30',
+              )}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-cyan/10 px-1.5 py-0.5 text-[10px] font-bold text-cyan">我的持仓</span>
+                  <HoldingBadge holding={holding} />
+                </div>
+                {holdingsOverview.accountId != null ? (
+                  <PositionQuickActions
+                    holding={holding}
+                    accountId={holdingsOverview.accountId}
+                    positions={holdingsOverview.positions}
+                    availableCash={holdingsOverview.account?.cashAvailable ?? 0}
+                    onChanged={() => void holdingsOverview.refresh()}
+                  />
+                ) : null}
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 xl:grid-cols-6">
+                <div>
+                  <div className="text-muted-text">成本价</div>
+                  <div className="mt-1 font-mono text-foreground">{fmtPrice(holding.avgCost)}</div>
+                </div>
+                <div>
+                  <div className="text-muted-text">持仓数量（可用）</div>
+                  <div className="mt-1 font-mono text-foreground">
+                    {fmtQty(holding.quantity)}
+                    <span className="ml-1 text-[10px] text-muted-text">({fmtQty(holding.availableQuantity)})</span>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-text">现价 / 今日</div>
+                  <div className="mt-1 font-mono text-foreground">
+                    {fmtPrice(holding.price)}
+                    <span className={cn('ml-1', pctToneClass(holding.dayChangePct))}>{fmtPct(holding.dayChangePct)}</span>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-text">浮动盈亏</div>
+                  <div className={cn('mt-1 font-mono', pctToneClass(holding.pnlPct))}>{fmtPct(holding.pnlPct)}</div>
+                </div>
+                <div>
+                  <div className="text-muted-text">止损（跌破提醒）</div>
+                  <div
+                    className={cn(
+                      'mt-1 font-mono',
+                      holding.stopState === 'breach'
+                        ? 'text-danger'
+                        : holding.stopState === 'near'
+                          ? 'text-warning'
+                          : 'text-foreground',
+                    )}
+                  >
+                    {fmtPrice(holding.stopLoss)}
+                    {holding.stopState === 'breach' ? ' · 已触发' : holding.stopState === 'near' ? ' · 接近' : ''}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-text">止盈（突破提醒）</div>
+                  <div
+                    className={cn(
+                      'mt-1 font-mono',
+                      holding.takeState === 'breach'
+                        ? 'text-danger'
+                        : holding.takeState === 'near'
+                          ? 'text-warning'
+                          : 'text-foreground',
+                    )}
+                  >
+                    {fmtPrice(holding.takeProfit)}
+                    {holding.takeState === 'breach' ? ' · 已触发' : holding.takeState === 'near' ? ' · 接近' : ''}
+                  </div>
+                </div>
+              </div>
+              {holding.alertState !== 'normal' ? (
+                <div
+                  className={cn(
+                    'mt-3 rounded-lg border px-3 py-2 text-xs',
+                    holding.alertState === 'breach'
+                      ? 'border-danger/40 bg-danger/10 text-danger'
+                      : 'border-warning/40 bg-warning/10 text-warning',
+                  )}
+                >
+                  {holding.alertState === 'breach'
+                    ? '当前价格已触发预设止盈/止损阈值，请确认是否手动卖出。'
+                    : '当前价格已接近预设阈值（3% 以内），留意盘中变化。'}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
           <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/75">
             <div className="flex flex-wrap items-start justify-between gap-4 p-5">
               <div>

@@ -13,6 +13,8 @@ import { buildT0PositionLedger, type T0LedgerTrack } from '../../utils/t0Positio
 import { T0_GRID_PCT } from '../../utils/t0Shared';
 import { isQuoteStale, parseQuoteTime, QUOTE_TIME_ZONE } from '../../utils/realtime';
 import { useRealtimeQuotesBatch } from '../../hooks/useRealtimeQuote';
+import { useHoldingsOverview } from '../../hooks/useHoldingsOverview';
+import { HoldingsSummaryBar } from '../holdings/HoldingsSummaryBar';
 import { Tooltip } from '../common';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import {
@@ -1309,6 +1311,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     turnoverAlertPct, setTurnoverAlertPct,
     getStockExitAlertPct, setStockExitAlertPct,
   } = useT0Store();
+  // 「我的持仓」分区与其它三个盯盘模块共用同一份持仓快照（SWR 固定 key）
+  const holdingsOverview = useHoldingsOverview();
   // 音效开关：默认开启，持久化到 localStorage（关闭后仅静音，不中断提醒与日志）
   const [muteAlerts, setMuteAlerts] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -1848,10 +1852,13 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     // 不在该 TAB 上时依旧零占用，保持原设计。
     if (!visible) return null;
     return (
-      <div
-        data-testid="t0-watchlist-empty"
-        className="rounded-2xl border border-border/50 bg-surface/60 p-3.5 shadow-sm backdrop-blur-xl md:p-4"
-      >
+      <div className="flex flex-col gap-3 md:gap-4">
+        {/* 盯盘池为空时持仓仍然要能管理：同一份快照直接铺在这里 */}
+        <HoldingsSummaryBar overview={holdingsOverview} title="我的持仓 · T+0 视角" defaultOpen />
+        <div
+          data-testid="t0-watchlist-empty"
+          className="rounded-2xl border border-border/50 bg-surface/60 p-3.5 shadow-sm backdrop-blur-xl md:p-4"
+        >
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/15 text-sm ring-1 ring-primary/30">
             🎯
@@ -1864,6 +1871,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
         <p className="mt-2 text-xs leading-5 text-muted-text">
           {uiText('auto.components.1302')}
         </p>
+        </div>
       </div>
     );
   }
@@ -1875,7 +1883,10 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
       {/* Decorative background elements */}
       <div className="absolute -top-32 -right-32 w-96 h-96 bg-primary/10 rounded-full blur-[80px] pointer-events-none"></div>
       <div className="absolute -bottom-32 -left-32 w-80 h-80 bg-blue-500/10 rounded-full blur-[80px] pointer-events-none"></div>
-      
+
+      {/* 我的持仓：与四价强弱榜/多股盯盘/中控台同一份快照，展开即可直接加减仓或设阈值 */}
+      <HoldingsSummaryBar overview={holdingsOverview} title="我的持仓 · T+0 视角" className="relative z-10" defaultOpen />
+
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-3 text-sm font-medium">
           <div className="relative flex items-center justify-center">

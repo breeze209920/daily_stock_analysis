@@ -32,6 +32,12 @@ export const PAGE_LOADERS = {
   '/tools': () => import('../pages/ToolsPage'),
   '/notepad': () => import('../pages/NotepadPage'),
   '/settings': () => import('../pages/SettingsPage'),
+  // 禅静室：导航里登记的 4 个入口必须与路由表同源，否则 navigation.test 会判定为死链
+  '/sanctum/seats': () => import('../pages/sanctum/SanctumSeatsPage'),
+  '/sanctum/workbench': () => import('../pages/sanctum/SanctumWorkbenchPage'),
+  // review 页面尚未落地，先复用 404 占位，避免导航指向不存在的路由
+  '/sanctum/review': () => import('../pages/NotFoundPage'),
+  '/sanctum/hub': () => import('../pages/sanctum/SanctumHubPage'),
   '/force-map-preview': namedDefault(() => import('../pages/ForceMapPreviewPage'), 'ForceMapPreviewPage'),
 } satisfies Record<string, PageLoader>;
 

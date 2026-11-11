@@ -183,6 +183,10 @@ KPI（n=3，§8 有样本量声明）：
 - **未分析个股的本交易日四价**：`GET /analysis/forecast` 的 `today_prediction` 依次取全量四价文件、
   次日预测台账，且只在 `target_date == 今天` 时采用；取不到就继续按 `anchorUnfinishedToday`
   显示「今日尚未收盘」提示，**不做外推**。
+- **持仓叠加层不参与排名**：强弱榜的 `gainers` / `losers` 仍由后端在 `rankable` 全量样本上按
+  `basis` 排序，前端只是把 `SimPosition`（经 `useHoldingsOverview` join 行情）叠加成行内持仓标识、
+  阈值状态与「只看持仓」展示过滤。因此「只看持仓」不会改变名次、`stats` 分布或 TOP N 聚合口径，
+  也不会因为持仓变动让榜单顺序抖动；持仓信息只读四价结果，不反向影响预测。
 
 ## 10. 新股统计先验（listing-prior-v1，2026-10-28）
 

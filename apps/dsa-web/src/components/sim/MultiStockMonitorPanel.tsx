@@ -38,10 +38,14 @@ import {
   type JiayiPrediction,
 } from '../../api/jiayiScore';
 import { klineApi, type KLineBar } from '../../api/kline';
-import { simApi } from '../../api/sim';
 import type { RealtimeQuote } from '../../api/kline';
+import { cn } from '../../utils/cn';
 import type { SimPosition } from '../../types/sim';
 import { useRealtimeQuotesBatch } from '../../hooks';
+import { useHoldingsOverview } from '../../hooks/useHoldingsOverview';
+import { HoldingBadge } from '../holdings/HoldingBadge';
+import { PositionQuickActions } from '../holdings/PositionQuickActions';
+import { fmtPrice as fmtHoldingPrice } from '../holdings/formatters';
 import { useInViewport } from '../../hooks/useInViewport';
 import { noteQuoteRendered } from '../../utils/renderLatency';
 import {
@@ -951,15 +955,12 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
       shouldRetryOnError: false,
     },
   );
-  const { data: positions = [] } = useSWR(
-    accountId ? ['multi-monitor-positions', accountId] : null,
-    () => simApi.listPositions(accountId as number),
-    {
-      refreshInterval: 30_000,
-      revalidateOnFocus: false,
-      shouldRetryOnError: false,
-    },
-  );
+  // 持仓走全站统一的 useHoldingsOverview（与四价榜 / T+0 / 中控台同一份 SWR 快照）：
+  // 下单或改阈值后各面板同步刷新，不再各自轮询造成口径分裂。
+  const holdingsOverview = useHoldingsOverview(accountId);
+  const positions = holdingsOverview.positions;
+  const holdingsByCode = holdingsOverview.byCode;
+  const availableCash = holdingsOverview.account?.cashAvailable ?? 0;
 
   const positionsByCode = useMemo(
     () => new Map(positions.map((position) => [normalizeMonitorCode(position.symbol), position])),
@@ -1434,30 +1435,85 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                   const quote = quotes.get(item.code);
                   const score = scoreLookup?.items?.[item.code];
                   const position = positionsByCode.get(item.code);
+                  const holding = holdingsByCode.get(item.code) ?? null;
                   const intradayForecast = liveForecastByCode.get(item.code) || null;
                   return (
-                    <MonitorCard
+                    <div
                       key={item.code}
-                      item={item}
-                      quote={quote}
-                      prediction={score?.prediction}
-                      intradayForecast={intradayForecast}
-                      scoreName={score?.name}
-                      position={position}
-                      index={index}
-                      total={orderedCardItems.length}
-                      gridColumns={effectiveColumns}
-                      layoutLocked={layoutLocked}
-                      onRemove={removeStock}
-                      onMove={moveStock}
-                      onMoveBefore={moveStockBefore}
-                      onSetHeight={setHeight}
-                      onToggleWide={toggleWide}
-                      onSetPeriod={setChartPeriod}
-                      onBuyPrice={handleBuyPrice}
-                      onQuantity={handleQuantity}
-                      onSyncCost={handleSyncCost}
-                    />
+                      className={cn(
+                        'group min-w-0 rounded-xl transition-shadow',
+                        holding?.alertState === 'breach'
+                          ? 'ring-1 ring-danger/60'
+                          : holding?.alertState === 'near'
+                            ? 'ring-1 ring-warning/45'
+                            : '',
+                      )}
+                    >
+                      <MonitorCard
+                        item={item}
+                        quote={quote}
+                        prediction={score?.prediction}
+                        intradayForecast={intradayForecast}
+                        scoreName={score?.name}
+                        position={position}
+                        index={index}
+                        total={orderedCardItems.length}
+                        gridColumns={effectiveColumns}
+                        layoutLocked={layoutLocked}
+                        onRemove={removeStock}
+                        onMove={moveStock}
+                        onMoveBefore={moveStockBefore}
+                        onSetHeight={setHeight}
+                        onToggleWide={toggleWide}
+                        onSetPeriod={setChartPeriod}
+                        onBuyPrice={handleBuyPrice}
+                        onQuantity={handleQuantity}
+                        onSyncCost={handleSyncCost}
+                      />
+                      {/* 持仓条：数量/浮盈/今日 + 止损止盈状态 + 一键操作（加仓/减仓/止盈止损/卖出） */}
+                      {holding ? (
+                        <div className="mt-1 flex flex-wrap items-center gap-1 rounded-lg border border-cyan/25 bg-card/70 px-1.5 py-1">
+                          <HoldingBadge holding={holding} compact />
+                          <span
+                            className={cn(
+                              'rounded border px-1 py-0.5 text-[10px] tabular-nums',
+                              holding.stopState === 'breach'
+                                ? 'border-danger/50 text-danger'
+                                : holding.stopState === 'near'
+                                  ? 'border-warning/50 text-warning'
+                                  : 'border-border/60 text-muted-text',
+                            )}
+                          >
+                            止损 {fmtHoldingPrice(holding.stopLoss)}
+                            {holding.stopState === 'breach' ? ' 已触发' : holding.stopState === 'near' ? ' 接近' : ''}
+                          </span>
+                          <span
+                            className={cn(
+                              'rounded border px-1 py-0.5 text-[10px] tabular-nums',
+                              holding.takeState === 'breach'
+                                ? 'border-danger/50 text-danger'
+                                : holding.takeState === 'near'
+                                  ? 'border-warning/50 text-warning'
+                                  : 'border-border/60 text-muted-text',
+                            )}
+                          >
+                            止盈 {fmtHoldingPrice(holding.takeProfit)}
+                            {holding.takeState === 'breach' ? ' 已触发' : holding.takeState === 'near' ? ' 接近' : ''}
+                          </span>
+                          {accountId ? (
+                            <PositionQuickActions
+                              compact
+                              className="ml-auto flex flex-wrap items-center gap-1"
+                              holding={holding}
+                              accountId={accountId}
+                              positions={positions}
+                              availableCash={availableCash}
+                              onChanged={() => void holdingsOverview.refresh()}
+                            />
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>

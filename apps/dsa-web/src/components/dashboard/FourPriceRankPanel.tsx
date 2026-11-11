@@ -14,6 +14,10 @@ import {
 } from '../../api/jiayiScore';
 import { poolAnalysisApi } from '../../api/poolAnalysis';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
+import { useHoldingsOverview, normalizeHoldingCode } from '../../hooks/useHoldingsOverview';
+import { HoldingsSummaryBar } from '../holdings/HoldingsSummaryBar';
+import { HoldingBadge } from '../holdings/HoldingBadge';
+import { PositionQuickActions } from '../holdings/PositionQuickActions';
 import { uiText } from '../../i18n/translate';
 
 const SELF_CHECK_LABEL: Record<FourPriceSelfCheckLevel, string> = {
@@ -134,6 +138,11 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const [gainMode, setGainMode] = useState<GainDisplayMode>('low-ohlc');
   /** TOP10 展开开关：默认关闭 → 首屏只展示 TOP5 */
   const [expanded, setExpanded] = useState(false);
+  /** 只看持仓：仅做展示过滤，不改变后端排序与 basis 口径 */
+  const [holdingOnly, setHoldingOnly] = useState(false);
+  const holdingsOverview = useHoldingsOverview();
+  const { byCode: holdingByCode, accountId, positions, account, refresh: refreshHoldings } = holdingsOverview;
+  const availableCash = account?.cashAvailable ?? 0;
   const visibleCount = expanded ? EXPANDED_VISIBLE : DEFAULT_VISIBLE;
   const rankBasis = GAIN_MODE_BASIS[gainMode];
   const gainModeLabel = gainMode === 'day-ohlc' ? '开→收' : gainMode === 'low-ohlc' ? '低→收' : '收盘';
@@ -186,8 +195,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   // 后端已按全量样本排好序，这里只做展示截取：默认 TOP5，展开 TOP10
   const allGainers = useMemo(() => data?.gainers ?? [], [data]);
   const allLosers = useMemo(() => data?.losers ?? [], [data]);
-  const gainers = allGainers.slice(0, visibleCount);
-  const losers = allLosers.slice(0, visibleCount);
+  /** 只看持仓：保留后端名次顺序，仅筛出在持仓里的行（不重排） */
+  const filterHoldings = useMemo(
+    () => (rows: FourPriceRankItem[]) =>
+      holdingOnly ? rows.filter((item) => holdingByCode.has(normalizeHoldingCode(item.stockCode))) : rows,
+    [holdingByCode, holdingOnly],
+  );
+  const gainers = filterHoldings(allGainers).slice(0, visibleCount);
+  const losers = filterHoldings(allLosers).slice(0, visibleCount);
   const hasRows = allGainers.length > 0 || allLosers.length > 0;
   const canExpand = allGainers.length > DEFAULT_VISIBLE || allLosers.length > DEFAULT_VISIBLE;
 
@@ -270,6 +285,26 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           {expanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
           <span className="md:hidden">{expanded ? '📋TOP5' : '📋TOP10'}</span>
           <span className="hidden md:inline">{expanded ? uiText('auto.components.649') : uiText('auto.components.650')}</span>
+        </button>
+      </Tooltip>
+      <Tooltip content="只显示当前持仓个股（保留后端名次顺序，不改变排序口径）">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={holdingOnly}
+          aria-label="只看持仓"
+          data-testid="four-price-holding-only"
+          disabled={holdingsOverview.summary.count === 0}
+          onClick={() => setHoldingOnly((value) => !value)}
+          className={cn(
+            'flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+            holdingOnly
+              ? 'border-cyan/40 bg-cyan/15 text-cyan'
+              : 'border-border/50 text-muted-text hover:text-foreground',
+          )}
+        >
+          💼<span className="md:hidden">持仓</span>
+          <span className="hidden md:inline">只看持仓{holdingsOverview.summary.count > 0 ? `（${holdingsOverview.summary.count}）` : ''}</span>
         </button>
       </Tooltip>
       <div
@@ -368,110 +403,138 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     const tierMeta = TIER_META[tier] ?? UNKNOWN_TIER;
     // 低价待核：锚定价过低（<1 元）常见于面值退市风险股或行情错价，只标注不删除
     const lowPriceSuspect = item.anchorClose != null && item.anchorClose < 1;
+    const holding = holdingByCode.get(normalizeHoldingCode(item.stockCode)) ?? null;
     return (
-      // 单行不换行：名称列 flex-1 自适应收缩（超出省略），右侧价格/概率列 shrink-0 保持完整
-      <button
-        key={`${tone}-${item.stockCode}`}
-        type="button"
-        onClick={() => onSelectStock?.(item.stockCode, item.stockName ?? undefined)}
-        // 悬停即预取公共池报告：点开时命中缓存"秒开"，不用等一次网络往返（2026-10-17）
-        onMouseEnter={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
-        onTouchStart={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
-        onFocus={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
-        // 单行不换行：名称列 flex-1 自适应收缩（超出省略），右侧价格/概率列 shrink-0 保持完整
-        className="flex w-full min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden rounded-md border border-border/40 bg-background/40 px-2 py-1 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.06]"
-      >
-        <span className="flex min-w-0 flex-1 items-center gap-1">
-          <span className="truncate text-[11px] font-bold text-foreground">{item.stockName || item.stockCode}</span>
-          <span className="shrink-0 font-mono text-[10px] text-muted-text">{item.stockCode}</span>
-          <Tooltip content={tierMeta.tip}>
-            <span className={cn('shrink-0 rounded border px-1 py-px text-[9px] font-bold', tierMeta.className)}>
-              {tierMeta.label}
-            </span>
-          </Tooltip>
-          {lowPriceSuspect ? (
-            <Tooltip content={`锚定价 ${item.anchorClose?.toFixed(2)} 元偏低，可能是面值退市风险股或行情错价，请人工核对`}>
-              <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500">
-                {uiText('auto.components.653')}
+      <div key={`${tone}-${item.stockCode}`} className="group relative">
+        {/* 单行不换行：名称列 flex-1 自适应收缩（超出省略），右侧价格/概率列 shrink-0 保持完整 */}
+        <button
+          type="button"
+          onClick={() => onSelectStock?.(item.stockCode, item.stockName ?? undefined)}
+          // 悬停即预取公共池报告：点开时命中缓存"秒开"，不用等一次网络往返（2026-10-17）
+          onMouseEnter={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
+          onTouchStart={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
+          onFocus={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
+          // 持仓行左侧色条 + 阈值告警底色：榜单里不点开也能一眼看到自己的票
+          className={cn(
+            'flex w-full min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden rounded-md border border-border/40 bg-background/40 px-2 py-1 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.06]',
+            holding && 'border-l-2 border-l-cyan/70',
+            holding?.alertState === 'breach'
+              ? 'ring-1 ring-danger/50'
+              : holding?.alertState === 'near'
+                ? 'ring-1 ring-warning/40'
+                : '',
+          )}
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="truncate text-[11px] font-bold text-foreground">{item.stockName || item.stockCode}</span>
+            <span className="shrink-0 font-mono text-[10px] text-muted-text">{item.stockCode}</span>
+            <Tooltip content={tierMeta.tip}>
+              <span className={cn('shrink-0 rounded border px-1 py-px text-[9px] font-bold', tierMeta.className)}>
+                {tierMeta.label}
               </span>
             </Tooltip>
-          ) : null}
-        </span>
-        {gainMode !== 'prev-close' ? (
-          // 开→收 / 低→收 各自独立成榜：只展示当前排序依据那一条路径，避免把另一口径的读数误当名次。
-          <Tooltip
-            content={
-              gainMode === 'day-ohlc'
-                ? '日内开→收：(预测收盘 − 预测开盘) / 预测开盘'
-                : '日内低→收（预LC）：(预测收盘 − 预测最低) / 预测最低'
-            }
-            className="shrink-0"
-          >
-            <span
-              data-testid={`four-price-day-gains-${item.stockCode}`}
-              className="flex shrink-0 flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-[9px] tabular-nums"
+            {lowPriceSuspect ? (
+              <Tooltip content={`锚定价 ${item.anchorClose?.toFixed(2)} 元偏低，可能是面值退市风险股或行情错价，请人工核对`}>
+                <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500">
+                  {uiText('auto.components.653')}
+                </span>
+              </Tooltip>
+            ) : null}
+            {holding ? (
+              <HoldingBadge holding={holding} compact className="hidden shrink-0 sm:inline-flex" />
+            ) : null}
+          </span>
+          {gainMode !== 'prev-close' ? (
+            // 开→收 / 低→收 各自独立成榜：只展示当前排序依据那一条路径，避免把另一口径的读数误当名次。
+            <Tooltip
+              content={
+                gainMode === 'day-ohlc'
+                  ? '日内开→收：(预测收盘 − 预测开盘) / 预测开盘'
+                  : '日内低→收（预LC）：(预测收盘 − 预测最低) / 预测最低'
+              }
+              className="shrink-0"
             >
-              <span className="text-muted-text">{pathLabel}</span>
-              {/* 窄屏（<640px）只留涨跌幅，价格数值让位给股票名，避免右侧列被 overflow-hidden 裁掉 */}
-              <span className="hidden text-foreground sm:inline">
-                {pathPrice != null ? pathPrice.toFixed(2) : '--'}
+              <span
+                data-testid={`four-price-day-gains-${item.stockCode}`}
+                className="flex shrink-0 flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-[9px] tabular-nums"
+              >
+                <span className="text-muted-text">{pathLabel}</span>
+                {/* 窄屏（<640px）只留涨跌幅，价格数值让位给股票名，避免右侧列被 overflow-hidden 裁掉 */}
+                <span className="hidden text-foreground sm:inline">
+                  {pathPrice != null ? pathPrice.toFixed(2) : '--'}
+                </span>
+                <span
+                  className={cn(
+                    'font-bold',
+                    pathPct == null || pathPct === 0
+                      ? 'text-muted-text'
+                      : pathPct > 0
+                        ? 'text-danger'
+                        : 'text-success',
+                  )}
+                >
+                  {formatPct(pathPct)}
+                </span>
+              </span>
+            </Tooltip>
+          ) : (
+            <>
+              <span className="shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums text-muted-text">
+                {item.anchorClose != null ? item.anchorClose.toFixed(2) : '--'}
+                <span className="mx-0.5">→</span>
+                <span className="text-foreground">{item.expectedClose != null ? item.expectedClose.toFixed(2) : '--'}</span>
               </span>
               <span
                 className={cn(
-                  'font-bold',
-                  pathPct == null || pathPct === 0
-                    ? 'text-muted-text'
-                    : pathPct > 0
-                      ? 'text-danger'
-                      : 'text-success',
+                  'shrink-0 whitespace-nowrap font-mono text-[11px] font-bold tabular-nums',
+                  tone === 'up' ? 'text-danger' : 'text-success',
                 )}
               >
-                {formatPct(pathPct)}
+                {pct > 0 ? '+' : ''}
+                {pct.toFixed(2)}%
               </span>
+            </>
+          )}
+          {/* 回看列：该目标日**收盘后**才知道的真实涨跌（后端 dev_close_pct），只有历史目标日才有。
+              未收盘时整列不渲染，避免在行内留出一段永久空白。 */}
+          {item.devClosePct != null ? (
+            <Tooltip content={`收盘后回看：当日实际涨跌 ${item.devClosePct > 0 ? '+' : ''}${item.devClosePct.toFixed(2)}%`}>
+              <span
+                data-testid={`four-price-rank-actual-${item.stockCode}`}
+                className={cn(
+                  // 窄屏隐藏回看列（<640px），把宽度留给股票名与收涨概率，避免整列被裁
+                  'hidden shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums sm:inline',
+                  item.devClosePct > 0 ? 'text-danger' : 'text-success',
+                )}
+              >
+                {`${item.devClosePct > 0 ? '+' : ''}${item.devClosePct.toFixed(2)}%`}
+              </span>
+            </Tooltip>
+          ) : null}
+          <Tooltip content={item.probUp != null ? `模型给出的收涨概率 ${item.probUp.toFixed(1)}%` : uiText('auto.components.2507')}>
+            <span
+              className="shrink-0 whitespace-nowrap text-right font-mono text-[10px] tabular-nums text-muted-text"
+            >
+              {item.probUp != null ? `${Math.round(item.probUp)}%` : '--'}
             </span>
           </Tooltip>
-        ) : (
-          <>
-            <span className="shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums text-muted-text">
-              {item.anchorClose != null ? item.anchorClose.toFixed(2) : '--'}
-              <span className="mx-0.5">→</span>
-              <span className="text-foreground">{item.expectedClose != null ? item.expectedClose.toFixed(2) : '--'}</span>
-            </span>
-            <span
-              className={cn(
-                'shrink-0 whitespace-nowrap font-mono text-[11px] font-bold tabular-nums',
-                tone === 'up' ? 'text-danger' : 'text-success',
-              )}
-            >
-              {pct > 0 ? '+' : ''}
-              {pct.toFixed(2)}%
-            </span>
-          </>
-        )}
-        {/* 回看列：该目标日**收盘后**才知道的真实涨跌（后端 dev_close_pct），只有历史目标日才有。
-            未收盘时整列不渲染，避免在行内留出一段永久空白。 */}
-        {item.devClosePct != null ? (
-          <Tooltip content={`收盘后回看：当日实际涨跌 ${item.devClosePct > 0 ? '+' : ''}${item.devClosePct.toFixed(2)}%`}>
-            <span
-              data-testid={`four-price-rank-actual-${item.stockCode}`}
-              className={cn(
-                // 窄屏隐藏回看列（<640px），把宽度留给股票名与收涨概率，避免整列被裁
-                'hidden shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums sm:inline',
-                item.devClosePct > 0 ? 'text-danger' : 'text-success',
-              )}
-            >
-              {`${item.devClosePct > 0 ? '+' : ''}${item.devClosePct.toFixed(2)}%`}
-            </span>
-          </Tooltip>
+        </button>
+        {/* 持仓行的快捷操作：悬停浮在行右端，避免把加减仓按钮塞进不可嵌套的 button 里 */}
+        {holding && accountId != null ? (
+          <div className="pointer-events-none absolute inset-y-0 right-0 hidden items-center pr-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 sm:flex">
+            <div className="rounded-md border border-border/70 bg-card/95 px-1 py-0.5 shadow-lg">
+              <PositionQuickActions
+                compact
+                holding={holding}
+                accountId={accountId}
+                positions={positions}
+                availableCash={availableCash}
+                onChanged={() => void refreshHoldings()}
+              />
+            </div>
+          </div>
         ) : null}
-        <Tooltip content={item.probUp != null ? `模型给出的收涨概率 ${item.probUp.toFixed(1)}%` : uiText('auto.components.2507')}>
-          <span
-            className="shrink-0 whitespace-nowrap text-right font-mono text-[10px] tabular-nums text-muted-text"
-          >
-            {item.probUp != null ? `${Math.round(item.probUp)}%` : '--'}
-          </span>
-        </Tooltip>
-      </button>
+      </div>
     );
   };
 
@@ -506,6 +569,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           </button>
         </div>
       </div>
+      {/* 持仓汇总：与其它三个面板同一数据源（useHoldingsOverview），展开即是持仓管理表 */}
+      <HoldingsSummaryBar overview={holdingsOverview} className="mt-2" />
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] text-muted-text">
         <Tooltip content={uiText('auto.components.656')}>
           <span>
@@ -702,6 +767,10 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">
           {uiText('auto.components.667')}
         </div>
+      ) : holdingOnly && gainers.length === 0 && losers.length === 0 ? (
+        <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">
+          当前「{gainModeLabel}」TOP{visibleCount} 内没有你的持仓标的（持仓只做叠加标识，不参与排名计算）
+        </div>
       ) : (
         <div className="mt-2 flex flex-col gap-2 lg:flex-row lg:items-start lg:gap-3">
           <div className="min-w-0 flex-1">
@@ -711,7 +780,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </div>
             <div className="space-y-1" data-testid="four-price-rank-gainers">
               {gainers.length > 0 ? gainers.map((item) => renderRow(item, 'up')) : (
-                <div className="px-2 py-2 text-center text-[10px] text-muted-text">{uiText('auto.components.668')}</div>
+                <div className="px-2 py-2 text-center text-[10px] text-muted-text">
+                  {holdingOnly ? `TOP${visibleCount} 内无持仓` : uiText('auto.components.668')}
+                </div>
               )}
             </div>
           </div>
@@ -722,7 +793,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </div>
             <div className="space-y-1" data-testid="four-price-rank-losers">
               {losers.length > 0 ? losers.map((item) => renderRow(item, 'down')) : (
-                <div className="px-2 py-2 text-center text-[10px] text-muted-text">{uiText('auto.components.668')}</div>
+                <div className="px-2 py-2 text-center text-[10px] text-muted-text">
+                  {holdingOnly ? `TOP${visibleCount} 内无持仓` : uiText('auto.components.668')}
+                </div>
               )}
             </div>
           </div>

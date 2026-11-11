@@ -55,9 +55,9 @@ const LoginPage = lazyPage(() => import('./pages/LoginPage'));
 const NotFoundPage = lazyPage(() => import('./pages/NotFoundPage'));
 // 禅静室 (Sanctum) —— 页面占位，侧边栏默认隐藏。
 // 启用时把 SidebarNav.tsx 的 showSanctumNav 初始值改为 true。
-const SanctumSeatsPage = lazyPage(() => import('./pages/sanctum/SanctumSeatsPage'));
-const SanctumWorkbenchPage = lazyPage(() => import('./pages/sanctum/SanctumWorkbenchPage'));
-const SanctumHubPage = lazyPage(() => import('./pages/sanctum/SanctumHubPage'));
+const SanctumSeatsPage = lazyPage(PAGE_LOADERS['/sanctum/seats']);
+const SanctumWorkbenchPage = lazyPage(PAGE_LOADERS['/sanctum/workbench']);
+const SanctumHubPage = lazyPage(PAGE_LOADERS['/sanctum/hub']);
 const ChatPage = lazyPage(PAGE_LOADERS['/chat']);
 const PortfolioPage = lazyPage(PAGE_LOADERS['/portfolio']);
 const DecisionSignalsPage = lazyPage(PAGE_LOADERS['/decision-signals']);
@@ -180,8 +180,8 @@ const AppContent: React.FC = () => {
           <Route path="/notepad" element={<NotepadPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           {/* 静研堂 (Sanctum) —— 侧边栏默认隐藏；正式启用时把 SidebarNav 的 showSanctumNav 改为 true。
-              /sanctum/seats 已替换为真实 SanctumSeatsPage；workbench / review / hub 仍占位 404，
-              后续迭代对应页面时替换即可。 */}
+              seats / workbench / hub 已是真实页面；review 尚未落地，先复用 404 占位。
+              页面入口与导航表共用 PAGE_LOADERS，避免两处登记不同步。 */}
           <Route path="/sanctum/seats" element={<SanctumSeatsPage />} />
           <Route path="/sanctum/workbench" element={<SanctumWorkbenchPage />} />
           <Route path="/sanctum/review" element={<NotFoundPage />} />
