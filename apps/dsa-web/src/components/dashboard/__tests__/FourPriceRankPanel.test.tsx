@@ -52,7 +52,11 @@ const payload = (over: Record<string, unknown> = {}) => ({
   targetDate: '2026-10-19',
   asOf: '2026-10-16T17:29:05',
   cohortSize: 5361,
-  gainers: [item(), item({ stockCode: '301041', stockName: '甲', engineTier: 'kronos', expectedPct: 12.31 })],
+  // 首个 gainer 只给 fillProb、不给 lowToCloseAdjPct：覆盖"旧后端没有加权字段"时的前端兜底计算
+  gainers: [
+    item({ fillProb: 0.5 }),
+    item({ stockCode: '301041', stockName: '甲', engineTier: 'kronos', expectedPct: 12.31 }),
+  ],
   losers: [item({ stockCode: '688260', stockName: '乙', expectedPct: -8.22, probUp: null })],
   caliber: '每只票取最新一次写入',
   selfCheck: selfCheck(),
@@ -209,11 +213,13 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     renderPanel();
 
     const gainers = await screen.findByTestId('four-price-rank-gainers');
-    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
-    expect(screen.getByText('低→收预期跌幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收（加权）预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收（加权）预期跌幅前 5')).toBeInTheDocument();
     const lowGains = within(gainers).getAllByTestId(/four-price-day-gains-/)[0];
     expect(lowGains.textContent).toContain('低→收');
     expect(lowGains.textContent).toContain('+2.92%');
+    // 名次依据是「LC × 可成交概率」：行内必须给出加权值，否则原始 LC 看起来没排序
+    expect(within(gainers).getByTestId('four-price-lc-weighted-600623').textContent).toBe('加权 +1.46%');
     // 开→收 不再作为副指标并排展示，避免被误读成同一榜单的名次
     expect(lowGains.textContent).not.toContain('开→收');
     expect(lowGains.textContent).not.toContain('+1.44%');
@@ -344,7 +350,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     const losers = screen.getByTestId('four-price-rank-losers');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(5));
     expect(within(losers).getAllByRole('button')).toHaveLength(5);
-    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收（加权）预期涨幅前 5')).toBeInTheDocument();
 
     const toggle = screen.getByTestId('four-price-top10-toggle');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
@@ -357,13 +363,13 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(10));
     expect(within(losers).getAllByRole('button')).toHaveLength(10);
-    expect(screen.getByText('低→收预期涨幅前 10')).toBeInTheDocument();
+    expect(screen.getByText('低→收（加权）预期涨幅前 10')).toBeInTheDocument();
     expect(getFourPriceRankMock.mock.calls.length).toBe(callsBeforeToggle);
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(5));
-    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('低→收（加权）预期涨幅前 5')).toBeInTheDocument();
   });
 
   it('档位与涨幅口径选项都位于台账自检摘要行内', async () => {
@@ -467,7 +473,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     });
   });
 
-  it('全市场分布 + 榜单聚合：涨跌家数、中位、低→收中位、可成交概率一行给全', async () => {
+  it('全市场分布 + 榜单聚合：涨跌家数、加权中位、低→收原始中位、可成交概率一行给全', async () => {
     getFourPriceRankMock.mockResolvedValue(
       payload({
         stats: {
@@ -501,8 +507,8 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(row.textContent).toContain('全市场 5361 只');
     expect(row.textContent).toContain('涨 4102');
     expect(row.textContent).toContain('跌 1210');
-    expect(row.textContent).toContain('中位 +0.42%');
-    expect(row.textContent).toContain('低→收中位 +1.28%');
+    expect(row.textContent).toContain('低→收加权中位 +0.42%');
+    expect(row.textContent).toContain('低→收原始中位 +1.28%');
     expect(row.textContent).toContain('可成交中位 51%');
   });
 
