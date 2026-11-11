@@ -46,7 +46,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from src.services.quant.jiayi_composite_score import _BAND_K_TABLES  # noqa: E402
+from src.services.quant.jiayi_composite_score import (  # noqa: E402
+    _BAND_K_TABLES,
+    _WIDENING_BASE_MODE,
+)
 
 DEFAULT_DB = REPO / "data" / "kronos_next_day_ledger.db"
 DEFAULT_OUT = REPO / "data" / "kronos_tuning" / "walkforward_band_latest.json"
@@ -76,7 +79,7 @@ def bucket_ks(width_pct: float, mode: str) -> Tuple[float, float]:
         return 1.0, 1.0
     if value <= 0:
         return 1.0, 1.0
-    table = _BAND_K_TABLES.get(mode) or _BAND_K_TABLES["legacy"]
+    table = _BAND_K_TABLES.get(_WIDENING_BASE_MODE.get(mode, mode)) or _BAND_K_TABLES["legacy"]
     for upper, k_high, k_low in table:
         if value < upper:
             return float(k_high), float(k_low)

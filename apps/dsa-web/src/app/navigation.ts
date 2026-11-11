@@ -19,6 +19,11 @@ import {
   Wallet,
   Workflow,
   Wrench,
+  // 静研堂专用 icon（禅静室 / 空间 / 笔记本 / 消息）
+  Armchair,
+  CalendarDays,
+  MessageCircle,
+  NotebookPen,
 } from 'lucide-react';
 
 import type { UiTextKey } from '../i18n/uiText';
@@ -36,7 +41,7 @@ export interface NavItem {
 }
 
 export interface NavSection {
-  key: 'market' | 'trading' | 'monitor' | 'research' | 'system';
+  key: 'market' | 'trading' | 'monitor' | 'research' | 'sanctum' | 'system';
   labelKey: UiTextKey;
   items: readonly NavItem[];
 }
@@ -87,6 +92,16 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { key: 'usage', labelKey: 'layout.nav.usage', to: '/usage', icon: Coins },
       { key: 'workflows', labelKey: 'layout.nav.workflows', to: '/workflows', icon: Workflow },
       { key: 'notepad', labelKey: 'layout.nav.notepad', to: '/notepad', icon: NotepadText },
+    ],
+  },
+  {
+    key: 'sanctum',
+    labelKey: 'layout.navSection.sanctum',
+    items: [
+      { key: 'sanctum-seats', labelKey: 'layout.nav.sanctumSeats', to: '/sanctum/seats', icon: Armchair },
+      { key: 'sanctum-workbench', labelKey: 'layout.nav.sanctumWorkbench', to: '/sanctum/workbench', icon: NotebookPen },
+      { key: 'sanctum-review', labelKey: 'layout.nav.sanctumReview', to: '/sanctum/review', icon: CalendarDays },
+      { key: 'sanctum-hub', labelKey: 'layout.nav.sanctumHub', to: '/sanctum/hub', icon: MessageCircle },
     ],
   },
   {

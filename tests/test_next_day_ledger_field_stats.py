@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from src.services.kronos import next_day_ledger as ndl
@@ -69,6 +69,17 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
     import sys
     import types
 
+    from src.core.trading_calendar import is_market_open, nth_trading_day
+
+    # 动态构造自洽的历史交易日：(锚点, 次一交易日)；写死日期会随日历推进腐烂
+    cursor = datetime.now(_SHANGHAI).date()
+    while True:
+        cursor -= timedelta(days=1)
+        if is_market_open("cn", cursor):
+            break
+    as_of = cursor.isoformat()
+    target = nth_trading_day("cn", cursor, 2).isoformat()
+
     ledger_path = tmp_path / "ledger.db"
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(ledger_path))
     monkeypatch.setattr(ndl, "_market_codes", lambda **_: ["600048", "000001", "300750"])
@@ -82,8 +93,8 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
             "engine_tier": "engine",
             "model_type": "engine-v3",
             # 锚点用过去的交易日：盘中跑测试时不会被「锚点未收盘」守卫拦下
-            "as_of_date": "2026-10-09",
-            "next_trading_date": "2026-10-12",
+            "as_of_date": as_of,
+            "next_trading_date": target,
             "summary": {
                 "last_close": 10.0,
                 "next_day_open": 10.1,
@@ -98,16 +109,16 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
     module.deterministic_forecast = fake_forecast
     monkeypatch.setitem(sys.modules, "src.services.kronos.deterministic", module)
 
-    first = ndl.run_market_retention(progress_every=0, now="2026-10-12")
+    first = ndl.run_market_retention(progress_every=0, now=target)
     assert first["success"] and first["written"] == 3 and first["skipped"] == 0
 
     rows = ndl.list_recent(days=30, limit=50)
     assert {r["stock_code"] for r in rows} == {"600048", "000001", "300750"}
     assert all(r["engine_tier"] == "engine" for r in rows)
-    assert all(r["target_date"] == "2026-10-12" for r in rows)
+    assert all(r["target_date"] == target for r in rows)
 
     # 再跑一遍：同标的同目标日已存在 → 全部跳过，不覆盖
-    second = ndl.run_market_retention(progress_every=0, now="2026-10-12")
+    second = ndl.run_market_retention(progress_every=0, now=target)
     assert second["written"] == 0 and second["skipped"] == 3
 
 

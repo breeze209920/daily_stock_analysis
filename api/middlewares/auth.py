@@ -128,6 +128,20 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if not path.startswith("/api/v1/"):
             return await call_next(request)
 
+        # --- Sanctum gate: /api/v1/sanctum/* 统一功能门控 ---
+        # 放在认证检查之前，让功能未启用时直接返回 503，
+        # 比 401 (未登录) 更能让调用方理解"功能未上线"。
+        if path.startswith("/api/v1/sanctum/"):
+            from src.services.sanctum_service import sanctum_enabled
+            if not sanctum_enabled():
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": "sanctum_disabled",
+                        "message": "静研堂功能未启用（SANCTUM_ENABLED=false）",
+                    },
+                )
+
         if platform_enabled:
             if _has_platform_session(request):
                 return await call_next(request)

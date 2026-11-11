@@ -92,12 +92,13 @@ def test_finalize_respects_st_five_percent_band():
     _o, high, low, _c = _finalize_display_prices(
         "600519",
         10.00,
-        10.90,
-        9.10,
+        12.00,
+        8.00,
         10.00,
         prev_close=10.0,
         name="ST某某",
     )
+    # v4 会先按中位无偏收缩，再落到 ±5% 带内：超出部分必须被裁到 10.50 / 9.50
     assert high == pytest.approx(10.50, abs=1e-9)
     assert low == pytest.approx(9.50, abs=1e-9)
 
@@ -149,6 +150,7 @@ def test_finalize_band_shrink_is_switchable(monkeypatch):
     """两个系数都可用环境变量回滚到 1.0（= 校准前行为）。"""
     monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_SHRINK", "1")
     monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_K", "1")
 
     _o, high, low, _c = _finalize_display_prices(
         "000001", 10.0, 11.0, 9.0, 10.0, prev_close=10.0)
@@ -266,7 +268,7 @@ def test_finalize_floor_keeps_off_tick_and_limit_ordering(monkeypatch):
 
 
 def test_band_mode_bucket_tables(monkeypatch):
-    """D4：v3 为默认口径（非对称），legacy / v2 可回滚。"""
+    """v4 复用 v3 加宽底座，末端再做点估计重标定；v3 / legacy / v2 可回滚。"""
     from src.services.quant.jiayi_composite_score import (
         _amplitude_bucket_k,
         _amplitude_bucket_ks,
@@ -276,19 +278,47 @@ def test_band_mode_bucket_tables(monkeypatch):
     assert _amplitude_bucket_k(2.5, "v2") == pytest.approx(1.20)
     assert _amplitude_bucket_k(4.0, "v2") == pytest.approx(1.15)
     assert _amplitude_bucket_k(8.0, "v2") == pytest.approx(1.0)
-    # v3：按加宽前宽度分四档，高点倍数大于低点（模型高点系统性偏低）
+    # v3：按加宽前宽度分四档，高点倍数大于低点（旧口径，保留回滚）
     assert _amplitude_bucket_ks(2.5, "v3") == (5.0, 2.5)
     assert _amplitude_bucket_ks(4.0, "v3") == (4.5, 1.5)
     assert _amplitude_bucket_ks(6.0, "v3") == (3.5, 1.5)
     assert _amplitude_bucket_ks(8.0, "v3") == (2.5, 1.8)
+    # v4：加宽底座恒等于 v3，且不受 BAND_SCALE 缩放（否则 scale=0 会把校准静默关掉）
+    assert _amplitude_bucket_ks(2.5, "v4") == (5.0, 2.5)
+    assert _amplitude_bucket_ks(8.0, "v4") == (2.5, 1.8)
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_SCALE", "0.0")
+    assert _amplitude_bucket_ks(2.5, "v4") == (5.0, 2.5)
+    assert _amplitude_bucket_ks(2.5, "v3") == (1.0, 1.0)      # 回滚口径仍吃 scale
+    monkeypatch.delenv("KRONOS_NEXT_DAY_BAND_SCALE", raising=False)
     # 非法宽度回中性值
-    assert _amplitude_bucket_ks(0, "v3") == (1.0, 1.0)
-    assert _amplitude_bucket_ks("bad", "v3") == (1.0, 1.0)
-    # 环境变量切口径；非法值回默认 v3
+    assert _amplitude_bucket_ks(0, "v4") == (1.0, 1.0)
+    assert _amplitude_bucket_ks("bad", "v4") == (1.0, 1.0)
+    # 环境变量切口径；非法值回默认 v4（即 v3 加宽底座）
     monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "legacy")
     assert _amplitude_bucket_ks(2.5) == (2.0, 2.0)
     monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_MODE", "unknown")
     assert _amplitude_bucket_ks(2.5) == (5.0, 2.5)
+
+
+def test_point_calibration_is_side_specific_and_mode_scoped(monkeypatch):
+    """v4 点估计重标定：高/低各自按「离锚点距离」分桶，非 v4 口径不动价。"""
+    from src.services.quant.jiayi_composite_score import apply_point_calibration
+
+    monkeypatch.delenv("KRONOS_NEXT_DAY_BAND_MODE", raising=False)
+    # 近端（<2%）：轻微收缩，避免把有效信息抹平
+    assert apply_point_calibration(10.15, 9.85, 10.0) == pytest.approx((10.135, 9.8995))
+    # 中端（2~5%）：低点显著抬高（原口径系统性偏深），高点小幅回落
+    high, low = apply_point_calibration(10.40, 9.60, 10.0)
+    assert high == pytest.approx(10.352)
+    assert low == pytest.approx(9.876)
+    # 远端（>=5%）：模型外扩基本属于噪声，强收缩回锚点附近
+    high, low = apply_point_calibration(10.80, 9.20, 10.0)
+    assert high == pytest.approx(10.16)
+    assert low == pytest.approx(9.80)
+    # 非法输入不臆造；回滚口径不做重标定
+    assert apply_point_calibration(10.2, 9.8, None) == (10.2, 9.8)
+    assert apply_point_calibration(None, 9.8, 10.0) == (None, 9.8)
+    assert apply_point_calibration(10.40, 9.60, 10.0, mode="v3") == (10.40, 9.60)
 
 
 def test_finalize_v3_widens_high_more_than_low(monkeypatch):
@@ -395,10 +425,13 @@ def test_predict_ohlc_prefers_calibrated_and_stays_tradable(monkeypatch):
     assert out is not None
     assert out["open"] == pytest.approx(11.26, abs=1e-9)
     # 高/低先按默认系数(0.7/0.6)向昨收 11.27 收缩 → 11.31 / 11.19；
-    # 收缩后区间宽度 1.06% (<3%) → 再按 v3 分档高点 ×5.0 / 低点 ×2.5 → 11.47 / 11.07
-    assert out["high"] == pytest.approx(11.47, abs=1e-9)
-    assert out["low"] == pytest.approx(11.07, abs=1e-9)
+    # 收缩后区间宽度 1.06%（<3% 档）→ v3 加宽底座 ×5.0 / ×2.5 → 11.47 / 11.07；
+    # v4 末端点估计重标定（两侧距离均 1.77%，<2% 档）→ ×0.90 / ×0.67 → 11.45 / 11.14
+    assert out["high"] == pytest.approx(11.45, abs=1e-9)
+    assert out["low"] == pytest.approx(11.14, abs=1e-9)
     assert out["close"] == pytest.approx(11.25, abs=1e-9)
+    # 可成交概率随低点深度给出（0~1），用于给「低-收」信号打折
+    assert 0.0 < out["fill_prob"] <= 1.0
     for key in ("open", "high", "low", "close"):
         assert _snap_to_tick(out[key], 0.01) == pytest.approx(out[key], abs=1e-9), key
     assert out["high"] >= max(out["open"], out["close"])
@@ -469,9 +502,24 @@ def test_predict_ohlc_panel_tier_skips_band_calibration(monkeypatch):
     # 面板档：高/低保持原值（仅吸附到 0.01 网格），不向昨收收缩
     assert out["high"] == pytest.approx(11.33, abs=1e-9)
     assert out["low"] == pytest.approx(11.13, abs=1e-9)
-    # 与引擎档口径对照：同一份输入，引擎档先收缩(11.31 / 11.19)再按 v3 分档加宽(11.47 / 11.07)
+    # 与引擎档口径对照：同一份输入，引擎档先收缩(11.31 / 11.19)、v3 加宽(11.47 / 11.07)，
+    # 再由 v4 末端重标定回 (11.45 / 11.14)
     engine_out = predict_ohlc("000001", tier="engine")
     assert engine_out is not None
     assert engine_out["source"] != "panel"
-    assert engine_out["high"] == pytest.approx(11.47, abs=1e-9)
-    assert engine_out["low"] == pytest.approx(11.07, abs=1e-9)
+    assert engine_out["high"] == pytest.approx(11.45, abs=1e-9)
+    assert engine_out["low"] == pytest.approx(11.14, abs=1e-9)
+
+
+def test_estimate_fill_prob_bounds_and_depth_decay():
+    """可成交概率：跳空低点最易成交，挂得越深概率越低，尾部保守。"""
+    from src.services.quant.jiayi_composite_score import estimate_fill_prob
+
+    assert estimate_fill_prob(None) is None
+    assert estimate_fill_prob(float("nan")) is None
+    assert estimate_fill_prob(-0.5) == pytest.approx(0.90)
+    assert estimate_fill_prob(0.5) == pytest.approx(0.491)
+    assert estimate_fill_prob(2.5) == pytest.approx(0.422)
+    assert estimate_fill_prob(4.5) == pytest.approx(0.18)
+    assert estimate_fill_prob(20.0) == pytest.approx(0.18)
+    assert estimate_fill_prob(0.5) > estimate_fill_prob(3.5) > estimate_fill_prob(7.5)

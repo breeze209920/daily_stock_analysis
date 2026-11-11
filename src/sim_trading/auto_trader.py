@@ -157,6 +157,22 @@ def _flag(value: Any, default: bool = False) -> bool:
     return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _prediction_entry_blocked(code: str) -> tuple[bool, Optional[dict[str, Any]]]:
+    """读取当日预测偏差告警；critical 时返回 ``(True, alert)``。
+
+    告警由 ``src.services.prediction_deviation_guard`` 在盘中定时写入（预测 OHLC
+    与实时行情的开盘/现价/高低点偏差）。这里只读缓存，不在 tick 内现算；
+    任何异常都 fail-open，避免闸门自身把交易主流程打挂。
+    """
+    try:
+        from src.services.prediction_deviation_guard import entry_block
+
+        return entry_block(code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[AutoTrader] 预测偏差闸门读取失败（按未阻断处理）%s: %s", code, exc)
+        return False, None
+
+
 def _composite_gate(params: dict, code: str) -> dict:
     """甲乙综合评分门禁：读取批量预计算快照（**只读**，绝不触发重算）。
 
@@ -735,6 +751,22 @@ class SimAutoTrader:
             elif side == "buy" and prediction_target < execution_day:
                 side = "hold"
                 reason = f"{reason}；预测目标日 {prediction_target} 已过期，拒绝补用历史价位"
+
+            # ---- 预测偏差闸门（critical 暂停开仓）----
+            # 与盘中执行服务共用同一份告警库：预测 OHLC 与实时行情出现 critical 级偏离
+            # 时，预测价位已不可信，继续按 pred_low 挂限价就是"炒到山腰"的来源。
+            # 失败按 fail-open 处理——闸门本身异常不得拖垮交易主流程。
+            if side == "buy":
+                blocked, dev_alert = _prediction_entry_blocked(symbol)
+                if blocked:
+                    side = "hold"
+                    reasons_text = "；".join(
+                        str(x) for x in ((dev_alert or {}).get("trigger_reasons") or [])
+                    )
+                    reason = (
+                        "预测偏差超阈值（critical），暂停开仓"
+                        + (f"：{reasons_text[:180]}" if reasons_text else "")
+                    )
 
             # ---- 甲乙综合评分门禁（默认关闭；开启后按综合评分/预测置信度拦截开新仓）----
             # 只读后台预计算的评分快照，不在 tick 里现算；判定结果随信号落库，可追溯。

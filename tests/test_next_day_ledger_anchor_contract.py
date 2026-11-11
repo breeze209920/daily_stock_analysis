@@ -15,15 +15,20 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 
 import pytest
 
+from src.core.trading_calendar import nth_trading_day
 from src.services.kronos import next_day_ledger as ndl
 
-ANCHOR_FRESH_DAY = "2026-11-06"      # 周五
-ANCHOR_STALE_DAY = "2026-11-05"      # 周四
-TARGET_DAY = "2026-11-09"            # 下周一
-WRITE_NOW = "2026-11-06T20:00:00"
+# 日期必须相对「今天」动态推导：台账会拒绝目标日早于写入日的记录，
+# 写死 2026-11 的日期会让用例随时间自然失效。
+_TODAY = date.today()
+ANCHOR_STALE_DAY = nth_trading_day("cn", _TODAY, 1).isoformat()
+ANCHOR_FRESH_DAY = nth_trading_day("cn", _TODAY, 2).isoformat()
+TARGET_DAY = nth_trading_day("cn", _TODAY, 3).isoformat()
+WRITE_NOW = f"{ANCHOR_FRESH_DAY}T20:00:00"
 
 
 @pytest.fixture()
@@ -153,3 +158,35 @@ def test_unfinished_anchor_is_not_recorded(ledger_path, monkeypatch):
     finally:
         conn.close()
     assert count == 0
+
+def test_validate_forecast_contract_accepts_next_session():
+    """锚点日 + 下一交易日：口径自洽，允许进产物与台账。"""
+    result = ndl.validate_forecast_contract(
+        stock_code="600000",
+        as_of_date=ANCHOR_FRESH_DAY,
+        target_date=TARGET_DAY,
+        market="cn",
+    )
+    assert result["ok"] is True
+    assert result["issues"] == []
+    assert result["expected_target"] == TARGET_DAY
+
+
+def test_validate_forecast_contract_rejects_non_next_session():
+    """目标日不是锚点日的下一交易日（跨日错位）必须阻断。"""
+    result = ndl.validate_forecast_contract(
+        stock_code="600000",
+        as_of_date=ANCHOR_STALE_DAY,
+        target_date=TARGET_DAY,
+        market="cn",
+    )
+    assert result["ok"] is False
+    assert "target_not_next_session" in result["blocking"]
+
+
+def test_validate_forecast_contract_rejects_missing_dates():
+    result = ndl.validate_forecast_contract(
+        stock_code="600000", as_of_date=None, target_date=None, market="cn",
+    )
+    assert result["ok"] is False
+    assert result["blocking"] == ["missing_date"]

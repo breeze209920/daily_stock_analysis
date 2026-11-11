@@ -53,6 +53,11 @@ const BacktestPage = lazyPage(PAGE_LOADERS['/backtest']);
 const SettingsPage = lazyPage(PAGE_LOADERS['/settings']);
 const LoginPage = lazyPage(() => import('./pages/LoginPage'));
 const NotFoundPage = lazyPage(() => import('./pages/NotFoundPage'));
+// 禅静室 (Sanctum) —— 页面占位，侧边栏默认隐藏。
+// 启用时把 SidebarNav.tsx 的 showSanctumNav 初始值改为 true。
+const SanctumSeatsPage = lazyPage(() => import('./pages/sanctum/SanctumSeatsPage'));
+const SanctumWorkbenchPage = lazyPage(() => import('./pages/sanctum/SanctumWorkbenchPage'));
+const SanctumHubPage = lazyPage(() => import('./pages/sanctum/SanctumHubPage'));
 const ChatPage = lazyPage(PAGE_LOADERS['/chat']);
 const PortfolioPage = lazyPage(PAGE_LOADERS['/portfolio']);
 const DecisionSignalsPage = lazyPage(PAGE_LOADERS['/decision-signals']);
@@ -174,6 +179,13 @@ const AppContent: React.FC = () => {
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/notepad" element={<NotepadPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          {/* 静研堂 (Sanctum) —— 侧边栏默认隐藏；正式启用时把 SidebarNav 的 showSanctumNav 改为 true。
+              /sanctum/seats 已替换为真实 SanctumSeatsPage；workbench / review / hub 仍占位 404，
+              后续迭代对应页面时替换即可。 */}
+          <Route path="/sanctum/seats" element={<SanctumSeatsPage />} />
+          <Route path="/sanctum/workbench" element={<SanctumWorkbenchPage />} />
+          <Route path="/sanctum/review" element={<NotFoundPage />} />
+          <Route path="/sanctum/hub" element={<SanctumHubPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

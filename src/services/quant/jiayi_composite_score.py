@@ -630,7 +630,7 @@ def _cached_universe_name(code: str, ttl_seconds: float = 600.0) -> str:
     return str(names.get(str(code).strip()) or "")
 
 
-#: 振幅分档加宽表：``(宽度上界%, 高点倍数, 低点倍数)``，按「加宽前预测带宽占昨收的百分比」分桶。
+#: 振幅分档**加宽**表：``(宽度上界%, 高点倍数, 低点倍数)``，按「加宽前预测带宽占昨收的百分比」分桶。
 #: 为什么用加宽前的宽度：表中倍数会乘进高低点，用最终宽度分桶会自指（桶随倍数漂移）。
 #:
 #: legacy = 2026-10-16 台账实测（<3% ×2.0，3–6% ×1.5，>6% ×1.5），线上旧默认；
@@ -638,36 +638,72 @@ def _cached_universe_name(code: str, ttl_seconds: float = 600.0) -> str:
 #:      只修低振幅宽度冗余，未做 A/B（台账无法还原加宽前输入）；
 #: v3 = 2026-10-30 用全量干净台账反推（n=6,692 引擎档已核对行，剔除除权/错日回填与
 #:      面板档；按 legacy 反推加宽前宽度）。非对称：实测高点系统性不足（包住 54.7%）
-#:      远多于低点（69.3%），故高点倍数显著更大。系数取「逐行带宽比中位数 ≤ 2.0」
-#:      约束下包住率最优的组合。同一批样本 v3 vs legacy：
-#:        高低全包 24.6% → 44.1%，高点包住 56.4% → 76.0%，低点 65.0% → 67.1%，
-#:        预测带宽均值 5.13% → 7.49%（实际振幅 4.29%，带宽比 1.20 → 1.75）。
+#:      远多于低点（69.3%），故高点倍数显著更大。
 #:      ⚠️ 80% 高低全包在可行带宽内不可达：窄带档即使高点拉到 5x 也只有 72.2%，
 #:      继续加宽会把区间撑到接近涨跌停带、失去信息量（详见
 #:      ``docs/agent-dashboard/kronos-ohlc-accuracy-tuning.md`` D4 一节）。
+#:
+#: ⚠️ 2026-11-11 复核：加宽只放大「区间」，不修正「中心」。v3 全强度下台账实测
+#: 预测低点仍系统性偏深（偏差中位 -3.32%）、带宽比 1.76x，榜单"低-收"因此出现
+#: +15%~+25% 的不可成交涨幅。所以 v4 不再是一张更宽的倍数表，而是**末端点估计
+#: 重标定**（见 ``_POINT_CALIB_TABLES``）：v4 的加宽底座固定复用 v3 全强度。
 _BAND_K_TABLES = {
     "legacy": ((3.0, 2.0, 2.0), (6.0, 1.5, 1.5), (float("inf"), 1.5, 1.5)),
     "v2": ((3.0, 1.20, 1.20), (5.0, 1.15, 1.15), (7.0, 1.10, 1.10), (float("inf"), 1.00, 1.00)),
     "v3": ((3.0, 5.0, 2.5), (5.0, 4.5, 1.5), (7.0, 3.5, 1.5), (float("inf"), 2.5, 1.8)),
 }
-#: 默认口径（回滚：``KRONOS_NEXT_DAY_BAND_MODE=legacy``）。
-_DEFAULT_BAND_MODE = "v3"
+
+#: 点估计重标定表（v4）：``(距离上界%, 倍数)``，对**最终**高/低做
+#: ``new = anchor + k * (pred - anchor)`` 的仿射校准，高、低各自单边分桶。
+#: 分桶键是「该侧离锚点的距离」而不是带宽：高低误差来源不同，实测高/低最优点
+#: 在同一带宽档里相差 2~3 倍，用带宽共享一张表会把高点拉得过高。
+#:
+#: 拟合样本：台账 ``pred_high/pred_low``（**当前生产最终值**，已含 0.7/0.6 收缩、
+#: v3 加宽与 2.5% 地板）与真实四价逐行对齐，10,533 条 band 留痕完整的 engine 已核对行
+#: （2026-11-04、11-09 两个目标日；这是唯一能确认走完「收缩 → 加宽 → 地板」链路
+#: 且有实际价的完整样本）。
+#: 做法：每桶取 ``(actual-anchor)/(pred-anchor)`` 的中位数——对 ``|误差|`` 最优。
+#: 同批样本 v3 → v4（``scripts/backtest_kronos_ohlc_accuracy.py`` 复核）：
+#:   低偏差中位 -3.32% → -0.02%，低点 MAE 4.06% → 1.78%，
+#:   高点 MAE 2.67% → 2.11%，预测带宽比 1.76x → 0.78x，
+#:   「低-收 ≥10%」虚高样本 3.98% → 0.00%，预测低点可成交率 9.1% → 52.9%。
+#: 留一目标日（用其余日重拟合、留出日验收）低偏差中位 +0.99% / -0.84%，两天虚高占比 0。
+#: 注意（刻意取舍）：v4 是**中位无偏**校准，名义包住率约 50%，区间/风控请读
+#: ``range_low`` / ``range_high``；带宽比 <1 说明展示高低点是保守的"当日最可能探到"
+#: 价位，不是极值包络。
+_POINT_CALIB_TABLES = {
+    "v4": {
+        "high": ((2.0, 0.90), (5.0, 0.88), (float("inf"), 0.20)),
+        "low": ((2.0, 0.67), (5.0, 0.31), (float("inf"), 0.25)),
+    },
+}
+#: 可用口径。v4 = v3 加宽底座 + 末端点估计重标定（默认，2026-11-11）。
+_BAND_MODE_CHOICES = ("v4", "v3", "v2", "legacy")
+#: v4 的加宽底座固定复用 v3：v4 的重标定系数是在 v3 全强度输出上拟合的。
+_WIDENING_BASE_MODE = {"v4": "v3"}
+#: 默认口径（回滚：``KRONOS_NEXT_DAY_BAND_MODE=v3``）。
+_DEFAULT_BAND_MODE = "v4"
 
 
 def _band_mode() -> str:
-    """分档加宽口径：``v3``（默认，2026-10-30 标定）/ ``legacy`` / ``v2``（回滚 / A-B）。"""
+    """分档口径：``v4``（默认，v3 加宽 + 末端点估计重标定）/ ``v3`` / ``v2`` / ``legacy``。"""
     mode = (os.getenv("KRONOS_NEXT_DAY_BAND_MODE", _DEFAULT_BAND_MODE) or "").strip().lower()
-    return mode if mode in _BAND_K_TABLES else _DEFAULT_BAND_MODE
+    return mode if mode in _BAND_MODE_CHOICES else _DEFAULT_BAND_MODE
 
 
 def _band_scale() -> float:
-    """加宽倍数的整体缩放系数：``1.0`` = 按表原样（默认），``0.6`` = 超额系数打六折。
+    """**加宽**倍数的整体缩放系数：``1.0`` = 按表原样（默认），``0.6`` = 超额系数打六折。
 
     为什么需要（2026-11-01 全量复核）：v3 表是按「已被 legacy 表加宽过」的 6,692 行反推
     标定的；而线上 engine 档 62,152 行实际**未加宽**（`run_market_retention` 当时绕过
     `_finalize_display_prices`），同一张 v3 表作用在未加宽基准上会把带宽比拉到 2.23x，
     超出短期验收线 1.9x。本开关只缩放「超出 1.0 的倍数部分」，不改变桶边界：
     ``k' = 1 + scale * (k - 1)``，因此在 ``scale=0`` 时逐位退回未加宽。
+
+    ⚠️ 2026-11-11：该开关**只作用于 legacy / v2 / v3 加宽口径**。v4 的重标定系数是在
+    v3 全强度输出上拟合的，若仍受 scale 缩放会在 ``scale=0`` 时把整个校准静默关掉
+    （历史事故：线上 ``BAND_SCALE=0.0`` 使加宽长期失效，带宽只剩 2.5% 地板）。
+    因此 v4 模式下加宽底座恒为 v3 全强度，见 ``_amplitude_bucket_ks``。
     """
     return _env_float("KRONOS_NEXT_DAY_BAND_SCALE", 1.0, minimum=0.0, maximum=1.0)
 
@@ -678,7 +714,9 @@ def _amplitude_bucket_ks(
     """按预测区间宽度返回 ``(高点倍数, 低点倍数)``；``mode`` 缺省读环境变量。
 
     加宽前的宽度非法 / 非正时回中性 ``(1.0, 1.0)``，保证不扩也不缩。
-    倍数会再乘上 ``KRONOS_NEXT_DAY_BAND_SCALE``（默认 1.0，不改变既有口径）。
+    ``legacy``/``v2``/``v3`` 的倍数会再乘上 ``KRONOS_NEXT_DAY_BAND_SCALE``；
+    ``v4`` 复用 v3 加宽底座且**不受** scale 影响（其校准在末端由
+    ``apply_point_calibration`` 完成，见 ``_POINT_CALIB_TABLES``）。
     """
     try:
         value = float(width_pct)
@@ -686,10 +724,11 @@ def _amplitude_bucket_ks(
         return 1.0, 1.0
     if value <= 0:
         return 1.0, 1.0
-    table = _BAND_K_TABLES.get(
-        (mode or _band_mode()).strip().lower(), _BAND_K_TABLES[_DEFAULT_BAND_MODE]
-    )
-    scale = _band_scale()
+    mode_key = (mode or _band_mode()).strip().lower()
+    if mode_key not in _BAND_MODE_CHOICES:
+        mode_key = _DEFAULT_BAND_MODE
+    table = _BAND_K_TABLES[_WIDENING_BASE_MODE.get(mode_key, mode_key)]
+    scale = 1.0 if mode_key in _POINT_CALIB_TABLES else _band_scale()
     for upper, k_high, k_low in table:
         if value < upper:
             if scale != 1.0:
@@ -699,9 +738,108 @@ def _amplitude_bucket_ks(
     return 1.0, 1.0
 
 
+def _bucket_k(table: Tuple[Tuple[float, float], ...], distance_pct: float) -> float:
+    """按单边距离（距锚点 %，取绝对值）查表；非法输入回 1.0（不校准）。"""
+    try:
+        value = abs(float(distance_pct))
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(value):
+        return 1.0
+    for upper, k in table:
+        if value < upper:
+            return k
+    return 1.0
+
+
+def apply_point_calibration(
+    high: Optional[float],
+    low: Optional[float],
+    anchor: Optional[float],
+    mode: Optional[str] = None,
+) -> Tuple[Optional[float], Optional[float]]:
+    """v4 末端点估计重标定：``new = anchor + k * (pred - anchor)``。
+
+    为什么放在**末端**而不是加宽表里（2026-11-11）：加宽只放大区间，不修正中心；
+    实盘入场用的是"预测低点挂限价"这类点估计，低点系统性偏深 -3% 时包住率再高也只会
+    制造"低-收"虚高与不可成交限价。末端仿射校准直接以**最终展示价**为基准拟合，
+    因此不依赖加宽倍数、地板、tick 吸附这些上游环节的具体取值，也不会被
+    ``KRONOS_NEXT_DAY_BAND_SCALE`` 静默关掉。
+
+    只对 ``band_calibration=True``（引擎档）调用；面板档/新股先验的最优方向相反，
+    不能套用同一系数。任一侧输入非法或锚点缺失时原样返回，不臆造价位。
+    """
+    try:
+        a = float(anchor)  # type: ignore[arg-type]
+        h = float(high)  # type: ignore[arg-type]
+        low_v = float(low)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return high, low
+    if not all(math.isfinite(v) for v in (a, h, low_v)) or a <= 0 or h <= 0 or low_v <= 0:
+        return high, low
+    mode_key = (mode or _band_mode()).strip().lower()
+    table = _POINT_CALIB_TABLES.get(mode_key)
+    if not table:
+        return high, low
+    k_high = _bucket_k(table["high"], (h - a) / a * 100.0)
+    k_low = _bucket_k(table["low"], (a - low_v) / a * 100.0)
+    new_high = a + k_high * (h - a)
+    new_low = a + k_low * (low_v - a)
+    # 校准后仍须满足物理关系；真正的高低包络在调用方末尾统一兜底。
+    return max(new_high, new_low), min(new_high, new_low)
+
+
 def _amplitude_bucket_k(width_pct: float, mode: Optional[str] = None) -> float:
     """按预测区间宽度给**高点**加宽倍数（保留旧签名；对称档位高低相同）。"""
     return _amplitude_bucket_ks(width_pct, mode)[0]
+
+
+# ── 预测低点「可成交概率」（v4 标定的经验曲线）──────────────────────────────
+# 为什么需要：低点不是入场价，而是「当天最可能探到的下沿」。v3 把低点系统性压低
+# ~3%，榜单按 (预测收盘/预测低点-1) 排序时，会优先选出低点最离谱的样本，制造
+# +15%~+25% 的不可成交涨幅。v4 把低点校准回中位无偏后，仍需如实告知「这个价位
+# 到底有多大可能被探到」，否则用户仍会把预测低点当成必然成交的限价。
+#
+# 数据来源：台账 10,673 条 engine 已核对行（2026-11-04、11-09），按 v4 重算四价后，
+# 统计「实际最低价 <= 预测最低价」的频率，按预测低点距离（(锚点-低点)/锚点）分桶：
+#   距离 <1% → 49.1% | 1-2% → 51.0% | 2-3% → 42.2% | 3-4% → 33.8% | >=5% → 18%
+# v4 校准后 87% 的样本低点落在锚点下方 1~2%，因此"可成交率约五成"是常态，
+# 不能再按旧口径（低点偏深 3% 时只有 30%~45%）报数。
+# 注意这是**边际**可成交率：即使成交，实际收盘相对预测低点的中位收益仍为负
+# （"接飞刀"效应），因此该值只能用于给"低-收"信号打折，不能当作盈利概率。
+_FILL_PROB_BUCKETS: Tuple[Tuple[float, float], ...] = (
+    (1.0, 0.491),
+    (2.0, 0.510),
+    (3.0, 0.422),
+    (4.0, 0.338),
+    (5.0, 0.180),
+)
+#: 预测低点高于锚点（跳空高开低点）时的可成交率下限：几乎必被探到。
+_FILL_PROB_ABOVE_ANCHOR = 0.90
+#: 距离超过 5% 的尾部：样本少且多为高波动标的，沿用末端桶的保守值。
+_FILL_PROB_TAIL = 0.18
+
+
+def estimate_fill_prob(low_dist_pct: Optional[float]) -> Optional[float]:
+    """预测低点的可成交概率（0~1）；输入非法返回 ``None``。
+
+    ``low_dist_pct`` = ``(锚点 - 预测低点) / 锚点 * 100``：越大代表低点挂得越深、
+    越不可能成交。口径与 v4 校准表一致，只对 engine 档（做过 band 校准）有效。
+    """
+    if low_dist_pct is None:
+        return None
+    try:
+        value = float(low_dist_pct)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value):
+        return None
+    if value < 0:
+        return _FILL_PROB_ABOVE_ANCHOR
+    for upper, prob in _FILL_PROB_BUCKETS:
+        if value < upper:
+            return prob
+    return _FILL_PROB_TAIL
 
 
 def _close_mode() -> str:
@@ -852,6 +990,15 @@ def _finalize_display_prices(
         if low_floor_pct > 0:
             floor_low = anchor * (1.0 - low_floor_pct / 100.0) / tick
             snapped[2] = min(snapped[2], math.floor(floor_low + 1e-9) * tick)
+        # 末端点估计重标定（v4）：加宽/地板只改「区间」，不改「中心」，而实盘入场
+        # 用的是预测低点这类点估计。这里以最终展示价为基准做 anchor 仿射校准，
+        # 把低点系统性偏深 -3% 修正到中位无偏，并压掉「低-收」虚高涨幅。
+        # `KRONOS_NEXT_DAY_BAND_K` 是显式整体覆盖，命中时不再叠加重标定（便于 A/B）。
+        if band_k_override <= 0:
+            _cal_high, _cal_low = apply_point_calibration(snapped[1], snapped[2], anchor)
+            if _cal_high is not None and _cal_low is not None:
+                snapped[1] = _snap_to_tick(_cal_high, tick)
+                snapped[2] = _snap_to_tick(_cal_low, tick)
 
     # 收盘口径（2026-10-29 首次调优实验，D1）：默认沿用模型收盘（model）；
     # `anchor` = 直接取昨收、`blend` = 模型与昨收各半，供 A/B 与快速回滚。
@@ -1106,6 +1253,11 @@ def predict_ohlc(
             band_meta_out=band_meta,
         )
     prev_close = _num("last_close")
+    # 预测低点可成交概率（v4 经验曲线）：只对做过 band 校准的档位有效。
+    # 必须在类别偏置平移之前算——偏置只改展示中心，不改变"低点挂多深"的校准口径。
+    fill_prob: Optional[float] = None
+    if band_meta.get("band_mode") and display_low is not None and prev_close:
+        fill_prob = estimate_fill_prob((prev_close - display_low) / prev_close * 100.0)
 
     # ── 前置类目影响评估 → OHLC 必要输入 ──
     # 评估给出的方向偏置必须进入定价，而不是只做留痕；偏置只作用于展示四价（不含
@@ -1206,6 +1358,9 @@ def predict_ohlc(
         # 台账落库时用它们做 walk-forward 复核，避免从最终四价多解反推。
         "band_mode": band_meta.get("band_mode"),
         "band_width_pre_pct": band_meta.get("band_width_pre_pct"),
+        # 预测低点可成交概率（0~1）：与 band 校准同源，仅 engine 档有值；
+        # 用于给「低-收」这类依赖"买在最低点"的信号打折，避免不可成交的虚高涨幅。
+        "fill_prob": fill_prob,
         # 锚点日 = 四价所依据的最后交易日收盘；目标日 = 四价所预测的交易日。
         # 前端据此渲染「数据截至 / 预测」两个标签，与四价同源，避免口径混装。
         "as_of_date": anchor_day,

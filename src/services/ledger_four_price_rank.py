@@ -60,10 +60,13 @@ _FALLBACK_TIER_SQL = (
 _EXCLUDE_PRIOR_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) <> 'listing-prior'"
 
 #: 排序口径 → 参与排序的字段名（字段在 `_row_to_item` 里算好，排名与展示同源）
+#: ``low_to_close`` 用**可成交概率加权**后的值排序：原始「低-收」隐含"一定能买在
+#: 最低点"，会把低点挂得最深（最不可能成交）的票顶到榜首，制造 +15%~+25% 的虚高
+#: 涨幅。加权后 `low_to_close_pct` 仍原样展示，只是不再决定名次。
 _BASIS_FIELDS = {
     "prev_close": "expected_pct",
     "open_to_close": "open_to_close_pct",
-    "low_to_close": "low_to_close_pct",
+    "low_to_close": "low_to_close_adj_pct",
 }
 
 # Sample / ledger self-check thresholds (see _self_check docstring).
@@ -141,6 +144,22 @@ def _classify_ledger_error(exc: Exception) -> str:
     return LEDGER_QUERY_FAILED
 
 
+def _fill_prob(anchor: Optional[float], low_px: Optional[float]) -> Optional[float]:
+    """按「(锚点 − 预测低点) / 锚点」估计低点可成交概率（0~1）。
+
+    曲线来自 v4 标定（见 ``jiayi_composite_score.estimate_fill_prob``）：低点挂得越深，
+    实际行情探到的概率越低。用于给「低-收」信号打折，不改变任何价格字段。
+    """
+    if not anchor or anchor <= 0 or not low_px or low_px <= 0:
+        return None
+    try:
+        from src.services.quant.jiayi_composite_score import estimate_fill_prob
+
+        return estimate_fill_prob((anchor - low_px) / anchor * 100.0)
+    except Exception:  # noqa: BLE001 - 概率缺失只影响排序附加列
+        return None
+
+
 def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
     anchor = float(row["anchor_close"] or 0.0)
     pred_close = float(row["pred_close"] or 0.0)
@@ -159,6 +178,13 @@ def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
             return None
         return round((pred_close - base) / base * 100.0, 2)
 
+    low_to_close = _pct(low_px)
+    fill_prob = _fill_prob(anchor, low_px)
+    low_to_close_adj = (
+        round(low_to_close * fill_prob, 2)
+        if low_to_close is not None and fill_prob is not None else None
+    )
+
     return {
         "stock_code": str(row["stock_code"]),
         "stock_name": row["stock_name"],
@@ -166,7 +192,10 @@ def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
         "expected_close": round(pred_close, 3) if pred_close else None,
         "expected_pct": expected_pct,
         "open_to_close_pct": _pct(open_px),
-        "low_to_close_pct": _pct(low_px),
+        "low_to_close_pct": low_to_close,
+        # 可成交概率（0~1）与加权后的低-收：榜单排序用 adj，展示仍用原始值。
+        "fill_prob": fill_prob,
+        "low_to_close_adj_pct": low_to_close_adj,
         "open": open_px, "high": _f("pred_high"),
         "low": low_px, "close": _f("pred_close"),
         "amplitude_pct": _f("model_raw_amplitude_pct"),
@@ -213,6 +242,16 @@ def _full_item_to_item(
             return None
         return round((close_px - base) / base * 100.0, 2)
 
+    fill_prob = raw.get("fill_prob")
+    fill_prob = float(fill_prob) if isinstance(fill_prob, (int, float)) and fill_prob == fill_prob else None
+    if fill_prob is None:
+        fill_prob = _fill_prob(anchor, low_px)
+    low_to_close = _pct(low_px)
+    low_to_close_adj = (
+        round(low_to_close * fill_prob, 2)
+        if low_to_close is not None and fill_prob is not None else None
+    )
+
     return {
         "stock_code": str(code),
         "stock_name": raw.get("name") or None,
@@ -220,7 +259,9 @@ def _full_item_to_item(
         "expected_close": round(close_px, 3),
         "expected_pct": _pct(anchor),
         "open_to_close_pct": _pct(open_px),
-        "low_to_close_pct": _pct(low_px),
+        "low_to_close_pct": low_to_close,
+        "fill_prob": fill_prob,
+        "low_to_close_adj_pct": low_to_close_adj,
         "open": round(open_px, 3),
         "high": round(high_px, 3),
         "low": round(low_px, 3),

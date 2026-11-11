@@ -9,7 +9,7 @@ API v1 路由聚合
 2. 统一添加 /api/v1 前缀
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from api import locked_stocks
 from api.v1.endpoints import (
@@ -72,6 +72,9 @@ from api.v1.endpoints import (
     reconciliation,
     risk,
     robot,
+    sanctum_hub,
+    sanctum_seat,
+    sanctum_workbench,
     screening,
     shadow_trading,
     short_term_review,
@@ -93,6 +96,7 @@ from api.v1.endpoints import (
     weight_trend_logs,
     youzi,
 )
+from src.services.sanctum_service import _require_sanctum_enabled as _sanctum_gate
 
 # 创建 v1 版本主路由。
 # /api/v1 前缀在 api.app 挂载，避免新版 FastAPI 误判子路由 "" 为 empty path。
@@ -543,4 +547,27 @@ router.include_router(
     prompts.router,
     prefix="/prompts",
     tags=["Prompts"],
+)
+
+# ---------------------------------------------------------------
+# 静研堂 (Sanctum) —— 股民投研静室
+# ---------------------------------------------------------------
+# 通过 SANCTUM_ENABLED 统一门控：关闭时所有 /sanctum/* 返回 503
+router.include_router(
+    sanctum_seat.router,
+    prefix="/sanctum/seats",
+    tags=["Sanctum · 空间预约"],
+    dependencies=[Depends(_sanctum_gate)],
+)
+router.include_router(
+    sanctum_workbench.router,
+    prefix="/sanctum/workbench",
+    tags=["Sanctum · 投研工作台"],
+    dependencies=[Depends(_sanctum_gate)],
+)
+router.include_router(
+    sanctum_hub.router,
+    prefix="/sanctum/hub",
+    tags=["Sanctum · 在线交流"],
+    dependencies=[Depends(_sanctum_gate)],
 )

@@ -920,6 +920,23 @@ def active_alert_for(stock_code: str, now: Optional[datetime] = None) -> Optiona
     return alert
 
 
+def entry_block(stock_code: str, now: Optional[datetime] = None) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """开仓闸门：当日出现 **critical** 偏差告警时，禁止该标的输出新的开仓信号。
+
+    为什么只有 critical 阻断：``warn`` 只说明预测与实时行情有偏差，仍可能是计划内
+    的正常偏离；``critical`` 代表开盘/现价/高低点同时大幅偏离，此时"预测低点"已经
+    不可信，继续按它挂限价就是"炒到山腰"的直接来源（2026-11-09 奥精医疗：预测低点
+    比实际最低价低 18%，挂单永不成交，随后追高）。
+
+    返回 ``(blocked, alert)``：``blocked=True`` 时调用方必须丢弃开仓动作，
+    并把 ``alert["trigger_reasons"]`` 写进信号原因，便于复盘。
+    """
+    alert = active_alert_for(stock_code, now=now)
+    if not alert:
+        return False, None
+    return alert.get("severity") == "critical", alert
+
+
 def _remember_active(alert: Dict[str, Any]) -> None:
     if alert.get("severity") not in ("warn", "critical"):
         return

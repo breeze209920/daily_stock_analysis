@@ -768,3 +768,15 @@ def test_resolve_universe_reports_missing_ledger(tmp_path, monkeypatch):
     out = rank_mod.resolve_universe()
     assert out["error"] == rank_mod.LEDGER_MISSING
     assert out["codes"] == [] and out["universe_size"] == 0
+
+def test_low_to_close_is_fill_probability_weighted(ledger):
+    """「低-收」按可成交概率加权排序，原始涨幅仍原样展示。"""
+    out = rank_mod.export_rows(basis="low_to_close")
+    for it in out["rows"]:
+        assert 0.0 <= it["fill_prob"] <= 1.0
+        assert it["low_to_close_adj_pct"] == pytest.approx(
+            it["low_to_close_pct"] * it["fill_prob"], abs=0.02
+        )
+    adj = [it["low_to_close_adj_pct"] for it in out["rows"]]
+    assert adj == sorted(adj, reverse=True)
+    assert out["rows"][0]["low_to_close_pct"] == pytest.approx(12.24, abs=1e-2)

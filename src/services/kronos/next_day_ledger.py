@@ -586,6 +586,113 @@ def anchor_freshness(
     return ANCHOR_FRESH if anchor == expected else ANCHOR_STALE
 
 
+def validate_forecast_contract(
+    *,
+    stock_code: str,
+    as_of_date: Any,
+    target_date: Any,
+    anchor_close: Any = None,
+    market: Optional[str] = None,
+    now: Optional[datetime] = None,
+    verify_price: bool = False,
+    price_tolerance_pct: float = 0.5,
+) -> Dict[str, Any]:
+    """校验一条次日四价预测的「锚点 / 目标日 / 锚点价」口径是否自洽。
+
+    为什么必须在**产物落盘前**校验：台账侧的 ``_should_retain_next_day_forecast``
+    只拦「写台账」，``next_day_four_price_all.json`` 仍然照写。2026-11-10 跨午夜
+    构建实测 4146/4153 行的 ``prev_close`` 等于 11-09 收盘、``as_of_date`` 却标成
+    11-10——行情源把「前一交易日收盘」贴上了「今天」的标签，产物与台账因此错位一天，
+    任何按日期对齐的回测都被污染。这里把口径判定收敛到一处，产物与台账共用。
+
+    阻断项（``blocking``）：
+    - ``missing_date``：锚点日或目标日缺失；
+    - ``bad_date``：日期无法解析；
+    - ``target_not_next_session``：目标日不是锚点日的下一交易日；
+    - ``anchor_unfinished``：锚点是「今天」且今天尚未收盘（盘中/跨午夜快照）；
+    - ``stale_anchor``：锚点不是目标日的上一交易日（仅在拒写开关开启时阻断）；
+    - ``anchor_price_mismatch``：``verify_price=True`` 且锚点价与仓库该日收盘偏离超阈值。
+
+    返回 ``{ok, issues, blocking, freshness, expected_target, anchor_actual_close,
+    anchor_dev_pct}``。``ok`` 为 ``True`` 才允许进入产物与台账。
+    """
+    issues: List[str] = []
+    blocking: List[str] = []
+    result: Dict[str, Any] = {
+        "ok": False,
+        "issues": issues,
+        "blocking": blocking,
+        "freshness": ANCHOR_UNKNOWN,
+        "expected_target": None,
+        "anchor_actual_close": None,
+        "anchor_dev_pct": None,
+    }
+
+    if not as_of_date or not target_date:
+        issues.append("missing_date")
+        blocking.append("missing_date")
+        return result
+    try:
+        anchor = date.fromisoformat(str(as_of_date)[:10])
+        target = date.fromisoformat(str(target_date)[:10])
+    except (TypeError, ValueError):
+        issues.append("bad_date")
+        blocking.append("bad_date")
+        return result
+
+    if market is None:
+        try:
+            from src.core.trading_calendar import get_market_for_stock
+            market = get_market_for_stock(_canonical_code(stock_code)) or "cn"
+        except Exception:  # noqa: BLE001
+            market = "cn"
+    market = str(market)
+
+    # 目标日必须正好是锚点日的下一交易日（不是"更晚某天"）。
+    expected_target: Optional[date] = None
+    try:
+        from src.core.trading_calendar import nth_trading_day
+
+        expected_target = nth_trading_day(market, anchor, 2)
+    except Exception:  # noqa: BLE001 - 日历不可用时不阻断
+        expected_target = None
+    result["expected_target"] = expected_target.isoformat() if expected_target else None
+    if expected_target is not None and target != expected_target:
+        issues.append("target_not_next_session")
+        blocking.append("target_not_next_session")
+
+    # 锚点必须是「已经收盘」的交易日：跨午夜构建最常踩到的就是这一条。
+    try:
+        if _anchor_is_unfinished(anchor.isoformat(), market):
+            issues.append("anchor_unfinished")
+            blocking.append("anchor_unfinished")
+    except Exception:  # noqa: BLE001
+        pass
+
+    freshness = anchor_freshness(as_of_date, target_date, stock_code, market)
+    result["freshness"] = freshness
+    if freshness == ANCHOR_STALE:
+        issues.append("stale_anchor")
+        if _REJECT_STALE_ANCHOR:
+            blocking.append("stale_anchor")
+
+    if verify_price and anchor_close:
+        try:
+            actual = _anchor_actual_close(_canonical_code(stock_code), anchor.isoformat())
+        except Exception:  # noqa: BLE001
+            actual = None
+        if actual:
+            dev = (float(anchor_close) / float(actual) - 1.0) * 100.0
+            result["anchor_actual_close"] = float(actual)
+            result["anchor_dev_pct"] = round(dev, 4)
+            if abs(dev) > float(price_tolerance_pct):
+                issues.append("anchor_price_mismatch")
+                blocking.append("anchor_price_mismatch")
+
+    result["ok"] = not blocking
+    return result
+
+
 def _params_snapshot() -> str:
     """记录生成时的四价参数快照（只收 KRONOS_NEXT_DAY_* 数值开关）。
 
@@ -889,7 +996,11 @@ def _apply_band_calibration(
         return summary
 
     try:
-        from src.services.quant.jiayi_composite_score import _amplitude_bucket_ks, _band_mode
+        from src.services.quant.jiayi_composite_score import (
+            _amplitude_bucket_ks,
+            _band_mode,
+            apply_point_calibration,
+        )
         from src.services.kronos.service import _snap_to_tick, _tick_size_for
         from src.services.ohlc_forecast import price_limit_pct_for
     except Exception as exc:  # noqa: BLE001 - 校准不可用时不改价，按未加宽落库
@@ -913,6 +1024,15 @@ def _apply_band_calibration(
         widened_low = max(
             widened_low, _snap_to_tick(anchor_close * (1.0 - limit), tick), tick
         )
+    # v4 末端点估计重标定：与 ``_finalize_display_prices`` 同源同口径，
+    # 否则全量留存路径会绕过校准、继续落库偏深的低点。
+    if band_k_override <= 0:
+        cal_high, cal_low = apply_point_calibration(
+            widened_high, widened_low, anchor_close, mode
+        )
+        if cal_high is not None and cal_low is not None:
+            widened_high = _snap_to_tick(cal_high, tick)
+            widened_low = _snap_to_tick(cal_low, tick)
     refs = [
         float(value)
         for value in (summary.get("next_day_open"), summary.get("next_day_close"))

@@ -27,6 +27,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   const toggleNewsCapture = useNewsCaptureStore((state) => state.toggle);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showAlphaSiftNav, setShowAlphaSiftNav] = useState(false);
+  const [showSanctumNav] = useState(true);
   const [cacheStatus, setCacheStatus] = useState<'idle' | 'clearing' | 'success' | 'error'>('idle');
   const isClearingCache = cacheStatus === 'clearing';
 
@@ -58,7 +59,10 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   }, []);
 
   // 选股入口依赖 AlphaSift 是否启用；按域过滤而不是把整条导航拍平。
+  // 静研堂域：跟随后端 SANCTUM_ENABLED 开关；前端 showSanctumNav 默认 false，
+  // 由后续 system-config 或单独 feature flag 驱动；未启用时整域隐藏。
   const visibleSections = NAV_SECTIONS
+    .filter((section) => showSanctumNav || section.key !== 'sanctum')
     .map((section) => ({
       ...section,
       items: showAlphaSiftNav

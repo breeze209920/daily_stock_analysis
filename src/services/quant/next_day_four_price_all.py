@@ -441,6 +441,8 @@ def build_all(
 
     items: Dict[str, Dict[str, Any]] = {}
     failed: List[Dict[str, str]] = []
+    contract_rejected: List[Dict[str, Any]] = []
+    from src.services.kronos.next_day_ledger import validate_forecast_contract
     started = time.time()
 
     # ── 方案 B / E-1：横截面动作映射（KLINE_ACTION_MODE=quantile|composite 生效）──
@@ -537,6 +539,21 @@ def build_all(
                     "reason": str(reason_box.get("reason") or "prediction_unavailable")[:300],
                 })
                 continue
+            # 口径闸门：锚点日/目标日/未收盘快照不自洽的行不进产物（也不进台账）。
+            # 2026-11-10 跨午夜构建曾出现 4146 行 as_of 错位一天，污染产物与回测。
+            contract = validate_forecast_contract(
+                stock_code=code,
+                as_of_date=pred.get("as_of_date"),
+                target_date=pred.get("target_date"),
+            )
+            if not contract["ok"]:
+                contract_rejected.append({
+                    "code": code,
+                    "issues": contract["issues"][:4],
+                    "as_of_date": pred.get("as_of_date"),
+                    "expected_target": contract.get("expected_target"),
+                })
+                continue
             row = quant_universe.get(code) or {}
             # 台账/榜单口径归一：predict_ohlc 的 panel 档即 Kronos 模型档，统一记 ``kronos``，
             # 与 next_day_ledger 的 engine_tier 词表（kronos / engine / listing-prior）一致。
@@ -578,6 +595,8 @@ def build_all(
                 # 带宽口径留痕（供台账 walk-forward 复核，不再从最终四价多解反推）
                 "band_mode": pred.get("band_mode"),
                 "band_width_pre_pct": pred.get("band_width_pre_pct"),
+                # 预测低点可成交概率（0~1）：给依赖"买在最低点"的信号打折。
+                "fill_prob": pred.get("fill_prob"),
             }
             # 降级（新股统计先验）才带这两个字段，正常档位保持原有形状，避免给下游
             # 每个消费方都塞一份空 prior_meta。
@@ -708,6 +727,8 @@ def build_all(
         "degraded": len(degraded_items),
         "degraded_codes": degraded_codes[:200],
         "failed": len(failed),
+        "contract_rejected": len(contract_rejected),
+        "contract_rejected_codes": contract_rejected[:200],
         "coverage_pct": round(len(items) / requested * 100.0, 2) if requested else 0.0,
         "target_dates": target_dates,
         # 锚点日分布 + 其中「没跟上最新交易日」的只数（数据滞后，不是预测失败）

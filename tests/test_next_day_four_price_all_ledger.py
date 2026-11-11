@@ -32,6 +32,25 @@ def _future_target(days: int = 3) -> str:
     return (date.today() + timedelta(days=days)).isoformat()
 
 
+def _contract_dates(days_back: int = 1) -> tuple:
+    """构造自洽的 ``(锚点日, 目标日)``：锚点 = 今天之前第 N 个交易日，目标 = 锚点次一交易日。
+
+    口径闸门 ``validate_forecast_contract`` 要求目标日必须正好是锚点日的下一交易日；
+    写死日期会随日历推进腐烂（跨周末/节假日就变成「目标日不是次一交易日」）。
+    """
+    from src.core.trading_calendar import is_market_open, nth_trading_day
+
+    cursor = date.today()
+    anchor = None
+    remaining = days_back
+    while remaining > 0:
+        cursor -= timedelta(days=1)
+        if is_market_open("cn", cursor):
+            anchor = cursor
+            remaining -= 1
+    return anchor.isoformat(), nth_trading_day("cn", anchor, 2).isoformat()
+
+
 def _items(target: str, *, as_of: str = "2026-10-16") -> dict:
     return {
         "600000": {
@@ -65,7 +84,8 @@ def _rows(path) -> list:
 
 
 def test_records_one_row_per_code_with_honest_caliber(ledger_path):
-    stats = fp_all.record_items_to_ledger(_items(_future_target()))
+    as_of, target = _contract_dates()
+    stats = fp_all.record_items_to_ledger(_items(target, as_of=as_of))
 
     assert stats == {"written": 2, "skipped": 0, "total": 2}
     rows = {r["stock_code"]: r for r in _rows(ledger_path)}
@@ -105,9 +125,10 @@ def test_build_all_records_only_on_full_runs(ledger_path, monkeypatch, tmp_path)
 
     target = _future_target()
     universe = {"600000": {"name": "浦发银行"}, "002926": {"name": "华西证券"}}
+    as_of, target = _contract_dates()
     pred = {"open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
             "model_raw_close": 8.317, "source": "engine",
-            "as_of_date": "2026-10-16", "target_date": target}
+            "as_of_date": as_of, "target_date": target}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: universe)
     monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None, **_: dict(pred))
     # 本用例只验证「全量才写」，时段闸单独有用例覆盖；这里固定为「收盘后」
@@ -138,8 +159,9 @@ def test_build_all_reports_coverage_and_failed_codes(ledger_path, monkeypatch, t
         "002926": {"name": "华西证券"},
         "600001": {"name": "邯郸钢铁"},
     }
+    as_of, target = _contract_dates()
     pred = {"open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
-            "source": "engine", "as_of_date": "2026-10-16", "target_date": target}
+            "source": "engine", "as_of_date": as_of, "target_date": target}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: universe)
     # 600001 预测不可用 → 必须出现在 failed 清单里，而不是静默缺席
     monkeypatch.setattr(
@@ -157,7 +179,7 @@ def test_build_all_reports_coverage_and_failed_codes(ledger_path, monkeypatch, t
     assert cov["target_dates"] == {target: 2}
     assert cov["failed_codes"] == [{"code": "600001", "reason": "prediction_unavailable"}]
     # 锚点分布与陈旧锚点：本用例两只票锚点一致 → 无滞后
-    assert cov["as_of_dates"] == {"2026-10-16": 2}
+    assert cov["as_of_dates"] == {as_of: 2}
     assert cov["expected_target_date"] == target
     assert cov["stale_anchor"] == 0
 
@@ -173,9 +195,11 @@ def test_build_all_flags_stale_anchor_without_counting_as_failure(ledger_path, m
 
     target = _future_target()
     universe = {"600000": {"name": "浦发银行"}, "002926": {"name": "华西证券"}}
+    as_of, target = _contract_dates()
+    stale_as_of, stale_target = _contract_dates(days_back=30)
     fresh = {"open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
-             "source": "engine", "as_of_date": "2026-10-16", "target_date": target}
-    stale = {**fresh, "as_of_date": "2026-09-18", "target_date": "2026-09-21"}
+             "source": "engine", "as_of_date": as_of, "target_date": target}
+    stale = {**fresh, "as_of_date": stale_as_of, "target_date": stale_target}
     preds = {"600000": fresh, "002926": stale}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: universe)
     monkeypatch.setattr(
@@ -187,16 +211,16 @@ def test_build_all_flags_stale_anchor_without_counting_as_failure(ledger_path, m
     cov = out["coverage"]
 
     assert cov["succeeded"] == 2 and cov["failed"] == 0
-    assert cov["as_of_dates"] == {"2026-10-16": 1, "2026-09-18": 1}
-    assert cov["target_dates"] == {target: 1, "2026-09-21": 1}
+    assert cov["as_of_dates"] == {as_of: 1, stale_as_of: 1}
+    assert cov["target_dates"] == {target: 1, stale_target: 1}
     assert cov["expected_target_date"] == target
     assert cov["stale_anchor"] == 1
+    assert cov["contract_rejected"] == 0
 
 
 def test_build_all_reports_exception_reason_in_failed_codes(ledger_path, monkeypatch, tmp_path):
     from src.services.quant import jiayi_composite_score as jcs
 
-    target = _future_target()
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: {"600000": {"name": "浦发银行"}})
 
     def boom(code, tier="engine", preset_df=None, **_):
@@ -274,8 +298,9 @@ def test_full_run_inside_trading_session_does_not_write_ledger(ledger_path, monk
     from src.services.quant import jiayi_composite_score as jcs
 
     target = _future_target()
+    as_of, target = _contract_dates()
     pred = {"open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
-            "source": "engine", "as_of_date": "2026-10-16", "target_date": target}
+            "source": "engine", "as_of_date": as_of, "target_date": target}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: {"600000": {"name": "浦发银行"}})
     monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None, **_: dict(pred))
     out = tmp_path / "four_price.json"

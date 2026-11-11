@@ -355,3 +355,21 @@ def test_run_if_due_checks_each_active_user_scope(tmp_path, monkeypatch):
     assert seen == [1, 2]
     assert result["user_count"] == 2
     assert result["codes_checked"] == 4
+
+def test_entry_block_only_blocks_critical(monkeypatch):
+    """开仓闸门：只有 critical 阻断；warn 仍放行；无告警返回 (False, None)。"""
+    monkeypatch.setattr(guard, "active_alert_for", lambda code, now=None: {
+        "severity": "warn", "trigger_reasons": ["open_dev"],
+    })
+    blocked, alert = guard.entry_block("600000")
+    assert blocked is False and alert["severity"] == "warn"
+
+    monkeypatch.setattr(guard, "active_alert_for", lambda code, now=None: {
+        "severity": "critical", "trigger_reasons": ["low_dev", "close_dev"],
+    })
+    blocked, alert = guard.entry_block("600000")
+    assert blocked is True
+    assert alert["trigger_reasons"] == ["low_dev", "close_dev"]
+
+    monkeypatch.setattr(guard, "active_alert_for", lambda code, now=None: None)
+    assert guard.entry_block("600000") == (False, None)
