@@ -233,6 +233,15 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const poolOutsideSample = poolStats?.outsideSample ?? 0;
   // 该目标日被「引擎+面板」口径排除掉的只数（兜底 + 未标档），给开关的悬停解释用
   const excludedFallback = data?.excludedFallback ?? 0;
+  // 全市场分布 + 榜单聚合：后端与名次同源算好，这里只做展示（旧后端不返回时整行不渲染）
+  const stats = data?.stats ?? null;
+  const statsBasisLabel = stats
+    ? stats.basis === 'open_to_close'
+      ? '开→收'
+      : stats.basis === 'low_to_close'
+        ? '低→收'
+        : '前收→收'
+    : '';
   const ledgerControls = (
     <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
       <Tooltip
@@ -624,6 +633,63 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </div>
           ) : null}
         </div>
+      ) : null}
+
+      {/* 全市场分布 + 榜单聚合（2026-11-11）：只给榜单不给分布，会把"榜头 +5%"误读成全市场普涨。
+          分布与名次同源（后端按当前 basis 在同一批可排名行上算），所以切换口径时两者永远对齐。 */}
+      {stats && stats.n > 0 ? (
+        <Tooltip
+          content={
+            <div className="max-w-[460px] space-y-0.5">
+              <div className="font-bold">
+                {`${statsBasisLabel}全市场分布（n=${stats.n}）：均值 ${formatPct(stats.meanPct)} · 中位 ${formatPct(stats.medianPct)} · p90 ${formatPct(stats.p90Pct)} · p10 ${formatPct(stats.p10Pct)}`}
+              </div>
+              <div>
+                {`低→收中位 ${formatPct(stats.lowToCloseMedianPct)} · 预测振幅中位 ${formatPct(stats.amplitudeMedianPct)} · 可成交概率中位 ${
+                  stats.fillProbMedian != null ? `${Math.round(stats.fillProbMedian * 100)}%` : '--'
+                }`}
+              </div>
+              <div>
+                {`档位构成：引擎 ${stats.tierCounts?.engine ?? 0} / 面板 ${stats.tierCounts?.kronos ?? 0} / 兜底 ${stats.tierCounts?.fallback ?? 0}`}
+              </div>
+              <div>
+                {`榜单聚合（TOP${stats.topN}）：涨榜中位 ${formatPct(stats.gainersMedianPct)}（均值 ${formatPct(stats.gainersMeanPct)}）· 跌榜中位 ${formatPct(stats.losersMedianPct)}（均值 ${formatPct(stats.losersMeanPct)}）`}
+              </div>
+              <div>
+                {`涨榜相对全市场中位 ${stats.gainersExcessPct != null ? `${stats.gainersExcessPct > 0 ? '+' : ''}${stats.gainersExcessPct.toFixed(2)}pp` : '--'}${
+                  stats.gainersMultiple != null ? `（${stats.gainersMultiple}×）` : ''
+                }`}
+              </div>
+              <div className="pt-0.5 text-muted-text">
+                涨/跌/平与中位、分位都取当前排序口径；低→收中位、可成交概率、振幅是口径无关的旁路读数。
+              </div>
+            </div>
+          }
+        >
+          <div
+            data-testid="four-price-aggregate"
+            className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-border/40 bg-background/30 px-2 py-1 font-mono text-[10px] leading-snug text-muted-text"
+          >
+            <span className="text-foreground/80">
+              {`全市场 ${stats.n} 只：`}
+              <span className="text-danger">{`涨 ${stats.up}`}</span>
+              {' / '}
+              <span className="text-success">{`跌 ${stats.down}`}</span>
+              {' / '}
+              <span>{`平 ${stats.flat}`}</span>
+            </span>
+            <span>{`中位 ${formatPct(stats.medianPct)}`}</span>
+            <span className="hidden sm:inline">
+              {`p90 ${formatPct(stats.p90Pct)} / p10 ${formatPct(stats.p10Pct)}`}
+            </span>
+            <span className="hidden md:inline">{`低→收中位 ${formatPct(stats.lowToCloseMedianPct)}`}</span>
+            <span className="hidden md:inline">
+              {`可成交中位 ${
+                stats.fillProbMedian != null ? `${Math.round(stats.fillProbMedian * 100)}%` : '--'
+              }`}
+            </span>
+          </div>
+        </Tooltip>
       ) : null}
 
       {error || data?.error ? (

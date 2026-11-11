@@ -528,7 +528,6 @@ export const SanctumHubPage: React.FC = () => {
                       // session_id 格式：priv:{me_id}:{peer_id}（两端可能顺序不同）
                       const parts = activeSessionId?.split(':') ?? [];
                       const meId = parts.length >= 3 ? parts[1] : '';
-                      const peerId = activeConversation?.peer_id ?? parts[2] ?? '';
                       const isMine = m.sender_id === meId;
                       const prev = chatMessages[idx - 1];
                       const showName = !prev || prev.sender_id !== m.sender_id;

@@ -124,11 +124,55 @@ export interface FourPriceSelfCheck {
   checks: FourPriceSelfCheckItem[];
 }
 
+/**
+ * 全市场分布 + 榜单聚合。
+ *
+ * 字段全部由后端算好：榜单只回传前 N 行，前端拿不到全市场分布；若前端按另一口径重算，
+ * 口径切换后分布会与名次错位（低→收 名次按可成交概率加权，展示值却是原始涨幅）。
+ */
+export interface FourPriceRankStats {
+  /** 统计所用排序口径（与 FourPriceRank.basis 一致） */
+  basis: FourPriceRankBasis;
+  /** 参与统计的只数（= rankedSize） */
+  n: number;
+  up: number;
+  down: number;
+  flat: number;
+  /** 当前口径的分布：中位 / 均值 / p10 / p90（%） */
+  medianPct: number | null;
+  meanPct: number | null;
+  p10Pct: number | null;
+  p90Pct: number | null;
+  /** 与口径无关的旁路读数：低→收中位（%）、可成交概率中位（0~1）、预测振幅中位（%） */
+  lowToCloseMedianPct: number | null;
+  fillProbMedian: number | null;
+  amplitudeMedianPct: number | null;
+  /** 档位构成：engine / kronos / fallback（兜底 + 未标档） */
+  tierCounts: Record<string, number>;
+  /** 榜单聚合只统计本次实际回传的前 N 行 */
+  topN: number;
+  gainersMedianPct: number | null;
+  gainersMeanPct: number | null;
+  losersMedianPct: number | null;
+  losersMeanPct: number | null;
+  /** 涨榜中位 − 全市场中位（pp）：>0 说明榜头强于市场中枢，而不是全市场普涨 */
+  gainersExcessPct: number | null;
+  /** 涨榜中位 / 全市场中位；全市场中位 ≤ 0 时无意义，为 null */
+  gainersMultiple: number | null;
+}
+
 export interface FourPriceRank {
   targetDate: string | null;
   asOf: string | null;
   /** 参与排名的标的数（同名重复写入只算最新一次） */
   cohortSize: number;
+  /**
+   * 全市场分布 + 榜单聚合（后端在**当前 basis 的同一批可排名行**上算好，前端只展示）。
+   *
+   * 与名次同源：涨/跌/平、中位/分位、榜单中位都取当前排序口径的字段；低→收中位、
+   * 可成交概率中位、振幅中位是与口径无关的旁路读数，用来判断"低点整体挂得深不深"。
+   */
+  stats?: FourPriceRankStats | null;
   /** 当前档位口径：all（全收）/ strict（已剔除兜底、未标档） */
   tier?: FourPriceTier | null;
   /** 本次榜单的排序口径 */

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import sqlite3
 import threading
 from datetime import date, datetime, timedelta
@@ -893,6 +894,122 @@ def _normalize_basis(basis: Optional[str]) -> str:
     return value if value in _BASIS_FIELDS else "prev_close"
 
 
+def _median(values: List[float]) -> Optional[float]:
+    """中位数（偶数个取中间两值均值）；空样本返回 ``None``。"""
+    if not values:
+        return None
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return float(ordered[mid])
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def _quantile(values: List[float], q: float) -> Optional[float]:
+    """线性插值分位数（``q`` 取 0~1）；单样本时退回该值。"""
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return float(ordered[0])
+    pos = (len(ordered) - 1) * max(0.0, min(1.0, q))
+    low, high = math.floor(pos), math.ceil(pos)
+    if low == high:
+        return float(ordered[low])
+    return ordered[low] + (ordered[high] - ordered[low]) * (pos - low)
+
+
+def _round2(value: Optional[float]) -> Optional[float]:
+    return round(value, 2) if value is not None else None
+
+
+def _aggregate_stats(
+    rankable: List[Dict[str, Any]],
+    basis: str,
+    sort_key: str,
+    gainers: List[Dict[str, Any]],
+    losers: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """全市场分布 + 榜单聚合，全部在**当前 basis 的同一样本**上算。
+
+    为什么必须放在服务端：榜单只回传前 N 行，前端拿不到全市场分布；若前端自己按
+    当前口径重算，口径一切换就会与名次错位（低→收 名次按可成交概率加权，展示值却是原始涨幅）。
+    这里与排序共用 ``rankable`` / ``sort_key``，保证「名次、分布、榜单聚合」三者同源。
+
+    聚合口径：
+      · 涨/跌/平 按当前 basis 的符号统计，``median/mean/p10/p90`` 也只对该口径；
+      · ``low_to_close_median_pct`` / ``fill_prob_median`` / ``amplitude_median_pct`` 是
+        与 basis 无关的旁路读数，用于判断「今天低点整体挂得深不深、区间宽不宽」；
+      · ``gainers_multiple`` = 榜单中位 / 全市场中位，仅在全市场中位为正时有意义（否则为 ``None``）。
+    """
+    values = [
+        float(it[sort_key]) for it in rankable
+        if it.get(sort_key) is not None and math.isfinite(float(it[sort_key]))
+    ]
+    n = len(values)
+    up = sum(1 for v in values if v > 0)
+    down = sum(1 for v in values if v < 0)
+    market_median = _median(values)
+
+    def _basis_values(rows: List[Dict[str, Any]]) -> List[float]:
+        return [
+            float(it[sort_key]) for it in rows
+            if it.get(sort_key) is not None and math.isfinite(float(it[sort_key]))
+        ]
+
+    gainer_values = _basis_values(gainers)
+    loser_values = _basis_values(losers)
+    gainers_median = _median(gainer_values)
+    losers_median = _median(loser_values)
+
+    tier_counts = {"engine": 0, "kronos": 0, "fallback": 0}
+    for item in rankable:
+        tier = str(item.get("engine_tier") or "").strip().lower()
+        if tier == "engine":
+            tier_counts["engine"] += 1
+        elif tier == "kronos":
+            tier_counts["kronos"] += 1
+        else:
+            # 兜底 / 未标档（listing-prior 已在样本层剔除）
+            tier_counts["fallback"] += 1
+
+    def _side_median(field: str) -> Optional[float]:
+        return _median([
+            float(it[field]) for it in rankable
+            if it.get(field) is not None and math.isfinite(float(it[field]))
+        ])
+
+    return {
+        "basis": basis,
+        "n": n,
+        "up": up,
+        "down": down,
+        "flat": n - up - down,
+        "median_pct": _round2(market_median),
+        "mean_pct": _round2(sum(values) / n) if n else None,
+        "p10_pct": _round2(_quantile(values, 0.10)),
+        "p90_pct": _round2(_quantile(values, 0.90)),
+        "low_to_close_median_pct": _round2(_side_median("low_to_close_pct")),
+        "fill_prob_median": _round2(_side_median("fill_prob")),
+        "amplitude_median_pct": _round2(_side_median("amplitude_pct")),
+        "tier_counts": tier_counts,
+        # 榜单聚合：只统计本次实际回传的 TOP N（与 gainers / losers 完全同一批行）
+        "top_n": max(len(gainers), len(losers)),
+        "gainers_median_pct": _round2(gainers_median),
+        "gainers_mean_pct": _round2(sum(gainer_values) / len(gainer_values)) if gainer_values else None,
+        "losers_median_pct": _round2(losers_median),
+        "losers_mean_pct": _round2(sum(loser_values) / len(loser_values)) if loser_values else None,
+        # 榜单相对全市场的超额（pp）：>0 说明榜头确实强于市场中枢，而不是全市场普涨
+        "gainers_excess_pct": _round2(gainers_median - market_median)
+        if gainers_median is not None and market_median is not None else None,
+        "gainers_multiple": (
+            round(gainers_median / market_median, 2)
+            if gainers_median is not None and market_median is not None and market_median > 0
+            else None
+        ),
+    }
+
+
 def _count_fallback_rows(conn: sqlite3.Connection, target_date: str) -> int:
     """该目标日里"不是引擎/面板档"的可用行数（兜底 + 未标档）——给前端说明过滤掉多少。"""
     row = conn.execute(
@@ -1018,7 +1135,7 @@ def rank(
     tier: str = "all",
     basis: str = "prev_close",
 ) -> Dict[str, Any]:
-    """返回 `{target_date, as_of, cohort_size, gainers, losers, caliber}`；库不可用时 `error`。
+    """返回 `{target_date, as_of, cohort_size, stats, gainers, losers, caliber}`；库不可用时 `error`。
 
     ``basis`` 决定**排序依据**，必须与前端展示的列一致，否则会出现"标签写开→收、
     实际按前收→收排"的错位：
@@ -1064,19 +1181,24 @@ def rank(
     items: List[Dict[str, Any]] = snapshot["items"]
     excluded_fallback: int = snapshot["excluded_fallback"]
     self_check: Dict[str, Any] = snapshot["self_check"]
-    sort_key = _BASIS_FIELDS.get(_normalize_basis(basis), _BASIS_FIELDS["prev_close"])
+    basis_name = _normalize_basis(basis)
+    sort_key = _BASIS_FIELDS.get(basis_name, _BASIS_FIELDS["prev_close"])
     # 排序依据缺失的行无法参与该口径排名（例如缺预测开盘），单独计数并排除，
     # 避免它们被当成 0% 挤进涨/跌榜两端。
     rankable = [it for it in items if it.get(sort_key) is not None]
     ordered = sorted(rankable, key=lambda it: float(it[sort_key]))
+    gainers = list(reversed(ordered[-size:]))     # 涨幅最大在前
+    losers = ordered[:size]                       # 跌幅最大在前
     return {
         "target_date": target_date,
         "as_of": max((it["predicted_at"] or "" for it in items), default=None),
         "cohort_size": len(items),
         "ranked_size": len(rankable),
-        "basis": _normalize_basis(basis),
-        "gainers": list(reversed(ordered[-size:])),   # 涨幅最大在前
-        "losers": ordered[:size],                     # 跌幅最大在前
+        "basis": basis_name,
+        # 全市场分布 + 榜单聚合：与上面名次同一份 rankable / sort_key，前端不再另算
+        "stats": _aggregate_stats(rankable, basis_name, sort_key, gainers, losers),
+        "gainers": gainers,
+        "losers": losers,
         "caliber": CALIBER,
         "tier": tier_filter,
         "excluded_fallback": excluded_fallback,

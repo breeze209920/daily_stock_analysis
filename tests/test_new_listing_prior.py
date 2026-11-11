@@ -24,6 +24,24 @@ def _sample(code: str, close_ret: float, gap: float, high_excess: float,
     return [code, close_ret, gap, high_excess, low_excess, amplitude]
 
 
+def _contract_dates(days_back: int = 1) -> tuple:
+    """构造自洽的 ``(锚点日, 目标日)``：目标日必须正好是锚点日的下一交易日。
+
+    写死日期会随日历推进腐烂——口径闸门 ``validate_forecast_contract`` 会以
+    ``target_not_next_session`` 整批拒绝，覆盖审计就只剩 0 只。
+    """
+    from src.core.trading_calendar import is_market_open, nth_trading_day
+
+    cursor = date.today()
+    remaining = days_back
+    while remaining > 0:
+        cursor -= timedelta(days=1)
+        if is_market_open("cn", cursor):
+            remaining -= 1
+    anchor = cursor
+    return anchor.isoformat(), nth_trading_day("cn", anchor, 2).isoformat()
+
+
 def _stats(cells: dict, *, window: dict | None = None) -> dict:
     return {"version": "listing-prior-v1", "window": window or {}, "samples": cells}
 
@@ -256,17 +274,17 @@ def test_build_all_coverage_splits_degraded_from_fresh(monkeypatch, tmp_path):
     from src.services.quant import jiayi_composite_score as jcs
     from src.services.quant import next_day_four_price_all as fp_all
 
-    target = (date.today() + timedelta(days=3)).isoformat()
+    as_of, target = _contract_dates()
     universe = {"600000": {"name": "浦发银行"}, "301718": {}, "920285": {}}
     fresh = {
         "open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
-        "source": "engine", "as_of_date": "2026-10-16", "target_date": target,
+        "source": "engine", "as_of_date": as_of, "target_date": target,
     }
     prior = {
         "open": 10.1, "high": 10.25, "low": 10.07, "close": 10.2, "prev_close": 10.0,
         "source": "listing-prior", "degraded": True,
         "prior_meta": {"board": "KC_CY", "age": 5, "sample": 92},
-        "as_of_date": "2026-10-16", "target_date": target,
+        "as_of_date": as_of, "target_date": target,
     }
     preds = {"600000": fresh, "301718": prior, "920285": prior}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: universe)

@@ -769,6 +769,7 @@ def test_resolve_universe_reports_missing_ledger(tmp_path, monkeypatch):
     assert out["error"] == rank_mod.LEDGER_MISSING
     assert out["codes"] == [] and out["universe_size"] == 0
 
+
 def test_low_to_close_is_fill_probability_weighted(ledger):
     """「低-收」按可成交概率加权排序，原始涨幅仍原样展示。"""
     out = rank_mod.export_rows(basis="low_to_close")
@@ -780,3 +781,66 @@ def test_low_to_close_is_fill_probability_weighted(ledger):
     adj = [it["low_to_close_adj_pct"] for it in out["rows"]]
     assert adj == sorted(adj, reverse=True)
     assert out["rows"][0]["low_to_close_pct"] == pytest.approx(12.24, abs=1e-2)
+
+
+def _stats_ledger(tmp_path, monkeypatch):
+    """四只票、前收→收 分别为 +10% / +5% / −5% / −10%，分布对称便于断言中位/分位。"""
+    path = tmp_path / "stats.db"
+    _write_ledger(path, [
+        ("600011", "涨十", "2026-11-12", "2026-11-11T20:31:00",
+         10.0, 10.5, 11.2, 10.0, 11.0, 3.0, 70.0, "engine", None, None, None, None),
+        ("600012", "涨五", "2026-11-12", "2026-11-11T20:31:00",
+         10.0, 10.0, 10.8, 10.0, 10.5, 3.0, 60.0, "engine", None, None, None, None),
+        ("600013", "跌五", "2026-11-12", "2026-11-11T20:31:00",
+         10.0, 9.6, 10.1, 9.4, 9.5, 3.0, 40.0, "kronos", None, None, None, None),
+        ("600014", "跌十", "2026-11-12", "2026-11-11T20:31:00",
+         10.0, 9.0, 10.0, 8.9, 9.0, 3.0, 30.0, "fallback", None, None, None, None),
+    ])
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+    return path
+
+
+def test_rank_returns_market_distribution_and_board_aggregate(tmp_path, monkeypatch):
+    """全市场分布必须与名次同源：涨跌家数、中位/分位、榜单中位都用当前 basis。"""
+    _stats_ledger(tmp_path, monkeypatch)
+
+    out = rank_mod.rank(limit=2, basis="prev_close")
+    stats = out["stats"]
+
+    assert stats["basis"] == "prev_close"
+    assert stats["n"] == 4 == out["ranked_size"]
+    assert (stats["up"], stats["down"], stats["flat"]) == (2, 2, 0)
+    assert stats["median_pct"] == pytest.approx(0.0, abs=1e-9)
+    assert stats["mean_pct"] == pytest.approx(0.0, abs=1e-9)
+    # 线性插值分位：[-10,-5,+5,+10] → p10=-8.5 / p90=+8.5
+    assert stats["p10_pct"] == pytest.approx(-8.5, abs=1e-9)
+    assert stats["p90_pct"] == pytest.approx(8.5, abs=1e-9)
+    # 旁路读数：低→收中位、可成交概率、振幅与排序口径无关，但必须落在合理区间
+    assert stats["low_to_close_median_pct"] == pytest.approx(3.06, abs=0.02)
+    assert 0.0 <= stats["fill_prob_median"] <= 1.0
+    assert stats["amplitude_median_pct"] > 0
+    assert stats["tier_counts"] == {"engine": 2, "kronos": 1, "fallback": 1}
+    # 榜单聚合只统计本次回传的 TOP2，与 gainers / losers 同一批行
+    assert stats["top_n"] == 2
+    assert stats["gainers_median_pct"] == pytest.approx(7.5, abs=1e-9)
+    assert stats["gainers_mean_pct"] == pytest.approx(7.5, abs=1e-9)
+    assert stats["losers_median_pct"] == pytest.approx(-7.5, abs=1e-9)
+    assert stats["losers_mean_pct"] == pytest.approx(-7.5, abs=1e-9)
+    # 全市场中位为 0 时"倍数"无意义 → None，只给绝对超额（pp）
+    assert stats["gainers_excess_pct"] == pytest.approx(7.5, abs=1e-9)
+    assert stats["gainers_multiple"] is None
+
+
+def test_rank_stats_follow_basis_and_ignore_display_limit(tmp_path, monkeypatch):
+    """切口径时分布随之切换；截断条数只影响榜单聚合，不影响全市场分布。"""
+    _stats_ledger(tmp_path, monkeypatch)
+
+    day = rank_mod.rank(limit=1, basis="open_to_close")
+    stats = day["stats"]
+
+    # 开→收：600011 +4.76%、600012 +5%、600013 −1.04%、600014 0%
+    assert stats["basis"] == "open_to_close"
+    assert (stats["up"], stats["down"], stats["flat"]) == (2, 1, 1)
+    assert stats["n"] == 4 and stats["top_n"] == 1
+    assert stats["gainers_median_pct"] == pytest.approx(5.0, abs=1e-9)
+    assert [it["stock_code"] for it in day["gainers"]] == ["600012"]

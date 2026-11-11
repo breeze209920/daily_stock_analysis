@@ -466,4 +466,52 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
       expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('20:30');
     });
   });
+
+  it('全市场分布 + 榜单聚合：涨跌家数、中位、低→收中位、可成交概率一行给全', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({
+        stats: {
+          basis: 'low_to_close',
+          n: 5361,
+          up: 4102,
+          down: 1210,
+          flat: 49,
+          medianPct: 0.42,
+          meanPct: 0.31,
+          p10Pct: -4.87,
+          p90Pct: 5.63,
+          lowToCloseMedianPct: 1.28,
+          fillProbMedian: 0.51,
+          amplitudeMedianPct: 4.12,
+          tierCounts: { engine: 4102, kronos: 1201, fallback: 58 },
+          topN: 10,
+          gainersMedianPct: 6.11,
+          gainersMeanPct: 6.42,
+          losersMedianPct: -5.87,
+          losersMeanPct: -6.03,
+          gainersExcessPct: 5.69,
+          gainersMultiple: 14.55,
+        },
+      }),
+    );
+
+    renderPanel();
+
+    const row = await screen.findByTestId('four-price-aggregate');
+    expect(row.textContent).toContain('全市场 5361 只');
+    expect(row.textContent).toContain('涨 4102');
+    expect(row.textContent).toContain('跌 1210');
+    expect(row.textContent).toContain('中位 +0.42%');
+    expect(row.textContent).toContain('低→收中位 +1.28%');
+    expect(row.textContent).toContain('可成交中位 51%');
+  });
+
+  it('旧后端不返回 stats：整行不渲染，不留空壳', async () => {
+    getFourPriceRankMock.mockResolvedValue(payload());
+
+    renderPanel();
+
+    await screen.findByTestId('four-price-rank-gainers');
+    expect(screen.queryByTestId('four-price-aggregate')).toBeNull();
+  });
 });

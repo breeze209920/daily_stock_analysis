@@ -177,6 +177,9 @@ export const SanctumWorkbenchPage: React.FC = () => {
   }, [loadWorkspace, loadHoldings, loadNotes]);
 
   useEffect(() => {
+    // 挂载时拉取远端数据：这里只触发一次网络 IO，不依赖渲染期状态推导，
+    // 对 set-state-in-effect 做局部豁免；后续刷新都走按钮/操作回调。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void reloadAll();
   }, [reloadAll]);
 
