@@ -17,6 +17,14 @@
     python scripts/pool_report_warmup.py --gaps-only --limit 0 --risk-bypass
                                        # 同上，且风控 REJECT（低市值/停牌）也出报告并标记 risk_blocked
 
+全量分段 / 每日增量（2026-11-11）：
+    python scripts/pool_report_warmup.py --mode full --budget-seconds 1800 --workers 2
+                                       # 从池内最旧报告开始、按队列顺序分段重分析，断点续跑
+    python scripts/pool_report_warmup.py --mode incremental --budget-seconds 600
+                                       # 把新进入全市场、且不在当前周期的标的插到队首并处理
+    两种模式共用 data/pool_reanalysis_state.db 进度库和单实例锁；周期跑完后下一次
+    --mode full 会自动开启新一轮（滚动全量重分析）。默认 --mode stale 保持原行为。
+
 全市场口径（2026-10-31 用户诉求：全市场，而非小部分）：
     候选分母走 ``pool.warmup_priority_codes()``，其台账部分已改为与「四价强弱榜」同一条
     「全市场覆盖优先」解析（跳过盘中监控小批次）。``--gaps-only`` 只补「池里完全没有」的票，
@@ -33,13 +41,14 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -139,6 +148,19 @@ def _print_coverage(tag: str) -> None:
     )
 
 
+def _report_reanalysis_state(reanalysis: Any, state_db: Optional[str]) -> None:
+    """打印全量队列进度；没有待处理项时收口当前周期。"""
+    stats = reanalysis.verify_integrity(state_db)
+    print(
+        f"[pool-ext] 全量队列 {stats.get('cycle_id')}: {stats['done']}/{stats['total']} 完成，"
+        f"待处理 {stats['pending']}，失败 {stats['failed']}，跳过 {stats['skipped']}，"
+        f"完整性={'OK' if stats['ok'] else '异常'}",
+        flush=True,
+    )
+    if reanalysis.complete_if_done(state_db):
+        print("[pool-ext] 本轮全量重分析已收口，下次自动开启新一轮", flush=True)
+
+
 def _analyze_one(code: str, *, query_source: str, risk_bypass: bool = False) -> bool:
     """跑一只票的深度分析（与 API 队列里那一步同一个入口）。"""
     from src.services.analysis_service import AnalysisService
@@ -188,6 +210,27 @@ def main() -> int:
     )
     ap.add_argument("--query-source", type=str, default="pool_warmup_ext")
     ap.add_argument(
+        "--mode",
+        choices=["stale", "full", "incremental"],
+        default="stale",
+        help=(
+            "stale=原有「池内缺失/过期」滚动预热；full=按池内最旧报告优先的全量分段重分析；"
+            "incremental=只把新进入全市场且不在当前周期的标插到队首处理"
+        ),
+    )
+    ap.add_argument(
+        "--state-db",
+        type=str,
+        default=os.getenv("POOL_REANALYSIS_STATE_PATH", ""),
+        help="全量/增量进度库路径，默认 data/pool_reanalysis_state.db",
+    )
+    ap.add_argument(
+        "--max-attempts",
+        type=int,
+        default=int(os.getenv("POOL_REANALYSIS_MAX_ATTEMPTS", "3") or 3),
+        help="单只票在一个周期内的最大尝试次数，失败后回到待处理队列等下一分段",
+    )
+    ap.add_argument(
         "--risk-bypass",
         action="store_true",
         help=(
@@ -198,17 +241,104 @@ def main() -> int:
     args = ap.parse_args()
 
     from src.services import pool_analysis_cache as pool
+    from src.services import pool_reanalysis as reanalysis
+
+    mode = str(args.mode or "stale")
+    state_db = args.state_db or None
+    lock_fd = None
+    if mode != "stale":
+        lock_fd = reanalysis.acquire_run_lock(state_db)
+        if lock_fd is None:
+            if mode == "incremental":
+                # 全量段正在跑时也要把当日新增标的落进队列（纯 DB 写入，安全），
+                # 由正在跑/下一段全量任务接着处理，避免每日增量被锁整段吞掉。
+                try:
+                    universe = pool.warmup_priority_codes()
+                    if universe:
+                        reanalysis.start_or_resume_cycle(universe, db_path=state_db)
+                        added = reanalysis.insert_incremental(universe, db_path=state_db)
+                        print(
+                            f"[pool-ext] 全量段运行中，增量先入队 {len(added)} 只，"
+                            "交给下一分段处理",
+                            flush=True,
+                        )
+                        return 0
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[pool-ext] 增量入队失败：{exc}", flush=True)
+            print("[pool-ext] 已有全量/增量任务在跑，本次跳过", flush=True)
+            return 0
+        # 进程异常退出时锁会在 stale 超时后自动失效；正常退出立即释放。
+        atexit.register(reanalysis.release_run_lock, lock_fd, state_db)
 
     _print_coverage("开始前")
-    codes = _candidates(
-        args.limit,
-        [c for c in args.codes.split(",") if c],
-        args.max_age_hours,
-        gaps_only=bool(args.gaps_only),
-    )
-    if not codes:
-        print("[pool-ext] 无需预热（候选都还新鲜）")
-        return 0
+    cycle = None
+    if mode == "stale":
+        codes = _candidates(
+            args.limit,
+            [c for c in args.codes.split(",") if c],
+            args.max_age_hours,
+            gaps_only=bool(args.gaps_only),
+        )
+        if not codes:
+            print("[pool-ext] 无需预热（候选都还新鲜）")
+            return 0
+    else:
+        from src.storage import pool_code_key
+
+        universe = pool.warmup_priority_codes()
+        if not universe:
+            print("[pool-ext] 全市场候选为空（台账不可用？）", flush=True)
+            return 0
+        cycle = reanalysis.start_or_resume_cycle(universe, db_path=state_db)
+        if not cycle.get("cycle_id"):
+            print("[pool-ext] 全量队列为空，无需处理", flush=True)
+            return 0
+        batch_limit = args.limit if int(args.limit) > 0 else 1_000_000
+        if mode == "incremental":
+            added = reanalysis.insert_incremental(universe, db_path=state_db)
+            preview = ",".join(added[:20])
+            print(
+                f"[pool-ext] 增量入队 {len(added)} 只"
+                + (f"：{preview}{'...' if len(added) > 20 else ''}" if added else ""),
+                flush=True,
+            )
+            codes = reanalysis.pending_codes(
+                batch_limit, origin="incremental", db_path=state_db
+            )
+        else:
+            print(
+                f"[pool-ext] 全量周期 {cycle['cycle_id']}"
+                f"（{'新建' if cycle['created'] else '续跑'}，入队 {cycle['appended']} 只）",
+                flush=True,
+            )
+            codes = reanalysis.pending_codes(batch_limit, db_path=state_db)
+
+        blocked = _risk_blocked_codes()
+        if blocked:
+            skipped = [code for code in codes if pool_code_key(code) in blocked]
+            for code in skipped:
+                reanalysis.mark_skipped(code, reason="risk_blocked", db_path=state_db)
+            codes = [code for code in codes if pool_code_key(code) not in blocked]
+            if skipped:
+                print(f"[pool-ext] 跳过风控永久拒绝标的 {len(skipped)} 只（ST/退市）", flush=True)
+
+        # 周期开始后已刷新过的报告直接记完成：崩溃重跑/并发触发都不会重复烧模型。
+        fresh = [
+            code
+            for code in codes
+            if reanalysis.report_is_fresh_since(code, cycle.get("started_at"))
+        ]
+        for code in fresh:
+            reanalysis.mark_done(code, db_path=state_db)
+        if fresh:
+            print(f"[pool-ext] {len(fresh)} 只报告在本周期开始后已更新，直接记为完成", flush=True)
+            fresh_set = set(fresh)
+            codes = [code for code in codes if code not in fresh_set]
+
+        if not codes:
+            _report_reanalysis_state(reanalysis, state_db)
+            print("[pool-ext] 本分段无待处理标的", flush=True)
+            return 0
     # 顺手把"优先级头"落盘：列表接口可以用它做"按榜单/价值优先级取 N"（用户诉求 ④）
     try:
         head = pool.save_priority_head(pool.warmup_priority_codes(), limit=200)
@@ -250,6 +380,16 @@ def main() -> int:
             if done and not written:
                 missing += 1
                 pool.record_writeback_failure(reason="worker_postcheck_missing", code=code)
+        if mode != "stale":
+            if done and written:
+                reanalysis.mark_done(code, db_path=state_db)
+            else:
+                reanalysis.mark_failed(
+                    code,
+                    error="writeback_missing" if done else "analysis_failed",
+                    max_attempts=args.max_attempts,
+                    db_path=state_db,
+                )
 
     if workers > 1:
         # 并行模式：worker 线程只跑分析，写库验证回主线程
@@ -277,7 +417,7 @@ def main() -> int:
                     idx, code = next(code_iter)
                 except StopIteration:
                     return False
-                if budget > 0 and not _budget_check():
+                if budget > 0 and completed > 0 and not _budget_check():
                     estimate = sorted(durations)[len(durations) // 2] if durations else first_estimate
                     spent = time.time() - started
                     print(
@@ -320,7 +460,8 @@ def main() -> int:
     else:
         # 串行模式（保持原有行为）
         for idx, code in enumerate(codes, 1):
-            if budget > 0:
+            # 预算再紧也允许先跑完第一只：否则预算 < 首次估算时永远一只都跑不了。
+            if budget > 0 and planned > 0:
                 estimate = sorted(durations)[len(durations) // 2] if durations else first_estimate
                 spent = time.time() - started
                 if spent + estimate > budget:
@@ -355,6 +496,8 @@ def main() -> int:
     # 带上时间戳：巡检脚本要靠它判断"独立预热还活着吗"（stdout 直写日志文件，没有行前缀）
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
     print(f"[pool-ext] {stamp} 完成：{summary}", flush=True)
+    if mode != "stale":
+        _report_reanalysis_state(reanalysis, state_db)
     return 0
 
 

@@ -1,0 +1,14 @@
+[Unit]
+Description=Run the next public pool full-cycle reanalysis segment
+
+[Timer]
+# 每段结束后 30 分钟再跑下一段；单段受 --budget-seconds 约束，不会与下一次触发重叠。
+OnBootSec=5min
+OnUnitInactiveSec=30min
+AccuracySec=30s
+RandomizedDelaySec=60
+Persistent=false
+Unit=dsa-pool-full-cycle.service
+
+[Install]
+WantedBy=timers.target

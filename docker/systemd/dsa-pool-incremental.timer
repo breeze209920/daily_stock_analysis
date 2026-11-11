@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily public pool incremental reanalysis after the nightly data refresh
+
+[Timer]
+# 每日 07:30 固定跑增量；与 07:00 前的隔夜数据刷新错开，避免新标的还没进全市场池。
+OnCalendar=*-*-* 07:30:00
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=60
+Unit=dsa-pool-incremental.service
+
+[Install]
+WantedBy=timers.target

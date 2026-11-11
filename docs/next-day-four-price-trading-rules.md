@@ -180,6 +180,18 @@ KPI（n=3，§8 有样本量声明）：
     （覆盖率不回退，只是逐份报告变「已过期」）；若要全市场报告都保持新鲜，
     需要把该窗口放宽到 72~168h，否则 12h 一轮的刷新总量远超机器吞吐。
     线上部署已按 72h 配置（见 `.env` 的 `POOL_ANALYSIS_MAX_AGE_HOURS`）。
+  - **全量分段重分析 + 每日增量（2026-11-11）**：常规定时任务只按优先级滚动刷新，
+    需要「按最旧报告顺序把全市场重跑一遍」时走 `--mode full`：
+    `python scripts/pool_report_warmup.py --mode full --budget-seconds 1800 --limit 12 --workers 2 --sleep 2 --risk-bypass`。
+    队列快照与逐只状态落在 `data/pool_reanalysis_state.db`（可用 `POOL_REANALYSIS_STATE_PATH` 覆盖），
+    按池内报告时间从旧到新排序、池内缺口最前；每段跑完再跑下一段，进程重启不会丢队列，
+    已完成的代码不会重复入队。每日增量走 `--mode incremental`，只把新进入全市场、且不在
+    当前周期队列里的标的插到队首（最新报告优先），与全量段共用队列和单实例锁。
+    单只失败先回待处理队列，按 `POOL_REANALYSIS_MAX_ATTEMPTS`（默认 3）重试；周期无待处理项
+    自动收口，下一次 `--mode full` 开启新一轮。systemd 模板见
+    `docker/systemd/dsa-pool-full-cycle.*`（每 30 分钟续跑一段）与
+    `docker/systemd/dsa-pool-incremental.*`（每日 07:30），统一按中等速度
+    `workers=2` / 间隔 2s / `CPUQuota=60%` / `Nice=10` 限流。
 - **未分析个股的本交易日四价**：`GET /analysis/forecast` 的 `today_prediction` 依次取全量四价文件、
   次日预测台账，且只在 `target_date == 今天` 时采用；取不到就继续按 `anchorUnfinishedToday`
   显示「今日尚未收盘」提示，**不做外推**。

@@ -1,0 +1,25 @@
+[Unit]
+Description=Daily Stock Analysis public pool incremental reanalysis (newest universe entries first)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=-/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+# 每日增量：只把新进入全市场、且不在当前全量周期队列里的标的插到队首处理。
+ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/scripts/pool_report_warmup.py --mode incremental --budget-seconds 900 --limit 8 --workers 2 --sleep 2 --risk-bypass
+TimeoutStartSec=1800
+Nice=10
+CPUQuota=60%
+MemoryHigh=800M
+MemoryMax=1000M
+MemorySwapMax=256M
+StandardOutput=append:/root/daily_stock_analysis/logs/pool_incremental.log
+StandardError=append:/root/daily_stock_analysis/logs/pool_incremental.err.log

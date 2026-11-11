@@ -1,0 +1,26 @@
+[Unit]
+Description=Daily Stock Analysis public pool full-cycle reanalysis (oldest report first, segmented)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=-/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+# 中等处理速度：2 个并行 worker、每只间隔 2s、单段 30 分钟预算。
+# 队列从池内最旧报告开始，状态落在 data/pool_reanalysis_state.db，跑完一段自动续跑。
+ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/scripts/pool_report_warmup.py --mode full --budget-seconds 1800 --limit 12 --workers 2 --sleep 2 --risk-bypass
+TimeoutStartSec=3600
+Nice=10
+CPUQuota=60%
+MemoryHigh=900M
+MemoryMax=1200M
+MemorySwapMax=256M
+StandardOutput=append:/root/daily_stock_analysis/logs/pool_full_cycle.log
+StandardError=append:/root/daily_stock_analysis/logs/pool_full_cycle.err.log
