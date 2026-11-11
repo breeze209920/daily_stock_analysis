@@ -1767,6 +1767,30 @@ def latest_forecast(stock_code: str):
         conn.close()
 
 
+def _forecast_payload(row: sqlite3.Row) -> Dict[str, Any]:
+    """台账行 → 展示/合并口径字典（四价 + 锚点 + 档位 + L3 旁路）。
+
+    ``forecast_for_day`` 与 ``latest_forecast_full`` 共用，保证「按目标日取」与
+    「按最新目标日取」两条路径字段完全一致，避免调用方看到两套键名。
+    """
+    return {
+        "stock_code": row["stock_code"],
+        "stock_name": row["stock_name"],
+        "as_of_date": row["as_of_date"],
+        "target_date": row["target_date"],
+        "prev_close": row["anchor_close"],
+        "open": row["pred_open"],
+        "high": row["pred_high"],
+        "low": row["pred_low"],
+        "close": row["pred_close"],
+        "source": row["engine_tier"],
+        "range_low": row["range_low"],
+        "range_high": row["range_high"],
+        "prob_up": row["prob_up"],
+        "prob_raw": row["prob_raw"],
+    }
+
+
 def forecast_for_day(stock_code: str, target_day: Any):
     """按「标的 + 目标交易日」取一条可用台账（同一目标日多次写入时取最新）。
 
@@ -1795,22 +1819,40 @@ def forecast_for_day(stock_code: str, target_day: Any):
         ).fetchone()
         if row is None:
             return None
-        return {
-            "stock_code": row["stock_code"],
-            "stock_name": row["stock_name"],
-            "as_of_date": row["as_of_date"],
-            "target_date": row["target_date"],
-            "prev_close": row["anchor_close"],
-            "open": row["pred_open"],
-            "high": row["pred_high"],
-            "low": row["pred_low"],
-            "close": row["pred_close"],
-            "source": row["engine_tier"],
-            "range_low": row["range_low"],
-            "range_high": row["range_high"],
-            "prob_up": row["prob_up"],
-            "prob_raw": row["prob_raw"],
-        }
+        return _forecast_payload(row)
+    finally:
+        conn.close()
+
+
+def latest_forecast_full(stock_code: str):
+    """按标的取**最新目标日**的一条可用台账（字段口径与 :func:`forecast_for_day` 一致）。
+
+    与 :func:`latest_forecast` 的区别：本函数只返回**可用行**（``unavailable_reason``
+    为空、锚点与预测收盘为正），并带四价/锚点/档位/L3 全套字段，供展示侧直接合并。
+
+    存在的意义：评分快照按日批量构建，而四价是按票逐个生成的。下一交易日的预测已
+    入库时，快照里的 ``target_date`` 仍可能停在上一个交易日；若展示侧只按快照目标日
+    精确匹配台账，就永远读不到新行（T+0 固定四价停在旧日期）。本函数用于判断
+    「是否有比当前展示目标日更新的可用预测」，目标日更新才覆盖，绝不外推。
+    """
+    code = _canonical_code(stock_code)
+    if not code:
+        return None
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT stock_code, stock_name, as_of_date, target_date, anchor_close, "
+            "pred_open, pred_high, pred_low, pred_close, engine_tier, "
+            "range_low, range_high, prob_up, prob_raw "
+            "FROM next_day_forecasts "
+            "WHERE stock_code = ? "
+            "AND unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0 "
+            "ORDER BY target_date DESC, predicted_at DESC LIMIT 1",
+            (code,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _forecast_payload(row)
     finally:
         conn.close()
 

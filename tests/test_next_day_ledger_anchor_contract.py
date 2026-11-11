@@ -106,6 +106,53 @@ def test_fresh_supersedes_stale_and_keeps_audit(ledger_path):
     assert archived[0][6] == pytest.approx(10.8)   # old_pred_close
 
 
+def test_latest_forecast_full_returns_newest_usable_target(ledger_path):
+    """展示侧取「最新目标日」：更新的不可用行不能挡路，可用时返回新目标日的全字段。
+
+    反例：评分快照按日构建、四价按票生成，只按快照目标日精确匹配会永远读不到新批次，
+    T+0 固定四价停在旧日期（线上 11-12 已入库仍显示 11-11）。
+    """
+    ndl.ensure_schema()
+    day1 = nth_trading_day("cn", _TODAY, 2).isoformat()
+    day2 = nth_trading_day("cn", _TODAY, 3).isoformat()
+    insert_sql = (
+        "INSERT INTO next_day_forecasts (stock_code, stock_name, as_of_date, target_date,"
+        " predicted_at, created_at, anchor_close, shrink_k, pred_open, pred_high, pred_low,"
+        " pred_close, engine_tier, range_low, range_high, prob_up, unavailable_reason)"
+        " VALUES (?, ?, ?, ?, ?, ?, 10.0, 0.2, 10.1, 10.3, 9.9, ?, 'engine', 9.8, 10.4, 55.0, ?)"
+    )
+    conn = sqlite3.connect(str(ledger_path))
+    try:
+        # 600000：最新目标日不可用 → 退回上一可用目标日
+        conn.execute(insert_sql, ("600000", "浦发银行", day1, day1, f"{day1}T20:00:00", f"{day1}T20:00:00", 10.2, None))
+        conn.execute(insert_sql, ("600000", "浦发银行", day2, day2, f"{day2}T20:00:00", f"{day2}T20:00:00", 0.0, "no_bars"))
+        # 600001：两个目标日都可用 → 取最新的 day2
+        conn.execute(insert_sql, ("600001", "邯郸钢铁", day1, day1, f"{day1}T20:00:00", f"{day1}T20:00:00", 10.2, None))
+        conn.execute(insert_sql, ("600001", "邯郸钢铁", day2, day2, f"{day2}T20:00:00", f"{day2}T20:00:00", 11.5, None))
+        conn.commit()
+    finally:
+        conn.close()
+
+    old = ndl.latest_forecast_full("600000")
+    assert old["target_date"] == day1
+    assert old["close"] == pytest.approx(10.2)
+
+    newest = ndl.latest_forecast_full("600001")
+    assert newest["target_date"] == day2
+    assert newest["as_of_date"] == day2
+    assert newest["prev_close"] == pytest.approx(10.0)
+    assert newest["close"] == pytest.approx(11.5)
+    assert newest["open"] == pytest.approx(10.1)
+    assert newest["high"] == pytest.approx(10.3)
+    assert newest["low"] == pytest.approx(9.9)
+    assert newest["source"] == "engine"
+    assert newest["range_low"] == pytest.approx(9.8)
+    assert newest["range_high"] == pytest.approx(10.4)
+    assert newest["prob_up"] == pytest.approx(55.0)
+    # 无留存的标的返回 None，不外推
+    assert ndl.latest_forecast_full("600002") is None
+
+
 def test_fresh_row_stays_immutable(ledger_path):
     assert _record(ANCHOR_FRESH_DAY, close=10.2) is True
     assert _record(ANCHOR_FRESH_DAY, close=9.5) is False

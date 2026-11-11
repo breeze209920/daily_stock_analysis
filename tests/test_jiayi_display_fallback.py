@@ -106,6 +106,10 @@ def test_prefer_ledger_overlays_ledger_row(monkeypatch) -> None:
     snapshot_item = _snapshot_item(99.0)
     monkeypatch.setattr(jcs, "peek_composite_snapshot", lambda: {"items": {"600519": snapshot_item}})
     monkeypatch.setattr(
+        "src.services.kronos.next_day_ledger.latest_forecast_full",
+        lambda code: None,
+    )
+    monkeypatch.setattr(
         "src.services.kronos.next_day_ledger.forecast_for_day",
         lambda code, day: _ledger_row(100.0),
     )
@@ -134,6 +138,10 @@ def test_prefer_ledger_keeps_original_when_no_ledger_row(monkeypatch) -> None:
     snapshot_item = _snapshot_item(99.0)
     monkeypatch.setattr(jcs, "peek_composite_snapshot", lambda: {"items": {"600519": snapshot_item}})
     monkeypatch.setattr(
+        "src.services.kronos.next_day_ledger.latest_forecast_full",
+        lambda code: None,
+    )
+    monkeypatch.setattr(
         "src.services.kronos.next_day_ledger.forecast_for_day",
         lambda code, day: None,
     )
@@ -141,6 +149,58 @@ def test_prefer_ledger_keeps_original_when_no_ledger_row(monkeypatch) -> None:
     items = jcs.lookup_scores(["600519"], prefer_ledger=True)
 
     prediction = items["600519"]["prediction"]
+    assert prediction["close"] == 99.0
+    assert prediction["target_date"] == "2026-11-09"
+    assert "ledger_synced" not in prediction
+
+
+def test_prefer_ledger_advances_to_newer_ledger_target(monkeypatch) -> None:
+    """台账已有更新目标日（下一交易日批次先入库、快照未重建）：目标日与四价一起推进。
+
+    反例：只按快照目标日精确匹配时，新批次永远读不到，T+0 固定四价停在旧日期。
+    """
+    snapshot_item = _snapshot_item(99.0)  # target_date = 2026-11-09
+    monkeypatch.setattr(jcs, "peek_composite_snapshot", lambda: {"items": {"600519": snapshot_item}})
+    monkeypatch.setattr(
+        "src.services.kronos.next_day_ledger.latest_forecast_full",
+        lambda code: {**_ledger_row(101.0), "as_of_date": "2026-11-11", "target_date": "2026-11-12"},
+    )
+    exact_calls = []
+    monkeypatch.setattr(
+        "src.services.kronos.next_day_ledger.forecast_for_day",
+        lambda code, day: exact_calls.append(day),
+    )
+
+    items = jcs.lookup_scores(["600519"], prefer_ledger=True)
+
+    prediction = items["600519"]["prediction"]
+    assert prediction["target_date"] == "2026-11-12"
+    assert prediction["as_of_date"] == "2026-11-11"
+    assert prediction["close"] == 101.0
+    assert prediction["ledger_synced"] is True
+    # 已经有更新行时不再按旧目标日精确查询（避免读到旧批次）
+    assert exact_calls == []
+    # 快照缓存对象未被污染
+    assert snapshot_item["prediction"]["target_date"] == "2026-11-09"
+
+
+def test_prefer_ledger_never_rolls_back_to_older_target(monkeypatch) -> None:
+    """台账最新目标日比快照更旧：保持快照，绝不回退到更早的目标日。"""
+    snapshot_item = _snapshot_item(99.0)
+    monkeypatch.setattr(jcs, "peek_composite_snapshot", lambda: {"items": {"600519": snapshot_item}})
+    monkeypatch.setattr(
+        "src.services.kronos.next_day_ledger.latest_forecast_full",
+        lambda code: {**_ledger_row(90.0), "target_date": "2026-11-02"},
+    )
+    monkeypatch.setattr(
+        "src.services.kronos.next_day_ledger.forecast_for_day",
+        lambda code, day: None,
+    )
+
+    items = jcs.lookup_scores(["600519"], prefer_ledger=True)
+
+    prediction = items["600519"]["prediction"]
+    assert prediction["target_date"] == "2026-11-09"
     assert prediction["close"] == 99.0
     assert "ledger_synced" not in prediction
 

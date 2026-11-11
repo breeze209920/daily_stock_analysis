@@ -2689,10 +2689,15 @@ def lookup_scores(
     ``allow_build=False``（默认）时只读缓存，绝不触发重算——接口抖动时返回空即可，
     前端按「暂无评分」降级展示。
 
-    ``prefer_ledger=True`` 时，对每只票按 ``prediction.target_date`` 精确匹配次日预测
-    台账（``next_day_forecasts``，与四强榜同源的首写者胜入库值），命中即覆盖
-    四价/锚点/L3 并置 ``ledger_synced=True``；台账无该目标日行则保持原值，
-    不取 latest、不外推。默认 False：交易链路（auto_trader/sim 等）读取口径不变。
+    ``prefer_ledger=True`` 时，对每只票优先取次日预测台账（``next_day_forecasts``，
+    与四强榜同源的首写者胜入库值）：台账里存在**比快照目标日更新的可用行**时用它覆盖
+    四价/锚点/L3 与 ``target_date``；否则按快照 ``prediction.target_date`` 精确匹配，
+    无该日行则保持原值，不取 latest、不外推。默认 False：交易链路
+    （auto_trader/sim 等）读取口径不变。
+
+    为什么要比较目标日：评分快照按日批量构建，而四价是按票逐个生成的。下一交易日的行
+    已入库时，快照里的 ``target_date`` 仍可能停在上一个交易日；只按快照目标日精确匹配
+    会永远读不到新行（T+0 固定四价停在旧日期）。
     """
     snap = get_composite_snapshot() if allow_build else peek_composite_snapshot()
     items = (snap or {}).get("items") or {}
@@ -2799,15 +2804,20 @@ def lookup_scores(
                 "reasons": [_fp_note],
             }
     if prefer_ledger and result:
-        # 入库台账覆盖（与四强榜同源）：next_day_forecasts 首写者胜、不可变；
-        # 目标日精确匹配命中时，用入库值替换快照/公共池/全量文件的四价与 L3，
-        # 避免「榜单一组数、个股页另一组数」。台账无该目标日行 → 保持原值，绝不外推。
+        # 入库台账覆盖（与四强榜同源）：next_day_forecasts 首写者胜、不可变。
+        # ① 台账有更新的目标日 → 用新行替换四价与 L3，并把目标日推进到新行；
+        # ② 否则按当前目标日精确匹配；无该日行 → 保持原值，绝不外推。
+        # 避免「榜单一组数、个股页另一组数」，也避免 T+0 固定四价停在旧目标日。
         # 注意逐票拷贝 item/prediction 再改：result 引用的是快照缓存对象，
         # 原地修改会污染缓存并波及交易链路等其它读取方。
         try:
-            from src.services.kronos.next_day_ledger import forecast_for_day
+            from src.services.kronos.next_day_ledger import (
+                forecast_for_day,
+                latest_forecast_full,
+            )
         except Exception:  # noqa: BLE001 - 台账模块不可用时保持原口径
             forecast_for_day = None
+            latest_forecast_full = None
         if forecast_for_day is not None:
             for code in list(result.keys()):
                 item = result[code] or {}
@@ -2815,13 +2825,28 @@ def lookup_scores(
                 target = str(prediction.get("target_date") or "")[:10]
                 if not target:
                     continue
+                row = None
+                effective_target = target
+                # ① 台账已有**更新的目标日**（下一交易日批次先入库、快照还没重建）：
+                #    直接用新行覆盖，目标日一并更新，否则面板会一直停在旧日期。
                 try:
-                    row = forecast_for_day(code, target)
+                    newest = latest_forecast_full(code) if latest_forecast_full else None
                 except Exception as exc:  # noqa: BLE001 - 单票失败不影响其余
-                    logger.debug("[lookup_scores] 台账覆盖读取失败 %s: %s", code, exc)
-                    continue
-                if not row or str(row.get("target_date") or "")[:10] != target:
-                    continue
+                    logger.debug("[lookup_scores] 台账最新行读取失败 %s: %s", code, exc)
+                    newest = None
+                newest_day = str((newest or {}).get("target_date") or "")[:10]
+                if newest and newest_day > target:
+                    row = newest
+                    effective_target = newest_day
+                else:
+                    # ② 原契约：按快照目标日精确匹配；无该日行则保持原值。
+                    try:
+                        row = forecast_for_day(code, target)
+                    except Exception as exc:  # noqa: BLE001 - 单票失败不影响其余
+                        logger.debug("[lookup_scores] 台账覆盖读取失败 %s: %s", code, exc)
+                        continue
+                    if not row or str(row.get("target_date") or "")[:10] != target:
+                        continue
                 prices = [row.get(k) for k in ("open", "high", "low", "close")]
                 if not all(isinstance(v, (int, float)) and v == v and v > 0 for v in prices):
                     continue
@@ -2833,6 +2858,9 @@ def lookup_scores(
                     "close": row.get("close"),
                     "prev_close": row.get("prev_close"),
                     "as_of_date": row.get("as_of_date"),
+                    # 目标日必须以台账行为准：命中更新批次时它就是新目标日；
+                    # 未命中更新批次时与快照原值相同（幂等）。
+                    "target_date": effective_target,
                     # L3 与四价同源覆盖；range_level 台账无此列，保留原值。
                     # rel_strength_* 是快照期横截面产物，台账没有，不覆盖。
                     "range_low": row.get("range_low"),

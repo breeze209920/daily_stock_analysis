@@ -344,13 +344,16 @@ class ScoreFallbackTests(_TempPoolCase):
         }
         prev_peek = jcs.peek_composite_snapshot
         prev_forecast_for_day = next_day_ledger.forecast_for_day
+        prev_latest_full = next_day_ledger.latest_forecast_full
         jcs.peek_composite_snapshot = lambda: {"items": {}}
+        next_day_ledger.latest_forecast_full = lambda code: None
         next_day_ledger.forecast_for_day = lambda code, day: ledger_row
         try:
             items = jcs.lookup_scores(["600519"], prefer_ledger=True)
         finally:
             jcs.peek_composite_snapshot = prev_peek
             next_day_ledger.forecast_for_day = prev_forecast_for_day
+            next_day_ledger.latest_forecast_full = prev_latest_full
 
         prediction = items["600519"]["prediction"]
         self.assertEqual(prediction["close"], 9.2)
