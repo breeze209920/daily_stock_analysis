@@ -1,0 +1,15 @@
+[Unit]
+Description=Run next-day four-price full build in the off-peak night window
+
+[Timer]
+# 20:30 → 23:30：该任务实测要跑 11.2 小时（40% 配额），20:30 起会整夜与中控台、
+# 21:30 台账留存、21:51 验收争抢同一颗核。挪到晚间高峰之后再开始，
+# 配合服务端 80% 配额在 05:00 前收尾，早于 07:30 池增量与开盘。
+OnCalendar=Mon..Fri 23:30:00
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=60
+Unit=dsa-fourprice-build.service
+
+[Install]
+WantedBy=timers.target

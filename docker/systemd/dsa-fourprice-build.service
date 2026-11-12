@@ -1,0 +1,30 @@
+[Unit]
+Description=Next-day four-price full build (off-peak, CPU-bounded)
+Documentation=file:///root/daily_stock_analysis/src/services/quant/next_day_four_price_all.py
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=-/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+Environment=VECLIB_MAXIMUM_THREADS=1
+Environment=TOKENIZERS_PARALLELISM=false
+ExecStart=/root/daily_stock_analysis/.venv/bin/python -m src.services.quant.next_day_four_price_all
+# 全量 5380 只 Kronos 推理约 4.5 核·小时（40% 配额下实测 11.2 小时）。
+# 23:30 之后开始，晚间 20:30-23:00 的中控台高峰不再与它抢核；80% 配额让它约 05:00 前收尾，
+# 仍早于 07:30 池增量与 09:15 开盘。
+Nice=19
+CPUQuota=80%
+IOSchedulingClass=idle
+MemoryHigh=1000M
+MemoryMax=1400M
+MemorySwapMax=256M
+TimeoutStartSec=12h
+StandardOutput=append:/var/log/four_price_all_build.log
+StandardError=append:/var/log/four_price_all_build.log
