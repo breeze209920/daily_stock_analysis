@@ -1,0 +1,28 @@
+[Unit]
+Description=DSA ledger whole-market retention (isolated)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=-/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+# 5397 只逐只 deterministic_forecast（每只都会过一次 DataCleaner），40% 配额下单轮约 80 分钟。
+# 原 TimeoutStartSec=3600 让 21:30 起跑的任务每天 22:30 被 SIGTERM 杀掉（Result=timeout）：
+# 2026-11-12 目标日只写进 3448 行（前一日 4709 行），验收样本长期贴着 3000 下限。
+# 放宽到 2 小时，给「其它夜间任务同时争核」留出余量。
+ExecStart=/root/daily_stock_analysis/.venv/bin/python -m src.services.kronos.next_day_ledger market
+TimeoutStartSec=7200
+Nice=19
+CPUQuota=40%
+MemoryHigh=1200M
+MemoryMax=1600M
+MemorySwapMax=256M
+StandardOutput=append:/root/daily_stock_analysis/logs/ledger_market.log
+StandardError=append:/root/daily_stock_analysis/logs/ledger_market.err.log

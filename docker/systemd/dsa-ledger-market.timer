@@ -1,0 +1,14 @@
+[Unit]
+Description=Run DSA whole-market retention (weekdays 21:30)
+
+[Timer]
+# 四价全量构建已移到 23:30，这里 21:30 只与验收（21:51）有一段重叠；
+# 服务端 TimeoutStartSec=7200，足够 5397 只跑完，不再每天被 timeout 杀掉。
+OnCalendar=Mon..Fri 21:30:00
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=60
+Unit=dsa-ledger-market.service
+
+[Install]
+WantedBy=timers.target

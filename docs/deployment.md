@@ -109,8 +109,11 @@ python scripts/check_pool_ledgers.py --refresh-snapshot   # 把当前线上文�
 | 大盘复盘（开盘前综合研判） | `python -m src.services.market_review_service` | 交易日 08:05-09:30 窗口；脚本内 `should_run_now()` 负责交易日判断、窗口判断与当日去重，`--check` 只打印判定 |
 | jiayi 综合评分快照 | `refresh_composite_snapshot(force=True)` | 工作日 15:10 / 15:35 / 16:35 / 19:35（**无盘中重算**：收盘前不产出下一交易日预测） |
 | 全市场四价 | `python -m src.services.quant.next_day_four_price_all` | 工作日 23:30（`dsa-fourprice-build.timer`，80% 配额，约 05:00 收尾） |
+| 全市场台账留存 | `python -m src.services.kronos.next_day_ledger market` | 工作日 21:30（`dsa-ledger-market.timer`，5397 只逐只跑，40% 配额约 80 分钟） |
 
 **夜间重活为什么要错峰**：四价全量构建是 5380 只 Kronos 推理，实测约 4.5 核·小时——40% 配额下要跑 **11.2 小时**（20:30 起，次日 07:41 才产出）。2026-11-12 实测它整夜和 21:30 台账留存、21:51 验收、中控台首屏抢同一颗核，晚间 `engine-signals` / `pool/analysis/list` 被拖到 7~35s。现改为 `23:30` 起跑 + `CPUQuota=80%`（夜间无人在线），约 05:00 收尾，仍早于 07:30 池增量与开盘；内存同时从 `MemoryHigh=1500M/MemoryMax=2000M` 收到 `1000M/1400M`，不再把 API 挤进 swap。
+
+**台账留存为什么不能再靠超时收尾**：`dsa-ledger-market` 原 `TimeoutStartSec=3600`，而 5397 只逐只跑一轮约 80 分钟，于是每天 21:30 起跑、22:30 被 SIGTERM 干掉（`Result=timeout`）。2026-11-12 目标日只写进 3448 行，前一日是 4709 行，池验收样本因此长期贴着 3000 下限。现已放宽到 `TimeoutStartSec=7200`，并补 `MemoryHigh=1200M/MemoryMax=1600M`；该任务可重入（已存在的 `(code, target)` 直接跳过），重跑不会写重复行。
 
 **为什么大盘复盘要单拎出来**：它会经 `get_market_stats()` 在东财 spot 受限时回退到新浪全市场分页抓取（约 70 页 / 单次约 1 分钟）。2026-10-14 事故即为该回退在 API 进程内并发执行。现在回退本身还有两道保护（见下），且不再在 API 进程里跑。
 
