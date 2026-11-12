@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import logging
@@ -67,6 +68,28 @@ def get_locked_stock_service(
     return LockedStockService(locked_stock_repo=ls_repo, stock_repo=stock_repo)
 
 
+def _fetch_stock_industry(code: str) -> Optional[str]:
+    """仅查询板块归属以补全行业字段。
+
+    旧实现走 `_handle_get_stock_info`（完整基本面上下文：估值/成长/财报/资金流
+    多次网络请求），但锁定操作只用到 belong_boards 一个字段，导致接口明显变慢。
+    这里直接调用 manager.get_belong_boards，把多次网络请求收敛为一次。
+    """
+    from src.agent.tools.data_tools import _get_fetcher_manager
+
+    boards = _get_fetcher_manager().get_belong_boards(code)
+    if not boards or not isinstance(boards, list):
+        return None
+    first = boards[0]
+    if isinstance(first, dict):
+        name = first.get("name") or first.get("board_name") or first.get("板块名称")
+        return str(name).strip() if name else None
+    return str(first).strip() or None
+
+
+INDUSTRY_FETCH_TIMEOUT_SECONDS = 8.0
+
+
 @router.post("/lock")
 async def lock_stock(
     req: LockStockRequest,
@@ -74,15 +97,14 @@ async def lock_stock(
     ls_repo: LockedStockRepository = Depends(get_locked_stock_repo),
 ):
     try:
-        # 尝试自动补充行业信息
+        # 尝试自动补充行业信息：线程池执行避免阻塞事件循环，超时则放弃（行业为可选增强字段）
         industry = req.industry
         if not industry:
             try:
-                from src.agent.tools.data_tools import _handle_get_stock_info
-                info = _handle_get_stock_info(req.code)
-                boards = info.get("belong_boards", [])
-                if boards and isinstance(boards, list) and len(boards) > 0:
-                    industry = str(boards[0])
+                industry = await asyncio.wait_for(
+                    asyncio.to_thread(_fetch_stock_industry, req.code),
+                    timeout=INDUSTRY_FETCH_TIMEOUT_SECONDS,
+                )
             except Exception as e:
                 logger.warning(f"Failed to auto-fetch industry for {req.code}: {e}")
 

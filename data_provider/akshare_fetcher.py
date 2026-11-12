@@ -2712,6 +2712,57 @@ class AkshareFetcher(BaseFetcher):
             logger.warning(f"[Akshare] 获取涨停池失败: {e}")
             return None
 
+    def get_belong_board(self, stock_code: str) -> Optional[pd.DataFrame]:
+        """获取股票所属行业板块（东财个股资料），本地行业词典未收录时的联网兜底。
+
+        数据来源：ak.stock_individual_info_em()（东财个股资料，含「行业」字段）。
+        主路径（WarehouseFetcher 命中本地申万词典）不走这里；新股等词典未收录的
+        代码才落到本方法。东财个股端点对本机房**间歇性拒绝**（RemoteDisconnected，
+        ~0.1s 快速失败，偶有短暂放行窗口），失败时快速返回 None，由 manager 落到
+        下一个候选源或保持无行业；显式传 timeout 兜住 akshare 默认无超时（连接
+        挂起会永久占用线程池 worker），保证 7s 内必然出结果、不吃光调用方预算。
+
+        Returns:
+            单行 DataFrame（板块名称/板块类型），与 manager 的
+            ``_normalize_belong_boards`` 约定一致；获取失败返回 None。
+        """
+        import akshare as ak
+
+        code = normalize_stock_code(stock_code)
+        if not code.isdigit():
+            return None
+
+        try:
+            self._set_random_user_agent()
+            # 个股资料是单次轻量 HTTP 调用，不适用 2~5s 防封抖动（会吃光调用方预算）；
+            # 与实时行情共用同一节流时间戳，对东财轻量请求统一限速
+            if self._last_realtime_request_time is not None:
+                elapsed = time.time() - self._last_realtime_request_time
+                if elapsed < 0.3:
+                    time.sleep(0.3 - elapsed)
+            self._last_realtime_request_time = time.time()
+
+            logger.info(f"[API调用] ak.stock_individual_info_em(symbol={code}) 获取个股行业...")
+            df = ak.stock_individual_info_em(symbol=code, timeout=7.0)
+            if df is None or df.empty or "item" not in df.columns:
+                logger.warning(f"[API返回] 未获取到 {code} 的个股资料")
+                return None
+
+            industry = ""
+            for _, row in df.iterrows():
+                if str(row.get("item", "")).strip() == "行业":
+                    industry = str(row.get("value", "")).strip()
+                    break
+            if not industry or industry.lower() in {"nan", "none", "null"}:
+                logger.warning(f"[API返回] {code} 个股资料中无行业字段")
+                return None
+
+            logger.info(f"[API返回] ak.stock_individual_info_em 成功: {code} -> {industry}")
+            return pd.DataFrame([{"板块名称": industry, "板块类型": "东财行业"}])
+        except Exception as e:
+            logger.warning(f"[API错误] 获取 {code} 所属行业失败: {e}")
+            return None
+
     @staticmethod
     def _normalize_limit_time_value(value: Any) -> str:
         """Normalize AkShare HHMMSS-like seal time values to zero-padded HHMMSS."""

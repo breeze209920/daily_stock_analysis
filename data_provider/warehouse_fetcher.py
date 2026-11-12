@@ -174,3 +174,34 @@ class WarehouseFetcher(BaseFetcher):
             if column in out.columns:
                 out[column] = pd.to_numeric(out[column], errors="coerce")
         return out
+
+    def get_belong_board(self, stock_code: str) -> Optional[pd.DataFrame]:
+        """获取股票所属行业板块（零网络、毫秒级）。
+
+        数据来源：``data/industry_hierarchy.json``（申万一/二级 + 成分股），经
+        ``src/services/quant/industry_map`` 读取（mtime 缓存、fail-open），与行业
+        势力图 / 行业中性化共用同一份词典，不新增配置项。
+
+        边界（宁可让位，不给错数据）：
+        - 词典缺失 / 损坏 / 该股未收录成分表 → 返回 None，由
+          ``DataFetcherManager.get_belong_boards`` 落到下一个候选源（联网兜底）。
+
+        Returns:
+            两行 DataFrame（申万一级在前、二级在后），列与 manager 的
+            ``_normalize_belong_boards`` 约定一致（板块名称/板块类型）。
+        """
+        from src.services.quant.industry_map import industry_of
+
+        sw1 = industry_of(stock_code, "sw1")
+        sw2 = industry_of(stock_code, "sw2")
+        if not sw1 and not sw2:
+            logger.debug("[WarehouseFetcher] %s 不在本地行业词典中，让位给联网源", stock_code)
+            return None
+
+        rows = []
+        if sw1:
+            rows.append({"板块名称": sw1, "板块类型": "申万一级行业"})
+        if sw2:
+            rows.append({"板块名称": sw2, "板块类型": "申万二级行业"})
+        logger.info("[WarehouseFetcher] %s 命中本地行业词典: %s", stock_code, " / ".join(r["板块名称"] for r in rows))
+        return pd.DataFrame(rows)
