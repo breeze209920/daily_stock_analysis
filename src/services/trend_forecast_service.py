@@ -23,6 +23,8 @@ from datetime import datetime
 from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.services.batch_singleflight import BatchSingleFlight
+
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 600.0
@@ -119,6 +121,7 @@ class TrendForecastService:
         self._cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._lock = RLock()
         self._predictor = None
+        self._batch_flight = BatchSingleFlight("TrendForecast")
 
     def _get_predictor(self) -> Any:
         """延迟加载 KLinePredictor。"""
@@ -467,6 +470,15 @@ class TrendForecastService:
             return []
 
         unique_codes = list(dict.fromkeys(c.strip() for c in codes if c.strip()))
+        # 相同批次的并发请求合并为一次计算：pending 重试时不再重复开线程、
+        # 重复拉取同一批日线数据。
+        return self._batch_flight.run(
+            tuple(unique_codes),
+            lambda: self._compute_forecasts(unique_codes),
+            timeout=BATCH_TIMEOUT_SECONDS + 5,
+        )
+
+    def _compute_forecasts(self, unique_codes: List[str]) -> List[Dict[str, Any]]:
         results: Dict[str, Dict[str, Any]] = {}
         missing_codes: List[str] = []
 

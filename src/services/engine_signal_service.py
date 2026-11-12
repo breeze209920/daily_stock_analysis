@@ -21,6 +21,8 @@ from datetime import datetime
 from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.services.batch_singleflight import BatchSingleFlight
+
 logger = logging.getLogger(__name__)
 
 # 引擎评分缓存 TTL（秒）：与前端盯盘卡片刷新节奏对齐
@@ -54,6 +56,7 @@ class EngineSignalService:
         self._inflight: Dict[str, Any] = {}
         self._predictor = None
         self._medium_predictor = None
+        self._batch_flight = BatchSingleFlight("EngineSignal")
 
     def _get_predictor(self) -> Any:
         """延迟加载 KLinePredictor，避免无谓 import 开销。"""
@@ -201,12 +204,29 @@ class EngineSignalService:
                 event.set()
 
     def get_signals(self, codes: List[str]) -> List[Dict[str, Any]]:
-        """批量计算（并发拉取+计算，单只失败自动降级为 available=False）。"""
+        """批量计算（并发拉取+计算，单只失败自动降级为 available=False）。
+
+        相同批次的并发请求（前端 pending 重试）合并为一次计算：只有首个请求开启
+        executor，其余等待并复用同一结果，避免重试风暴重复拉取同一批日线。
+        """
         if len(codes) <= 1:
             return [self.get_signal(c) for c in codes]
         # 预热预测器：并发首轮避免重复构建（构建较重，且非线程安全）
         self._get_predictor()
         self._get_medium_predictor()
+        unique_codes = list(dict.fromkeys(c.strip() for c in codes if c.strip()))
+        if not unique_codes:
+            return []
+        computed = self._batch_flight.run(
+            tuple(unique_codes),
+            lambda: self._compute_signals(unique_codes),
+            timeout=BATCH_TIMEOUT_SECONDS + 5,
+        )
+        # 保持原契约：返回长度与顺序逐条对齐入参（含重复代码）。
+        by_code = dict(zip(unique_codes, computed))
+        return [by_code.get(str(c).strip()) or self._empty_item(c, "计算失败") for c in codes]
+
+    def _compute_signals(self, codes: List[str]) -> List[Dict[str, Any]]:
         workers = min(BATCH_MAX_WORKERS, max(1, len(codes)))
         # 显式 executor + 墙钟预算：到点先返回已完成部分，其余标 pending。
         # 原先 pool.map 会一直等到最慢的一只，实测可到 35s，占满同步线程槽位。

@@ -23,6 +23,8 @@ from datetime import date, datetime, timedelta
 from threading import Event, RLock
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.services.batch_singleflight import BatchSingleFlight
+
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 1800.0  # 分红信息 30 分钟缓存
@@ -53,6 +55,7 @@ class DividendOpportunityService:
         self._cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._inflight: Dict[str, Event] = {}
         self._lock = RLock()
+        self._batch_flight = BatchSingleFlight("DividendService")
 
     @staticmethod
     def _fallback_result(code: str, stock_name: Optional[str] = None) -> Dict[str, Any]:
@@ -304,11 +307,24 @@ class DividendOpportunityService:
                     event.set()
 
     def get_opportunities(self, codes: List[str]) -> List[Dict[str, Any]]:
-        """并发批量获取多只股票红利机会。"""
+        """并发批量获取多只股票红利机会。
+
+        相同批次的并发请求（前端 pending 重试）合并为一次计算，避免重复拉取
+        同一批分红数据并重复占用线程。
+        """
         if not codes:
             return []
 
         unique_codes = list(dict.fromkeys(c.strip() for c in codes if c.strip()))
+        if not unique_codes:
+            return []
+        return self._batch_flight.run(
+            tuple(unique_codes),
+            lambda: self._compute_opportunities(unique_codes),
+            timeout=BATCH_TIMEOUT_SECONDS + 5,
+        )
+
+    def _compute_opportunities(self, unique_codes: List[str]) -> List[Dict[str, Any]]:
         results: Dict[str, Dict[str, Any]] = {}
         missing_codes: List[str] = []
 
