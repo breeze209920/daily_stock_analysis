@@ -93,6 +93,15 @@ describe('StockLockActionModal', () => {
     expect(screen.getByText('真实买入股数')).toBeInTheDocument();
   });
 
+  it('读取失败：降级为录入表单并提示用户（8s 超时兜底）', async () => {
+    getLockedStocksMock.mockRejectedValueOnce(new Error('timeout of 8000ms exceeded'));
+    render(<StockLockActionModal visible {...baseProps} />);
+    await waitFor(() => {
+      expect(screen.getByText(/未能读取已有锁定状态/)).toBeInTheDocument();
+    });
+    expect(screen.getByText('真实买入价格（元）')).toBeInTheDocument();
+  });
+
   it('未锁定：填写真实价格与股数提交 lockStock 并加入盯盘', async () => {
     render(<StockLockActionModal visible {...baseProps} />);
     await waitFor(() => {

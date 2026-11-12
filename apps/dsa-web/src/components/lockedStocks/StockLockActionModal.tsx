@@ -34,6 +34,8 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
   const [action, setAction] = useState<'add' | 'close' | null>(null);
   const [category, setCategory] = useState<'buy' | 'watch'>('buy');
   const [submitting, setSubmitting] = useState(false);
+  /** 读取锁定状态失败（超时/网络/鉴权）：已降级为录入表单，需显式告知用户 */
+  const [readFailed, setReadFailed] = useState(false);
   const [lockForm] = Form.useForm();
   const [opForm] = Form.useForm();
   // 现价快照：弹窗打开期间实时价刷新不重置用户已填内容
@@ -44,6 +46,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
     if (!visible || !stockCode) return;
     setPhase('checking');
     setCategory('buy');
+    setReadFailed(false);
     lockedStocksApi.getLockedStocks('active')
       .then((res) => {
         const hit = res.success && res.data ? res.data.find((s) => s.code === stockCode) : undefined;
@@ -59,6 +62,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
       })
       .catch(() => {
         // 读取失败按未锁定走录入表单，提交仍由后端校验
+        setReadFailed(true);
         setLockedStock(null);
         setPhase('lock');
         lockForm.setFieldsValue({
@@ -206,6 +210,12 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
           <Spin />
           <Text type="secondary">{uiText('auto.components.1637')}</Text>
         </div>
+      )}
+
+      {phase === 'lock' && readFailed && (
+        <Text type="warning" className="block mb-3">
+          未能读取已有锁定状态（请求超时或失败），已切换为录入模式；若该股此前已锁定，请刷新页面后在持仓管理中操作。
+        </Text>
       )}
 
       {phase === 'lock' && (

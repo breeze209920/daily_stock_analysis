@@ -127,8 +127,12 @@ export const lockedStocksApi = {
   unlockStock: (id: number, settlePrice?: number) =>
     apiClient.post<LockStockResponse>(`/api/v1/locked-stocks/${id}/unlock`, { settle_price: settlePrice }).then(res => res.data),
 
+  // 纯 DB 查询接口（实测 13~81ms），单独限时 8s，避免全局 90s 超时导致弹窗长时间转圈
   getLockedStocks: (status?: string, value_level?: string, is_today?: boolean) =>
-    apiClient.get<GetLockedStocksResponse>('/api/v1/locked-stocks', { params: { status, value_level, is_today } }).then(res => res.data),
+    apiClient.get<GetLockedStocksResponse>('/api/v1/locked-stocks', {
+      params: { status, value_level, is_today },
+      timeout: 8000,
+    }).then(res => res.data),
 
   getReconciliations: (id: number) =>
     apiClient.get<GetReconciliationsResponse>(`/api/v1/locked-stocks/${id}/reconciliations`).then(res => res.data),
