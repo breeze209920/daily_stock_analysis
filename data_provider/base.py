@@ -2753,6 +2753,67 @@ class DataFetcherManager:
         return None, None
 
 
+    def get_realtime_quotes_batch(self, stock_codes: List[str]) -> Dict[str, Any]:
+        """A 股实时行情批量预取（腾讯多 symbol 合并请求）。
+
+        为什么需要它：`/api/v1/realtime/quotes` 对每只票单独外呼上游（0.2~0.5s/只），
+        50 只票单次请求 5s+、每分钟 700+ 次外呼，把机器的一整核打满。腾讯接口本身
+        支持 `q=sh600519,sz000001` 一次取多只，这里把 A 股合并成少数几次请求。
+
+        只返回解析成功的 ``{规范化代码: UnifiedRealtimeQuote}``：
+        - 港股/美股/日韩台不在覆盖范围，缺失的代码由调用方逐只链路兜底；
+        - 批量失败不抛异常，避免把一次网络抖动扩散成整批不可用。
+        """
+        from src.config import get_config
+
+        from .akshare_fetcher import _is_us_code
+        from .us_index_mapping import is_us_index_code
+
+        config = get_config()
+        if not config.enable_realtime_quote:
+            return {}
+
+        # 只有当腾讯在实时行情优先级里才走批量，避免绕过用户自定义的数据源顺序
+        priority = [
+            source.strip().lower()
+            for source in (config.realtime_source_priority or "").split(",")
+            if source.strip()
+        ]
+        if not any(source in ("tencent", "akshare_qq") for source in priority):
+            return {}
+
+        cn_codes: List[str] = []
+        for raw_code in stock_codes or []:
+            if not (raw_code or "").strip():
+                continue
+            code = normalize_stock_code(raw_code)
+            if not code or code in cn_codes:
+                continue
+            if is_us_index_code(code) or _is_us_code(code):
+                continue
+            if _is_hk_market(code) or _is_jp_market(code) or _is_kr_market(code) or _is_tw_market(code):
+                continue
+            cn_codes.append(code)
+        if not cn_codes:
+            return {}
+
+        try:
+            fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
+            if fetcher is None or not hasattr(fetcher, "get_realtime_quotes_batch"):
+                return {}
+            quotes = fetcher.get_realtime_quotes_batch(cn_codes) or {}
+        except Exception as exc:  # noqa: BLE001 - 批量预取失败必须退回逐只链路
+            logger.debug("[实时行情] 批量预取失败，回退逐只: %s", exc)
+            return {}
+
+        if quotes:
+            logger.info(
+                "[实时行情] 批量预取 %d 只（腾讯多 symbol），成功 %d",
+                len(cn_codes),
+                len(quotes),
+            )
+        return quotes
+
     def get_realtime_quote(
         self,
         stock_code: str,

@@ -371,6 +371,86 @@ def _build_quote(code: str, unified_quote: Any) -> RealtimeQuote:
     )
 
 
+def _prefetch_realtime_quotes_batch(
+    codes: List[str],
+    *,
+    deadline: float,
+    force: bool = False,
+) -> Dict[str, RealtimeQuote]:
+    """A 股批量预取实时行情：一次多 symbol 请求替代逐只外呼。
+
+    线上每只票单独打一次腾讯接口（0.2~0.5s/只），50 只票单次请求 5s+、每分钟
+    700+ 次外呼，把一整核 CPU 打满。腾讯支持 `q=sh600519,sz000001` 多 symbol，
+    这里先批量取一轮并按 ``{规范化代码: RealtimeQuote}`` 返回，同时写入缓存。
+
+    失败或未覆盖（港股/美股等）的代码不会出现在返回值里，仍由原有逐只链路
+    和降级占位兜底，因此不改变原有失败语义。
+    """
+    if not codes or (deadline is not None and time.monotonic() >= deadline):
+        return {}
+
+    canonical_codes: List[str] = []
+    for raw_code in codes:
+        try:
+            from data_provider.base import canonical_stock_code
+
+            canonical = canonical_stock_code(raw_code)
+        except Exception:  # noqa: BLE001 - 规范化失败时按原样兜底
+            canonical = raw_code
+        if canonical and canonical not in canonical_codes:
+            canonical_codes.append(canonical)
+
+    if not force:
+        now = time.monotonic()
+        with _realtime_cache_lock:
+            canonical_codes = [
+                code
+                for code in canonical_codes
+                if (
+                    (entry := _realtime_cache.get(f"realtime:{code}")) is None
+                    or now - entry[0] >= _REALTIME_CACHE_TTL
+                )
+            ]
+    if not canonical_codes:
+        return {}
+
+    mgr = _acquire_realtime_manager(deadline)
+    if mgr is None:
+        return {}
+    try:
+        # 不走 _realtime_upstream_gate：批量本身只有 1~2 次上游请求，
+        # 但单次最长 3s，占住信号量会把逐只链路一起堵住。
+        batch = mgr.get_realtime_quotes_batch(canonical_codes)
+    except Exception as exc:  # noqa: BLE001 - 预取失败退回逐只链路
+        logger.warning("[Realtime] 批量预取失败，回退逐只: %s", exc)
+        batch = {}
+    finally:
+        _release_realtime_manager(mgr)
+
+    if not isinstance(batch, dict):
+        return {}
+
+    quotes: Dict[str, RealtimeQuote] = {}
+    now = time.monotonic()
+    for canonical, unified in (batch or {}).items():
+        try:
+            quote = _build_quote(canonical, unified)
+        except Exception as exc:  # noqa: BLE001 - 单只映射失败不影响其余
+            logger.warning("[Realtime] 批量行情映射失败 %s: %s", canonical, exc)
+            continue
+        quotes[canonical] = quote
+
+    if quotes:
+        with _realtime_cache_lock:
+            for canonical, quote in quotes.items():
+                _realtime_cache[f"realtime:{canonical}"] = (now, quote)
+            if len(_realtime_cache) > _MAX_CACHE_SIZE:
+                for key in list(_realtime_cache.keys())[: _MAX_CACHE_SIZE // 5]:
+                    _realtime_cache.pop(key, None)
+        logger.info("[Realtime] 批量预取命中 %d/%d 只", len(quotes), len(canonical_codes))
+    return quotes
+
+
 def fetch_realtime_quote(
     code: str,
     *,
@@ -527,8 +607,22 @@ def get_multi_realtime_quotes(
         _REALTIME_BATCH_DEADLINE_S if deadline_s is None else float(deadline_s)
     )
 
+    # A 股批量预取：把「每只票一次外呼」压成「每 N 只一次外呼」。
+    # 未覆盖/失败的代码不在返回值里，下面仍走原有逐只链路与降级占位。
+    prefetched = _prefetch_realtime_quotes_batch(unique_codes, deadline=deadline, force=force)
+
     def fetch_one(raw_code: str) -> Optional[RealtimeQuote]:
         """借 manager 取一只票；借不到（池满且预算用尽）时返回 None 交给降级逻辑。"""
+        try:
+            from data_provider.base import canonical_stock_code
+
+            canonical = canonical_stock_code(raw_code)
+        except Exception:  # noqa: BLE001 - 规范化失败时按原样兜底
+            canonical = raw_code
+        # 批量预取刚取回来的价就是本轮最新价，force 场景也直接复用
+        hit = prefetched.get(canonical)
+        if hit is not None:
+            return hit
         mgr = _acquire_realtime_manager(deadline)
         if mgr is None:
             return None

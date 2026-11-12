@@ -343,6 +343,57 @@ def _to_sina_tx_symbol(stock_code: str) -> str:
     return f"sz{base}"
 
 
+# 腾讯多 symbol 批量行情单次请求的最大标的数；超过则分片（可用 env 覆盖）。
+TENCENT_BATCH_QUOTE_CHUNK_SIZE = max(
+    1, int(os.getenv("REALTIME_BATCH_QUOTE_CHUNK_SIZE", "60") or 60)
+)
+
+
+def _build_tencent_realtime_quote(
+    stock_code: str, data_str: str
+) -> Optional[UnifiedRealtimeQuote]:
+    """把腾讯行情 payload（`~` 分隔字段串）映射为 UnifiedRealtimeQuote。
+
+    单只与批量接口共用同一份字段映射，避免两套解析口径漂移。
+    调用方需先校验字段数（< 45 视为无效）。
+    """
+    fields = data_str.split('~')
+    # 腾讯数据字段顺序（完整）：
+    # 1:名称 2:代码 3:最新价 4:昨收 5:今开 6:成交量 7:外盘 8:内盘
+    # 9-28:买卖五档 30:时间戳 31:涨跌额 32:涨跌幅(%) 33:最高 34:最低 35:收盘/成交量/成交额
+    # 36:成交量(口径随 payload 变化) 37:成交额(万) 38:换手率(%) 39:市盈率 43:振幅(%)
+    # 44:流通市值(亿) 45:总市值(亿) 46:市净率 47:涨停价 48:跌停价 49:量比
+    return UnifiedRealtimeQuote(
+        code=stock_code,
+        name=fields[1] if len(fields) > 1 else "",
+        source=RealtimeSource.TENCENT,
+        price=safe_float(fields[3]),
+        change_pct=safe_float(fields[32]),
+        change_amount=safe_float(fields[31]) if len(fields) > 31 else None,
+        volume=_normalize_tencent_volume(fields),
+        amount=_parse_tencent_amount(fields),
+        open_price=safe_float(fields[5]),
+        high=safe_float(fields[33]) if len(fields) > 33 else None,  # 字段 33 是最高价
+        low=safe_float(fields[34]) if len(fields) > 34 else None,  # 字段 34 是最低价
+        pre_close=safe_float(fields[4]),
+        turnover_rate=safe_float(fields[38]) if len(fields) > 38 else None,
+        amplitude=safe_float(fields[43]) if len(fields) > 43 else None,
+        volume_ratio=safe_float(fields[49]) if len(fields) > 49 else None,  # 量比
+        pe_ratio=safe_float(fields[39]) if len(fields) > 39 else None,  # 市盈率
+        pb_ratio=safe_float(fields[46]) if len(fields) > 46 else None,  # 市净率
+        circ_mv=(
+            safe_float(fields[44]) * 100000000
+            if len(fields) > 44 and fields[44]
+            else None
+        ),  # 流通市值(亿->元)
+        total_mv=(
+            safe_float(fields[45]) * 100000000
+            if len(fields) > 45 and fields[45]
+            else None
+        ),  # 总市值(亿->元)
+    )
+
+
 def _realtime_get_with_deadline(url: str, headers: dict, timeout_total: float = 3.0) -> "requests.Response":
     """总时长受限的 requests.get。
 
@@ -1597,34 +1648,8 @@ class AkshareFetcher(BaseFetcher):
 
             circuit_breaker.record_success(source_key)
 
-            # 腾讯数据字段顺序（完整）：
-            # 1:名称 2:代码 3:最新价 4:昨收 5:今开 6:成交量 7:外盘 8:内盘
-            # 9-28:买卖五档 30:时间戳 31:涨跌额 32:涨跌幅(%) 33:最高 34:最低 35:收盘/成交量/成交额
-            # 36:成交量(口径随 payload 变化) 37:成交额(万) 38:换手率(%) 39:市盈率 43:振幅(%)
-            # 44:流通市值(亿) 45:总市值(亿) 46:市净率 47:涨停价 48:跌停价 49:量比
-            # 使用 realtime_types.py 中的统一转换函数
-            amount = _parse_tencent_amount(fields)
-            quote = UnifiedRealtimeQuote(
-                code=stock_code,
-                name=fields[1] if len(fields) > 1 else "",
-                source=RealtimeSource.TENCENT,
-                price=safe_float(fields[3]),
-                change_pct=safe_float(fields[32]),
-                change_amount=safe_float(fields[31]) if len(fields) > 31 else None,
-                volume=_normalize_tencent_volume(fields),
-                amount=amount,
-                open_price=safe_float(fields[5]),
-                high=safe_float(fields[33]) if len(fields) > 33 else None,  # 修正：字段 33 是最高价
-                low=safe_float(fields[34]) if len(fields) > 34 else None,  # 修正：字段 34 是最低价
-                pre_close=safe_float(fields[4]),
-                turnover_rate=safe_float(fields[38]) if len(fields) > 38 else None,
-                amplitude=safe_float(fields[43]) if len(fields) > 43 else None,
-                volume_ratio=safe_float(fields[49]) if len(fields) > 49 else None,  # 量比
-                pe_ratio=safe_float(fields[39]) if len(fields) > 39 else None,  # 市盈率
-                pb_ratio=safe_float(fields[46]) if len(fields) > 46 else None,  # 市净率
-                circ_mv=safe_float(fields[44]) * 100000000 if len(fields) > 44 and fields[44] else None,  # 流通市值(亿->元)
-                total_mv=safe_float(fields[45]) * 100000000 if len(fields) > 45 and fields[45] else None,  # 总市值(亿->元)
-            )
+            # 字段映射见 _build_tencent_realtime_quote（与批量接口共用）
+            quote = _build_tencent_realtime_quote(stock_code, data_str)
 
             logger.info(
                 f"[实时行情-腾讯] {stock_code} {quote.name}: endpoint={TENCENT_REALTIME_ENDPOINT}, "
@@ -1649,6 +1674,114 @@ class AkshareFetcher(BaseFetcher):
             logger.info(failure_message)
             circuit_breaker.record_failure(source_key, failure_message)
             return None
+
+    def get_realtime_quotes_batch(self, stock_codes: List[str]) -> Dict[str, UnifiedRealtimeQuote]:
+        """腾讯多 symbol 批量行情（A 股）：一次 HTTP 拉取多只，返回已解析成功的映射。
+
+        线上 `/api/v1/realtime/quotes` 曾对每只票单独外呼腾讯（0.2~0.5s/只），
+        50 只票单次请求 5s+、每分钟 700+ 次外呼，把机器的一整核打满。
+        腾讯接口本身支持 `q=sh600519,sz000001`，这里按 chunk 合并请求。
+
+        失败/缺失的代码不出现在返回值里，由调用方逐只链路兜底，因此本方法不抛异常。
+        """
+        result: Dict[str, UnifiedRealtimeQuote] = {}
+        codes = [c.strip() for c in (stock_codes or []) if c and c.strip()]
+        if not codes:
+            return result
+
+        circuit_breaker = get_realtime_circuit_breaker()
+        source_key = "akshare_tencent"
+        headers = {
+            'Referer': 'http://finance.qq.com',
+            'User-Agent': random.choice(USER_AGENTS),
+        }
+
+        for start in range(0, len(codes), TENCENT_BATCH_QUOTE_CHUNK_SIZE):
+            chunk = codes[start:start + TENCENT_BATCH_QUOTE_CHUNK_SIZE]
+            symbol_to_code = {_to_sina_tx_symbol(c): c for c in chunk}
+            url = f"http://{TENCENT_REALTIME_ENDPOINT}={','.join(symbol_to_code)}"
+            api_start = time.time()
+            try:
+                self._enforce_realtime_rate_limit()
+                response = _realtime_get_with_deadline(url, headers, timeout_total=3.0)
+                response.encoding = 'gbk'
+                api_elapsed = time.time() - api_start
+
+                if response.status_code != 200:
+                    failure_message = _build_realtime_failure_message(
+                        source_name="腾讯",
+                        endpoint=TENCENT_REALTIME_ENDPOINT,
+                        stock_code=f"batch({len(chunk)})",
+                        symbol=",".join(symbol_to_code)[:120],
+                        category="http_status",
+                        detail=f"HTTP {response.status_code}",
+                        elapsed=api_elapsed,
+                        error_type="HTTPStatus",
+                    )
+                    logger.info(failure_message)
+                    circuit_breaker.record_failure(source_key, failure_message)
+                    continue
+
+                content = response.text.strip()
+                if not content:
+                    failure_message = _build_realtime_failure_message(
+                        source_name="腾讯",
+                        endpoint=TENCENT_REALTIME_ENDPOINT,
+                        stock_code=f"batch({len(chunk)})",
+                        symbol=",".join(symbol_to_code)[:120],
+                        category="empty_response",
+                        detail="empty quote payload",
+                        elapsed=api_elapsed,
+                        error_type="EmptyResponse",
+                    )
+                    logger.info(failure_message)
+                    circuit_breaker.record_failure(source_key, failure_message)
+                    continue
+
+                parsed = 0
+                # 腾讯多 symbol 返回形如 `v_sh600519="...";\nv_sz000001="...";`，换行与分号都可能作分隔
+                for segment in content.replace('\n', ';').split(';'):
+                    segment = segment.strip()
+                    if not segment.startswith('v_') or '="' not in segment:
+                        continue
+                    symbol, _, payload = segment.partition('=')
+                    data_str = payload.strip().strip('"')
+                    if not data_str:
+                        continue
+                    code = symbol_to_code.get(symbol[2:])
+                    if code is None:
+                        continue
+                    if len(data_str.split('~')) < 45:
+                        continue
+                    result[code] = _build_tencent_realtime_quote(code, data_str)
+                    parsed += 1
+
+                if parsed:
+                    circuit_breaker.record_success(source_key)
+                logger.info(
+                    "[实时行情-腾讯] 批量 %d 只: endpoint=%s, 成功 %d, elapsed=%.2fs",
+                    len(chunk),
+                    TENCENT_REALTIME_ENDPOINT,
+                    parsed,
+                    api_elapsed,
+                )
+            except Exception as e:  # noqa: BLE001 - 单分片失败不阻断其余分片
+                api_elapsed = time.time() - api_start
+                category, detail = _classify_realtime_http_error(e)
+                failure_message = _build_realtime_failure_message(
+                    source_name="腾讯",
+                    endpoint=TENCENT_REALTIME_ENDPOINT,
+                    stock_code=f"batch({len(chunk)})",
+                    symbol=",".join(symbol_to_code)[:120],
+                    category=category,
+                    detail=detail,
+                    elapsed=api_elapsed,
+                    error_type=type(e).__name__,
+                )
+                logger.info(failure_message)
+                circuit_breaker.record_failure(source_key, failure_message)
+
+        return result
 
     def _get_etf_realtime_quote(self, stock_code: str, force_refresh: bool = False) -> Optional[UnifiedRealtimeQuote]:
         """
