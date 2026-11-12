@@ -17,6 +17,7 @@
 import json
 import logging
 import os
+import queue
 import random
 import time
 from abc import ABC, abstractmethod
@@ -5262,3 +5263,40 @@ class DataFetcherManager:
         if last_error:
             logger.warning(f"[涨停池] 所有数据源均失败，最终错误: {last_error}")
         return []
+
+
+# ── DataFetcherManager 进程级复用池 ──────────────────────────────────────────
+# 构造一个 manager 会重建约 10 个数据源与基本面适配器，线上实测约 69ms/次。
+# 批量接口（趋势预测 / 红利机会 / 引擎信号）以往对每只票各构造一次，50 只就是
+# ~3.4s 的纯 CPU 开销，且全部落在 API 进程内。
+# manager 内部对每个 fetcher 加了 RLock，共用**同一个**实例会把整批取数串行化，
+# 因此复用一个**实例池**：既省掉重复构造，又保留批次内并发（与 kline_service 同一模式）。
+_DATA_MANAGER_POOL_SIZE = max(
+    1, int(os.getenv("DATA_MANAGER_POOL_SIZE", "8") or 8)
+)
+_data_manager_pool: "queue.LifoQueue[DataFetcherManager]" = queue.LifoQueue()
+_data_manager_pool_lock = RLock()
+_data_manager_pool_created = 0
+
+
+def acquire_data_manager() -> "DataFetcherManager":
+    """从复用池借一个 manager；池已满时退化为临时实例（用完不计数）。"""
+    global _data_manager_pool_created
+    try:
+        return _data_manager_pool.get_nowait()
+    except queue.Empty:
+        pass
+    # 构造要 69ms 左右，必须在锁外做，否则并发取数会被串行化。
+    with _data_manager_pool_lock:
+        if _data_manager_pool_created < _DATA_MANAGER_POOL_SIZE:
+            _data_manager_pool_created += 1
+    return DataFetcherManager()
+
+
+def release_data_manager(manager: Optional["DataFetcherManager"]) -> None:
+    """归还 manager；池满则丢弃，避免临时实例把池撑大。"""
+    if manager is None:
+        return
+    if _data_manager_pool.qsize() >= _DATA_MANAGER_POOL_SIZE:
+        return
+    _data_manager_pool.put(manager)

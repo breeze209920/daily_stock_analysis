@@ -18,6 +18,7 @@
 import concurrent.futures
 import logging
 import os
+import time
 from datetime import date, datetime, timedelta
 from threading import Event, RLock
 from typing import Any, Dict, List, Optional, Tuple
@@ -30,6 +31,18 @@ BATCH_MAX_WORKERS = 6
 # 上游单只最慢可达 15s，12 只叠起来会把同步线程槽位占满，
 # 进而让势力图/资讯/诊断等面板请求全部排队（用户看到「中控台卡住」）。
 BATCH_TIMEOUT_SECONDS = float(os.getenv("STOCK_BATCH_ENRICH_TIMEOUT", "8") or 8)
+
+# 分红原始数据（东财分红送配）变动频率极低，但线上单只拉取要 ~1.0-1.9s，
+# 且旧逻辑每次缓存过期都整批重拉，50 只必然撞上 8s 预算而被截断成 pending。
+# 这里单独缓存原始 bundle（默认 6 小时），使过期后只需刷新实时价。
+DIVIDEND_BUNDLE_TTL_SECONDS = max(
+    60.0, float(os.getenv("DIVIDEND_BUNDLE_CACHE_TTL_SECONDS", "21600") or 21600)
+)
+DIVIDEND_BUNDLE_CACHE_MAX = max(
+    64, int(os.getenv("DIVIDEND_BUNDLE_CACHE_MAX", "2000") or 2000)
+)
+_bundle_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_bundle_cache_lock = RLock()
 
 
 class DividendOpportunityService:
@@ -90,18 +103,27 @@ class DividendOpportunityService:
 
     @staticmethod
     def _fetch_stock_dividend_data(code: str) -> Dict[str, Any]:
-        """拉取基本面分红与收益数据。"""
+        """拉取基本面分红与收益数据（原始 bundle 带 6 小时缓存）。"""
+        now_ts = time.time()
+        with _bundle_cache_lock:
+            cached = _bundle_cache.get(code)
+            if cached and now_ts - cached[0] < DIVIDEND_BUNDLE_TTL_SECONDS:
+                return dict(cached[1])
         # 该模块只定义了 AkshareFundamentalAdapter，也没有 get_fundamental_data 方法；
         # 真实入口是 get_fundamental_bundle，其返回的 earnings.dividend 正是本方法下游
         # 所取的 events / ttm_cash_dividend_per_share 结构。
         from data_provider.fundamental_adapter import AkshareFundamentalAdapter
         adapter = AkshareFundamentalAdapter()
         try:
-            fund_data = adapter.get_dividend_bundle(code)
-            return fund_data or {}
+            fund_data = adapter.get_dividend_bundle(code) or {}
         except Exception as e:
             logger.debug("[DividendService] 获取基本面 %s 失败: %s", code, e)
             return {}
+        with _bundle_cache_lock:
+            if len(_bundle_cache) >= DIVIDEND_BUNDLE_CACHE_MAX:
+                _bundle_cache.clear()
+            _bundle_cache[code] = (now_ts, fund_data)
+        return fund_data
 
     @staticmethod
     def _fetch_stock_quote(code: str) -> Optional[Any]:
@@ -111,9 +133,13 @@ class DividendOpportunityService:
         非 dict），下游一律按属性访问取值。
         """
         try:
-            from data_provider.base import DataFetcherManager
-            manager = DataFetcherManager()
-            return manager.get_realtime_quote(code)
+            from data_provider.base import acquire_data_manager, release_data_manager
+
+            manager = acquire_data_manager()
+            try:
+                return manager.get_realtime_quote(code)
+            finally:
+                release_data_manager(manager)
         except Exception:
             return None
 

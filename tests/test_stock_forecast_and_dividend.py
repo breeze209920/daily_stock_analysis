@@ -152,6 +152,40 @@ def test_dividend_opportunity_service():
         assert batch_opps[0]["has_dividend_opportunity"] is True
 
 
+def test_dividend_bundle_cache_reused(monkeypatch):
+    """分红原始 bundle 应命中缓存：TTL 内重复请求不得再次外呼东财。"""
+    from src.services import dividend_opportunity_service as mod
+
+    calls = {"count": 0}
+
+    class FakeAdapter:
+        def get_dividend_bundle(self, code):
+            calls["count"] += 1
+            return {
+                "earnings": {
+                    "dividend": {
+                        "ttm_cash_dividend_per_share": 1.25,
+                        "ttm_dividend_yield_pct": 2.0,
+                        "events": [],
+                    }
+                }
+            }
+
+    monkeypatch.setattr(
+        "data_provider.fundamental_adapter.AkshareFundamentalAdapter", FakeAdapter
+    )
+    mod._bundle_cache.clear()
+    try:
+        first = mod.DividendOpportunityService._fetch_stock_dividend_data("600519")
+        second = mod.DividendOpportunityService._fetch_stock_dividend_data("600519")
+    finally:
+        mod._bundle_cache.clear()
+
+    assert calls["count"] == 1
+    assert second == first
+    assert first["earnings"]["dividend"]["ttm_cash_dividend_per_share"] == 1.25
+
+
 def test_dividend_opportunity_single_flight_per_code():
     """同一代码的并发请求只触发一次底层分红抓取。"""
     import concurrent.futures
