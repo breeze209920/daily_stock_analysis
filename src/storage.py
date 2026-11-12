@@ -4483,6 +4483,17 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             )
             return result.rowcount or 0
 
+    def get_analysis_history_max_id(self) -> int:
+        """历史记录的最大主键（空表返回 0）。
+
+        仅供只读列表缓存做「数据版本」判定：新记录入库会推高 ``MAX(id)``，
+        让 ``/history/stocks`` 的缓存 key 自然失效，而不必等 TTL 到期。
+        走主键索引，代价远小于列表本身的聚合查询。
+        """
+        with self.get_session() as session:
+            value = session.execute(select(func.max(AnalysisHistory.id))).scalar()
+        return int(value or 0)
+
     def get_distinct_stocks_from_history(
         self,
         start_date: Optional[date] = None,

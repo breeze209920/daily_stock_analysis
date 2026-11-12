@@ -855,6 +855,44 @@ class AnalysisHistoryTestCase(unittest.TestCase):
         self.assertEqual(response.items[0].action, "buy")
         self.assertEqual(response.items[0].action_label, "Buy")
 
+    def test_stock_bar_cache_hits_and_invalidates_on_new_analysis(self) -> None:
+        """同一数据版本命中缓存；新记录入库（MAX(id) 变化）后立即重新汇总。"""
+        if get_stock_bar is None:
+            self.skipTest("fastapi is not installed in this test environment")
+
+        self._save_history("query_stock_bar_cache_first")
+
+        with patch.object(
+            self.db,
+            "get_distinct_stocks_from_history",
+            wraps=self.db.get_distinct_stocks_from_history,
+        ) as distinct_spy:
+            first = get_stock_bar(start_date=None, end_date=None, limit=10, db_manager=self.db)
+            second = get_stock_bar(start_date=None, end_date=None, limit=10, db_manager=self.db)
+
+        self.assertEqual(len(first.items), 1)
+        self.assertEqual(len(second.items), 1)
+        # 数据版本未变时应命中缓存，不再跑一遍重查询
+        self.assertEqual(distinct_spy.call_count, 1)
+
+        other = self._build_result()
+        other.code = "000001"
+        other.name = "平安银行"
+        self.assertGreater(
+            self.db.save_analysis_history(
+                result=other,
+                query_id="query_stock_bar_cache_second",
+                report_type="detailed",
+                news_content="个股正文",
+                context_snapshot=None,
+                save_snapshot=False,
+            ),
+            0,
+        )
+
+        third = get_stock_bar(start_date=None, end_date=None, limit=10, db_manager=self.db)
+        self.assertEqual(len(third.items), 2)
+
     def test_history_detail_uses_service_resolved_action_fields(self) -> None:
         if get_history_detail is None:
             self.skipTest("fastapi is not installed in this test environment")

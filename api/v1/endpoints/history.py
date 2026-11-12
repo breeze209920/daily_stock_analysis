@@ -48,6 +48,7 @@ from src.report_language import (
     normalize_report_language,
 )
 from src.schemas.decision_action import build_display_action_fields
+from src.services.batch_singleflight import BatchSingleFlight
 from src.services.history_service import HistoryService, MarkdownReportGenerationError
 from src.storage import DatabaseManager
 from src.utils.data_processing import (
@@ -74,13 +75,28 @@ _diagnostics_cache = TTLCache(ttl_seconds=_HISTORY_SECTION_CACHE_TTL, max_entrie
 _news_cache = TTLCache(ttl_seconds=_HISTORY_SECTION_CACHE_TTL, max_entries=256)
 _empty_news_cache = TTLCache(ttl_seconds=_HISTORY_EMPTY_NEWS_TTL, max_entries=256)
 
+# ``/history/stocks`` 是个股栏（首页首屏）的列表接口：一次要汇总最多 500 只股票的
+# 最新记录（``raw_result`` 平均 8.5KB/条），夜间重任务并行时线上冷请求实测 20~42s。
+# 前端首次进首页、切回前台、任务完成都会用同一组参数重复请求，故做进程内 TTL 缓存，
+# 并用相同 key 的单飞合并并发请求，避免同一份重查询被同时算多遍。
+_HISTORY_STOCKS_CACHE_TTL = float(os.getenv("HISTORY_STOCKS_CACHE_TTL", "120") or 120)
+
+_stocks_cache = TTLCache(ttl_seconds=_HISTORY_STOCKS_CACHE_TTL, max_entries=32)
+_stocks_singleflight = BatchSingleFlight("history-stocks", max_entries=16)
+# 删除历史记录时 +1：删除前已在途的请求回填时只会落到旧 generation 的 key，
+# 不会把刚删掉的记录重新写回缓存。
+_stocks_cache_generation = 0
+
 
 def _clear_history_section_cache() -> None:
-    """删除历史记录后清空诊断/资讯缓存，避免继续返回已删除记录的内容。"""
+    """删除历史记录后清空诊断/资讯/个股栏缓存，避免继续返回已删除记录的内容。"""
+    global _stocks_cache_generation
+
     _diagnostics_cache.clear()
     _news_cache.clear()
     _empty_news_cache.clear()
-
+    _stocks_cache.clear()
+    _stocks_cache_generation += 1
 
 
 def _normalize_code_for_grouping(code: str) -> str:
@@ -304,6 +320,108 @@ def delete_history_records(
         )
 
 
+def _build_stock_bar_response(
+    db_manager: DatabaseManager,
+    start_date: Optional[str],
+    end_date: Optional[str],
+    limit: int,
+) -> StockBarResponse:
+    """汇总个股栏（每只股票最新一条分析），供 ``/stocks`` 缓存与单飞复用。"""
+    from datetime import date as date_type
+
+    from src.utils.data_processing import parse_json_field
+
+    service = HistoryService(db_manager)
+    start = date_type.fromisoformat(start_date) if start_date else None
+    end = date_type.fromisoformat(end_date) if end_date else None
+
+    # Fetch more than limit to compensate for normalization dedup shrinkage
+    # (e.g. 002460 + 002460.SZ both initially counted but merged to one)
+    fetch_limit = min(limit * 3, 500)
+    records = db_manager.get_distinct_stocks_from_history(
+        start_date=start,
+        end_date=end,
+        limit=fetch_limit,
+    )
+
+    # Deduplicate by normalized code, keeping the record with highest id
+    seen: dict = {}
+    for record in records:
+        display_code = service._display_stock_code(record.code or "")
+        norm_code = _normalize_code_for_grouping(display_code)
+        if norm_code not in seen or record.id > seen[norm_code].id:
+            seen[norm_code] = record
+
+    items = []
+    # 批量统计每只股票的变体条数：原先在循环里逐只调用
+    # get_analysis_history_paginated（每只 2 条 SQL + 一次会话），200 只按 400 次
+    # 查询算，线上 /history/stocks 均值 12.7s。现在一次 GROUP BY 后再按变体累加。
+    candidate_codes_by_stock = {
+        service._display_stock_code(record.code): HistoryService._history_code_filter_candidates(
+            service._display_stock_code(record.code)
+        )
+        for record in seen.values()
+    }
+    code_counts = db_manager.count_analysis_history_by_codes(
+        sorted({code for codes in candidate_codes_by_stock.values() for code in codes})
+    )
+    for norm_code in seen:
+        record = seen[norm_code]
+        raw_result = parse_json_field(getattr(record, "raw_result", None))
+        model_used = raw_result.get("model_used") if isinstance(raw_result, dict) else None
+        sentiment_score = _coalesce_int(
+            record.sentiment_score,
+            _raw_result_value(raw_result, "sentiment_score"),
+        )
+        operation_advice = _coalesce_text(
+            record.operation_advice,
+            _raw_result_value(raw_result, "operation_advice"),
+        )
+        # 卡面徽章：与本账户「个股栏」共用同一个入口（文本判定 + 情绪分兜底），
+        # 保证池卡片和本账户卡片给出同一个动作结论（2026-10-17 用户诉求 ②）
+        action_fields = build_display_action_fields(
+            operation_advice=operation_advice,
+            explicit_action=_raw_result_value(raw_result, "action"),
+            report_type=record.report_type,
+            report_language=normalize_report_language(
+                _raw_result_value(raw_result, "report_language")
+            ),
+            sentiment_score=sentiment_score,
+            guardrail_reason=extract_guardrail_reason(raw_result),
+        )
+
+        display_stock_code = service._display_stock_code(record.code)
+        analysis_count = sum(
+            code_counts.get(code, 0)
+            for code in candidate_codes_by_stock.get(display_stock_code, [])
+        )
+        items.append(
+            StockBarItem(
+                id=record.id,
+                stock_code=display_stock_code,
+                stock_name=record.name,
+                report_type=record.report_type,
+                sentiment_score=sentiment_score,
+                ui_climax=(sentiment_score >= 80) if sentiment_score else False,
+                operation_advice=operation_advice,
+                action=action_fields["action"],
+                action_label=action_fields["action_label"],
+                analysis_count=analysis_count,
+                last_analysis_time=(
+                    record.created_at.isoformat() if record.created_at else None
+                ),
+                model_used=normalize_model_used(model_used),
+                market_phase_summary=service._display_market_phase_summary(
+                    record.code,
+                    getattr(record, "context_snapshot", None),
+                ),
+            )
+        )
+
+    items = items[:limit]
+    return StockBarResponse(total=len(items), items=items)
+
+
 @router.get(
     "/stocks",
     response_model=StockBarResponse,
@@ -321,99 +439,28 @@ def get_stock_bar(
     db_manager: DatabaseManager = Depends(get_database_manager),
 ) -> StockBarResponse:
     try:
-        from datetime import date as date_type
-
-        from src.utils.data_processing import parse_json_field
-
-        service = HistoryService(db_manager)
-        start = date_type.fromisoformat(start_date) if start_date else None
-        end = date_type.fromisoformat(end_date) if end_date else None
-
-        # Fetch more than limit to compensate for normalization dedup shrinkage
-        # (e.g. 002460 + 002460.SZ both initially counted but merged to one)
-        fetch_limit = min(limit * 3, 500)
-        records = db_manager.get_distinct_stocks_from_history(
-            start_date=start,
-            end_date=end,
-            limit=fetch_limit,
+        # 缓存 key 带上「库 + 数据版本（MAX(id)）」：
+        # · 库：测试/多实例场景下不同 DatabaseManager 互不串数据；
+        # · MAX(id)：新分析入库后 key 自然变化，不必等 TTL 到期才可见；
+        # · generation：删除记录后立即失效，并挡住删除前在途请求的回填。
+        cache_key = (
+            str(getattr(db_manager, "_db_url", "") or ""),
+            start_date or "",
+            end_date or "",
+            limit,
+            db_manager.get_analysis_history_max_id(),
+            _stocks_cache_generation,
         )
+        cached = _stocks_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
-        # Deduplicate by normalized code, keeping the record with highest id
-        seen: dict = {}
-        for record in records:
-            display_code = service._display_stock_code(record.code or "")
-            norm_code = _normalize_code_for_grouping(display_code)
-            if norm_code not in seen or record.id > seen[norm_code].id:
-                seen[norm_code] = record
-
-        items = []
-        # 批量统计每只股票的变体条数：原先在循环里逐只调用
-        # get_analysis_history_paginated（每只 2 条 SQL + 一次会话），200 只按 400 次
-        # 查询算，线上 /history/stocks 均值 12.7s。现在一次 GROUP BY 后再按变体累加。
-        candidate_codes_by_stock = {
-            service._display_stock_code(record.code): HistoryService._history_code_filter_candidates(
-                service._display_stock_code(record.code)
-            )
-            for record in seen.values()
-        }
-        code_counts = db_manager.count_analysis_history_by_codes(
-            sorted({code for codes in candidate_codes_by_stock.values() for code in codes})
+        response = _stocks_singleflight.run(
+            cache_key,
+            lambda: _build_stock_bar_response(db_manager, start_date, end_date, limit),
         )
-        for norm_code in seen:
-            record = seen[norm_code]
-            raw_result = parse_json_field(getattr(record, "raw_result", None))
-            model_used = raw_result.get("model_used") if isinstance(raw_result, dict) else None
-            sentiment_score = _coalesce_int(
-                record.sentiment_score,
-                _raw_result_value(raw_result, "sentiment_score"),
-            )
-            operation_advice = _coalesce_text(
-                record.operation_advice,
-                _raw_result_value(raw_result, "operation_advice"),
-            )
-            # 卡面徽章：与本账户「个股栏」共用同一个入口（文本判定 + 情绪分兜底），
-            # 保证池卡片和本账户卡片给出同一个动作结论（2026-10-17 用户诉求 ②）
-            action_fields = build_display_action_fields(
-                operation_advice=operation_advice,
-                explicit_action=_raw_result_value(raw_result, "action"),
-                report_type=record.report_type,
-                report_language=normalize_report_language(
-                    _raw_result_value(raw_result, "report_language")
-                ),
-                sentiment_score=sentiment_score,
-                guardrail_reason=extract_guardrail_reason(raw_result),
-            )
-
-            display_stock_code = service._display_stock_code(record.code)
-            analysis_count = sum(
-                code_counts.get(code, 0)
-                for code in candidate_codes_by_stock.get(display_stock_code, [])
-            )
-            items.append(
-                StockBarItem(
-                    id=record.id,
-                    stock_code=display_stock_code,
-                    stock_name=record.name,
-                    report_type=record.report_type,
-                    sentiment_score=sentiment_score,
-                    ui_climax=(sentiment_score >= 80) if sentiment_score else False,
-                    operation_advice=operation_advice,
-                    action=action_fields["action"],
-                    action_label=action_fields["action_label"],
-                    analysis_count=analysis_count,
-                    last_analysis_time=(
-                        record.created_at.isoformat() if record.created_at else None
-                    ),
-                    model_used=normalize_model_used(model_used),
-                    market_phase_summary=service._display_market_phase_summary(
-                        record.code,
-                        getattr(record, "context_snapshot", None),
-                    ),
-                )
-            )
-
-        items = items[:limit]
-        return StockBarResponse(total=len(items), items=items)
+        _stocks_cache.set(cache_key, response)
+        return response
 
     except Exception as e:
         logger.error(f"查询个股栏失败: {e}", exc_info=True)
