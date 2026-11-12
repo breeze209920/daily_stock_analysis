@@ -40,6 +40,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     and_,
+    case,
     create_engine,
     delete,
     desc,
@@ -4547,6 +4548,11 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             # ``context_snapshot`` 平均 73KB/条（500 条 ≈ 35MB），整列拉回来要 3.5~4s，
             # 而调用方只读其中的 ``market_phase_summary``。改成库内 json_extract 后
             # 单次查询降到百毫秒级；``raw_result``（平均 8.5KB）仍需整列给动作/模型字段。
+            #
+            # 注意：历史上有 3 条记录的 context_snapshot 是被截断的非法 JSON（如 id 6044），
+            # SQLite 的 json_extract 遇到它会直接抛 "malformed JSON" 让整条查询失败
+            # （limit=500 的个股栏因此整页报错）。用 json_valid 先判合法，非法行退化为
+            # 无阶段摘要，与「该字段缺失」的既有语义一致。
             rows = session.execute(
                 select(
                     AnalysisHistory.id,
@@ -4557,9 +4563,15 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     AnalysisHistory.operation_advice,
                     AnalysisHistory.created_at,
                     AnalysisHistory.raw_result,
-                    func.json_extract(
-                        AnalysisHistory.context_snapshot,
-                        "$.market_phase_summary",
+                    case(
+                        (
+                            func.json_valid(AnalysisHistory.context_snapshot) == 1,
+                            func.json_extract(
+                                AnalysisHistory.context_snapshot,
+                                "$.market_phase_summary",
+                            ),
+                        ),
+                        else_=None,
                     ).label("market_phase_summary"),
                 )
                 .join(subq, AnalysisHistory.id == subq.c.max_id)

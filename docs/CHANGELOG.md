@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [修复] **个股栏 `limit=500` 因历史非法 JSON 整页报错**（`src/storage.py`、`tests/test_analysis_history.py`）：线上有 3 条 `context_snapshot` 是被截断的非法 JSON（如 id 6044），`get_distinct_stocks_from_history` 的库内 `json_extract` 遇到它会抛 `malformed JSON`，导致前端实际使用的 `limit=500` 请求 500、个股栏整页无数据。现用 `json_valid` 先判合法，非法行退化为无阶段摘要（与字段缺失同语义），其余行照旧在库内投影。回滚：去掉 `case(...)` 包回 `json_extract` 即可。
 - [改进] **`/api/v1/history/stocks` 增加结果缓存与同 key 单飞**（`api/v1/endpoints/history.py`、`src/storage.py`、`.env.example`）：该接口是首页个股栏首屏数据，一次要汇总最多 500 只股票的最新记录，夜间重任务并行时线上冷请求实测 20~42s。现按 `(数据库, start_date, end_date, limit, MAX(id), 删除代数)` 做进程内 TTL 缓存（`HISTORY_STOCKS_CACHE_TTL`，默认 120s），并用 `BatchSingleFlight` 合并同参数并发请求；`MAX(id)` 作为数据版本，新分析入库后 key 自然变化、不必等 TTL；删除历史记录时清空缓存并递增代数，删除前在途请求的回填不会复活已删数据。回滚：删除 `get_stock_bar` 中的缓存/单飞包裹，恢复直接调用 `_build_stock_bar_response` 即可。
 - [修复] **综合评分批量端点阻塞事件循环导致整站无响应**（`api/v1/endpoints/jiayi_score.py`、`src/services/quant/jiayi_composite_score.py`、`src/services/stock_pool.py`）：`/api/v1/jiayi-score/stocks` 在 async 端点里同步为每只缺分股票单独开 sqlite 连接，每次 `PRAGMA journal_mode=WAL` 最多等 5s 写锁，缺分数百只时事件循环被占满，8000 端口连静态文件都超时。现改为一条 `IN` 批量查询，并把同步读取放进线程池。
 - [新功能] **交易平台持仓可直接进入个股中控台**（`apps/dsa-web/src/pages/TradingPlatformPage.tsx`、`pages/HomePage.tsx`、`src/api/platform.ts`、`api/v1/endpoints/platform_brokers.py`、`src/stock_platform/broker_accounts.py`）：策略模拟持仓显示股票名称并支持点击，券商真实持仓（对账表）原来只显示内部 `instrument_id`、无法辨认标的。现持仓接口与对账接口批量补齐 `market/symbol/name`，两处股票名称均可点击，跳回首页并通过既有「池优先」链路打开该股中控台（没有现成报告才提交分析）。

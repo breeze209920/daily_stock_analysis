@@ -893,6 +893,27 @@ class AnalysisHistoryTestCase(unittest.TestCase):
         third = get_stock_bar(start_date=None, end_date=None, limit=10, db_manager=self.db)
         self.assertEqual(len(third.items), 2)
 
+    def test_stock_bar_tolerates_malformed_context_snapshot(self) -> None:
+        """库内存在被截断的非法 JSON 时，个股栏整体不应报错（json_valid 兜底）。"""
+        if get_stock_bar is None:
+            self.skipTest("fastapi is not installed in this test environment")
+
+        saved = self._save_history("query_stock_bar_bad_snapshot")
+        with self.db.session_scope() as session:
+            session.query(AnalysisHistory).filter(AnalysisHistory.id == saved).update(
+                {AnalysisHistory.context_snapshot: '{"enhanced_context": {"code": "601326"'}
+            )
+
+        response = get_stock_bar(
+            start_date=None,
+            end_date=None,
+            limit=10,
+            db_manager=self.db,
+        )
+
+        self.assertEqual(len(response.items), 1)
+        self.assertIsNone(response.items[0].market_phase_summary)
+
     def test_history_detail_uses_service_resolved_action_fields(self) -> None:
         if get_history_detail is None:
             self.skipTest("fastapi is not installed in this test environment")
