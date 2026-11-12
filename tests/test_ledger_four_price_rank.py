@@ -244,7 +244,7 @@ def test_self_check_quantifies_sample_and_ledger(ledger, monkeypatch):
         "fields", "path", "price", "extreme", "tier",
     }
     assert by_key["cohort"]["level"] == "fail" and "低于下限" in by_key["cohort"]["detail"]
-    assert by_key["sequence"]["level"] == "ok" and "早于目标日 2026-10-19" in by_key["sequence"]["detail"]
+    assert by_key["sequence"]["level"] == "ok" and "未晚于目标日 2026-10-19" in by_key["sequence"]["detail"]
     assert by_key["freshness"]["level"] == "ok" and "1.0 小时" in by_key["freshness"]["detail"]
     assert by_key["span"]["level"] == "ok"        # 18:00 → 20:31 = 2.5h，未超 12h
     assert by_key["dedupe"]["level"] == "ok" and "原始 7 行 → 去重 6 只" in by_key["dedupe"]["detail"]
@@ -330,6 +330,40 @@ def test_self_check_write_span_warns_on_mixed_anchor_days(tmp_path, monkeypatch)
     assert span["level"] == "warn"
     assert "混入 2 个锚点日" in span["detail"]
     assert "2026-10-30（1 只）、2026-10-29（1 只）" in span["detail"]
+
+
+def test_self_check_sequence_allows_same_day_write(tmp_path, monkeypatch):
+    """跨零点完成的全市场批次仍是有效预测：写入日 = 目标日不应误报。"""
+    import datetime as dt
+
+    _anchor_ledger(tmp_path, monkeypatch, [
+        ("600301", "前日写入", "2026-11-12", "2026-11-13", "2026-11-12T15:00:05",
+         10.0, 10.1, 10.4, 9.8, 10.6, 3.0, None, "engine", None, None, None, None),
+        ("600302", "零点写入", "2026-11-12", "2026-11-13", "2026-11-13T00:21:36",
+         12.0, 12.1, 12.4, 11.8, 12.3, 3.0, None, "engine", None, None, None, None),
+    ])
+    monkeypatch.setattr(rank_mod, "_now", lambda: dt.datetime(2026, 11, 13, 3, 46, 0))
+
+    sequence = {c["key"]: c for c in rank_mod.rank()["self_check"]["checks"]}["sequence"]
+    assert sequence["level"] == "ok"
+    assert "2026-11-12 → 2026-11-13" in sequence["detail"]
+    assert "未晚于目标日 2026-11-13" in sequence["detail"]
+
+
+def test_self_check_sequence_rejects_write_after_target_day(tmp_path, monkeypatch):
+    """真正需要拦截的是目标日已过才写入的事后补写批次。"""
+    import datetime as dt
+
+    _anchor_ledger(tmp_path, monkeypatch, [
+        ("600303", "事后补写", "2026-11-12", "2026-11-13", "2026-11-14T00:21:36",
+         10.0, 10.1, 10.4, 9.8, 10.6, 3.0, None, "engine", None, None, None, None),
+    ])
+    monkeypatch.setattr(rank_mod, "_now", lambda: dt.datetime(2026, 11, 14, 3, 46, 0))
+
+    sequence = {c["key"]: c for c in rank_mod.rank()["self_check"]["checks"]}["sequence"]
+    assert sequence["level"] == "fail"
+    assert "晚于目标日 2026-11-13" in sequence["detail"]
+    assert "事后补写" in sequence["detail"]
 
 
 def test_self_check_field_completeness_is_tier_aware(tmp_path, monkeypatch):

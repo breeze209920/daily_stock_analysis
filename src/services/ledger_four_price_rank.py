@@ -535,17 +535,20 @@ def _self_check(
                 f"全市场 {universe_size} 只，榜单合并后仅 {combined} 只（{pct}），"
                 f"未达全市场口径（需 ≥{int(UNIVERSE_MIN_RATIO * 100)}%）")
 
-    # 2) 写入时序（最新写入必须早于目标日）
+    # 2) 写入时序（写入日不得晚于目标日）
+    # 与写入端 record_forecast 的契约一致：target == write_day 合法。全市场批次可能
+    # 跨零点跑完（如 11-12 15:00 → 11-13 00:21），盘中重算也会写同一目标日；
+    # 这些都仍是基于同一锚点的有效预测，不能按“写入日必须早于目标日”误杀。
     last_at = _parse_at(row["last_at"])
     first_at = _parse_at(row["first_at"])
     if last_at is None or first_at is None:
         add("sequence", "写入时序", "warn", "台账缺少 predicted_at，无法判断批次时序")
-    elif str(last_at.date()) >= str(target_date):
+    elif str(last_at.date()) > str(target_date):
         add("sequence", "写入时序", "fail",
-            f"最新写入 {last_at.date()} 不早于目标日 {target_date}，批次可能已过期")
+            f"最新写入 {last_at.date()} 晚于目标日 {target_date}，属于事后补写批次")
     else:
         add("sequence", "写入时序", "ok",
-            f"写入 {first_at.date()} → {last_at.date()}，早于目标日 {target_date}")
+            f"写入 {first_at.date()} → {last_at.date()}，未晚于目标日 {target_date}")
 
     # 3) 新鲜度（距现在多久）
     hours = (_now() - last_at).total_seconds() / 3600.0 if last_at else None
