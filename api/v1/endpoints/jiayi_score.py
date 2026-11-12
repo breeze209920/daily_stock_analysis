@@ -69,7 +69,8 @@ async def get_stocks(
     if not wanted:
         raise HTTPException(status_code=400, detail="codes 不能为空")
     try:
-        items = lookup_scores(wanted, prefer_ledger=True)
+        # 读池/读台账是同步 IO，放线程池执行，避免阻塞事件循环（2026-11-13 线上 8000 无响应）
+        items = await run_in_threadpool(lookup_scores, wanted, prefer_ledger=True)
         meta = snapshot_meta()
         return {
             "success": True,

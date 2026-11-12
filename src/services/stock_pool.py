@@ -239,6 +239,10 @@ def get_stock_readonly(code: str, *, db_path: Optional[str] = None) -> Optional[
         conn.close()
     if row is None:
         return None
+    return _pool_row_to_dict(row)
+
+
+def _pool_row_to_dict(row: Any) -> Dict[str, Any]:
     payload = None
     if row[2]:
         try:
@@ -254,6 +258,41 @@ def get_stock_readonly(code: str, *, db_path: Optional[str] = None) -> Optional[
         "analysis_status": row[5],
         "source": row[6],
     }
+
+
+def get_stocks_readonly(
+    codes: Any,
+    *,
+    db_path: Optional[str] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """批量版 :func:`get_stock_readonly`：一次连接 + 一条 IN 查询。
+
+    缺分兜底会传几百上千只代码，逐个开连接时每次 ``PRAGMA journal_mode=WAL`` 都可能等写锁，
+    在 async 端点里同步执行会把整个事件循环卡死（2026-11-13 线上 8000 端口无响应）。
+    """
+    cleaned: list = []
+    for code in codes or ():
+        clean = str(code or "").strip().upper()
+        if clean:
+            cleaned.append(clean)
+    if not cleaned:
+        return {}
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return {}
+    try:
+        placeholders = ",".join("?" for _ in cleaned)
+        rows = conn.execute(
+            "SELECT code, name, payload_json, data_ts, updated_at, analysis_status, source "
+            f"FROM stock_pool WHERE code IN ({placeholders})",
+            tuple(cleaned),
+        ).fetchall()
+    except sqlite3.Error:
+        return {}
+    finally:
+        conn.close()
+    return {row[0]: _pool_row_to_dict(row) for row in rows}
 
 
 def _to_float(value: Any) -> Optional[float]:

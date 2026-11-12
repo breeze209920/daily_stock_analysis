@@ -2712,34 +2712,38 @@ def lookup_scores(
             all_fp = load_all()
         except Exception:  # noqa: BLE001
             all_fp = {}
+        # 公共池一次批量读完：逐个 get_stock_readonly 会开上千次 sqlite 连接（每次 5s 超时的写锁等待），
+        # 在 async 端点里同步执行会卡死整个事件循环（2026-11-13 线上 8000 端口无响应）。
+        pooled_snaps: dict = {}
+        try:
+            from src.services import stock_pool as _pool_read
+
+            pooled_snaps = _pool_read.get_stocks_readonly(missing)
+        except Exception:  # noqa: BLE001 - 池读取失败回落全量文件
+            pooled_snaps = {}
         for c in missing:
             # ① 优先吃**公共池**里该票的 forecast 子对象：谁刚在详情页看过这只票，
             #    预测端点就会把刚算出来的四价合并进池（见 analysis.py 的 _sync_forecast_to_pool）——
             #    这样「详情页看到的四价」与「池里/别的访客看到的」是同一组数（全链路对齐 2026-10-16）。
             pooled = False
             fp = None
-            try:
-                from src.services import stock_pool as _pool_read
-
-                _snap = _pool_read.get_stock_readonly(c)
-                _pooled_fc = ((_snap or {}).get("payload") or {}).get("forecast") or {}
-                if _pooled_fc.get("close"):
-                    pooled = True
-                    fp = {
-                        "name": (_snap or {}).get("name") or "",
-                        "open": _pooled_fc.get("open"),
-                        "high": _pooled_fc.get("high"),
-                        "low": _pooled_fc.get("low"),
-                        "close": _pooled_fc.get("close"),
-                        "prev_close": _pooled_fc.get("prev_close"),
-                        "source": _pooled_fc.get("engine_tier") or "engine",
-                        "as_of_date": _pooled_fc.get("as_of_date"),
-                        "target_date": _pooled_fc.get("target_date"),
-                        "model_raw_close": None,
-                        "regime": None,
-                    }
-            except Exception:  # noqa: BLE001 - 池读取失败回落全量文件
-                fp = None
+            _snap = pooled_snaps.get(c)
+            _pooled_fc = ((_snap or {}).get("payload") or {}).get("forecast") or {}
+            if _pooled_fc.get("close"):
+                pooled = True
+                fp = {
+                    "name": (_snap or {}).get("name") or "",
+                    "open": _pooled_fc.get("open"),
+                    "high": _pooled_fc.get("high"),
+                    "low": _pooled_fc.get("low"),
+                    "close": _pooled_fc.get("close"),
+                    "prev_close": _pooled_fc.get("prev_close"),
+                    "source": _pooled_fc.get("engine_tier") or "engine",
+                    "as_of_date": _pooled_fc.get("as_of_date"),
+                    "target_date": _pooled_fc.get("target_date"),
+                    "model_raw_close": None,
+                    "regime": None,
+                }
             # ② 回落：全量四价文件（确定性引擎预生成）
             if not fp:
                 fp = all_fp.get(c)
