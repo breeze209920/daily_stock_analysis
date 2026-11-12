@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily Stock Analysis sim-trading follow candidate prewarm during A-share sessions
+
+[Timer]
+# 交易时段每 15 分钟续热一次（对齐原先进程内 10 分钟节奏，降低外呼与推理频次）。
+OnCalendar=Mon..Fri *-*-* 09,10,11:0/15:00
+OnCalendar=Mon..Fri *-*-* 13,14,15:0/15:00
+Persistent=false
+AccuracySec=1min
+RandomizedDelaySec=30
+Unit=dsa-sim-prewarm.service
+
+[Install]
+WantedBy=timers.target

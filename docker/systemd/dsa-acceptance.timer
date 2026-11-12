@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily Stock Analysis module acceptance loop after the nightly ledger close
+
+[Timer]
+# 21:50：与 21:30 的全盘留存 / 台账收尾错开，保证验收跑的是当天的最终产物。
+OnCalendar=*-*-* 21:50:00
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=120
+Unit=dsa-acceptance.service
+
+[Install]
+WantedBy=timers.target

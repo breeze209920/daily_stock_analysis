@@ -132,6 +132,28 @@ systemctl restart dsa-api.service
 
 独立进程靠 Redis 心跳被 `broadcast_by_type` 发现，RPC 调用方无需改配置。事件聚类自身还有一道熔断：连续 `EVENT_CLUSTERING_FAIL_MAX_CONSECUTIVE`（默认 5）条失败即中止本轮，并进入 `EVENT_CLUSTERING_FAIL_COOLDOWN_S`（默认 1800s）冷却期。
 
+### 验收闭环与跟随预热也走独立 unit
+
+这两类任务都会在 API 进程内触发批量重活，2 核机器上会直接和接口抢 CPU：
+
+- **模块自动验收闭环**（`src/services/acceptance`）：`market_ledger` 的「回填实际四价」是 DuckDB 全市场扫描。进程内调度默认每 10 分钟一轮，实测从服务启动起就持续占满一个核，`/api/v1/acceptance/status` 被拖到 1.2~2.1s。
+- **跟随候选预热**（`sim-follow-candidate-prewarm` 线程）：批量 Kronos 推理，单轮约 24~46s，交易时段每 10 分钟一次。
+
+```bash
+# 1) API 侧关掉进程内调度（手动触发接口与审计查询不受影响）
+echo 'ACCEPTANCE_ENABLED=false' >> /root/daily_stock_analysis/.env
+echo 'SIM_FOLLOW_PREWARM_ENABLED=false' >> /root/daily_stock_analysis/.env
+
+# 2) 安装独立 unit（验收每天 21:50；跟随预热交易日 09-15 点每 15 分钟）
+cp /root/daily_stock_analysis/docker/systemd/dsa-acceptance.{service,timer} /etc/systemd/system/
+cp /root/daily_stock_analysis/docker/systemd/dsa-sim-prewarm.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now dsa-acceptance.timer dsa-sim-prewarm.timer
+systemctl restart dsa-api.service
+```
+
+两个 unit 都是 `oneshot`，带 `Nice` 与 `CPUQuota` 限制，产物日志在 `logs/acceptance*.log` 与 `logs/sim_prewarm*.log`。验收 unit 的退出码只在 `after.status == "fail"` 时为 1，便于用 `systemctl --failed` 发现问题。
+
 ### 数据源回退的熔断与单飞
 
 新浪全市场回退（`ak.stock_zh_a_spot`）失败一次即熔断（`AKSHARE_SINA_SPOT_COOLDOWN_SECONDS`，默认 1800s），且同一时刻只允许一次分页抓取（进程内单飞）。熔断状态落盘到 `data/sina_spot_circuit_breaker.json`，重启后仍记得该源不可用。

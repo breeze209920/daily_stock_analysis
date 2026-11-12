@@ -1,0 +1,27 @@
+[Unit]
+Description=Daily Stock Analysis sim-trading follow candidate prewarm (batch Kronos inference)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=-/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+# 批量 Kronos 推理（单轮 24~46s）原先挂在 API 进程内的
+# `sim-follow-candidate-prewarm` 线程，交易时段每 10 分钟续热一次，
+# 会直接和接口抢 CPU。这里改成独立 oneshot 定时跑，API 侧用
+# SIM_FOLLOW_PREWARM_ENABLED=false 关掉进程内预热（不影响账户 tick）。
+ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/scripts/prewarm_follow_candidates.py
+TimeoutStartSec=900
+Nice=19
+CPUQuota=40%
+MemoryHigh=1200M
+MemoryMax=1500M
+StandardOutput=append:/root/daily_stock_analysis/logs/sim_prewarm.log
+StandardError=append:/root/daily_stock_analysis/logs/sim_prewarm.err.log
