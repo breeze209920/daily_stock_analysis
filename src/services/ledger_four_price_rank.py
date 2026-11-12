@@ -756,6 +756,26 @@ def _full_file_codes_by_date() -> tuple:
     return codes_by_date, universe
 
 
+def _latest_ledger_gap(
+    conn: sqlite3.Connection,
+    resolved: Optional[str],
+    latest: Optional[str],
+) -> tuple:
+    """最新目标日距离「全市场覆盖门槛」还差多少。
+
+    用于把前端的回退提示从「样本不足」写实：给出最新日当前的可用只数、门槛与完成进度，
+    让用户能判断是次日全市场批次还没跑满，还是数据根本没入库。
+    无回退（resolved 就是最新日）时返回 ``(None, None, None)``。
+    """
+    if not resolved or not latest or str(resolved) == str(latest):
+        return None, None, None
+    file_codes, universe = _full_file_codes_by_date()
+    merged = _ledger_usable_codes(conn, str(latest)) | file_codes.get(str(latest), set())
+    threshold = int(universe * UNIVERSE_MIN_RATIO) if universe > 0 else MIN_COHORT_ABS
+    progress_pct = round(min(len(merged) / threshold, 1.0) * 100, 1) if threshold > 0 else None
+    return len(merged), threshold, progress_pct
+
+
 def _resolve_target_date(conn: sqlite3.Connection, target_date: Optional[str]) -> Optional[str]:
     """默认目标日：优先选「达到全市场覆盖」的最近批次，而不是台账最新日期。
 
@@ -1181,11 +1201,17 @@ def rank(
     path = _ledger_path()
     auto_target = target_date is None
     latest_ledger_target = None
+    latest_ledger_samples = None
+    latest_ledger_threshold = None
+    latest_ledger_progress = None
     try:
         conn = _open_ledger(path)
         try:
             latest_ledger_target = _latest_ledger_target_date(conn)
             target_date = _resolve_target_date(conn, target_date)
+            latest_ledger_samples, latest_ledger_threshold, latest_ledger_progress = _latest_ledger_gap(
+                conn, target_date, latest_ledger_target
+            )
         finally:
             conn.close()
         if not target_date:
@@ -1245,6 +1271,9 @@ def rank(
         # 默认目标日若跳过了台账里更小的批次（如盘中监控仅 28 只），显式回传原因，
         # 避免前端把「目标日不是最新」误读成数据陈旧。
         "latest_ledger_target_date": latest_ledger_target,
+        "latest_ledger_cohort_size": latest_ledger_samples,
+        "latest_ledger_threshold": latest_ledger_threshold,
+        "latest_ledger_progress_pct": latest_ledger_progress,
         "target_date_source": "explicit" if not auto_target else "auto",
         "target_date_fallback": bool(
             auto_target
@@ -1297,11 +1326,17 @@ def export_rows(
     basis_filter = _normalize_basis(basis)
     path = _ledger_path()
     latest_ledger_target = None
+    latest_ledger_samples = None
+    latest_ledger_threshold = None
+    latest_ledger_progress = None
     try:
         conn = _open_ledger(path)
         try:
             latest_ledger_target = _latest_ledger_target_date(conn)
             resolved = _resolve_target_date(conn, target_date)
+            latest_ledger_samples, latest_ledger_threshold, latest_ledger_progress = _latest_ledger_gap(
+                conn, resolved, latest_ledger_target
+            )
         finally:
             conn.close()
         if not resolved:
@@ -1339,6 +1374,9 @@ def export_rows(
             if int(snapshot.get("universe_size") or 0) > 0 else None
         ),
         "latest_ledger_target_date": latest_ledger_target,
+        "latest_ledger_cohort_size": latest_ledger_samples,
+        "latest_ledger_threshold": latest_ledger_threshold,
+        "latest_ledger_progress_pct": latest_ledger_progress,
         "target_date_fallback": bool(
             target_date is None
             and latest_ledger_target

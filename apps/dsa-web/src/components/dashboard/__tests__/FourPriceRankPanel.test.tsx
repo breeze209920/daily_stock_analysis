@@ -176,6 +176,38 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(chip.textContent).toBe('池内 279/5373（5.2%）');
   });
 
+  it('目标日批次完整：进度条按样本/全市场显示完成度', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({ cohortSize: 5361, universeSize: 5373, coveragePct: 99.8 }),
+    );
+
+    renderPanel();
+
+    const bar = await screen.findByTestId('four-price-batch-progress');
+    expect(bar.textContent).toBe('10-19 批次 5361/5373 · 完成度 99.8%');
+    expect(bar.textContent).not.toContain('回退');
+  });
+
+  it('回退到旧批次时：进度条显示最新日（未达标）的完成度', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({
+        targetDateFallback: true,
+        latestLedgerTargetDate: '2026-11-12',
+        latestLedgerCohortSize: 51,
+        latestLedgerThreshold: 4823,
+        latestLedgerProgressPct: 1.1,
+      }),
+    );
+
+    renderPanel();
+
+    const bar = await screen.findByTestId('four-price-batch-progress');
+    expect(bar.textContent).toBe('11-12 批次 51/4823 · 完成度 1.1%');
+    // 未达门槛用琥珀色，与达标批次的成功色区分
+    expect(bar.innerHTML).toContain('bg-amber-500');
+    expect(bar.innerHTML).not.toContain('bg-success');
+  });
+
   it('档位开关：切到「引擎+面板」时按 strict 重新取数，导出链接也跟着换口径', async () => {
     getFourPriceRankMock.mockResolvedValue(payload({ excludedFallback: 11 }));
 

@@ -142,6 +142,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const [holdingOnly, setHoldingOnly] = useState(false);
   const holdingsOverview = useHoldingsOverview();
   const { byCode: holdingByCode, accountId, positions, account, refresh: refreshHoldings } = holdingsOverview;
+  /** 「只看持仓」与计数同时覆盖模拟与真实两段 */
+  const holdingCount = holdingsOverview.summary.count + holdingsOverview.realSummary.count;
   const availableCash = account?.cashAvailable ?? 0;
   const visibleCount = expanded ? EXPANDED_VISIBLE : DEFAULT_VISIBLE;
   const rankBasis = GAIN_MODE_BASIS[gainMode];
@@ -247,6 +249,32 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   // 同一只票的重复行都算进去（线上实测 284 行 → 实际只对上 279 只），直接拿来当分子会虚高。
   const poolMatched = poolStats?.matchedTotal ?? poolStats?.total ?? 0;
   const poolOutsideSample = poolStats?.outsideSample ?? 0;
+  /**
+   * 目标日批次完成度（进度条）：最新台账目标日已写入多少只 / 全市场门槛。
+   *
+   * 回退时最新日还没达到门槛，用后端算好的 `latestLedger*` 三项；未回退时最新日即当前
+   * 目标日，用样本数 / universe。低于 90%（UNIVERSE_MIN_RATIO）用琥珀色，提醒该批次
+   * 不完整、榜单会自动回退到上一个达标批次。
+   */
+  const batchProgress = useMemo(() => {
+    if (!data) return null;
+    if (data.targetDateFallback && data.latestLedgerTargetDate) {
+      if (typeof data.latestLedgerProgressPct !== 'number') return null;
+      return {
+        date: data.latestLedgerTargetDate,
+        done: data.latestLedgerCohortSize ?? null,
+        total: data.latestLedgerThreshold ?? null,
+        pct: data.latestLedgerProgressPct,
+      };
+    }
+    if (!data.targetDate || typeof data.coveragePct !== 'number') return null;
+    return {
+      date: data.targetDate,
+      done: data.cohortSize,
+      total: data.universeSize ?? null,
+      pct: data.coveragePct,
+    };
+  }, [data]);
   // 该目标日被「引擎+面板」口径排除掉的只数（兜底 + 未标档），给开关的悬停解释用
   const excludedFallback = data?.excludedFallback ?? 0;
   // 全市场分布 + 榜单聚合：后端与名次同源算好，这里只做展示（旧后端不返回时整行不渲染）
@@ -295,7 +323,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           aria-checked={holdingOnly}
           aria-label="只看持仓"
           data-testid="four-price-holding-only"
-          disabled={holdingsOverview.summary.count === 0}
+          disabled={holdingCount === 0}
           onClick={() => setHoldingOnly((value) => !value)}
           className={cn(
             'flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
@@ -305,7 +333,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           )}
         >
           💼<span className="md:hidden">持仓</span>
-          <span className="hidden md:inline">只看持仓{holdingsOverview.summary.count > 0 ? `（${holdingsOverview.summary.count}）` : ''}</span>
+          <span className="hidden md:inline">只看持仓{holdingCount > 0 ? `（${holdingCount}）` : ''}</span>
         </button>
       </Tooltip>
       <div
@@ -541,7 +569,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           </Tooltip>
         </button>
         {/* 持仓行的快捷操作：悬停浮在行右端，避免把加减仓按钮塞进不可嵌套的 button 里 */}
-        {holding && accountId != null ? (
+        {holding && holding.source === 'sim' && accountId != null ? (
           <div className="pointer-events-none absolute inset-y-0 right-0 hidden items-center pr-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 sm:flex">
             <div className="rounded-md border border-border/70 bg-card/95 px-1 py-0.5 shadow-lg">
               <PositionQuickActions
@@ -619,6 +647,34 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             >
               {uiText('auto.components.660')} {poolMatched}/{poolStats.universeSize}
               {typeof poolStats.coveragePct === 'number' ? `（${poolStats.coveragePct}%）` : ''}
+            </span>
+          </Tooltip>
+        ) : null}
+        {batchProgress ? (
+          <Tooltip
+            content={
+              `${batchProgress.date} 目标日批次完成度：可用样本 ${batchProgress.done ?? '—'}/${batchProgress.total ?? '—'}`
+              + `（门槛约为全市场 90%）；低于门槛时榜单会回退到最近一个达标批次。`
+            }
+          >
+            <span data-testid="four-price-batch-progress" className="flex items-center gap-1.5">
+              <span className="relative h-1 w-12 shrink-0 overflow-hidden rounded-full bg-border/60">
+                <span
+                  className={cn(
+                    'absolute inset-y-0 left-0 rounded-full transition-[width]',
+                    batchProgress.pct >= 90 ? 'bg-success' : 'bg-amber-500',
+                  )}
+                  style={{ width: `${Math.min(100, Math.max(0, batchProgress.pct))}%` }}
+                />
+              </span>
+              <span
+                className={cn(
+                  'whitespace-nowrap font-mono tabular-nums',
+                  batchProgress.pct >= 90 ? 'text-success' : 'text-amber-400',
+                )}
+              >
+                {`${batchProgress.date.slice(5)} 批次 ${batchProgress.done ?? '—'}/${batchProgress.total ?? '—'} · 完成度 ${batchProgress.pct}%`}
+              </span>
             </span>
           </Tooltip>
         ) : null}
@@ -715,6 +771,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               {uiText('dashboard.fourPrice.scopeFallback', {
                 date: data.targetDate ?? '—',
                 latest: data.latestLedgerTargetDate,
+                samples: data.latestLedgerCohortSize ?? '—',
+                threshold: data.latestLedgerThreshold ?? '—',
+                progress: data.latestLedgerProgressPct ?? '—',
               })}
             </div>
           ) : null}

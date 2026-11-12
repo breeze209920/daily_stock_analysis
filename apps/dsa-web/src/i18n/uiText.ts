@@ -1080,7 +1080,7 @@ const zh = {
   // ── 首页 · 四价强弱榜覆盖说明 ──
   'dashboard.fourPrice.scopeFull': '全市场口径：全市场 {universe} 只，本榜合并台账与全量预测后覆盖 {count} 只（{pct}%），台账行优先。「开→收 / 低→收（预LC）/ 前收→收」为三张独立榜单，各自在全量样本上排序，默认展示「低→收（预LC）」，不可跨口径比较名次。',
   'dashboard.fourPrice.scopePartial': '全市场口径未就绪：当前只聚合台账里 {count} 只已有预测记录的标的（全量预测文件缺失或未覆盖该目标日），不代表 A 股全量个股。「开→收 / 低→收（预LC）/ 前收→收」为三张独立榜单，各自在全量样本上排序，默认展示「低→收（预LC）」，不可跨口径比较名次。',
-  'dashboard.fourPrice.scopeFallback': '目标日 {date} 不是台账最新日 {latest}：最新日样本不足以覆盖全市场，已回退到最近一个全市场批次。',
+  'dashboard.fourPrice.scopeFallback': '目标日 {date} 不是台账最新日 {latest}：{latest} 目前只有 {samples} 只可用样本，未达到全市场覆盖门槛（需 ≥ {threshold} 只，约全市场的 90%，当前进度约 {progress}%）。通常是该批次还没跑满——次日全市场任务未完成、或当天行情尚未入库；已改用最近一个达到门槛的批次 {date} 出榜，{latest} 补齐后会自动切回。',
 
   // ── 首页推理中枢 · 交易五律滚动字幕 ──
   'dashboard.insight.label': '交易五律',
@@ -2175,7 +2175,7 @@ const en: Record<keyof typeof zh, string> = {
 
   'dashboard.fourPrice.scopeFull': 'Full-market basis: {count} of {universe} A-share symbols are covered ({pct}%) after merging the ledger with the full-market forecast file, with ledger rows taking precedence. The 13%–15% moves in T+0 monitoring use the "low→close (predLC)" basis, while this panel ranks by "open→close" by default — they are not directly comparable.',
   'dashboard.fourPrice.scopePartial': 'Full-market basis not ready: this list only aggregates {count} symbols with forecast records in the ledger (the full-market forecast file is missing or does not cover this target date), so it is not the full A-share universe. The 13%–15% moves in T+0 monitoring use the "low→close (predLC)" basis, while this panel ranks by "open→close" by default — they are not directly comparable.',
-  'dashboard.fourPrice.scopeFallback': 'Target date {date} is not the latest ledger date {latest}: the latest date is too small to cover the full market, so the most recent full-market batch is used.',
+  'dashboard.fourPrice.scopeFallback': 'Target date {date} is not the latest ledger date {latest}: {latest} currently has only {samples} usable samples, below the full-market threshold (≥ {threshold}, about 90% of the universe, roughly {progress}% complete). This usually means the batch has not finished — the next-day full-market job is still running or the day’s quotes are not ingested yet. The most recent qualifying batch ({date}) is used instead; it will switch back to {latest} once that batch is complete.',
 
   'dashboard.insight.label': 'Five rules',
   'dashboard.insight.1': 'Guess the market → play the odds: only take high-probability setups',

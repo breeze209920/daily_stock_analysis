@@ -197,6 +197,12 @@ export interface FourPriceRank {
   coveragePct?: number | null;
   /** 台账里最新的目标日（可能只是盘中监控小批次） */
   latestLedgerTargetDate?: string | null;
+  /** 回退时：台账最新日当前可用样本数（台账可用代码 ∪ 全量文件同目标日代码） */
+  latestLedgerCohortSize?: number | null;
+  /** 回退时：全市场覆盖门槛（universe×90%；universe 未知时取绝对下限） */
+  latestLedgerThreshold?: number | null;
+  /** 回退时：最新日批次完成进度（%，样本数 ÷ 门槛，封顶 100） */
+  latestLedgerProgressPct?: number | null;
   /** 默认目标日是否因最新批次样本不足而回退到最近的全市场批次 */
   targetDateFallback?: boolean | null;
   gainers: FourPriceRankItem[];

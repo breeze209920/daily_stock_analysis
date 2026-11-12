@@ -664,6 +664,10 @@ def test_default_target_skips_partial_monitor_batch_for_full_market(ledger, monk
     assert out["target_date"] == "2026-10-19"
     assert out["latest_ledger_target_date"] == "2026-10-20"
     assert out["target_date_fallback"] is True
+    # 回退原因要能量化：最新日只有 1 只，门槛为 universe×90%
+    assert out["latest_ledger_cohort_size"] == 1
+    assert out["latest_ledger_threshold"] == 4
+    assert out["latest_ledger_progress_pct"] == 25.0
     assert out["universe_size"] == 5
     assert out["coverage_pct"] == 100.0
     assert out["cohort_size"] == 5           # 台账 4 只 + 文件补齐 1 只
@@ -673,6 +677,9 @@ def test_default_target_skips_partial_monitor_batch_for_full_market(ledger, monk
     exported = rank_mod.export_rows()
     assert exported["target_date"] == "2026-10-19"
     assert exported["target_date_fallback"] is True
+    assert exported["latest_ledger_cohort_size"] == 1
+    assert exported["latest_ledger_threshold"] == 4
+    assert exported["latest_ledger_progress_pct"] == 25.0
     assert exported["coverage_pct"] == 100.0
 
 
