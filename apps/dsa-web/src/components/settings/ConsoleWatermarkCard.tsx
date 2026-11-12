@@ -11,6 +11,7 @@ import {
 } from '../../stores/uiStore';
 import {
   buildWatermarkContainerStyle,
+  buildWatermarkFitFontSize,
   buildWatermarkItemWidthStyle,
   buildWatermarkJitterStyle,
   watermarkItemCount,
@@ -89,7 +90,12 @@ export const ConsoleWatermarkCard: React.FC = () => {
   const preview = useMemo(() => previewSettings(settings), [settings]);
   // 预览按一半比例展示：字号挂在容器上由子元素继承，与中控台 CSS 变量同义
   const previewContainerStyle = useMemo<React.CSSProperties>(
-    () => ({ ...buildWatermarkContainerStyle(preview), fontSize: `${preview.size}px` }),
+    () =>
+      ({
+        ...buildWatermarkContainerStyle(preview),
+        fontSize: `${preview.size}px`,
+        '--console-wm-size': `${preview.size}px`,
+      }) as React.CSSProperties,
     [preview],
   );
   const previewItemWidthStyle = useMemo(() => buildWatermarkItemWidthStyle(preview), [preview]);
@@ -320,6 +326,7 @@ export const ConsoleWatermarkCard: React.FC = () => {
                 style={{
                   ...previewItemWidthStyle,
                   ...buildWatermarkJitterStyle(preview, index),
+                  fontSize: buildWatermarkFitFontSize(preview, previewText),
                 }}
               >
                 {previewText}

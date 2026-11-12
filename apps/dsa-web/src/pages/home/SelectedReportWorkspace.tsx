@@ -15,6 +15,7 @@ import { uiText } from '../../i18n/translate';
 import type { ConsoleWatermarkSettings } from '../../stores/uiStore';
 import {
   buildWatermarkContainerStyle,
+  buildWatermarkFitFontSize,
   buildWatermarkItemWidthStyle,
   buildWatermarkJitterStyle,
   watermarkItemCount,
@@ -148,6 +149,8 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
             style={{
               ...buildWatermarkItemWidthStyle(watermark),
               ...buildWatermarkJitterStyle(watermark, index),
+              // 铺满时按格子收缩字号，避免相邻/上下瓦片互相压字
+              fontSize: buildWatermarkFitFontSize(watermark, watermarkText),
             }}
           >
             {watermarkText}

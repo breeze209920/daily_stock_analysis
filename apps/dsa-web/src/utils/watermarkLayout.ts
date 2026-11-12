@@ -40,7 +40,39 @@ export const buildWatermarkContainerStyle = (settings: ConsoleWatermarkSettings)
     gridTemplateRows: `repeat(${CONSOLE_WATERMARK_ROWS}, minmax(0, 1fr))`,
     gap: `${settings.gapY}px ${settings.gapX}px`,
     placeItems: 'center',
+    // 让「按格子收缩字号」能用 cqw/cqh 读到容器实际尺寸
+    containerType: 'size',
   };
+};
+
+/**
+ * 铺满时的字号上限：按「格子宽高 ÷ 旋转后的文字包围盒」反推。
+ *
+ * 之前字号只受 size 控制，长文本（前缀 + 个股名）在 density=2 时宽度是格子的
+ * 1.5 倍以上，相邻瓦片就直接压字；旋转 18° 后包围盒更高，上下两行也会叠。
+ * 这里用容器查询单位把字号钳到格子里，最短边不足时自动缩小，而不是溢出。
+ */
+export const buildWatermarkFitFontSize = (
+  settings: ConsoleWatermarkSettings,
+  text: string,
+): string | undefined => {
+  if (!settings.repeat) {
+    return undefined;
+  }
+  const chars = Math.max(1, Array.from(text.replace(/\s+/g, '')).length);
+  const columns = watermarkColumnCount(settings);
+  const rows = CONSOLE_WATERMARK_ROWS;
+  const rad = (settings.rotate * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  // 「大小错落」最大会放大到 1.28 倍，按最坏情况留出余量，避免放大后又压回相邻瓦片
+  const scaleGuard = settings.sizeJitter ? 1.28 : 1;
+  // 包围盒（单位 em）：宽 = 字数×cos + 行高×sin；高 = 字数×sin + 行高×cos
+  const boxWidth = (chars * cos + sin) * scaleGuard * 1.06;
+  const boxHeight = (chars * sin + cos) * scaleGuard * 1.06;
+  const cellWidth = `(100cqw - ${settings.gapX * (columns - 1)}px) / ${columns}`;
+  const cellHeight = `(100cqh - ${settings.gapY * (rows - 1)}px) / ${rows}`;
+  return `min(var(--console-wm-size), calc(${cellWidth} / ${boxWidth.toFixed(3)}), calc(${cellHeight} / ${boxHeight.toFixed(3)}))`;
 };
 
 /**
