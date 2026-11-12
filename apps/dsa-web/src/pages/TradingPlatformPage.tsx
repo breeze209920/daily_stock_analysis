@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Activity,
   ArrowDownToLine,
@@ -641,7 +642,8 @@ const OverviewTab: React.FC<{
 
 const StrategiesTab: React.FC<{
   onOpenCockpit: (target: PlatformStockTarget) => void;
-}> = ({ onOpenCockpit }) => {
+  onOpenConsole: (symbol: string, name?: string) => void;
+}> = ({ onOpenCockpit, onOpenConsole }) => {
   const [strategies, setStrategies] = useState<PlatformStrategy[]>([]);
   const [backtests, setBacktests] = useState<PlatformBacktestRun[]>([]);
   const [backtestDetail, setBacktestDetail] = useState<PlatformBacktestDetail | null>(null);
@@ -1215,15 +1217,14 @@ const StrategiesTab: React.FC<{
                         {positions.map((position) => (
                           <tr key={position.id}>
                             <td className="px-2 py-2">
-                              <PlatformSymbolButton
-                                target={{
-                                  market: toPlatformMarket(position.market),
-                                  symbol: position.symbol,
-                                  name: position.name,
-                                }}
-                                onOpen={onOpenCockpit}
-                                label={uiText('auto.pages.523')}
-                              />
+                              <button
+                                type="button"
+                                onClick={() => onOpenConsole(position.symbol, position.name)}
+                                className="text-left font-medium text-cyan hover:underline"
+                                title={`进入 ${position.name || position.symbol} 中控台`}
+                              >
+                                {position.name || position.symbol}
+                              </button>
                               <span className="ml-1 text-muted-text">{position.market.toUpperCase()}</span>
                             </td>
                             <td className="px-2 py-2">{formatNumber(position.quantity, 4)}</td>
@@ -1657,7 +1658,9 @@ const OrdersTab: React.FC<{
   );
 };
 
-const BrokersTab: React.FC = () => {
+const BrokersTab: React.FC<{
+  onOpenConsole: (symbol: string, name?: string) => void;
+}> = ({ onOpenConsole }) => {
   const [credentials, setCredentials] = useState<PlatformBrokerCredential[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<PlatformBrokerSnapshot | null>(null);
@@ -1923,13 +1926,29 @@ const BrokersTab: React.FC = () => {
               <tbody className="divide-y divide-border/40">
                 {(reconciliation?.items ?? positions.map((position) => ({
                   instrument_id: position.instrument_id,
+                  market: position.market,
+                  symbol: position.symbol,
+                  name: position.name,
                   broker_quantity: position.quantity,
                   strategy_quantity: 0,
                   drift: -position.quantity,
                   status: 'drift',
                 }))).map((item) => (
                   <tr key={item.instrument_id}>
-                    <td className="px-2 py-3">{item.instrument_id}</td>
+                    <td className="px-2 py-3">
+                      {item.symbol ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenConsole(item.symbol || '', item.name)}
+                          className="text-left font-medium text-cyan hover:underline"
+                          title={`进入 ${item.name || item.symbol} 中控台`}
+                        >
+                          {item.name || item.symbol}
+                        </button>
+                      ) : (
+                        item.instrument_id
+                      )}
+                    </td>
                     <td className="px-2 py-3">long</td>
                     <td className="px-2 py-3">{formatNumber(item.broker_quantity, 4)}</td>
                     <td className="px-2 py-3">{formatNumber(item.strategy_quantity, 4)}</td>
@@ -2261,9 +2280,18 @@ const PlatformDashboard: React.FC<{
 }> = ({ user, onLogout }) => {
   const [activeTab, setActiveTab] = useState<PlatformTab>('overview');
   const [cockpitTarget, setCockpitTarget] = useState<PlatformStockTarget | null>(null);
+  const navigate = useNavigate();
   const openCockpit = useCallback((target: PlatformStockTarget) => {
     setCockpitTarget(target);
   }, []);
+  /** 持仓点击股票 → 回到首页并打开该股中控台（首页自行按池优先加载报告） */
+  const openHomeConsole = useCallback((symbol: string, name?: string) => {
+    const code = (symbol || '').trim();
+    if (!code) return;
+    navigate('/', {
+      state: { stockCode: code, stockName: (name || '').trim(), openConsole: true },
+    });
+  }, [navigate]);
   const tabs: Array<{ key: PlatformTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { key: 'overview', label: '概览', icon: Activity },
     { key: 'strategies', label: '策略与回测', icon: Bot },
@@ -2312,9 +2340,9 @@ const PlatformDashboard: React.FC<{
 
       <div className="mt-5">
         {activeTab === 'overview' ? <OverviewTab onOpenCockpit={openCockpit} /> : null}
-        {activeTab === 'strategies' ? <StrategiesTab onOpenCockpit={openCockpit} /> : null}
+        {activeTab === 'strategies' ? <StrategiesTab onOpenCockpit={openCockpit} onOpenConsole={openHomeConsole} /> : null}
         {activeTab === 'orders' ? <OrdersTab onOpenCockpit={openCockpit} /> : null}
-        {activeTab === 'brokers' ? <BrokersTab /> : null}
+        {activeTab === 'brokers' ? <BrokersTab onOpenConsole={openHomeConsole} /> : null}
         {activeTab === 'settings' ? <SettingsTab /> : null}
         {activeTab === 'users' ? <UsersTab /> : null}
       </div>

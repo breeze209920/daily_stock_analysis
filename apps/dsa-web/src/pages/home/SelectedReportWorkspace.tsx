@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { BarChart3, FileText, MessageSquare, RefreshCw } from 'lucide-react';
 import { Tooltip } from '../../components/common/Tooltip';
@@ -15,10 +16,9 @@ import { uiText } from '../../i18n/translate';
 import type { ConsoleWatermarkSettings } from '../../stores/uiStore';
 import {
   buildWatermarkContainerStyle,
-  buildWatermarkFitFontSize,
   buildWatermarkItemWidthStyle,
   buildWatermarkJitterStyle,
-  watermarkItemCount,
+  computeWatermarkLayout,
 } from '../../utils/watermarkLayout';
 
 type HistoryDrawerProps = React.ComponentProps<typeof StockHistoryTrendDrawer>;
@@ -64,6 +64,79 @@ export interface SelectedReportWorkspaceProps {
   onOpenRunFlow: SummaryProps['onOpenRunFlow'];
   t: Translate;
 }
+
+/**
+ * 水印层：按中控台区块的实测尺寸决定「字号 + 能平铺几份」。
+ * 单独抽出来是为了把测量逻辑关在水印内部，不影响主工作区的渲染分支。
+ */
+const ConsoleWatermarkLayer: React.FC<{
+  settings: ConsoleWatermarkSettings;
+  text: string;
+  targetRef: React.RefObject<HTMLDivElement | null>;
+}> = ({ settings, text, targetRef }) => {
+  const [box, setBox] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const node = targetRef.current;
+    if (!node || !settings.repeat) {
+      setBox((prev) => (prev.width || prev.height ? { width: 0, height: 0 } : prev));
+      return undefined;
+    }
+    const update = () => {
+      const rect = node.getBoundingClientRect();
+      setBox((prev) =>
+        Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
+    };
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(node);
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [targetRef, settings.repeat]);
+
+  const layout = useMemo(() => computeWatermarkLayout(settings, text, box), [settings, text, box]);
+  const itemCount = settings.repeat ? layout.columns * layout.rows : 1;
+
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="console-stock-watermark"
+      data-repeat={settings.repeat ? 'true' : 'false'}
+      data-density={settings.density}
+      data-irregular={settings.irregular ? 'true' : 'false'}
+      data-size-jitter={settings.sizeJitter ? 'true' : 'false'}
+      className="pointer-events-none absolute inset-0 z-40 flex select-none flex-wrap overflow-hidden"
+      style={
+        {
+          ...buildWatermarkContainerStyle(settings, layout),
+          '--console-wm-size': `${settings.size}px`,
+        } as React.CSSProperties
+      }
+    >
+      {Array.from({ length: itemCount }).map((_, index) => (
+        <span
+          key={index}
+          data-testid="console-stock-watermark-item"
+          className="whitespace-nowrap font-black leading-none tracking-tighter text-foreground text-[length:calc(var(--console-wm-size)*0.45)] sm:text-[length:calc(var(--console-wm-size)*0.7)] lg:text-[length:var(--console-wm-size)]"
+          style={{
+            ...buildWatermarkItemWidthStyle(settings),
+            ...buildWatermarkJitterStyle(settings, index),
+            // 铺满时字号严格跟滑杆；只有一份放不下（窄屏）才收缩
+            fontSize: layout.fontSize ? `${layout.fontSize}px` : undefined,
+          }}
+        >
+          {text}
+        </span>
+      ))}
+    </div>
+  );
+};
 
 /**
  * Focused stock-report workspace. It is intentionally independent from tab
@@ -126,37 +199,7 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
     ) : null}
 
     {consoleStockLabel && watermark.enabled ? (
-      <div
-        aria-hidden="true"
-        data-testid="console-stock-watermark"
-        data-repeat={watermark.repeat ? 'true' : 'false'}
-        data-density={watermark.density}
-        data-irregular={watermark.irregular ? 'true' : 'false'}
-        data-size-jitter={watermark.sizeJitter ? 'true' : 'false'}
-        className="pointer-events-none absolute inset-0 z-40 flex select-none flex-wrap overflow-hidden"
-        style={
-          {
-            ...buildWatermarkContainerStyle(watermark),
-            '--console-wm-size': `${watermark.size}px`,
-          } as React.CSSProperties
-        }
-      >
-        {Array.from({ length: watermarkItemCount(watermark) }).map((_, index) => (
-          <span
-            key={index}
-            data-testid="console-stock-watermark-item"
-            className="whitespace-nowrap font-black leading-none tracking-tighter text-foreground text-[length:calc(var(--console-wm-size)*0.45)] sm:text-[length:calc(var(--console-wm-size)*0.7)] lg:text-[length:var(--console-wm-size)]"
-            style={{
-              ...buildWatermarkItemWidthStyle(watermark),
-              ...buildWatermarkJitterStyle(watermark, index),
-              // 铺满时按格子收缩字号，避免相邻/上下瓦片互相压字
-              fontSize: buildWatermarkFitFontSize(watermark, watermarkText),
-            }}
-          >
-            {watermarkText}
-          </span>
-        ))}
-      </div>
+      <ConsoleWatermarkLayer settings={watermark} text={watermarkText} targetRef={sectionRef} />
     ) : null}
 
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">

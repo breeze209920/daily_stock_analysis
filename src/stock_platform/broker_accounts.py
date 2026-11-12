@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from sqlalchemy import delete, select
 
@@ -15,6 +15,7 @@ from src.stock_platform.instruments import InstrumentService, resolve_instrument
 from src.stock_platform.models import (
     BrokerAccountPositionRecord,
     BrokerAccountSnapshotRecord,
+    InstrumentRecord,
     StrategyPositionRecord,
     utcnow_naive,
 )
@@ -41,13 +42,41 @@ def serialize_account_snapshot(row: BrokerAccountSnapshotRecord) -> dict[str, An
     }
 
 
-def serialize_account_position(row: BrokerAccountPositionRecord) -> dict[str, Any]:
+def _instrument_labels(
+    session: Any,
+    instrument_ids: Iterable[int],
+) -> dict[int, dict[str, str]]:
+    """按 instrument_id 批量取展示用标签（市场 / 代码 / 名称）。"""
+    ids = sorted({int(instrument_id) for instrument_id in instrument_ids})
+    if not ids:
+        return {}
+    rows = session.scalars(
+        select(InstrumentRecord).where(InstrumentRecord.id.in_(ids))
+    ).all()
+    return {
+        int(row.id): {
+            "market": row.market or "",
+            "symbol": row.symbol or "",
+            "name": row.name or "",
+        }
+        for row in rows
+    }
+
+
+def serialize_account_position(
+    row: BrokerAccountPositionRecord,
+    instrument: Optional[dict[str, str]] = None,
+) -> dict[str, Any]:
+    label = instrument or {}
     return {
         "id": int(row.id),
         "credential_id": int(row.credential_id),
         "broker_id": row.broker_id,
         "account_id": row.account_id,
         "instrument_id": int(row.instrument_id),
+        "market": label.get("market", ""),
+        "symbol": label.get("symbol", ""),
+        "name": label.get("name", ""),
         "side": row.side,
         "quantity": float(row.quantity or 0.0),
         "average_entry_price": float(row.avg_entry_price or 0.0),
@@ -146,9 +175,19 @@ class BrokerAccountService:
                 session.add(row)
                 position_rows.append(row)
             session.flush()
+            labels = _instrument_labels(
+                session,
+                (row.instrument_id for row in position_rows),
+            )
             return {
                 "snapshot": serialize_account_snapshot(snapshot),
-                "positions": [serialize_account_position(row) for row in position_rows],
+                "positions": [
+                    serialize_account_position(
+                        row,
+                        labels.get(int(row.instrument_id)),
+                    )
+                    for row in position_rows
+                ],
             }
 
     def latest_snapshot(
@@ -189,6 +228,21 @@ class BrokerAccountService:
                 ).all()
             )
 
+    def position_payloads(
+        self,
+        *,
+        user_id: int,
+        credential_id: int,
+    ) -> list[dict[str, Any]]:
+        """持仓列表 + 标的代码/名称，供前端点击进入个股中控台。"""
+        rows = self.list_positions(user_id=user_id, credential_id=credential_id)
+        with self.db.session() as session:
+            labels = _instrument_labels(session, (row.instrument_id for row in rows))
+        return [
+            serialize_account_position(row, labels.get(int(row.instrument_id)))
+            for row in rows
+        ]
+
     def reconcile_strategy_positions(
         self,
         *,
@@ -211,6 +265,11 @@ class BrokerAccountService:
             strategy_positions = list(
                 session.scalars(statement).all()
             )
+            labels = _instrument_labels(
+                session,
+                [int(row.instrument_id) for row in broker_positions]
+                + [int(row.instrument_id) for row in strategy_positions],
+            )
         broker_by_instrument = {
             int(row.instrument_id): float(row.quantity or 0.0)
             for row in broker_positions
@@ -228,9 +287,13 @@ class BrokerAccountService:
             broker_quantity = broker_by_instrument.get(instrument_id, 0.0)
             strategy_quantity = strategy_by_instrument.get(instrument_id, 0.0)
             drift = strategy_quantity - broker_quantity
+            label = labels.get(instrument_id) or {}
             items.append(
                 {
                     "instrument_id": instrument_id,
+                    "market": label.get("market", ""),
+                    "symbol": label.get("symbol", ""),
+                    "name": label.get("name", ""),
                     "broker_quantity": broker_quantity,
                     "strategy_quantity": strategy_quantity,
                     "drift": drift,

@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Input } from '../common';
 import { SettingsSectionCard } from './SettingsSectionCard';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
@@ -11,10 +11,9 @@ import {
 } from '../../stores/uiStore';
 import {
   buildWatermarkContainerStyle,
-  buildWatermarkFitFontSize,
   buildWatermarkItemWidthStyle,
   buildWatermarkJitterStyle,
-  watermarkItemCount,
+  computeWatermarkLayout,
 } from '../../utils/watermarkLayout';
 import { cn } from '../../utils/cn';
 
@@ -88,18 +87,6 @@ export const ConsoleWatermarkCard: React.FC = () => {
   const [presetName, setPresetName] = useState('');
 
   const preview = useMemo(() => previewSettings(settings), [settings]);
-  // 预览按一半比例展示：字号挂在容器上由子元素继承，与中控台 CSS 变量同义
-  const previewContainerStyle = useMemo<React.CSSProperties>(
-    () =>
-      ({
-        ...buildWatermarkContainerStyle(preview),
-        fontSize: `${preview.size}px`,
-        '--console-wm-size': `${preview.size}px`,
-      }) as React.CSSProperties,
-    [preview],
-  );
-  const previewItemWidthStyle = useMemo(() => buildWatermarkItemWidthStyle(preview), [preview]);
-  const previewCount = watermarkItemCount(preview);
 
   // 预览文字与中控台同一规则：开启前缀时显示「前缀 + 个股名」
   const previewText = useMemo(() => {
@@ -107,6 +94,48 @@ export const ConsoleWatermarkCard: React.FC = () => {
     const prefix = settings.prefixEnabled ? settings.prefix.trim() : '';
     return prefix ? `${prefix} ${sample}` : sample;
   }, [settings.prefix, settings.prefixEnabled, t]);
+
+  // 预览盒实测尺寸：与中控台共用 computeWatermarkLayout，字号跟着滑杆走
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const [previewBox, setPreviewBox] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const node = previewBoxRef.current;
+    if (!node) {
+      return undefined;
+    }
+    const update = () => {
+      const rect = node.getBoundingClientRect();
+      setPreviewBox((prev) =>
+        Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
+    };
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(node);
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+
+  const previewLayout = useMemo(
+    () => computeWatermarkLayout(preview, previewText, previewBox),
+    [preview, previewText, previewBox],
+  );
+  const previewContainerStyle = useMemo<React.CSSProperties>(
+    () =>
+      ({
+        ...buildWatermarkContainerStyle(preview, previewLayout),
+        fontSize: `${preview.size}px`,
+        '--console-wm-size': `${preview.size}px`,
+      }) as React.CSSProperties,
+    [preview, previewLayout],
+  );
+  const previewItemWidthStyle = useMemo(() => buildWatermarkItemWidthStyle(preview), [preview]);
+  const previewCount = preview.repeat ? previewLayout.columns * previewLayout.rows : 1;
 
   const disabled = !settings.enabled;
 
@@ -314,6 +343,7 @@ export const ConsoleWatermarkCard: React.FC = () => {
         </p>
         <div className="relative h-40 overflow-hidden rounded-2xl border settings-border bg-background/40">
           <div
+            ref={previewBoxRef}
             data-testid="console-watermark-preview"
             className="absolute inset-0 flex flex-wrap overflow-hidden"
             style={previewContainerStyle}
@@ -326,7 +356,7 @@ export const ConsoleWatermarkCard: React.FC = () => {
                 style={{
                   ...previewItemWidthStyle,
                   ...buildWatermarkJitterStyle(preview, index),
-                  fontSize: buildWatermarkFitFontSize(preview, previewText),
+                  fontSize: previewLayout.fontSize ? `${previewLayout.fontSize}px` : undefined,
                 }}
               >
                 {previewText}

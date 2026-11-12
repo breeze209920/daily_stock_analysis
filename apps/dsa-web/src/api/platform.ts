@@ -388,6 +388,9 @@ export interface PlatformBrokerPosition {
   broker_id: string;
   account_id: string;
   instrument_id: number;
+  market?: string;
+  symbol?: string;
+  name?: string;
   side: string;
   quantity: number;
   average_entry_price: number;
@@ -398,6 +401,9 @@ export interface PlatformBrokerPosition {
 
 export interface PlatformReconciliationItem {
   instrument_id: number;
+  market?: string;
+  symbol?: string;
+  name?: string;
   broker_quantity: number;
   strategy_quantity: number;
   drift: number;

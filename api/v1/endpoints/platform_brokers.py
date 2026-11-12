@@ -52,16 +52,11 @@ async def list_broker_positions(
     credential_id: int,
     actor=Depends(require_platform_user),
 ):
-    from src.stock_platform.broker_accounts import serialize_account_position
-
-    rows = BrokerAccountService().list_positions(
+    items = BrokerAccountService().position_payloads(
         user_id=int(actor.id),
         credential_id=credential_id,
     )
-    return {
-        "items": [serialize_account_position(row) for row in rows],
-        "total": len(rows),
-    }
+    return {"items": items, "total": len(items)}
 
 
 @router.get("/{credential_id}/reconciliation")

@@ -77,6 +77,8 @@ type StockAnalysisNavigationState = {
   stockCode?: string;
   stockName?: string;
   autoAnalyze?: boolean;
+  /** 只打开中控台（池优先，没有报告才提交分析），不强制新跑一次 */
+  openConsole?: boolean;
   selectionSource?: string;
 };
 
@@ -593,20 +595,6 @@ const HomePage: React.FC = () => {
     [query, selectedAnalysisSkills, submitAnalysis],
   );
 
-  useEffect(() => {
-    const state = location.state as StockAnalysisNavigationState | null;
-    const stockCode = typeof state?.stockCode === 'string' ? state.stockCode.trim() : '';
-    if (!stockCode) {
-      return;
-    }
-    const stockName = typeof state?.stockName === 'string' ? state.stockName.trim() : '';
-    setQuery(stockCode);
-    navigate(location.pathname, { replace: true, state: null });
-    if (state?.autoAnalyze) {
-      handleSubmitAnalysis(stockCode, stockName || undefined, 'import');
-    }
-  }, [handleSubmitAnalysis, location.pathname, location.state, navigate, setQuery]);
-
   const handleAskFollowUp = useCallback(() => {
     if (selectedReport?.meta.id === undefined || selectedReport.meta.reportType === 'market_review') {
       return;
@@ -870,6 +858,36 @@ const HomePage: React.FC = () => {
     },
     [findStockBarItem, openBrowseOrAnalyze, openTrackedStockConsole],
   );
+
+  /**
+   * 其它页面（如交易平台持仓）带代码跳进来时：
+   * `openConsole` → 直接打开该股中控台（池优先、没有报告才提交分析）；
+   * `autoAnalyze` → 保持旧语义，强制提交一次分析。
+   */
+  useEffect(() => {
+    const state = location.state as StockAnalysisNavigationState | null;
+    const stockCode = typeof state?.stockCode === 'string' ? state.stockCode.trim() : '';
+    if (!stockCode) {
+      return;
+    }
+    const stockName = typeof state?.stockName === 'string' ? state.stockName.trim() : '';
+    setQuery(stockCode);
+    navigate(location.pathname, { replace: true, state: null });
+    if (state?.openConsole) {
+      void openBrowseOrAnalyze(stockCode, stockName || undefined);
+      return;
+    }
+    if (state?.autoAnalyze) {
+      handleSubmitAnalysis(stockCode, stockName || undefined, 'import');
+    }
+  }, [
+    handleSubmitAnalysis,
+    location.pathname,
+    location.state,
+    navigate,
+    openBrowseOrAnalyze,
+    setQuery,
+  ]);
 
   const isStockTracked = useCallback(
     (code: string) =>
