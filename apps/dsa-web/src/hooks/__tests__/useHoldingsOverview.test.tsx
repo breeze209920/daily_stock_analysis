@@ -5,11 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useHoldingsOverview } from '../useHoldingsOverview';
 import type { RealtimeQuote } from '../../api/kline';
 
-const { getAccount, listPositions, listRules, listTriggers } = vi.hoisted(() => ({
+const { getAccount, listPositions, listRules, listTriggers, getLockedStocks } = vi.hoisted(() => ({
   getAccount: vi.fn(),
   listPositions: vi.fn(),
   listRules: vi.fn(),
   listTriggers: vi.fn(),
+  getLockedStocks: vi.fn(),
 }));
 
 const { quotesRef } = vi.hoisted(() => ({ quotesRef: { current: new Map<string, RealtimeQuote>() } }));
@@ -20,6 +21,10 @@ vi.mock('../../api/sim', () => ({
 
 vi.mock('../../api/alerts', () => ({
   alertsApi: { listRules, listTriggers },
+}));
+
+vi.mock('../../api/lockedStocks', () => ({
+  lockedStocksApi: { getLockedStocks },
 }));
 
 vi.mock('../useRealtimeQuote', () => ({
@@ -59,6 +64,7 @@ describe('useHoldingsOverview', () => {
     listPositions.mockReset().mockResolvedValue([]);
     listRules.mockReset().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 });
     listTriggers.mockReset().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 50 });
+    getLockedStocks.mockReset().mockResolvedValue({ data: [] });
     quotesRef.current = new Map();
   });
 
@@ -205,5 +211,55 @@ describe('useHoldingsOverview', () => {
 
     act(() => result.current.markAlertsRead());
     await waitFor(() => expect(result.current.unreadAlertCount).toBe(0));
+  });
+
+  it('把持仓盯盘（真实买入）拆成独立一组，不与模拟仓位混算', async () => {
+    listPositions.mockResolvedValue([
+      position({ symbol: '600519', avgCost: 10, lastPrice: 11, pnlPct: 10, marketValue: 2200 }),
+    ]);
+    getLockedStocks.mockResolvedValue({
+      data: [
+        {
+          id: 31,
+          code: '300750',
+          name: '宁德时代',
+          lock_price: 180,
+          buy_price: 200,
+          volume: 100,
+          stop_loss_price: 190,
+          target_price: 240,
+          status: 'active',
+        },
+      ],
+    });
+    quotesRef.current = new Map([
+      ['600519', { stockCode: '600519', price: 11, prevClose: 10.8, changePct: 1.85 }],
+      ['300750', { stockCode: '300750', price: 190, prevClose: 200, changePct: -5 }],
+    ]);
+
+    const { result } = renderHook(() => useHoldingsOverview(7), { wrapper });
+    await waitFor(() => expect(result.current.realHoldings).toHaveLength(1));
+
+    // 两组各自汇总：真实持仓不进入模拟持仓的只数与市值
+    expect(result.current.holdings).toHaveLength(1);
+    expect(result.current.summary.count).toBe(1);
+    expect(result.current.summary.marketValue).toBe(2200);
+    expect(result.current.realSummary.count).toBe(1);
+    expect(result.current.realSummary.marketValue).toBe(19000);
+
+    expect(result.current.realHoldings[0]).toMatchObject({
+      source: 'real',
+      lockedStockId: 31,
+      code: '300750',
+      quantity: 100,
+      avgCost: 200,
+      price: 190,
+      pnlPct: -5,
+      stopLoss: 190,
+      takeProfit: 240,
+      stopState: 'breach',
+    });
+    expect(result.current.byCode.get('300750')?.source).toBe('real');
+    expect(result.current.byCode.get('600519')?.source).toBe('sim');
   });
 });

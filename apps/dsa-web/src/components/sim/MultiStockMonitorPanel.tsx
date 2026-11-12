@@ -1500,7 +1500,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                             止盈 {fmtHoldingPrice(holding.takeProfit)}
                             {holding.takeState === 'breach' ? ' 已触发' : holding.takeState === 'near' ? ' 接近' : ''}
                           </span>
-                          {accountId ? (
+                          {accountId && holding.source === 'sim' ? (
                             <PositionQuickActions
                               compact
                               className="ml-auto flex flex-wrap items-center gap-1"

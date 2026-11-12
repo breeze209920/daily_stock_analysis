@@ -13,8 +13,10 @@ interface HoldingBadgeProps {
 /** 行内「持仓」标识：数量 + 浮盈，阈值接近/触发时换成警示色。 */
 export function HoldingBadge({ holding, compact = false, className }: HoldingBadgeProps) {
   const tone = alertToneClass(holding.alertState);
+  const isReal = holding.source === 'real';
   const title = [
     `${holding.name}（${holding.code}）`,
+    isReal ? '真实持仓 · 来自持仓盯盘（标记买入）' : '模拟持仓 · 模拟账户',
     `持仓 ${fmtQty(holding.quantity)} 股，可用 ${fmtQty(holding.availableQuantity)}`,
     `成本 ${fmtPrice(holding.avgCost)}，现价 ${fmtPrice(holding.price)}`,
     `浮盈 ${fmtPct(holding.pnlPct)}，今日 ${fmtPct(holding.dayChangePct)}`,
@@ -36,7 +38,7 @@ export function HoldingBadge({ holding, compact = false, className }: HoldingBad
           className,
         )}
       >
-        <span className="font-semibold">持</span>
+        <span className="font-semibold">{isReal ? '真' : '模'}</span>
         <span>{fmtQty(holding.quantity)}</span>
         <span className="tabular-nums">{fmtPct(holding.pnlPct)}</span>
         {!compact && holding.dayChangePct != null ? (

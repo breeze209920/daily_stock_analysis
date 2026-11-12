@@ -44,6 +44,8 @@ const position: SimPosition = {
 };
 
 const holding: HoldingView = {
+  source: 'sim',
+  lockedStockId: null,
   code: '301041',
   symbol: '301041',
   name: '甲',
@@ -70,10 +72,12 @@ function makeOverview(): HoldingsOverview {
     account: null,
     positions: [position],
     holdings: [holding],
+    realHoldings: [],
     byCode: new Map([[holding.code, holding]]),
     loading: false,
     error: null,
     summary: { count: 1, dayChangePct: 1.85, pnlPct: 10, alertCount: 0, marketValue: 5500 },
+    realSummary: { count: 0, dayChangePct: null, pnlPct: null, alertCount: 0, marketValue: 0 },
     refresh: vi.fn().mockResolvedValue(undefined),
     thresholds: new Map(),
     triggers: [],
@@ -129,7 +133,7 @@ describe('FourPriceRankPanel 持仓联动', () => {
     renderPanel();
 
     const gainers = await screen.findByTestId('four-price-rank-gainers');
-    expect(within(gainers).getByText('持')).toBeInTheDocument();
+    expect(within(gainers).getByText('模')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('four-price-holding-only'));
 

@@ -13,6 +13,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import useSWR, { mutate as globalMutate } from 'swr';
 import { alertsApi } from '../api/alerts';
+import { lockedStocksApi } from '../api/lockedStocks';
 import { simApi } from '../api/sim';
 import type { RealtimeQuote } from '../api/kline';
 import type { SimAccount, SimPosition } from '../types/sim';
@@ -49,7 +50,14 @@ function writeSeenAt(key: string, value: number): void {
 
 export type HoldingAlertState = 'normal' | 'near' | 'breach';
 
+/** 持仓来源：模拟账户仓位 / 持仓盯盘里标记的真实买入 */
+export type HoldingSource = 'sim' | 'real';
+
 export interface HoldingView {
+  /** 来源：决定行内标识文案，以及是否允许走模拟下单 */
+  source: HoldingSource;
+  /** 真实持仓对应的 locked stock id；模拟持仓为 null */
+  lockedStockId: number | null;
   code: string;
   symbol: string;
   name: string;
@@ -150,23 +158,52 @@ export function quoteForCode(
   return undefined;
 }
 
+export interface HoldingsSummary {
+  count: number;
+  dayChangePct: number | null;
+  pnlPct: number | null;
+  alertCount: number;
+  marketValue: number;
+}
+
+/** 按市值加权汇总一组持仓：模拟与真实两段共用同一套口径 */
+export function summarizeHoldings(holdings: HoldingView[]): HoldingsSummary {
+  const totalValue = holdings.reduce((sum, item) => sum + (item.marketValue || 0), 0);
+  const weight = (item: HoldingView) =>
+    totalValue > 0 ? (item.marketValue || 0) / totalValue : 1 / Math.max(1, holdings.length);
+  const dayParts = holdings.filter((item) => item.dayChangePct != null);
+  const dayChangePct = dayParts.length
+    ? dayParts.reduce((sum, item) => sum + (item.dayChangePct as number) * weight(item), 0)
+    : null;
+  const pnlPct = holdings.length
+    ? holdings.reduce((sum, item) => sum + item.pnlPct * weight(item), 0)
+    : null;
+  return {
+    count: holdings.length,
+    dayChangePct,
+    pnlPct,
+    alertCount: holdings.filter((item) => item.alertState !== 'normal').length,
+    marketValue: totalValue,
+  };
+}
+
 export interface HoldingsOverview {
   accountId: number | null;
   /** 当前模拟账户（可用资金、总权益），四个面板共用同一份快照 */
   account: SimAccount | null;
   positions: SimPosition[];
+  /** 模拟账户持仓（加仓/减仓/卖出的对象） */
   holdings: HoldingView[];
+  /** 持仓盯盘（标记买入）里的真实持仓，只读展示与阈值预警，不走模拟下单 */
+  realHoldings: HoldingView[];
+  /** 模拟 + 真实的合并索引，同一只票两者都有时以模拟持仓为准 */
   byCode: Map<string, HoldingView>;
   loading: boolean;
   error: string | null;
   /** 持仓只数 / 今日加权涨跌 / 加权浮盈 / 触发阈值只数 */
-  summary: {
-    count: number;
-    dayChangePct: number | null;
-    pnlPct: number | null;
-    alertCount: number;
-    marketValue: number;
-  };
+  summary: HoldingsSummary;
+  /** 真实持仓的同一套口径 */
+  realSummary: HoldingsSummary;
   refresh: () => Promise<void>;
   thresholds: Map<string, HoldingThresholds>;
   /** 持仓止盈止损规则的最近触发记录（按触发时间倒序，最多 5 条） */
@@ -202,6 +239,19 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
     { refreshInterval: pollIntervalMs(30_000, 120_000), revalidateOnFocus: false },
   );
 
+  /**
+   * 真实持仓：来自「持仓盯盘」里标记买入的 active 记录（locked stocks），
+   * 与模拟账户仓位是两套口径，不能混算，因此单独取数与汇总。
+   */
+  const lockedQuery = useSWR(
+    'locked-stocks:active',
+    async () => {
+      const response = await lockedStocksApi.getLockedStocks('active');
+      return Array.isArray(response?.data) ? response.data : [];
+    },
+    { refreshInterval: pollIntervalMs(60_000, 300_000), revalidateOnFocus: true },
+  );
+
   const positions = useMemo<SimPosition[]>(
     () => (Array.isArray(positionsQuery.data) ? positionsQuery.data : []),
     [positionsQuery.data],
@@ -211,9 +261,17 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
     return buildThresholds(Array.isArray(items) ? items : []);
   }, [rulesQuery.data]);
 
+  const lockedStocks = useMemo(
+    () => (Array.isArray(lockedQuery.data) ? lockedQuery.data : []),
+    [lockedQuery.data],
+  );
+
   const codes = useMemo(
-    () => positions.map((item) => normalizeHoldingCode(item.symbol)).filter(Boolean),
-    [positions],
+    () => Array.from(new Set([
+      ...positions.map((item) => normalizeHoldingCode(item.symbol)),
+      ...lockedStocks.map((item) => normalizeHoldingCode(item.code)),
+    ].filter(Boolean))),
+    [positions, lockedStocks],
   );
   const { quotes } = useRealtimeQuotesBatch(codes, { enabled: codes.length > 0 });
 
@@ -243,6 +301,8 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
       const stopState = solveAlertState(price, stopLoss, 'stop');
       const takeState = solveAlertState(price, takeProfit, 'take');
       return {
+        source: 'sim' as const,
+        lockedStockId: null,
         code,
         symbol: item.symbol,
         name: item.name || quote?.stockName || item.symbol,
@@ -265,30 +325,61 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
     });
   }, [positions, quotes, thresholds]);
 
+  const realHoldings = useMemo<HoldingView[]>(() => {
+    return lockedStocks.map((item) => {
+      const code = normalizeHoldingCode(item.code);
+      const quote = quoteForCode(quotes, code);
+      const quotePrice = typeof quote?.price === 'number' && quote.price > 0 ? quote.price : null;
+      const cost = item.buy_price > 0 ? item.buy_price : item.lock_price;
+      const price = quotePrice ?? cost;
+      const prevClose = typeof quote?.prevClose === 'number' && quote.prevClose > 0 ? quote.prevClose : null;
+      const dayChangePct =
+        typeof quote?.changePct === 'number' && Number.isFinite(quote.changePct)
+          ? quote.changePct
+          : prevClose && price > 0
+            ? ((price - prevClose) / prevClose) * 100
+            : null;
+      const pnlPct = cost > 0 ? ((price - cost) / cost) * 100 : 0;
+      const quantity = Number.isFinite(item.volume) ? item.volume : 0;
+      const stopLoss = typeof item.stop_loss_price === 'number' && item.stop_loss_price > 0 ? item.stop_loss_price : null;
+      const takeProfit = typeof item.target_price === 'number' && item.target_price > 0 ? item.target_price : null;
+      const stopState = solveAlertState(price, stopLoss, 'stop');
+      const takeState = solveAlertState(price, takeProfit, 'take');
+      return {
+        source: 'real' as const,
+        lockedStockId: item.id,
+        code,
+        symbol: item.code,
+        name: item.name || quote?.stockName || item.code,
+        quantity,
+        availableQuantity: quantity,
+        avgCost: cost,
+        price,
+        prevClose,
+        dayChangePct,
+        pnlPct,
+        marketValue: price * quantity,
+        stopLoss,
+        takeProfit,
+        stopRuleId: null,
+        takeRuleId: null,
+        stopState,
+        takeState,
+        alertState: worstState(stopState, takeState),
+      };
+    });
+  }, [lockedStocks, quotes]);
+
   const byCode = useMemo(() => {
     const map = new Map<string, HoldingView>();
+    for (const item of realHoldings) map.set(item.code, item);
+    // 同一只票同时有模拟与真实持仓时，以模拟持仓为准（快捷交易对象更明确）
     for (const item of holdings) map.set(item.code, item);
     return map;
-  }, [holdings]);
+  }, [holdings, realHoldings]);
 
-  const summary = useMemo(() => {
-    const totalValue = holdings.reduce((sum, item) => sum + (item.marketValue || 0), 0);
-    const weight = (item: HoldingView) => (totalValue > 0 ? (item.marketValue || 0) / totalValue : 1 / Math.max(1, holdings.length));
-    const dayParts = holdings.filter((item) => item.dayChangePct != null);
-    const dayChangePct = dayParts.length
-      ? dayParts.reduce((sum, item) => sum + (item.dayChangePct as number) * weight(item), 0)
-      : null;
-    const pnlPct = holdings.length
-      ? holdings.reduce((sum, item) => sum + item.pnlPct * weight(item), 0)
-      : null;
-    return {
-      count: holdings.length,
-      dayChangePct,
-      pnlPct,
-      alertCount: holdings.filter((item) => item.alertState !== 'normal').length,
-      marketValue: totalValue,
-    };
-  }, [holdings]);
+  const summary = useMemo(() => summarizeHoldings(holdings), [holdings]);
+  const realSummary = useMemo(() => summarizeHoldings(realHoldings), [realHoldings]);
 
   // ---- 触发提醒：复用 AlertService 的 triggers，不新增后端字段 ----
   const seenKey = `${ALERT_SEEN_STORAGE_PREFIX}${resolvedAccountId ?? 'anon'}`;
@@ -344,6 +435,7 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
       globalMutate('alert-rules:holding-thresholds'),
       globalMutate('alert-triggers:holding'),
       globalMutate('sim-account:current'),
+      globalMutate('locked-stocks:active'),
     ];
     if (resolvedAccountId != null) {
       tasks.push(globalMutate(['sim-positions', resolvedAccountId]));
@@ -356,10 +448,12 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
     account: accountQuery.data ?? null,
     positions,
     holdings,
+    realHoldings,
     byCode,
     loading: positionsQuery.isLoading,
     error: positionsQuery.error instanceof Error ? positionsQuery.error.message : null,
     summary,
+    realSummary,
     refresh,
     thresholds,
     triggers,

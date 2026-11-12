@@ -209,7 +209,7 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
                   <span className="rounded bg-cyan/10 px-1.5 py-0.5 text-[10px] font-bold text-cyan">我的持仓</span>
                   <HoldingBadge holding={holding} />
                 </div>
-                {holdingsOverview.accountId != null ? (
+                {holding.source === 'sim' && holdingsOverview.accountId != null ? (
                   <PositionQuickActions
                     holding={holding}
                     accountId={holdingsOverview.accountId}

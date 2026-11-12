@@ -15,6 +15,8 @@ vi.mock('../../../api/alerts', () => ({
 
 function makeHolding(overrides: Partial<HoldingView> = {}): HoldingView {
   return {
+    source: 'sim',
+    lockedStockId: null,
     code: '600519',
     symbol: '600519',
     name: '贵州茅台',
