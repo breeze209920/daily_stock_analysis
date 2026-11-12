@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 
 from api.deps import require_platform_user
 from api.v1.schemas.equity_market import (
@@ -22,7 +24,13 @@ from src.stock_platform.instruments import resolve_instrument
 router = APIRouter()
 
 
+@lru_cache(maxsize=1)
 def _service() -> EquityMarketDataService:
+    """进程内共享实例。
+
+    `EquityMarketDataService` 的 K 线/报价缓存是实例级 dict，若每个请求都新建
+    实例，缓存永远不会命中，中控台每次打开都要重新外呼行情源。
+    """
     return EquityMarketDataService()
 
 
@@ -55,7 +63,9 @@ async def get_equity_quote(
     _actor=Depends(require_platform_user),
 ) -> EquityQuoteResponse:
     try:
-        quote = _service().get_quote(market=market, symbol=symbol)
+        quote = await run_in_threadpool(
+            _service().get_quote, market=market, symbol=symbol
+        )
     except EquityDataError as exc:
         raise HTTPException(
             status_code=502,
@@ -75,7 +85,8 @@ async def get_equity_kline(
     _actor=Depends(require_platform_user),
 ) -> EquityKLineResponse:
     try:
-        bars = _service().get_klines(
+        bars = await run_in_threadpool(
+            _service().get_klines,
             market=market,
             symbol=symbol,
             timeframe=timeframe,

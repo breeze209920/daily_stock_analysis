@@ -44,6 +44,10 @@ DEFAULT_CACHE_TTL = {
     "1W": 300.0,
 }
 
+# 实时报价缓存时长：只用于吸收同一标的的连续打开/重复请求，
+# 不足以影响盘中决策（3 秒内多次读取返回同一快照）。
+DEFAULT_QUOTE_TTL = 3.0
+
 
 class EquityMarketDataService:
     def __init__(
@@ -66,7 +70,11 @@ class EquityMarketDataService:
         persist: bool = True,
     ) -> EquityQuote:
         resolved = resolve_instrument(market, symbol)
-        return self._fallback(
+        cache_key = ("quote", resolved.market, resolved.symbol)
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
+        quote = self._fallback(
             market=resolved.market,
             symbol=resolved.symbol,
             timeframe="",
@@ -77,6 +85,8 @@ class EquityMarketDataService:
             ),
             persist=persist,
         )
+        self._cache_set(cache_key, quote, ttl=DEFAULT_QUOTE_TTL)
+        return quote
 
     def get_klines(
         self,

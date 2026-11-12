@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -110,6 +110,20 @@ interface PlatformStockCockpitDrawerProps {
   target: PlatformStockTarget | null;
 }
 
+type CockpitSnapshot = {
+  quote: PlatformQuote;
+  bars: PlatformKLineBar[];
+  ts: number;
+};
+
+// 模块级快照缓存：同一标的 + 周期的数据在短时间内重复打开时直接复用，
+// 避免中控台每次打开都重新等待行情与 K 线返回。
+const COCKPIT_SNAPSHOT_TTL_MS = 30_000;
+const cockpitSnapshotCache = new Map<string, CockpitSnapshot>();
+
+const cockpitCacheKey = (market: string, symbol: string, period: string) =>
+  `${market}:${symbol}:${period}`;
+
 export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProps> = ({
   isOpen,
   onClose,
@@ -121,23 +135,45 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+  // 记录当前加载完成的标的，用于切换标的时清空旧数据，而切周期时保留旧图避免闪烁。
+  const loadedSymbolRef = useRef<string | null>(null);
 
+  // 周期重置放在关闭时执行：若在打开瞬间重置，period 变化会立刻再触发一次数据请求，
+  // 导致同一标的连续拉两遍 K 线（第一次结果直接被丢弃）。
   useEffect(() => {
-    if (!isOpen || !target) return;
+    if (isOpen) return;
     setPeriod('3M');
-  }, [isOpen, target]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || !target) {
       setQuote(null);
       setBars([]);
       setError(null);
+      loadedSymbolRef.current = null;
       return;
     }
     let active = true;
     const market = normalizeMarket(target.market);
     const option = PERIOD_OPTIONS.find((item) => item.key === period) ?? PERIOD_OPTIONS[1];
-    setLoading(true);
+    const cacheKey = cockpitCacheKey(market, target.symbol, period);
+    const cached = cockpitSnapshotCache.get(cacheKey);
+    const cacheFresh = !!cached && Date.now() - cached.ts < COCKPIT_SNAPSHOT_TTL_MS;
+    if (cached) {
+      setQuote(cached.quote);
+      setBars(cached.bars);
+      setError(null);
+      loadedSymbolRef.current = target.symbol;
+    } else if (loadedSymbolRef.current !== target.symbol) {
+      // 换标的时先清空，避免短暂显示上一只股票的行情。
+      setQuote(null);
+      setBars([]);
+    }
+    if (cacheFresh) {
+      setLoading(false);
+      return;
+    }
+    setLoading(!cached);
     setError(null);
     void Promise.all([
       platformApi.quote(market, target.symbol),
@@ -147,11 +183,19 @@ export const PlatformStockCockpitDrawer: React.FC<PlatformStockCockpitDrawerProp
         if (!active) return;
         setQuote(quoteResult);
         setBars(klineResult.bars);
+        loadedSymbolRef.current = target.symbol;
+        cockpitSnapshotCache.set(cacheKey, {
+          quote: quoteResult,
+          bars: klineResult.bars,
+          ts: Date.now(),
+        });
       })
       .catch((loadError) => {
         if (!active) return;
-        setQuote(null);
-        setBars([]);
+        if (!cached) {
+          setQuote(null);
+          setBars([]);
+        }
         setError(getParsedApiError(loadError).message);
       })
       .finally(() => {
