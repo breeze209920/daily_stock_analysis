@@ -527,6 +527,13 @@ class SimFollowExecuteResponse(BaseModel):
     order: SimOrderItem
 
 
+class SimFollowDeleteResponse(BaseModel):
+    """删除/清除跟随记录的结果（只影响展示记录，不动委托与成交）。"""
+
+    deleted: int = 0
+    plan_id: Optional[int] = None
+
+
 class SimAutoLogItem(BaseModel):
     """一轮自动操盘的完整决策日志，可回放选股、信号、下单与权益结果。"""
 

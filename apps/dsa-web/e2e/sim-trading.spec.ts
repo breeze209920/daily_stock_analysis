@@ -312,7 +312,8 @@ test('simulated trading performance shows trend, daily pnl and clickable symbols
   // 首次访问需要等待 /sim 懒加载分包编译完成
   await expect(page.getByRole('heading', { name: '模拟交易台' })).toBeVisible({ timeout: 30_000 });
 
-  // 资金账户：委托冻结流水
+  // 资金账户：委托冻结流水（复盘组 → 资金账户）
+  await page.getByRole('button', { name: '复盘', exact: true }).click();
   await page.getByRole('button', { name: '资金账户' }).click();
   await expect(page.getByText('买入冻结', { exact: true }).first()).toBeVisible();
 
@@ -330,6 +331,7 @@ test('simulated trading performance shows trend, daily pnl and clickable symbols
   await expect(page.getByRole('heading', { name: '贵州茅台 (600519) 走势分析' })).toBeVisible();
 
   await page.getByRole('button', { name: /关闭/ }).click();
+  await page.getByRole('button', { name: '自动', exact: true }).click();
   await page.getByRole('button', { name: '自动操盘', exact: true }).click();
   const expandConfig = page.getByRole('button', { name: /展开配置/ });
   await expect(expandConfig).toBeVisible();
@@ -338,6 +340,7 @@ test('simulated trading performance shows trend, daily pnl and clickable symbols
   await expect(page.getByRole('button', { name: /收起配置/ })).toBeVisible();
   await expect(page.getByLabel('策略类型')).toBeVisible();
 
+  await page.getByRole('button', { name: '复盘', exact: true }).click();
   await page.getByRole('button', { name: '绩效复盘' }).click();
   await page.getByRole('button', { name: '自动操盘日志' }).click();
   await expect(page.getByText('自动量化操盘日志')).toBeVisible();
@@ -350,6 +353,8 @@ test('simulated trading workbench stays within a mobile viewport', async ({ page
   await page.goto('/sim');
 
   await expect(page.getByRole('heading', { name: '模拟交易台' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: '复盘', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '复盘', exact: true }).click();
   await expect(page.getByRole('button', { name: '资金账户' })).toBeVisible();
   const pageOverflow = async () =>
     page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -369,11 +374,13 @@ test('simulated trading workbench stays within a mobile viewport', async ({ page
   expect(await pageOverflow()).toBeLessThanOrEqual(1);
   expect(await clippedLabels()).toEqual([]);
 
-  await page.getByRole('button', { name: '自动操盘' }).click();
+  await page.getByRole('button', { name: '自动', exact: true }).click();
+  await page.getByRole('button', { name: '自动操盘', exact: true }).click();
   await expect(page.getByRole('button', { name: /展开配置/ })).toBeVisible();
   expect(await pageOverflow()).toBeLessThanOrEqual(1);
   expect(await clippedLabels()).toEqual([]);
 
+  await page.getByRole('button', { name: '复盘', exact: true }).click();
   await page.getByRole('button', { name: '绩效复盘' }).click();
   await expect(page.getByText('净值趋势与日盈亏')).toBeVisible();
   expect(await pageOverflow()).toBeLessThanOrEqual(1);

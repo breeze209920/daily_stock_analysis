@@ -25,14 +25,15 @@ export const DEFAULT_CONSOLE_TAB = 'four-price-rank';
  * - T+0 盯盘（原「T+0监控」+「T+0预测」合并）
  * - 分钟预测（分钟级动态预测 + 开盘后预测偏差校验面板）
  * - 多股盯盘（原 TAB 条右侧常驻入口，改为页签内嵌面板）
- * - 四价强弱榜 / 行业势力图 / 选股成果 / 量化雷达
- * 「跟随交易」仍保留为 TAB 条右侧常驻入口。
+ * - 四价强弱榜 / 跟随交易 / 行业势力图 / 选股成果 / 量化雷达
+ * 「跟随交易」也已内嵌为页签，不再跳转 /sim 大模块页面。
  */
 const CONSOLE_TABS: Array<{ id: string; label: string; shortLabel: string }> = [
   { id: 't0', label: 'T+0盯盘', shortLabel: '⏱T+0' },
   { id: 'intraday', label: '分钟预测', shortLabel: '📈分钟' },
   { id: 'multi-monitor', label: '多股盯盘', shortLabel: '👁盯盘' },
   { id: 'four-price-rank', label: '四价强弱榜', shortLabel: '📊强弱' },
+  { id: 'follow', label: '跟随交易', shortLabel: '🔁跟随' },
   { id: 'industry', label: '行业势力图', shortLabel: '🏭行业' },
   { id: 'screening', label: '选股成果', shortLabel: '🎯选股' },
   { id: 'quant', label: '量化雷达', shortLabel: '📡雷达' },

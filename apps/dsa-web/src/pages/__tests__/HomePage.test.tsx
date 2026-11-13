@@ -199,10 +199,24 @@ vi.mock('../../components/sim/MultiStockMonitorPanel', () => ({
   ),
 }));
 
-// 多股盯盘打开时才取模拟账户；jsdom 下不发真实请求。
+// 多股盯盘 / 跟随交易打开时才取模拟账户；jsdom 下不发真实请求。
 vi.mock('../../api/sim', () => ({
   simApi: {
     getAccount: vi.fn().mockResolvedValue({ id: 7 }),
+    listFollowPlans: vi.fn().mockResolvedValue({
+      accountId: 7,
+      generatedAt: '2026-10-12T22:00:00',
+      tradeDate: '2026-10-12',
+      dataSource: 'market_quant',
+      budgetPerPlan: 0,
+      budgetPct: 0,
+      lotSize: 100,
+      stopLossPct: 0,
+      tolerancePct: 0,
+      equity: {},
+      plans: [],
+      followed: [],
+    }),
   },
 }));
 
@@ -2648,7 +2662,7 @@ describe('HomePage', () => {
     expect(screen.getAllByTestId('console-stock-watermark-item').length).toBeGreaterThan(1);
   });
 
-  it('多股盯盘回到 TAB 条页签，跟随交易仍是右侧常驻入口', async () => {
+  it('多股盯盘与跟随交易都内嵌为 TAB 页签，不再跳转大模块页面', async () => {
     render(
       <MemoryRouter>
         <HomePage />
@@ -2659,10 +2673,11 @@ describe('HomePage', () => {
     // 窄屏会把文案换成 emoji + 缩写（如「👁盯盘」），完整名称由 aria-label 承载
     const labels = tabs.map((tab) => tab.getAttribute('aria-label') ?? '');
     expect(labels).toContain('多股盯盘');
+    expect(labels).toContain('跟随交易');
     expect(labels).not.toContain('多股同屏盯盘');
     expect(labels).not.toContain('T+0预测');
     expect(labels).not.toContain('模拟-跟随交易');
-    // 「多股同屏」不再作为 TAB 条右侧按钮出现
+    // 「多股同屏」不再作为 TAB 条右侧按钮出现；「跟随交易」也不再是右侧常驻入口
     expect(screen.queryByRole('button', { name: '多股同屏' })).toBeNull();
 
     // 点开页签后在中控台内嵌多股 Kronos 盯盘面板，而不是跳转 /sim
@@ -2676,8 +2691,10 @@ describe('HomePage', () => {
     expect(await screen.findByTestId('multi-stock-monitor-panel')).toBeTruthy();
     expect(navigateMock).not.toHaveBeenCalledWith('/sim?tab=monitor');
 
-    fireEvent.click(screen.getByRole('button', { name: '跟随交易' }));
-    expect(navigateMock).toHaveBeenCalledWith('/sim?tab=follow');
+    // 「跟随交易」直接在当前 TAB 条内嵌展示，样式与四价强弱榜一致
+    fireEvent.click(screen.getByRole('tab', { name: '跟随交易' }));
+    expect(await screen.findByTestId('console-follow-panel')).toBeTruthy();
+    expect(navigateMock).not.toHaveBeenCalledWith('/sim?tab=follow');
   });
 
   it('中控台标题优先显示实时行情，不被报告快照价覆盖', async () => {

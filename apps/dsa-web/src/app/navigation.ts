@@ -20,8 +20,6 @@ export interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
   exact?: boolean;
   badge?: 'completion';
-  /** 低频 / 运维类入口：抽屉里额外标注，避免被误认为是日常主流程。 */
-  tag?: 'ops';
 }
 
 export interface NavSection {

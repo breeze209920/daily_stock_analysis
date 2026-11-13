@@ -181,6 +181,19 @@ export const prefetchMultiStockMonitorPanel = (): void => {
   });
 };
 
+/** 首页「跟随交易」页签：复用模拟交易页的跟随面板，随页签按需加载。 */
+const loadSimFollowPanel = () =>
+  import('../../components/sim/SimFollowPanel').then((m) => ({ default: m.SimFollowPanel }));
+
+export const SimFollowPanel = lazyHomePanel(loadSimFollowPanel, { minHeight: 320 });
+
+/** 悬停 / 聚焦「跟随交易」页签时预热 chunk，避免首次点开等待下载。 */
+export const prefetchSimFollowPanel = (): void => {
+  void loadSimFollowPanel().catch(() => {
+    /* 预取失败不影响之后的按需加载 */
+  });
+};
+
 export const StockHistoryTrendDrawer = lazyHomePanel(() =>
   import('../../components/history/StockHistoryTrendDrawer').then((m) => ({
     default: m.StockHistoryTrendDrawer,

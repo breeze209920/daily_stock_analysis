@@ -57,8 +57,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   }, []);
 
   // 选股入口依赖 AlphaSift 是否启用；按域过滤而不是把整条导航拍平。
-  // 静研堂域：跟随后端 SANCTUM_ENABLED 开关；前端 showSanctumNav 默认 false，
-  // 由后续 system-config 或单独 feature flag 驱动；未启用时整域隐藏。
+  // 禅静室域当前恒显示（showSanctumNav 固定为 true）；后端 SANCTUM_ENABLED 尚未接入前端，
+  // 后续如需开关，应在此处由 system-config 或 feature flag 驱动。
   const visibleSections = NAV_SECTIONS
     .filter((section) => showSanctumNav || section.key !== 'sanctum')
     .map((section) => ({
@@ -164,12 +164,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
                 : ''
             )}
           >
-            {!collapsed ? (
+            {!collapsed && section.items.length > 1 ? (
               <span className="px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-text">
                 {t(section.labelKey)}
               </span>
             ) : null}
-            {section.items.map(({ key, labelKey, to, icon: Icon, exact, badge, tag }) => {
+            {section.items.map(({ key, labelKey, to, icon: Icon, exact, badge }) => {
           const label = t(labelKey);
           const navLink = (
           <NavLink
@@ -192,11 +192,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
                 <Icon className={cn(itemIconClass, isActive ? 'text-[var(--nav-icon-active)]' : 'text-current')} />
                 {!collapsed ? (
                   <span className={itemLabelClass}>{label}</span>
-                ) : null}
-                {!collapsed && tag === 'ops' ? (
-                  <span className="ml-auto rounded bg-hover px-1 py-0.5 text-[9px] leading-none text-muted-text">
-                    {t('layout.nav.tag.ops')}
-                  </span>
                 ) : null}
                 {badge === 'completion' && completionBadge ? (
                   <StatusDot

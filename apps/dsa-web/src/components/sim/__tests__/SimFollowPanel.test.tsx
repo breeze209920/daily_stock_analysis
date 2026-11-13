@@ -3,17 +3,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SimFollowPanel } from '../SimFollowPanel';
 
-const { listFollowPlansMock, followPlanMock, cancelFollowPlanMock } = vi.hoisted(() => ({
-  listFollowPlansMock: vi.fn(),
-  followPlanMock: vi.fn(),
-  cancelFollowPlanMock: vi.fn(),
-}));
+const { listFollowPlansMock, followPlanMock, cancelFollowPlanMock, deleteFollowPlanMock, clearFollowPlansMock } =
+  vi.hoisted(() => ({
+    listFollowPlansMock: vi.fn(),
+    followPlanMock: vi.fn(),
+    cancelFollowPlanMock: vi.fn(),
+    deleteFollowPlanMock: vi.fn(),
+    clearFollowPlansMock: vi.fn(),
+  }));
 
 vi.mock('../../../api/sim', () => ({
   simApi: {
     listFollowPlans: listFollowPlansMock,
     followPlan: followPlanMock,
     cancelFollowPlan: cancelFollowPlanMock,
+    deleteFollowPlan: deleteFollowPlanMock,
+    clearFollowPlans: clearFollowPlansMock,
   },
 }));
 
@@ -114,6 +119,8 @@ beforeEach(() => {
     order: { id: 5, symbol: '600623', side: 'buy', orderType: 'limit', limitPrice: 8.88, quantity: 3300, status: 'pending', source: 'follow' },
   });
   cancelFollowPlanMock.mockResolvedValue({ ...FOLLOWED, status: 'cancelled', statusLabel: '已取消' });
+  deleteFollowPlanMock.mockResolvedValue({ deleted: 1 });
+  clearFollowPlansMock.mockResolvedValue({ deleted: 1 });
 });
 
 describe('SimFollowPanel 跟随交易清单', () => {
@@ -202,6 +209,32 @@ describe('SimFollowPanel 跟随交易清单', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     await waitFor(() => expect(cancelFollowPlanMock).toHaveBeenCalledWith(1, 11));
+  });
+
+  it('已结束的跟随记录可单条删除，也可一键清除已结束记录', async () => {
+    listFollowPlansMock.mockResolvedValue({
+      accountId: 1,
+      generatedAt: '2026-10-12T22:00:00',
+      tradeDate: '2026-10-12',
+      dataSource: 'market_quant',
+      budgetPerPlan: 30000,
+      budgetPct: 12,
+      lotSize: 100,
+      stopLossPct: 2,
+      tolerancePct: 0.3,
+      equity: { cash_available: 250000, equity: 250000 },
+      plans: [],
+      followed: [{ ...FOLLOWED, status: 'closed', statusLabel: '已完成', realizedPnl: 235.4 }],
+    });
+    render(<SimFollowPanel accountId={1} onChanged={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '删除 600623 跟随记录' }));
+    fireEvent.click(await screen.findByRole('button', { name: '删除' }));
+    await waitFor(() => expect(deleteFollowPlanMock).toHaveBeenCalledWith(1, 11));
+
+    fireEvent.click(await screen.findByRole('button', { name: /清除已结束/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '清除' }));
+    await waitFor(() => expect(clearFollowPlansMock).toHaveBeenCalledWith(1));
   });
 
   it('账户未就绪时不发请求', () => {

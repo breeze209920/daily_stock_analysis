@@ -22,8 +22,6 @@ export interface HomeConsoleToolbarProps {
   consoleTabs: Array<{ id: string; label: string }>;
   activeConsoleTab: string;
   onOpenConsoleTab: (id: string) => void;
-  /** TAB 条右侧常驻入口：跟随交易（多股盯盘已回到 TAB 条内） */
-  onOpenSimTab: (tab: 'follow') => void;
   /** 悬停 / 触摸 / 聚焦 tab 时的预热回调（不改变选中态） */
   onPrefetchConsoleTab?: (id: string) => void;
   hasCollapsedModule: boolean;
@@ -60,7 +58,6 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
   consoleTabs,
   activeConsoleTab,
   onOpenConsoleTab,
-  onOpenSimTab,
   onPrefetchConsoleTab,
   hasCollapsedModule,
   stockBarVisible,
@@ -113,17 +110,6 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
         activeId={activeConsoleTab}
         onChange={onOpenConsoleTab}
         onPrefetch={onPrefetchConsoleTab}
-        trailing={(
-          <div className="flex items-center gap-1 border-l border-border/50 pl-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenSimTab('follow')}
-              className="rounded-md px-2 py-0.5 text-[10px] text-muted-text transition-colors hover:bg-hover hover:text-foreground"
-            >
-              跟随交易
-            </button>
-          </div>
-        )}
       />
     </div>
 

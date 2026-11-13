@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Activity,
@@ -35,6 +35,8 @@ import { uiText } from '../i18n/translate';
 type PrimaryTab = 'desk' | 'follow' | 'monitor' | 'auto' | 'research' | 'performance' | 'capital';
 type ResearchTab = 'analysis' | 'backtest';
 type PerformanceTab = 'performance' | 'execution' | 'logs';
+type GroupKey = 'trade' | 'follow' | 'auto' | 'review';
+
 const PRIMARY_TABS: PrimaryTab[] = [
   'desk',
   'follow',
@@ -44,6 +46,61 @@ const PRIMARY_TABS: PrimaryTab[] = [
   'performance',
   'capital',
 ];
+
+/**
+ * 一级入口收敛为 4 组，二级入口按组展开：
+ * 人工交易 / 跟随计划 / 自动策略 / 绩效复盘，全部共用同一个模拟账户与撮合口径。
+ */
+const TAB_GROUPS: Array<{
+  key: GroupKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  tabs: Array<{ key: PrimaryTab; label: string; icon: React.ComponentType<{ className?: string }> }>;
+}> = [
+  {
+    key: 'trade',
+    label: '交易',
+    icon: ArrowLeftRight,
+    tabs: [
+      { key: 'desk', label: '交易台', icon: ArrowLeftRight },
+      { key: 'monitor', label: '多股盯盘', icon: MonitorUp },
+    ],
+  },
+  {
+    key: 'follow',
+    label: '跟随',
+    icon: ListChecks,
+    tabs: [{ key: 'follow', label: '跟随计划', icon: ListChecks }],
+  },
+  {
+    key: 'auto',
+    label: '自动',
+    icon: Bot,
+    tabs: [
+      { key: 'auto', label: '自动操盘', icon: Bot },
+      { key: 'research', label: '研究分析', icon: FlaskConical },
+    ],
+  },
+  {
+    key: 'review',
+    label: '复盘',
+    icon: Gauge,
+    tabs: [
+      { key: 'performance', label: '绩效复盘', icon: Gauge },
+      { key: 'capital', label: '资金账户', icon: WalletCards },
+    ],
+  },
+];
+
+const GROUP_OF_TAB: Record<PrimaryTab, GroupKey> = {
+  desk: 'trade',
+  monitor: 'trade',
+  follow: 'follow',
+  auto: 'auto',
+  research: 'auto',
+  performance: 'review',
+  capital: 'review',
+};
 
 /**
  * 模拟交易主工作台。
@@ -93,18 +150,16 @@ export const SimTradingPage: React.FC = () => {
 
   const accountId = account?.id ?? null;
 
-  const tabs = useMemo(
-    () => [
-      { key: 'desk' as const, label: '交易台', icon: ArrowLeftRight },
-      { key: 'follow' as const, label: '跟随交易', icon: ListChecks },
-      { key: 'monitor' as const, label: '多股盯盘', icon: MonitorUp },
-      { key: 'auto' as const, label: '自动操盘', icon: Bot },
-      { key: 'research' as const, label: '研究分析', icon: FlaskConical },
-      { key: 'performance' as const, label: '绩效复盘', icon: Gauge },
-      { key: 'capital' as const, label: '资金账户', icon: WalletCards },
-    ],
-    [],
-  );
+  const activeGroup = TAB_GROUPS.find((group) => group.key === GROUP_OF_TAB[activeTab]) || TAB_GROUPS[0];
+
+  const selectGroup = (key: GroupKey) => {
+    const group = TAB_GROUPS.find((item) => item.key === key);
+    if (!group) return;
+    // 进入分组时优先保留组内当前页；否则落到组内第一个入口。
+    if (!group.tabs.some((item) => item.key === activeTab)) {
+      setActiveTab(group.tabs[0].key);
+    }
+  };
 
   const renderResearch = () => (
     <div className="space-y-3">
@@ -265,29 +320,55 @@ export const SimTradingPage: React.FC = () => {
         ) : null}
 
         <nav
-          className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-lg border border-border/60 bg-card/92 p-1.5 backdrop-blur [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="sticky top-0 z-20 flex flex-col gap-1 rounded-lg border border-border/60 bg-card/92 p-1.5 backdrop-blur"
           aria-label={uiText('auto.pages.378')}
         >
-          {tabs.map((item) => {
-            const Icon = item.icon;
-            const selected = item.key === activeTab;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setActiveTab(item.key)}
-                aria-current={selected ? 'page' : undefined}
-                className={`flex h-9 min-w-[94px] flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
-                  selected
-                    ? 'bg-cyan/10 text-cyan ring-1 ring-cyan/20'
-                    : 'text-secondary-text hover:bg-hover hover:text-foreground'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+          <div className="flex gap-1">
+            {TAB_GROUPS.map((group) => {
+              const Icon = group.icon;
+              const selected = group.key === activeGroup.key;
+              return (
+                <button
+                  key={group.key}
+                  type="button"
+                  onClick={() => selectGroup(group.key)}
+                  aria-current={selected ? 'page' : undefined}
+                  className={`flex h-9 min-w-[86px] flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                    selected
+                      ? 'bg-cyan/10 text-cyan ring-1 ring-cyan/20'
+                      : 'text-secondary-text hover:bg-hover hover:text-foreground'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{group.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {activeGroup.tabs.length > 1 ? (
+            <div className="flex gap-1 overflow-x-auto pl-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {activeGroup.tabs.map((item) => {
+                const Icon = item.icon;
+                const selected = item.key === activeTab;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setActiveTab(item.key)}
+                    aria-current={selected ? 'page' : undefined}
+                    className={`inline-flex h-7 min-w-max items-center gap-1 rounded px-2.5 text-[11px] font-medium transition-colors ${
+                      selected
+                        ? 'bg-background text-foreground ring-1 ring-border/70'
+                        : 'text-muted-text hover:text-foreground'
+                    }`}
+                  >
+                    <Icon className="h-3 w-3 shrink-0" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </nav>
 
         <div>{renderActive()}</div>

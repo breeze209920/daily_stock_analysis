@@ -2,6 +2,7 @@ import { expect, test, type Locator } from '@playwright/test';
 
 const enabled = process.env.DSA_NAV_SMOKE === '1';
 const baseURL = process.env.DSA_NAV_BASE_URL;
+const smokePassword = process.env.DSA_WEB_SMOKE_PASSWORD;
 
 test.skip(!enabled, 'Set DSA_NAV_SMOKE=1 to run local navigation timing checks.');
 test.setTimeout(300_000);
@@ -26,6 +27,37 @@ async function dismissDeviceNoticeIfPresent(page: import('@playwright/test').Pag
   if (await confirm.isVisible({ timeout: 1_500 }).catch(() => false)) {
     await confirm.click();
   }
+}
+
+/**
+ * 受保护路由（问股 / 持仓 / 模拟 / 禅静室）需要登录会话。
+ * 本地 http 下 trial 会话 cookie 带 Secure 标记不会被回传，因此优先用密码登录；
+ * 未提供密码时退回 trial 流程（HTTPS 实例可用）。
+ */
+async function loginWithPassword(page: import('@playwright/test').Page) {
+  await page.goto('/login');
+  await page.waitForLoadState('domcontentloaded');
+
+  const homeLink = page.getByRole('link', { name: '首页' });
+  if (await homeLink.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    return;
+  }
+
+  const passwordInput = page.locator('#password');
+  const submitButton = page.getByRole('button', { name: /授权进入工作台|完成设置并登录/ });
+  await expect(passwordInput).toBeVisible({ timeout: 10_000 });
+  await passwordInput.fill(smokePassword!);
+
+  await Promise.all([
+    page.waitForResponse(
+      (response) => response.url().includes('/api/v1/auth/login') && response.status() === 200,
+      { timeout: 15_000 },
+    ),
+    submitButton.click(),
+  ]);
+
+  await page.waitForURL('/', { timeout: 15_000 });
+  await page.waitForLoadState('domcontentloaded');
 }
 
 test('navigation timings and runtime issues', async ({ page }, testInfo) => {
@@ -85,11 +117,15 @@ test('navigation timings and runtime issues', async ({ page }, testInfo) => {
     pageErrors.push(error.stack || error.message);
   });
 
-  const trial = await page.request.post('/api/v1/platform/auth/trial', {
-    data: { machine_code: machineCode },
-    headers: { 'X-Device-Machine-Code': machineCode },
-  });
-  expect(trial.ok(), await trial.text()).toBeTruthy();
+  if (smokePassword) {
+    await loginWithPassword(page);
+  } else {
+    const trial = await page.request.post('/api/v1/platform/auth/trial', {
+      data: { machine_code: machineCode },
+      headers: { 'X-Device-Machine-Code': machineCode },
+    });
+    expect(trial.ok(), await trial.text()).toBeTruthy();
+  }
 
   const measure = async (label: string, action: () => Promise<void>, ready: Locator) => {
     currentLabel = label;

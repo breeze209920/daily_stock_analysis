@@ -485,6 +485,37 @@ class FollowPlanService:
             session.flush()
             return serialize_plan(row)
 
+    def delete(self, *, account_id: int, user_id: int, plan_id: int) -> dict[str, Any]:
+        """删除一条**已结束**的跟随记录（进行中的计划必须先取消）。
+
+        只删 ``sim_follow_plans`` 里的展示记录，历史委托与成交保留在 ``sim_orders`` /
+        ``sim_trades``，因此删除不会篡改账户资金、持仓和绩效台账。
+        """
+        with self._database.transaction(immediate=True) as session:
+            row = self._require_row(session, account_id=account_id, user_id=user_id, plan_id=plan_id)
+            if str(row.status) in ACTIVE_STATUSES:
+                raise SimOrderError(
+                    "plan_active", "进行中的跟随计划请先取消，再删除记录", status_code=409
+                )
+            session.delete(row)
+        return {"deleted": 1, "plan_id": int(plan_id)}
+
+    def clear(self, *, account_id: int, user_id: int) -> dict[str, Any]:
+        """清除本账户所有**已结束**（已完成 / 已取消）的跟随记录，进行中的计划保留。"""
+        with self._database.transaction(immediate=True) as session:
+            rows = list(
+                session.scalars(
+                    select(SimFollowPlan).where(
+                        SimFollowPlan.account_id == int(account_id),
+                        SimFollowPlan.user_id == int(user_id),
+                        ~SimFollowPlan.status.in_(ACTIVE_STATUSES),
+                    )
+                ).all()
+            )
+            for row in rows:
+                session.delete(row)
+        return {"deleted": len(rows)}
+
     # ---- 自动卖出 ----
     def sweep(
         self,

@@ -33,6 +33,7 @@ from api.v1.schemas.sim import (
     SimCashAdjustRequest,
     SimCashLedgerItem,
     SimEquityCurveResponse,
+    SimFollowDeleteResponse,
     SimFollowExecuteResponse,
     SimFollowPlanItem,
     SimFollowPlanListResponse,
@@ -78,7 +79,6 @@ from src.sim_trading.universe import (
     four_price_align_enabled,
     four_price_rank_meta,
     risk_limits,
-    select_candidates,
     select_candidates_cached,
     snapshot_meta,
 )
@@ -481,6 +481,7 @@ def _t0_overview(account_id: int, user_id: int) -> dict:
 # /account/auto 是首屏必调的状态接口，但内部要跑榜单聚合 + 候选精选（秒级到分钟级）。
 # 15 秒内复用同一份结果；start/stop/config 修改时主动失效。
 _AUTO_STATUS_CACHE = TTLCache(ttl_seconds=30, max_entries=64)
+
 
 @router.get("/account/auto", response_model=SimAutoStatusResponse)
 def get_auto_status(actor=Depends(require_platform_user)) -> SimAutoStatusResponse:
@@ -951,6 +952,46 @@ async def cancel_follow_plan(
         _raise(exc)
         raise
     return SimFollowPlanItem(**row)
+
+
+@router.delete(
+    "/accounts/{account_id}/follow-plans/{plan_id}", response_model=SimFollowDeleteResponse
+)
+async def delete_follow_plan(
+    account_id: int,
+    plan_id: int,
+    actor=Depends(require_platform_user),
+) -> SimFollowDeleteResponse:
+    """删除一条已结束的跟随记录；进行中的计划需先取消。"""
+    try:
+        result = await asyncio.to_thread(
+            FollowPlanService().delete,
+            account_id=account_id,
+            user_id=int(actor.id),
+            plan_id=plan_id,
+        )
+    except SimAccountError as exc:
+        _raise(exc)
+        raise
+    return SimFollowDeleteResponse(**result)
+
+
+@router.delete("/accounts/{account_id}/follow-plans", response_model=SimFollowDeleteResponse)
+async def clear_follow_plans(
+    account_id: int,
+    actor=Depends(require_platform_user),
+) -> SimFollowDeleteResponse:
+    """一键清除已结束（已完成 / 已取消）的跟随记录，进行中的计划保留。"""
+    try:
+        result = await asyncio.to_thread(
+            FollowPlanService().clear,
+            account_id=account_id,
+            user_id=int(actor.id),
+        )
+    except SimAccountError as exc:
+        _raise(exc)
+        raise
+    return SimFollowDeleteResponse(**result)
 
 
 @router.get("/accounts/{account_id}/trades", response_model=list[SimTradeItem])

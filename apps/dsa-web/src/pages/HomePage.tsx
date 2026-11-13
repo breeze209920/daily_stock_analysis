@@ -29,7 +29,7 @@ import { HomeSidebarLayout } from './home/HomeSidebarLayout';
 import { HomeConsoleToolbar } from './home/HomeConsoleToolbar';
 import { ModuleCollapse } from './home/homeConsoleUi';
 import type { RunFlowDrawerState } from './home/HomeOverlays';
-import { HomePanelSkeleton, prefetchMultiStockMonitorPanel } from './home/lazyHomePanels';
+import { HomePanelSkeleton, prefetchMultiStockMonitorPanel, prefetchSimFollowPanel } from './home/lazyHomePanels';
 import { HomeSidebarContent } from './home/HomeSidebarContent';
 import {
   useHomeConsoleNavigation,
@@ -337,6 +337,7 @@ const HomePage: React.FC = () => {
   const handlePrefetchConsoleTab = useCallback((id: string) => {
     if (id === 't0') prefetchT0Console();
     if (id === 'multi-monitor') prefetchMultiStockMonitorPanel();
+    if (id === 'follow') prefetchSimFollowPanel();
   }, []);
 
   const {
@@ -1131,7 +1132,6 @@ const HomePage: React.FC = () => {
               consoleTabs={consoleTabs}
               activeConsoleTab={activeConsoleTab}
               onOpenConsoleTab={openConsoleTab}
-              onOpenSimTab={(tab) => navigate(`/sim?tab=${tab}`)}
               onPrefetchConsoleTab={handlePrefetchConsoleTab}
               hasCollapsedModule={hasCollapsedModule}
               stockBarVisible={stockBarVisible}

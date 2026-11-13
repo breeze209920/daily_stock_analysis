@@ -266,3 +266,27 @@ def test_expired_buy_is_cancelled_and_reviewed(env):
     assert "失效" in rows[0].note
     listing = service.list_plans(account_id=account_id, user_id=7)
     assert listing["followed"][0]["status_label"] == "已取消"
+
+
+def test_delete_and_clear_finished_follow_records(env):
+    """已结束记录可单条删除/一键清除；进行中的计划必须先取消。"""
+    service, account_id = env["service"], env["account_id"]
+    plan_id = service.follow(account_id=account_id, user_id=7, symbol="600623")["plan"]["id"]
+
+    # 进行中直接删除会被拦下，避免留下无人处理的挂单
+    with pytest.raises(Exception) as excinfo:
+        service.delete(account_id=account_id, user_id=7, plan_id=plan_id)
+    assert getattr(excinfo.value, "status_code", None) == 409
+    # 一键清除只处理已结束记录，进行中的保留
+    assert service.clear(account_id=account_id, user_id=7)["deleted"] == 0
+    assert len(service._followed_rows(account_id=account_id, user_id=7)) == 1
+
+    service.cancel(account_id=account_id, user_id=7, plan_id=plan_id)
+    assert service.clear(account_id=account_id, user_id=7)["deleted"] == 1
+    assert service._followed_rows(account_id=account_id, user_id=7) == []
+
+    # 记录删掉后可以重新跟随同一标的（唯一键不再被历史记录占住）
+    again_id = service.follow(account_id=account_id, user_id=7, symbol="600623")["plan"]["id"]
+    service.cancel(account_id=account_id, user_id=7, plan_id=again_id)
+    assert service.delete(account_id=account_id, user_id=7, plan_id=again_id)["deleted"] == 1
+    assert service._followed_rows(account_id=account_id, user_id=7) == []

@@ -385,6 +385,22 @@ export const simApi = {
     return toCamelCase<SimFollowPlanItem>(res.data);
   },
 
+  /** 删除一条已结束的跟随记录（进行中需先取消） */
+  async deleteFollowPlan(accountId: number, planId: number): Promise<{ deleted: number }> {
+    const res = await apiClient.delete<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/follow-plans/${planId}`,
+    );
+    return toCamelCase<{ deleted: number }>(res.data);
+  },
+
+  /** 清除全部已结束（已完成 / 已取消）的跟随记录 */
+  async clearFollowPlans(accountId: number): Promise<{ deleted: number }> {
+    const res = await apiClient.delete<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/follow-plans`,
+    );
+    return toCamelCase<{ deleted: number }>(res.data);
+  },
+
   // ---- 绩效 / 干预 ----
   async equityCurve(accountId: number, limit = 500): Promise<SimEquityCurve> {
     const res = await apiClient.get<Record<string, unknown>>(

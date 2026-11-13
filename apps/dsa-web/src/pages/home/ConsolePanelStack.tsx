@@ -1,8 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type React from 'react';
 import useSWR from 'swr';
+import { RefreshCw } from 'lucide-react';
 import { ErrorBoundary } from '../../components/common/ErrorBoundary';
 import { simApi } from '../../api/sim';
+import { cn } from '../../utils/cn';
 import type { MarketReviewPayload, ReportLanguage, SectorRankings } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 import {
@@ -19,6 +21,7 @@ import {
   MultiStockMonitorPanel,
   PreMarketAnalysisPanel,
   SectorHeatmap,
+  SimFollowPanel,
   T0WatchlistPanel,
   prefetchIndustryForceGalaxyPanel,
   prefetchMarketForceMapPanel,
@@ -37,6 +40,54 @@ const ConsoleMultiStockMonitorPanel: React.FC = () => {
     shouldRetryOnError: false,
   });
   return <MultiStockMonitorPanel accountId={account?.id ?? null} />;
+};
+
+/**
+ * 「跟随交易」页签：与四价强弱榜同款卡片外壳（标题 + 账户徽标 + 刷新），
+ * 面板本体复用模拟交易页的 SimFollowPanel，共用 'sim-account' 账户。
+ */
+const ConsoleFollowPanel: React.FC = () => {
+  const { data: account, isValidating, mutate } = useSWR('sim-account', () => simApi.getAccount(), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  });
+  const [refreshToken, setRefreshToken] = useState(0);
+  return (
+    <div className="dashboard-card p-2.5 md:p-3" data-testid="console-follow-panel">
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 truncate text-sm font-bold text-foreground">跟随交易</span>
+        <span className="shrink-0 rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-text">
+          {account?.id ? `模拟账户 #${account.id}` : '模拟账户未就绪'}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setRefreshToken((value) => value + 1);
+              void mutate();
+            }}
+            aria-label="刷新跟随交易"
+            className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
+          >
+            <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} />
+          </button>
+        </div>
+      </div>
+      <div className="mt-2">
+        {account?.id ? (
+          <SimFollowPanel
+            accountId={account.id}
+            onChanged={() => mutate()}
+            refreshToken={refreshToken}
+          />
+        ) : (
+          <p className="rounded-xl border border-border/60 bg-background/35 p-4 text-center text-xs text-muted-text">
+            模拟账户准备中，稍后自动刷新。
+          </p>
+        )}
+      </div>
+    </div>
+  );
 };
 
 /**
@@ -163,6 +214,16 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
         <div className="mb-2 transition-all duration-300 ease-in-out">
           <FourPriceRankPanel onSelectStock={onSelectStock} />
         </div>
+      </ModuleCollapse>
+
+      <ModuleCollapse name="follow" visible={activeConsoleTab === 'follow'}>
+        {tabActivated('follow') ? (
+          <div ref={setConsoleModuleRef('follow')} className="mb-2 transition-all duration-300 ease-in-out">
+            <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">跟随交易加载失败</div>}>
+              <ConsoleFollowPanel />
+            </ErrorBoundary>
+          </div>
+        ) : null}
       </ModuleCollapse>
 
       <ModuleCollapse

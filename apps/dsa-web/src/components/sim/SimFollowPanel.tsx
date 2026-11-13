@@ -1,8 +1,9 @@
 import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, ListChecks, RefreshCw, ScrollText, Target, TrendingUp } from 'lucide-react';
+import { AlertTriangle, ListChecks, RefreshCw, ScrollText, Target, Trash2, TrendingUp } from 'lucide-react';
 import { simApi } from '../../api/sim';
 import { Button } from '../common/Button';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { InlineAlert } from '../common/InlineAlert';
 import { Input } from '../common/Input';
 import { Modal } from '../common/Modal';
@@ -15,6 +16,8 @@ import { uiText } from '../../i18n/translate';
 interface SimFollowPanelProps {
   accountId: number | null;
   onChanged: () => Promise<void> | void;
+  /** 外部刷新信号：变化时重新拉取清单（用于中控台页签的刷新按钮） */
+  refreshToken?: number;
 }
 
 const STATUS_TONE: Record<string, string> = {
@@ -180,7 +183,7 @@ const PlanDetail: React.FC<{
  * 一眼看到「跟什么、买在哪、卖在哪、为什么、多大风险」，确认后一键按预设参数执行：
  * 买入 → 次一交易日自动挂卖单（详见后端 src/sim_trading/follow_plans.py）。
  */
-export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onChanged }) => {
+export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onChanged, refreshToken = 0 }) => {
   const [payload, setPayload] = useState<SimFollowPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -189,6 +192,8 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
   const [confirming, setConfirming] = useState<SimFollowPreset | null>(null);
   const [lots, setLots] = useState(1);
   const [detail, setDetail] = useState<SimFollowPlanItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SimFollowPlanItem | null>(null);
+  const [clearOpen, setClearOpen] = useState(false);
   const load = useCallback(async () => {
     if (!accountId) {
       setPayload(null);
@@ -209,7 +214,7 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshToken]);
 
   const openConfirm = (plan: SimFollowPreset) => {
     setNotice(null);
@@ -253,6 +258,40 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
     }
   };
 
+  const deletePlan = async () => {
+    if (!accountId || !deleteTarget) return;
+    setBusy(true);
+    try {
+      await simApi.deleteFollowPlan(accountId, deleteTarget.id);
+      setNotice(`${deleteTarget.symbol} 的跟随记录已删除。`);
+      setDeleteTarget(null);
+      await load();
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除失败');
+      setDeleteTarget(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearFinished = async () => {
+    if (!accountId) return;
+    setBusy(true);
+    try {
+      const result = await simApi.clearFollowPlans(accountId);
+      setNotice(result.deleted ? `已清除 ${result.deleted} 条已结束记录。` : '没有可清除的已结束记录。');
+      setClearOpen(false);
+      await load();
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '清除失败');
+      setClearOpen(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!accountId) {
     return (
       <SimSection title={uiText('auto.components.2306')} subtitle={uiText('auto.components.2307')} icon={ListChecks}>
@@ -265,6 +304,7 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
   const activeCount = (payload?.followed || []).filter((item) =>
     ['following', 'holding', 'selling'].includes(item.status),
   ).length;
+  const finishedCount = (payload?.followed || []).length - activeCount;
 
   return (
     <div className="space-y-3">
@@ -367,12 +407,22 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
         subtitle={uiText('auto.components.2313')}
         icon={TrendingUp}
         bodyClassName="pt-2"
+        actions={
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy || finishedCount <= 0}
+            onClick={() => setClearOpen(true)}
+          >
+            <Trash2 className="mr-1 h-3.5 w-3.5" /> 清除已结束{finishedCount > 0 ? `（${finishedCount}）` : ''}
+          </Button>
+        }
       >
         <DataTable
-          head={['标的', '状态', '买入价', '成交买入', '卖出价', '成交卖出', '买入日 / 卖出日', '已实现盈亏', '备注', '操作']}
+          head={['标的', '状态', '买入（计划 / 成交）', '卖出（计划 / 成交）', '买入日 / 卖出日', '已实现盈亏', '备注', '操作']}
           isEmpty={!payload?.followed.length}
           empty="还没有跟随记录；在上方清单点「跟随」即可按预设参数执行。"
-          minWidthClass="min-w-[1020px]"
+          minWidthClass="min-w-[860px]"
         >
           {(payload?.followed || []).map((item) => (
             <Row key={item.id}>
@@ -384,10 +434,14 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
                   {item.statusLabel}
                 </span>
               </Cell>
-              <Cell className="font-mono tabular-nums">{fmtPrice(item.buyPrice)}</Cell>
-              <Cell className="font-mono tabular-nums">{item.filledBuyPrice ? fmtPrice(item.filledBuyPrice) : '--'}</Cell>
-              <Cell className="font-mono tabular-nums">{fmtPrice(item.sellPrice)}</Cell>
-              <Cell className="font-mono tabular-nums">{item.filledSellPrice ? fmtPrice(item.filledSellPrice) : '--'}</Cell>
+              <Cell className="font-mono tabular-nums">
+                {fmtPrice(item.buyPrice)}
+                {item.filledBuyPrice ? <span className="text-muted-text"> → {fmtPrice(item.filledBuyPrice)}</span> : null}
+              </Cell>
+              <Cell className="font-mono tabular-nums">
+                {fmtPrice(item.sellPrice)}
+                {item.filledSellPrice ? <span className="text-muted-text"> → {fmtPrice(item.filledSellPrice)}</span> : null}
+              </Cell>
               <Cell className="font-mono text-caption tabular-nums">
                 {planDate(item.buyTargetDate)} / {planDate(item.sellTargetDate)}
               </Cell>
@@ -404,7 +458,17 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
                     <Button size="xsm" variant="secondary" disabled={busy} onClick={() => void cancelPlan(item)}>
                       {uiText('auto.components.295')}
                     </Button>
-                  ) : null}
+                  ) : (
+                    <Button
+                      size="xsm"
+                      variant="ghost"
+                      disabled={busy}
+                      aria-label={`删除 ${item.symbol} 跟随记录`}
+                      onClick={() => setDeleteTarget(item)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                 </div>
               </Cell>
             </Row>
@@ -470,6 +534,32 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
           </div>
         ) : null}
       </Modal>
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        title="删除跟随记录"
+        message={`确认删除 ${deleteTarget?.symbol || ''} ${deleteTarget?.name || ''} 这条跟随记录？只清掉记录列表，历史委托与成交仍保留。`}
+        confirmText={busy ? '删除中…' : '删除'}
+        isDanger
+        confirmDisabled={busy}
+        onCancel={() => {
+          if (!busy) setDeleteTarget(null);
+        }}
+        onConfirm={() => void deletePlan()}
+      />
+
+      <ConfirmDialog
+        isOpen={clearOpen}
+        title="清除已结束记录"
+        message={`确认清除 ${finishedCount} 条已完成 / 已取消的跟随记录？进行中的计划会保留，历史委托与成交不受影响。`}
+        confirmText={busy ? '清除中…' : '清除'}
+        isDanger
+        confirmDisabled={busy}
+        onCancel={() => {
+          if (!busy) setClearOpen(false);
+        }}
+        onConfirm={() => void clearFinished()}
+      />
     </div>
   );
 };
