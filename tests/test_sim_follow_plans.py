@@ -290,3 +290,64 @@ def test_delete_and_clear_finished_follow_records(env):
     service.cancel(account_id=account_id, user_id=7, plan_id=again_id)
     assert service.delete(account_id=account_id, user_id=7, plan_id=again_id)["deleted"] == 1
     assert service._followed_rows(account_id=account_id, user_id=7) == []
+
+
+# ---------------------------------------------------------------------------
+# 计划买入价 vs 最新现价：更低现价触发替换
+# ---------------------------------------------------------------------------
+
+
+def _follow_with_close(env, monkeypatch, close: float) -> dict:
+    monkeypatch.setattr(
+        "src.sim_trading.follow_plans.select_candidates_cached",
+        lambda **_: [{**_candidate(), "close": close}],
+    )
+    return env["service"].follow(account_id=env["account_id"], user_id=7, symbol="600623")
+
+
+def test_follow_uses_lower_market_price_below_plan(env, monkeypatch, caplog):
+    """现价低于计划价（阈值内）→ 用现价挂单，快照保留完整价格链路。"""
+    with caplog.at_level("INFO", logger="src.sim_trading.follow_plans"):
+        result = _follow_with_close(env, monkeypatch, 8.60)
+
+    assert result["order"]["limit_price"] == 8.60
+    assert result["price_adjustment"] == {
+        "planned_price": 8.89,
+        "market_price": 8.60,
+        "executed_price": 8.60,
+        "adjusted": True,
+        "guarded": False,
+        "deviation_pct": 3.26,
+        "reason": "现价低于计划价 3.26%，按更低现价执行",
+    }
+    assert float(result["plan"]["buy_price"]) == 8.60
+    preset = result["plan"]["preset"]
+    assert preset["planned_buy_price"] == 8.89
+    assert preset["execution_price"] == 8.60
+    assert preset["buy_amount"] == round(8.60 * preset["buy_quantity"], 2)
+    assert "价格下调" in caplog.text and "计划价=8.89" in caplog.text and "执行价=8.60" in caplog.text
+    assert "计划价 8.89" in result["order"]["reason"]
+
+
+def test_follow_keeps_plan_price_when_market_price_equal(env, monkeypatch):
+    """现价等于计划价 → 不做替换，按计划价挂单。"""
+    result = _follow_with_close(env, monkeypatch, 8.89)
+
+    assert result["order"]["limit_price"] == 8.89
+    assert result["price_adjustment"]["adjusted"] is False
+    assert result["price_adjustment"]["guarded"] is False
+    assert float(result["plan"]["buy_price"]) == 8.89
+    assert result["plan"]["preset"]["execution_price"] == 8.89
+
+
+def test_follow_ignores_abnormal_price_dive(env, monkeypatch, caplog):
+    """现价瞬间跳水超过阈值 → 判定异常，沿用计划价并告警。"""
+    with caplog.at_level("WARNING", logger="src.sim_trading.follow_plans"):
+        result = _follow_with_close(env, monkeypatch, 8.00)
+
+    assert result["order"]["limit_price"] == 8.89
+    assert result["price_adjustment"]["adjusted"] is False
+    assert result["price_adjustment"]["guarded"] is True
+    assert float(result["plan"]["buy_price"]) == 8.89
+    assert "异常低价保护" in caplog.text and "触发现价=8.00" in caplog.text
+    assert "异常低价" in result["plan"]["note"]

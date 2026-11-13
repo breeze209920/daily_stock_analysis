@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **跟随计划买入按更低现价执行**（`src/sim_trading/follow_plans.py`、`src/sim_trading/price_trigger.py`）：下单前比对计划买价与清单现价，现价更低且偏离在阈值内时改用现价挂单，偏离超过 `SIM_FOLLOW_PRICE_GUARD_PCT`（默认 5%）判定异常低价并沿用计划价；快照与日志记录计划价、触发现价、执行价及偏离比例。
 - [改进] **移除交易平台交易业务**（`apps/dsa-web/src/pages/TradingPlatformPage.tsx`、`api/v1/endpoints/platform_*.py`、`src/stock_platform/`）：删除交易平台页面、订单/券商/策略回测/资金/标的池/行情中控台等相关接口与实现；保留多用户登录、会话、许可与按用户数据隔离，禅静室、记事本、同步能力不受影响。
 - [改进] **移除暗盘交易模块**（`apps/dsa-web/src/pages/ShadowTradingPage.tsx`、`src/services/shadow_trading_service.py`、`api/v1/endpoints/shadow_trading.py`）：删除暗盘模拟建仓/平仓、暗盘页面与风险敞口组件，持仓页不再展示暗盘敞口。
 - [改进] **移除网格与解套系统**（`apps/dsa-web/src/pages/GridStrategyPage.tsx`、`src/services/grid_strategy.py`、`api/v1/endpoints/grid.py`）：删除网格页面、接口、策略适配器与批处理引擎中的网格档位生成。

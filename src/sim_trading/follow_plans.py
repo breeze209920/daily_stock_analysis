@@ -39,6 +39,7 @@ from src.sim_trading.prediction_levels import (
     DEFAULT_SELL_TOL_PCT,
     _round_tick,
 )
+from src.sim_trading.price_trigger import resolve_buy_price
 from src.sim_trading.universe import (
     risk_limits,
     select_candidates_cached,
@@ -395,12 +396,32 @@ class FollowPlanService:
             )
 
         buy_price = _num(preset["buy_price"])
+        decision = resolve_buy_price(buy_price, _num(preset.get("close")))
+        execution_price = decision.executed_price
+        if decision.adjusted:
+            logger.info(
+                "跟随计划价格下调 symbol=%s 计划价=%.2f 触发现价=%.2f 执行价=%.2f 偏离=%.2f%%",
+                code,
+                decision.planned_price,
+                decision.market_price,
+                decision.executed_price,
+                decision.deviation_pct,
+            )
+        elif decision.guarded:
+            logger.warning(
+                "跟随计划异常低价保护 symbol=%s 计划价=%.2f 触发现价=%.2f 偏离=%.2f%% 执行价=%.2f",
+                code,
+                decision.planned_price,
+                decision.market_price,
+                decision.deviation_pct,
+                decision.executed_price,
+            )
         default_qty = float(preset["buy_quantity"])
         wanted = default_qty if quantity is None else _num(quantity, default_qty)
         lots = max(0, int(wanted // LOT_SIZE))
         if lots <= 0:
             raise SimOrderError("invalid_quantity", "跟随数量至少 1 手（100 股）")
-        affordable = _lot_quantity(cash, buy_price)
+        affordable = _lot_quantity(cash, execution_price)
         if affordable <= 0:
             raise SimOrderError(
                 "insufficient_funds", "可用资金不足，买不到 1 手（100 股）", status_code=409
@@ -430,8 +451,11 @@ class FollowPlanService:
         sell_price = _num(preset["sell_price"])
         preset = {
             **preset,
+            "planned_buy_price": round(buy_price, 2),
+            "execution_price": round(execution_price, 2),
+            "price_adjustment": decision.as_dict(),
             "buy_quantity": final_qty,
-            "buy_amount": round(buy_price * final_qty, 2),
+            "buy_amount": round(execution_price * final_qty, 2),
             "sell_amount": round(sell_price * final_qty, 2),
         }
         order = self._orders.place_order(
@@ -441,10 +465,13 @@ class FollowPlanService:
             side="buy",
             quantity=final_qty,
             order_type="limit",
-            limit_price=buy_price,
+            limit_price=execution_price,
             effective_date=buy_target,
             source="follow",
-            reason=f"跟随计划：{buy_price:.2f} 买入，次日 {sell_price:.2f} 抛出",
+            reason=(
+                f"跟随计划：{execution_price:.2f} 买入"
+                f"（计划价 {buy_price:.2f}），次日 {sell_price:.2f} 抛出"
+            ),
             name=str(preset.get("name") or ""),
         )
         saved = self._save(
@@ -452,7 +479,7 @@ class FollowPlanService:
             user_id=user_id,
             preset=preset,
             market=str(candidate.get("market") or "cn"),
-            buy_price=buy_price,
+            buy_price=execution_price,
             buy_quantity=final_qty,
             sell_price=sell_price,
             stop_price=_num(preset["stop_price"]),
@@ -460,8 +487,9 @@ class FollowPlanService:
             sell_target_date=next_trading_day(date.fromisoformat(buy_target)).isoformat(),
             source=str(preset.get("pred_source") or ""),
             buy_order_id=int(order.get("id") or 0),
+            note=decision.reason if decision.adjusted or decision.guarded else "",
         )
-        return {"plan": serialize_plan(saved), "order": order}
+        return {"plan": serialize_plan(saved), "order": order, "price_adjustment": decision.as_dict()}
 
     def cancel(self, *, account_id: int, user_id: int, plan_id: int) -> dict[str, Any]:
         """取消跟随：撤掉还没成交的挂单，并把计划标记为已取消。"""
