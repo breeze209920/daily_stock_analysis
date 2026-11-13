@@ -845,16 +845,7 @@ def run_full_analysis(
                     except Exception as e:
                         logger.warning(f"预测榜单自动验证异常: {e}")
 
-                    # 2. 暗盘模拟建仓 (P2: Shadow Trading)
-                    try:
-                        from src.services.shadow_trading_service import ShadowTradingService
-                        shadow_svc = ShadowTradingService()
-                        shadow_svc.sync_shadow_trades_from_predictions()
-                        shadow_svc.sync_shadow_sells_from_predictions()
-                    except Exception as e:
-                        logger.warning(f"暗盘模拟建仓/平仓异常: {e}")
-
-                    # 3. 验证锁定对账 (Locked Stocks, including SHADOW)
+                    # 2. 验证锁定对账 (Locked Stocks)
                     try:
                         ls_repo = get_locked_stock_repo()
                         stock_repo = get_stock_repo()

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""模拟交易平台的 A 股「当日可否成交」规则：涨跌停与停牌。
+"""模拟盘的 A 股「当日可否成交」规则：涨跌停与停牌。
 
 涨跌停的板块规则统一走 ``src/core/price_limit.py``，不在此重复实现：
 
@@ -17,8 +17,6 @@
 
 平台把沪深京三市统一归入 ``market="cn"``（见 ``instruments.normalize_market``），
 北交所的差别只体现在 ``src/core/price_limit.py`` 给出的 ±30% 上限上。
-
-T+1 不在本模块：它依赖成交记录（当日买入数量），在 ``OrderService`` 下单时强制。
 """
 
 from __future__ import annotations

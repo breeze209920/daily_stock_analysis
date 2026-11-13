@@ -35,7 +35,6 @@ from src.core.factors.volatility_factors import VolatilityFactorProvider
 from src.core.factors.volume_price_factors import VolumePriceFactorProvider
 from src.core.kline_predictor import KLinePredictor
 from src.reports.local_narrative_generator import LocalNarrativeGenerator
-from src.services.grid_strategy import GridStrategyService
 from src.services.quant.quant_scoring_aggregator import QuantScoringAggregator
 from src.stock_analyzer import StockTrendAnalyzer
 
@@ -112,7 +111,6 @@ def run_single_stock_benchmark(iterations: int = 100) -> Dict[str, Any]:
     pattern_recognizer = PatternRecognizer()
     kline_predictor = KLinePredictor()
     quant_aggregator = QuantScoringAggregator()
-    grid_service = GridStrategyService()
     narrative_generator = LocalNarrativeGenerator(default_language="zh")
     df = generate_mock_stock_df("600519", n=120)
     durations_ms: List[float] = []
@@ -138,10 +136,7 @@ def run_single_stock_benchmark(iterations: int = 100) -> Dict[str, Any]:
         # 3. 量化打分
         quant_res = quant_aggregator.calculate_score("600519", trend_result=trend_res, daily_df=df)
 
-        # 4. 做T网格
-        grid_res = grid_service.generate_grid_strategy("600519", df, float(df["close"].iloc[-1]), 50000.0)
-
-        # 5. 本地研报生成
+        # 4. 本地研报生成
         narrative = narrative_generator.generate_narrative(
             code="600519",
             name="贵州茅台",
@@ -164,7 +159,6 @@ def run_single_stock_benchmark(iterations: int = 100) -> Dict[str, Any]:
         "p99_ms": round(float(np.percentile(durations, 99)), 2),
         "max_ms": round(float(np.max(durations)), 2),
         "sample_narrative": narrative,
-        "sample_grid": grid_res,
     }
 
 

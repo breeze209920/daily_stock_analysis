@@ -187,7 +187,7 @@ def _credential_key() -> bytes:
     configured = (os.getenv("STOCK_PLATFORM_CREDENTIAL_KEY") or "").strip()
     if not configured:
         raise RuntimeError(
-            "STOCK_PLATFORM_CREDENTIAL_KEY is required to save broker credentials"
+            "STOCK_PLATFORM_CREDENTIAL_KEY is required to save sensitive settings"
         )
     try:
         decoded = base64.urlsafe_b64decode(configured.encode("ascii"))

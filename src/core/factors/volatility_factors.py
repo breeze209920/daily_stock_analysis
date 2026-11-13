@@ -50,7 +50,7 @@ class VolatilityFactorProvider(BaseFactorProvider):
         c_val = float(close.iloc[-1])
 
         # 1. ATR 14（Wilder 口径，见 src.utils.indicators.atr）
-        # 经 shared_atr：与 stock_analyzer / kline_predictor / grid_strategy 的 ATR(14)
+        # 经 shared_atr：与 stock_analyzer / kline_predictor 的 ATR(14)
         # 同源同参，整条链路只算一次
         atr14 = float(shared_atr(high, low, close, 14)[-1])
         atr_pct = (atr14 / c_val * 100.0) if c_val > 0 else 0.0

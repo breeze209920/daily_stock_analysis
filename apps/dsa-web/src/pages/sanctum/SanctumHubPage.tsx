@@ -21,7 +21,6 @@ import {
   type OnlineUser,
 } from '../../api/sanctum';
 import {
-  AppPage,
   Button,
   EmptyState,
   PageHeader,
@@ -282,7 +281,7 @@ export const SanctumHubPage: React.FC = () => {
   const hasActiveChat = !!activeSessionId;
 
   return (
-    <AppPage>
+    <>
       <PageHeader
         title="禅静室 · 在线禅修"
         description={
@@ -632,7 +631,7 @@ export const SanctumHubPage: React.FC = () => {
           ) : null}
         </div>
       </div>
-    </AppPage>
+    </>
   );
 };
 

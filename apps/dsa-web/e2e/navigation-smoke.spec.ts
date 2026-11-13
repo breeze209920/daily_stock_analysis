@@ -121,16 +121,15 @@ test('navigation timings and runtime issues', async ({ page }, testInfo) => {
   await measure('工具台', () => clickNav('工具'), page.getByRole('heading', { name: '工具台' }));
 
   const tools: Array<{ label: string; ready: Locator }> = [
-    { label: '操盘手册', ready: page.getByRole('heading', { name: '操盘手册' }) },
     { label: '决策 / 信号', ready: page.getByRole('heading', { name: 'AI 建议' }) },
-    { label: '深度工作流', ready: page.getByRole('heading', { name: 'Agent 深度工作流' }) },
-    { label: '回测', ready: page.getByRole('heading', { name: '分布式量化回测' }) },
-    { label: '交易平台', ready: page.getByRole('heading', { name: '多用户交易平台' }) },
-    { label: '网格与解套', ready: page.getByRole('heading', { name: '网格与解套系统' }) },
-    { label: '暗盘交易', ready: page.getByRole('heading', { name: /暗盘模拟与资金曲线/ }) },
     { label: '新股识别', ready: page.getByRole('heading', { name: '新股识别' }) },
+    { label: '操盘手册', ready: page.getByRole('heading', { name: '操盘手册' }) },
     { label: '告警', ready: page.getByRole('heading', { name: '告警中心' }) },
+    { label: '机器人看板', ready: page.getByRole('heading', { name: '甲乙智能决策台' }) },
+    { label: '回测', ready: page.getByRole('heading', { name: '分布式量化回测' }) },
+    { label: '深度工作流', ready: page.getByRole('heading', { name: 'Agent 深度工作流' }) },
     { label: '用量', ready: page.getByRole('heading', { name: 'Token 用量监控' }) },
+    { label: '记事本', ready: page.getByRole('heading', { name: '记事本' }) },
     { label: '服务器目录', ready: page.getByRole('heading', { name: '服务器目录浏览' }) },
   ];
 

@@ -13,7 +13,6 @@ import {
 
 import { sanctumSeatsApi, type Reservation, type ReservationStatus, type Seat, type SeatZone } from '../../api/sanctum';
 import {
-  AppPage,
   Badge,
   Button,
   EmptyState,
@@ -387,7 +386,7 @@ export const SanctumSeatsPage: React.FC = () => {
   // --------------------------------------------------------------- #
 
   return (
-    <AppPage>
+    <>
       <PageHeader
         title="禅静室 · 空间预约"
         description="一人一桌一电脑，分时切换禅静独处与小组推研。开盘时段禅静区优先留给盯盘用户。"
@@ -561,7 +560,7 @@ export const SanctumSeatsPage: React.FC = () => {
           </p>
         ) : null}
       </Modal>
-    </AppPage>
+    </>
   );
 };
 

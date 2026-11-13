@@ -98,8 +98,9 @@ export const SimExecutionPanel: React.FC<{
     void load();
   }, [load, refreshToken]);
 
-  const manual: SimExecutionSourceBlock | null = data?.sources.manual ?? null;
-  const auto: SimExecutionSourceBlock | null = data?.sources.auto ?? null;
+  const manual: SimExecutionSourceBlock | null = data?.sources?.manual ?? null;
+  const auto: SimExecutionSourceBlock | null = data?.sources?.auto ?? null;
+  const verdict = data?.verdict ?? null;
 
   /** 指标对比行：人工 / 自动 / 更优方 */
   const metricRows = useMemo(() => {
@@ -190,10 +191,10 @@ export const SimExecutionPanel: React.FC<{
 
   const dailySeries = useMemo(() => {
     const map = new Map<string, { date: string; manual: number | null; auto: number | null }>();
-    for (const row of data?.daily.manual ?? []) {
+    for (const row of data?.daily?.manual ?? []) {
       map.set(row.date, { date: row.date, manual: row.medianAbsSlippageBp, auto: null });
     }
-    for (const row of data?.daily.auto ?? []) {
+    for (const row of data?.daily?.auto ?? []) {
       const current = map.get(row.date) ?? { date: row.date, manual: null, auto: null };
       current.auto = row.medianAbsSlippageBp;
       map.set(row.date, current);
@@ -258,10 +259,12 @@ export const SimExecutionPanel: React.FC<{
               <span className="rounded-md border border-border/60 bg-card/72 px-2 py-1 font-medium text-foreground">
                 {uiText('auto.components.657')} {data.sampledOrders} {uiText('auto.components.2283')}
               </span>
-              <span className="rounded-md border border-cyan/30 bg-cyan/10 px-2 py-1 font-medium text-cyan">
-                {data.verdict.overallLabel}
-              </span>
-              {data.verdict.notes.map((note) => (
+              {verdict?.overallLabel && (
+                <span className="rounded-md border border-cyan/30 bg-cyan/10 px-2 py-1 font-medium text-cyan">
+                  {verdict.overallLabel}
+                </span>
+              )}
+              {(verdict?.notes ?? []).map((note) => (
                 <span key={note} className="text-secondary-text">
                   {note}
                 </span>

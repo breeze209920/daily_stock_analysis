@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, LogOut, NotebookPen, RotateCcw, Sparkles } from 'lucide-react';
+import { BarChart3, LogOut, RotateCcw, Sparkles } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { NAV_SECTIONS, prefetchNavRoute } from '../../app/navigation';
 import { ALPHASIFT_CONFIG_CHANGED_EVENT, SYSTEM_CONFIG_CHANGED_EVENT, alphasiftApi } from '../../api/alphasift';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
-import { useNewsCaptureStore } from '../../stores/newsCaptureStore';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { cn } from '../../utils/cn';
 import { clearSystemCache } from '../../utils/systemCache';
@@ -24,7 +23,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   const { authEnabled, logout } = useAuth();
   const { t } = useUiLanguage();
   const completionBadge = useAgentChatStore((state) => state.completionBadge);
-  const toggleNewsCapture = useNewsCaptureStore((state) => state.toggle);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showAlphaSiftNav, setShowAlphaSiftNav] = useState(false);
   const [showSanctumNav] = useState(true);
@@ -215,7 +213,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
             )}
           </NavLink>
           );
-          const rendered = collapsed ? (
+          return collapsed ? (
             <Tooltip
               key={key}
               content={label}
@@ -225,37 +223,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
               {navLink}
             </Tooltip>
           ) : navLink;
-          if (key !== 'sim') {
-            return rendered;
-          }
-          // 「模拟盘」后挂一个悬浮速记入口：不跳页，直接唤起全局记录面板。
-          const captureLabel = t('layout.nav.newsCapture');
-          const captureButton = (
-            <button
-              type="button"
-              onClick={() => {
-                toggleNewsCapture();
-                onNavigate?.();
-              }}
-              aria-label={captureLabel}
-              className={cn(itemInteractiveClass, 'shrink-0')}
-            >
-              <NotebookPen className={itemIconClass} />
-              {!collapsed ? <span className={itemLabelClass}>{captureLabel}</span> : null}
-            </button>
-          );
-          return (
-            <React.Fragment key={key}>
-              {rendered}
-              {collapsed ? (
-                <Tooltip content={captureLabel} side={tooltipSide} className="w-full">
-                  {captureButton}
-                </Tooltip>
-              ) : (
-                captureButton
-              )}
-            </React.Fragment>
-          );
             })}
           </div>
         ))}

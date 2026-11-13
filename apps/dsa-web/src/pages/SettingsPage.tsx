@@ -1,5 +1,5 @@
 import type React from 'react';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock, Play, Plus, RefreshCw, Trash2, FolderTree } from 'lucide-react';
 import { useAuth, useSystemConfig, useMobileUpdate } from '../hooks';
@@ -43,15 +43,6 @@ import type {
 } from '../types/systemConfig';
 import type { UiLanguage, UiTextKey } from '../i18n/uiText';
 import { uiText } from '../i18n/translate';
-
-// 用量与服务器目录只在切到对应子页签时才挂载，按需加载，避免撑大设置页首屏 chunk。
-const LazyTokenUsagePage = lazy(() => import('./TokenUsagePage'));
-const LazyServerFilesPage = lazy(() =>
-  import('./ServerFilesPage').then((module) => ({ default: module.ServerFilesPage })),
-);
-const EmbeddedSectionSkeleton: React.FC = () => (
-  <div className="h-40 animate-pulse rounded-xl border border-border/45 bg-background/25" />
-);
 
 const LLM_CHANNEL_EDITOR_RUNTIME_KEYS = new Set([
   'LITELLM_MODEL',
@@ -700,20 +691,16 @@ const SettingsPage: React.FC = () => {
   const envBackupImportRef = useRef<HTMLInputElement | null>(null);
   const setupStatusRequestIdRef = useRef(0);
 
-  // 原独立的「用量」「服务器目录」并入设置页子页签：?tab=usage / ?tab=files 可直接定位。
+  // 「用量」「服务器目录」已收敛到工具页，设置页只保留配置、文案与 Prompt 三类子页签。
   const [searchParams, setSearchParams] = useSearchParams();
   const rawSection = searchParams.get('tab');
-  const settingsSection: 'config' | 'usage' | 'files' | 'copy' | 'prompt' =
-    rawSection === 'usage'
-      ? 'usage'
-      : rawSection === 'files'
-        ? 'files'
-        : rawSection === 'copy'
-          ? 'copy'
-          : rawSection === 'prompt'
-            ? 'prompt'
-            : 'config';
-  const switchSection = (next: 'config' | 'usage' | 'files' | 'copy' | 'prompt') => {
+  const settingsSection: 'config' | 'copy' | 'prompt' =
+    rawSection === 'copy'
+      ? 'copy'
+      : rawSection === 'prompt'
+        ? 'prompt'
+        : 'config';
+  const switchSection = (next: 'config' | 'copy' | 'prompt') => {
     const nextParams = new URLSearchParams(searchParams);
     if (next === 'config') {
       nextParams.delete('tab');
@@ -1229,8 +1216,6 @@ const SettingsPage: React.FC = () => {
         <div className="mb-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label={uiText('auto.pages.348')}>
           {[
             { id: 'config' as const, label: t('settings.tab.config') },
-            { id: 'usage' as const, label: t('settings.tab.usage') },
-            { id: 'files' as const, label: t('settings.tab.files') },
             { id: 'copy' as const, label: t('settings.tab.copy') },
             { id: 'prompt' as const, label: t('settings.tab.prompt') },
           ].map((section) => {
@@ -1696,16 +1681,6 @@ const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {settingsSection === 'usage' ? (
-        <Suspense fallback={<EmbeddedSectionSkeleton />}>
-          <LazyTokenUsagePage embedded />
-        </Suspense>
-      ) : null}
-      {settingsSection === 'files' ? (
-        <Suspense fallback={<EmbeddedSectionSkeleton />}>
-          <LazyServerFilesPage embedded />
-        </Suspense>
-      ) : null}
       {settingsSection === 'copy' ? <UiTextConfigPanel /> : null}
       {settingsSection === 'prompt' ? <PromptTemplatePanel /> : null}
 

@@ -1061,18 +1061,12 @@ class Config:
     sqlite_write_retry_max: int = 3
     sqlite_write_retry_base_delay: float = 0.1
 
-    # Multi-user and multi-process stock trading platform.
+    # 多用户身份与按用户数据隔离（登录、会话、用户配置）。
     stock_platform_enabled: bool = True
     stock_platform_database_url: Optional[str] = None
     stock_platform_process_role: str = "api"
-    stock_platform_embedded_worker: bool = False
-    stock_platform_worker_poll_seconds: float = 1.0
-    stock_platform_command_lease_seconds: int = 60
-    stock_platform_strategy_lease_seconds: int = 45
     stock_platform_session_ttl_seconds: int = 7 * 24 * 3600
-    stock_platform_live_trading_enabled: bool = False
     stock_platform_sqlite_busy_timeout_ms: int = 15000
-    stock_platform_worker_stale_seconds: int = 120
 
     # 是否保存分析上下文快照（用于历史回溯）
     save_context_snapshot: bool = True
@@ -2065,30 +2059,6 @@ class Config:
             stock_platform_process_role=(
                 os.getenv('STOCK_PLATFORM_PROCESS_ROLE', 'api') or 'api'
             ).strip().lower(),
-            stock_platform_embedded_worker=(
-                os.getenv('STOCK_PLATFORM_EMBEDDED_WORKER', 'false').lower() == 'true'
-            ),
-            stock_platform_worker_poll_seconds=parse_env_float(
-                os.getenv('STOCK_PLATFORM_WORKER_POLL_SECONDS'),
-                1.0,
-                field_name='STOCK_PLATFORM_WORKER_POLL_SECONDS',
-                minimum=0.1,
-                maximum=60.0,
-            ),
-            stock_platform_command_lease_seconds=parse_env_int(
-                os.getenv('STOCK_PLATFORM_COMMAND_LEASE_SECONDS'),
-                60,
-                field_name='STOCK_PLATFORM_COMMAND_LEASE_SECONDS',
-                minimum=10,
-                maximum=3600,
-            ),
-            stock_platform_strategy_lease_seconds=parse_env_int(
-                os.getenv('STOCK_PLATFORM_STRATEGY_LEASE_SECONDS'),
-                45,
-                field_name='STOCK_PLATFORM_STRATEGY_LEASE_SECONDS',
-                minimum=10,
-                maximum=3600,
-            ),
             stock_platform_session_ttl_seconds=parse_env_int(
                 os.getenv('STOCK_PLATFORM_SESSION_TTL_SECONDS'),
                 7 * 24 * 3600,
@@ -2096,22 +2066,12 @@ class Config:
                 minimum=300,
                 maximum=30 * 24 * 3600,
             ),
-            stock_platform_live_trading_enabled=(
-                os.getenv('STOCK_PLATFORM_LIVE_TRADING_ENABLED', 'false').lower() == 'true'
-            ),
             stock_platform_sqlite_busy_timeout_ms=parse_env_int(
                 os.getenv('STOCK_PLATFORM_SQLITE_BUSY_TIMEOUT_MS'),
                 15000,
                 field_name='STOCK_PLATFORM_SQLITE_BUSY_TIMEOUT_MS',
                 minimum=1000,
                 maximum=120000,
-            ),
-            stock_platform_worker_stale_seconds=parse_env_int(
-                os.getenv('STOCK_PLATFORM_WORKER_STALE_SECONDS'),
-                120,
-                field_name='STOCK_PLATFORM_WORKER_STALE_SECONDS',
-                minimum=30,
-                maximum=3600,
             ),
             save_context_snapshot=os.getenv('SAVE_CONTEXT_SNAPSHOT', 'true').lower() == 'true',
             backtest_enabled=os.getenv('BACKTEST_ENABLED', 'true').lower() == 'true',

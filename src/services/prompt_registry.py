@@ -136,12 +136,6 @@ def _image_extract_prompt() -> str:
     return EXTRACT_PROMPT
 
 
-def _news_ocr_prompt() -> str:
-    from src.stock_platform.news_capture import OCR_PROMPT
-
-    return OCR_PROMPT
-
-
 def _market_phase_prompt() -> str:
     """市场阶段段落默认由代码按语言 / 阶段动态生成，这里给出可编辑的示例默认值。"""
     from src.market_phase_prompt import format_market_phase_prompt_section
@@ -210,16 +204,6 @@ PROMPT_DEFINITIONS: Dict[str, PromptDefinition] = {
         source_path="src/services/image_stock_extractor.py::EXTRACT_PROMPT",
         variables=(),
         default_loader=_image_extract_prompt,
-    ),
-    "prompt.news.ocr": PromptDefinition(
-        id="prompt.news.ocr",
-        kind="prompt",
-        group="vision",
-        title="资讯截图 OCR 提示词",
-        description="资讯截图转文字时给视觉模型的提示词，不含模板变量。",
-        source_path="src/stock_platform/news_capture.py::OCR_PROMPT",
-        variables=(),
-        default_loader=_news_ocr_prompt,
     ),
     "prompt.market.phase": PromptDefinition(
         id="prompt.market.phase",

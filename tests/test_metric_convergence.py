@@ -381,7 +381,6 @@ def test_atr_sites_delegate_to_the_canonical_helper():
     for module_name in (
         "src.core.kline_predictor",
         "src.services.quant.quant_data_engine",
-        "src.services.grid_strategy",
         "src.core.factors.volatility_factors",
         "src.core.factors.trend_factors",
     ):
@@ -425,7 +424,6 @@ def test_shared_indicators_delegate_to_canonical_and_are_actually_used():
         "src.core.kline_predictor": ("shared_atr(", "shared_macd("),
         "src.core.factors.trend_factors": ("shared_atr(",),
         "src.core.factors.volatility_factors": ("shared_atr(",),
-        "src.services.grid_strategy": ("shared_atr(",),
     }
     for name, needles in expected.items():
         source = inspect.getsource(importlib.import_module(name))
@@ -456,13 +454,9 @@ def _two_regime_df(rows: int = 60) -> pd.DataFrame:
 
 
 def test_atr_batch2_sites_use_wilder_not_rolling_sma():
-    """第二批三处（网格步长 / 波动率因子 / SuperTrend）须与 canonical 一致，且不再是 rolling-SMA。
-
-    网格步长是其中唯一有生产后果的一处（``0.8×ATR / 现价``，再夹到 1.5%~6%），故一并钉住。
-    """
+    """波动率因子与 SuperTrend 须与 canonical 一致，且不再是 rolling-SMA。"""
     from src.core.factors.trend_factors import TrendFactorProvider
     from src.core.factors.volatility_factors import VolatilityFactorProvider
-    from src.services.grid_strategy import GridStrategyService
     from src.utils.indicators import atr as canonical
 
     df = _two_regime_df()
@@ -477,8 +471,6 @@ def test_atr_batch2_sites_use_wilder_not_rolling_sma():
 
     # 前提：构造出的数据确实能分辨两种平滑，否则本用例没有鉴别力
     assert abs(wilder14 - legacy14) / legacy14 > 0.05
-
-    assert GridStrategyService()._calculate_atr(df) == pytest.approx(wilder14)
 
     vol = VolatilityFactorProvider().compute(df)
     assert vol["atr14"] == pytest.approx(round(wilder14, 2))

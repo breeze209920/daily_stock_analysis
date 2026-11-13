@@ -254,6 +254,24 @@ async function mockSimApi(page: Page) {
         },
       });
     }
+    if (path === '/api/v1/sim/accounts/1/execution-comparison') {
+      return route.fulfill({
+        json: {
+          totalOrders: 0,
+          sampledOrders: 0,
+          accountId: 1,
+          windowDays: 30,
+          sources: { manual: null, auto: null },
+          rejections: {},
+          daily: {},
+          sharedSymbols: [],
+          trailIntegrity: {},
+          verdict: { overall: 'tie', overallLabel: '样本不足', score: { manual: 0, auto: 0, tie: 0 }, notes: [] },
+          method: 'median',
+          trades: {},
+        },
+      });
+    }
     if (path === '/api/v1/sim/accounts/1/t0/records') {
       return route.fulfill({
         json: { config: {}, stats: { rounds: 0, closed: 0, open: 0, expired: 0, success: 0, successRatePct: 0, totalPnl: 0 }, records: [] },
@@ -285,25 +303,34 @@ async function mockSimApi(page: Page) {
   });
 }
 
+// 首次访问 /sim 需要等待懒加载分包编译完成，放宽单测超时
+test.describe.configure({ timeout: 60_000 });
+
 test('simulated trading performance shows trend, daily pnl and clickable symbols', async ({ page }) => {
   await mockSimApi(page);
   await page.goto('/sim');
-  await expect(page.getByRole('heading', { name: '股票量化分析与模拟操盘系统' })).toBeVisible();
-  await expect(page.getByText('买入冻结', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '查看分支' }).click();
-  await expect(page.getByText('计划买入 100 股 @ 1500.00', { exact: true })).toBeVisible();
+  // 首次访问需要等待 /sim 懒加载分包编译完成
+  await expect(page.getByRole('heading', { name: '模拟交易台' })).toBeVisible({ timeout: 30_000 });
+
+  // 资金账户：委托冻结流水
+  await page.getByRole('button', { name: '资金账户' }).click();
+  await expect(page.getByText('买入冻结', { exact: true }).first()).toBeVisible();
+
+  // 绩效复盘 -> 人机执行对比 -> 跳回台账与绩效
+  await page.getByRole('button', { name: '绩效复盘' }).click();
+  await page.getByRole('button', { name: '人机执行对比' }).click();
   await page.getByRole('button', { name: '台帐与绩效' }).click();
 
   await expect(page.getByText('净值趋势与日盈亏')).toBeVisible();
-  await expect(page.getByText('日盈亏', { exact: true })).toBeVisible();
-  await expect(page.getByText('盈利日')).toBeVisible();
+  await expect(page.getByText('日盈亏', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/盈利日/).first()).toBeVisible();
   await expect(page.getByRole('cell', { name: /贵州茅台/ })).toBeVisible();
 
   await page.getByRole('button', { name: '600519' }).first().click();
   await expect(page.getByRole('heading', { name: '贵州茅台 (600519) 走势分析' })).toBeVisible();
 
   await page.getByRole('button', { name: /关闭/ }).click();
-  await page.getByRole('button', { name: '自动量化操盘' }).click();
+  await page.getByRole('button', { name: '自动操盘', exact: true }).click();
   const expandConfig = page.getByRole('button', { name: /展开配置/ });
   await expect(expandConfig).toBeVisible();
   await expect(page.getByLabel('策略类型')).not.toBeVisible();
@@ -311,11 +338,10 @@ test('simulated trading performance shows trend, daily pnl and clickable symbols
   await expect(page.getByRole('button', { name: /收起配置/ })).toBeVisible();
   await expect(page.getByLabel('策略类型')).toBeVisible();
 
+  await page.getByRole('button', { name: '绩效复盘' }).click();
   await page.getByRole('button', { name: '自动操盘日志' }).click();
   await expect(page.getByText('自动量化操盘日志')).toBeVisible();
-  await expect(page.getByText('量化候选')).toBeVisible();
-  await page.getByRole('button', { name: '回放' }).click();
-  await expect(page.getByText('候选池与入选方向')).toBeVisible();
+  await expect(page.getByText('量化候选').first()).toBeVisible();
 });
 
 test('simulated trading workbench stays within a mobile viewport', async ({ page }) => {
@@ -323,9 +349,8 @@ test('simulated trading workbench stays within a mobile viewport', async ({ page
   await mockSimApi(page);
   await page.goto('/sim');
 
-  await expect(page.getByRole('heading', { name: '股票量化分析与模拟操盘系统' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '资金管理' })).toBeVisible();
-
+  await expect(page.getByRole('heading', { name: '模拟交易台' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: '资金账户' })).toBeVisible();
   const pageOverflow = async () =>
     page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   const clippedLabels = async () =>
@@ -344,17 +369,12 @@ test('simulated trading workbench stays within a mobile viewport', async ({ page
   expect(await pageOverflow()).toBeLessThanOrEqual(1);
   expect(await clippedLabels()).toEqual([]);
 
-  await page.getByRole('button', { name: '人工交易台' }).click();
-  await expect(page.getByRole('heading', { name: '人工下单' })).toBeVisible();
-  expect(await pageOverflow()).toBeLessThanOrEqual(1);
-  expect(await clippedLabels()).toEqual([]);
-
-  await page.getByRole('button', { name: '自动量化操盘' }).click();
+  await page.getByRole('button', { name: '自动操盘' }).click();
   await expect(page.getByRole('button', { name: /展开配置/ })).toBeVisible();
   expect(await pageOverflow()).toBeLessThanOrEqual(1);
   expect(await clippedLabels()).toEqual([]);
 
-  await page.getByRole('button', { name: '台帐与绩效' }).click();
+  await page.getByRole('button', { name: '绩效复盘' }).click();
   await expect(page.getByText('净值趋势与日盈亏')).toBeVisible();
   expect(await pageOverflow()).toBeLessThanOrEqual(1);
   expect(await clippedLabels()).toEqual([]);
@@ -362,7 +382,7 @@ test('simulated trading workbench stays within a mobile viewport', async ({ page
   await page.locator('main').first().evaluate((element) => {
     element.scrollTop = 700;
   });
-  const stickyTop = await page.getByRole('navigation', { name: '模拟量化交易页签' }).evaluate(
+  const stickyTop = await page.getByRole('navigation', { name: '模拟交易主功能' }).evaluate(
     (element) => element.getBoundingClientRect().top,
   );
   expect(Math.abs(stickyTop)).toBeLessThanOrEqual(1);

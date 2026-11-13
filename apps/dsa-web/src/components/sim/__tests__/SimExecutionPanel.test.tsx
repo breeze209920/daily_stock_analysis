@@ -139,6 +139,14 @@ describe('SimExecutionPanel', () => {
     await waitFor(() => expect(screen.getByText('暂无可对比的委托')).toBeTruthy());
   });
 
+  it('renders without crashing when the response omits source and daily blocks', async () => {
+    // 回归：接口/缓存缺少 sources、daily、verdict 时，不能把整条路由打进错误边界
+    comparisonMock.mockResolvedValue({ totalOrders: 5 } as unknown as SimExecutionComparison);
+    render(<SimExecutionPanel accountId={1} />);
+    await waitFor(() => expect(comparisonMock).toHaveBeenCalled());
+    expect(screen.getByText('人机执行对比')).toBeTruthy();
+  });
+
   it('shows an actionable error when loading fails', async () => {
     comparisonMock.mockRejectedValue(new Error('500'));
     render(<SimExecutionPanel accountId={1} />);

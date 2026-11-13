@@ -605,23 +605,6 @@ async def app_lifespan(app: FastAPI):
 
             app.state.stock_platform_database = StockPlatformDatabase.get_instance()
             logger.info("Stock platform schema initialized")
-            if bool(getattr(platform_config, "stock_platform_embedded_worker", False)):
-                from src.stock_platform.worker import StockTradingWorker
-
-                platform_worker = StockTradingWorker(database=app.state.stock_platform_database)
-                worker_thread = threading.Thread(
-                    target=platform_worker.run_forever,
-                    kwargs={
-                        "poll_seconds": float(
-                            getattr(platform_config, "stock_platform_worker_poll_seconds", 1.0)
-                        )
-                    },
-                    daemon=True,
-                    name="embedded-stock-trading-worker",
-                )
-                worker_thread.start()
-                app.state.stock_platform_worker = platform_worker
-                app.state.stock_platform_worker_thread = worker_thread
         except Exception as exc:  # noqa: BLE001 - API remains available in degraded mode.
             logger.error("Stock platform database initialization failed: %s", exc)
             app.state.stock_platform_database_error = str(exc)
@@ -1053,13 +1036,6 @@ async def app_lifespan(app: FastAPI):
     try:
         yield
     finally:
-        platform_worker = getattr(app.state, "stock_platform_worker", None)
-        if platform_worker is not None:
-            platform_worker.request_stop()
-            worker_thread = getattr(app.state, "stock_platform_worker_thread", None)
-            if worker_thread is not None:
-                worker_thread.join(timeout=5.0)
-
         # --- Stop Agent Nodes ---
         # 先取消后台 bootstrap（可能还在导入/启动），避免节点刚起来就漏进关闭流程
         bootstrap_task = getattr(app.state, "agent_bootstrap_task", None)

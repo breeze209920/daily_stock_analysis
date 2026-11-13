@@ -57,7 +57,6 @@ const DEFAULTS = Object.freeze({
   'desktop.update.error.restoreFailed': '上次更新安装未完成或恢复运行时文件失败，已保留备份目录 {backupRoot}，请确认后手动恢复并重启应用。明细：{details}',
 
   'desktop.tray.menu.openWorkspace': 'Open DSA Workspace',
-  'desktop.tray.menu.newsCapture': '资讯速记 (Ctrl+Shift+S)',
   'desktop.tray.menu.forceRunAnalysis': 'Force Run Analysis',
   'desktop.tray.menu.quit': 'Quit',
   'desktop.tray.tooltip': 'Daily Stock Analysis (Running in background)',

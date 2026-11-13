@@ -47,7 +47,6 @@ test('preload exposes desktop version from BrowserWindow additionalArguments', (
   assert.equal(typeof exposeInMainWorldCalls[0][1].installDownloadedUpdate, 'function');
   assert.equal(typeof exposeInMainWorldCalls[0][1].openReleasePage, 'function');
   assert.equal(typeof exposeInMainWorldCalls[0][1].onUpdateStateChange, 'function');
-  assert.equal(typeof exposeInMainWorldCalls[0][1].onNewsCaptureToggle, 'function');
   assert.equal(
     preloadModule.readDesktopVersion([`--dsa-desktop-version=${expectedVersion}`]),
     expectedVersion
@@ -165,47 +164,3 @@ test('createDesktopBridge delegates update actions to ipcRenderer', async (t) =>
   assert.equal(listeners.has(preloadModule.DESKTOP_UPDATE_STATE_EVENT), false);
 });
 
-test('preload exposes the news-capture toggle subscription', async (t) => {
-  const originalLoad = Module._load;
-  const listeners = new Map();
-  const ipcRenderer = {
-    invoke: () => Promise.resolve(),
-    on: (channel, handler) => listeners.set(channel, handler),
-    removeListener: (channel) => listeners.delete(channel),
-  };
-
-  Module._load = function patchedLoad(request, parent, isMain) {
-    if (request === 'electron') {
-      return {
-        contextBridge: { exposeInMainWorld: () => undefined },
-        ipcRenderer,
-      };
-    }
-    return originalLoad.call(this, request, parent, isMain);
-  };
-
-  const preloadPath = require.resolve('../preload.js');
-  delete require.cache[preloadPath];
-  t.after(() => {
-    Module._load = originalLoad;
-    delete require.cache[preloadPath];
-  });
-
-  const preloadModule = require('../preload.js');
-  const bridge = preloadModule.createDesktopBridge({ version: '3.12.0', renderer: ipcRenderer });
-
-  let triggered = 0;
-  const unsubscribe = bridge.onNewsCaptureToggle(() => {
-    triggered += 1;
-  });
-  assert.equal(listeners.has(preloadModule.DESKTOP_NEWS_CAPTURE_TOGGLE_CHANNEL), true);
-
-  listeners.get(preloadModule.DESKTOP_NEWS_CAPTURE_TOGGLE_CHANNEL)();
-  assert.equal(triggered, 1);
-
-  unsubscribe();
-  assert.equal(listeners.has(preloadModule.DESKTOP_NEWS_CAPTURE_TOGGLE_CHANNEL), false);
-
-  // 非法监听器不应抛错，返回空退订函数
-  assert.equal(typeof bridge.onNewsCaptureToggle(undefined), 'function');
-});

@@ -64,7 +64,7 @@ describe('SidebarNav', () => {
 
     await screen.findByRole('link', { name: '选股' });
     const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/decision-signals', '/screening', '/portfolio']);
+    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/screening', '/portfolio', '/sim']);
   });
 
   it('refreshes the screening navigation item after any config save event', async () => {
@@ -145,28 +145,42 @@ describe('SidebarNav', () => {
     expect(toolsLink).toHaveClass('font-medium');
   });
 
-  it('keeps the trading platform scoped to the system domain with an ops tag', () => {
+  it('keeps low-frequency modules inside the tools entry', () => {
     render(
       <MemoryRouter initialEntries={['/tools']}>
         <SidebarNav collapsed={false} />
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: '交易平台' })).toHaveAttribute('href', '/trading-platform');
-    // 服务器目录与交易平台都是低频运维入口，抽屉里统一标注。
-    expect(screen.getAllByText('运维')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: '工具' })).toHaveAttribute('href', '/tools');
+    for (const name of ['服务器目录', '记事本', '机器人看板', '决策 / 信号', '操盘手册', '告警', '新股识别', '用量', '深度工作流']) {
+      expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
+    }
   });
 
-  it('groups navigation entries under the five domains when expanded', () => {
+  it('renders a single sanctum entry for all sanctum features', () => {
+    render(
+      <MemoryRouter initialEntries={['/sanctum']}>
+        <SidebarNav collapsed={false} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('link', { name: '禅静室' })).toHaveAttribute('href', '/sanctum');
+    expect(screen.queryByRole('link', { name: '空间预约' })).not.toBeInTheDocument();
+  });
+
+  it('groups navigation entries under the four domains when expanded', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <SidebarNav collapsed={false} />
       </MemoryRouter>,
     );
 
-    for (const label of ['行情分析', '持仓与交易', '监控预警', '复盘研究', '系统']) {
-      expect(screen.getByText(label)).toBeInTheDocument();
+    for (const label of ['行情分析', '持仓与交易', '禅静室', '系统']) {
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
+    expect(screen.queryByText('监控预警')).not.toBeInTheDocument();
+    expect(screen.queryByText('复盘研究')).not.toBeInTheDocument();
   });
 
   it('renders the simulated trading navigation item and marks it active', () => {

@@ -184,7 +184,7 @@ def test_catalog_lists_all_definitions_with_defaults(db_manager: DatabaseManager
     items = get_catalog()
 
     assert [item["id"] for item in items] == list(PROMPT_DEFINITIONS.keys())
-    assert len(items) == 9
+    assert len(items) == 8
     assert {item["kind"] for item in items} == {"prompt", "template"}
     for item in items:
         assert item["default_content"]

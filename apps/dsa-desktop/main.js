@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, nativeTheme, Tray, Menu, Notification } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Tray, Menu, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -1997,52 +1997,8 @@ async function createWindow() {
   }
 }
 
-/** 渲染层监听的事件名：桌面壳唤起「资讯速记」悬浮面板。 */
-const NEWS_CAPTURE_TOGGLE_CHANNEL = 'desktop:news-capture-toggle';
-
-/**
- * 唤起资讯速记：把窗口带到前台并通知渲染层打开面板。
- * 系统级热键与托盘入口都由桌面壳提供；面板 UI 仍是同一份网页实现，不做第二套。
- */
-function openNewsCapture() {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    return;
-  }
-  if (!mainWindow.isVisible()) {
-    mainWindow.show();
-  }
-  if (mainWindow.isMinimized()) {
-    mainWindow.restore();
-  }
-  mainWindow.focus();
-  mainWindow.webContents.send(NEWS_CAPTURE_TOGGLE_CHANNEL);
-}
-
-function registerNewsCaptureShortcut() {
-  const accelerator = 'CommandOrControl+Shift+S';
-  try {
-    const registered = globalShortcut.register(accelerator, openNewsCapture);
-    if (!registered) {
-      console.warn(`[news-capture] 全局热键注册失败（可能被占用）: ${accelerator}`);
-    } else {
-      logStartup(`[news-capture] 全局热键已注册: ${accelerator}`);
-    }
-  } catch (err) {
-    console.error('[news-capture] 全局热键注册异常:', err);
-  }
-}
-
-app.on('will-quit', () => {
-  globalShortcut.unregisterAll();
-});
-
 app.whenReady().then(() => {
   createWindow();
-
-  // ── 资讯速记：系统级热键 + 托盘入口 ───────────────────────────────────
-  // 目标体验是「任意场景一键唤起」：热键只在桌面壳里才有系统级效果；
-  // 网页版退化为面板内的 Ctrl/Cmd+Shift+S。
-  registerNewsCaptureShortcut();
 
   try {
     // Attempt to load tray icon, fallback if not found
@@ -2063,7 +2019,6 @@ app.whenReady().then(() => {
         if (mainWindow) mainWindow.show(); 
         else createWindow(); 
       } },
-      { label: copy('desktop.tray.menu.newsCapture'), click: () => openNewsCapture() },
       { type: 'separator' },
       { label: copy('desktop.tray.menu.forceRunAnalysis'), click: () => {
         // We can trigger an analysis via native notification to show it works

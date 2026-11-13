@@ -15,8 +15,6 @@ import logging
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import pandas as pd
-
 from data_provider.base import DataFetcherManager
 from src.core.factors.base import merge_factor_payloads
 from src.core.factors.factor_cache import default_factor_cache
@@ -26,7 +24,6 @@ from src.core.factors.volatility_factors import VolatilityFactorProvider
 from src.core.factors.volume_price_factors import VolumePriceFactorProvider
 from src.core.kline_predictor import KLinePredictor
 from src.reports.local_narrative_generator import LocalNarrativeGenerator
-from src.services.grid_strategy import GridStrategyService
 from src.services.quant.quant_scoring_aggregator import QuantScoringAggregator
 from src.stock_analyzer import StockTrendAnalyzer
 
@@ -57,7 +54,6 @@ class BatchEngineScheduler:
         self.pattern_recognizer = PatternRecognizer()
         self.kline_predictor = KLinePredictor()
         self.quant_aggregator = QuantScoringAggregator()
-        self.grid_service = GridStrategyService()
         self.narrative_generator = LocalNarrativeGenerator(default_language=language)
         self.factor_cache = default_factor_cache
 
@@ -109,18 +105,7 @@ class BatchEngineScheduler:
                 daily_df=df,
             )
 
-            # Level 5: 日内做T与网格策略档位生成
-            cur_price = float(df["close"].iloc[-1]) if not pd.isna(df["close"].iloc[-1]) else 0.0
-            grid_strategy = {}
-            if cur_price > 0:
-                grid_strategy = self.grid_service.generate_grid_strategy(
-                    stock_code=code,
-                    df=df,
-                    current_price=cur_price,
-                    total_investment=50000.0,
-                )
-
-            # Level 6: 本地确定性研报生成
+            # Level 5: 本地确定性研报生成
             narrative = {}
             if self.enable_narrative:
                 narrative = self.narrative_generator.generate_narrative(
@@ -144,7 +129,6 @@ class BatchEngineScheduler:
                 "factors": factor_metrics,
                 "kline_prediction": kline_result,
                 "quant_score_result": quant_res,
-                "grid_strategy": grid_strategy,
                 "narrative": narrative,
                 "elapsed_ms": elapsed_ms,
             }

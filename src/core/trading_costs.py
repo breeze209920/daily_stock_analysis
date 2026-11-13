@@ -5,7 +5,6 @@
 
 - ``src/core/backtest_engine.py``               佣金 0.0003 / 印花税 0.001 / 最低佣金 5.0 / 滑点 0.001
 - ``src/nodes/backtest_engine/backtester.py``   同上（重复定义）
-- ``src/services/shadow_trading_service.py``    买入 0.0003、卖出 0.0013（实为佣金+印花税，但写死）
 - ``src/core/backtest_engine.py`` 组合引擎      单一费率 0.0016（与上述口径不符）
 - ``src/core/backtest/engine.py``（vectorbt）   单一 fees=0.001
 

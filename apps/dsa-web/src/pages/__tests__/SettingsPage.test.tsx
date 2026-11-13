@@ -67,7 +67,7 @@ const {
 
 const mockedAnchorClick = vi.fn();
 
-// 设置页通过 ?tab=usage / ?tab=files 切换到合并进来的子页签；
+// 设置页通过 ?tab=copy / ?tab=prompt 切换到内嵌的文案与 Prompt 子页签；
 // 本套用例渲染裸页面（不套 Router），这里给出稳定的空查询参数桩。
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');

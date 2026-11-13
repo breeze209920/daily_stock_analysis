@@ -21,7 +21,6 @@ import {
   type WorkspaceItem,
 } from '../../api/sanctum';
 import {
-  AppPage,
   Badge,
   Button,
   EmptyState,
@@ -326,7 +325,7 @@ export const SanctumWorkbenchPage: React.FC = () => {
   // ================================================================= #
 
   return (
-    <AppPage>
+    <>
       <PageHeader
         title="禅静室 · 投研工作台"
         description="自选股池 · 持仓索引 · 研报笔记；全部本地侧数据管理，服务器不托管成本/盈亏明文。"
@@ -695,7 +694,7 @@ export const SanctumWorkbenchPage: React.FC = () => {
           </p>
         </Modal>
       ) : null}
-    </AppPage>
+    </>
   );
 };
 

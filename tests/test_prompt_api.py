@@ -55,7 +55,7 @@ def test_catalog_returns_metadata_defaults_and_overrides(client: TestClient) -> 
 
     assert response.status_code == 200
     items = response.json()["items"]
-    assert len(items) == 9
+    assert len(items) == 8
     ids = [item["id"] for item in items]
     assert "prompt.agent.system" in ids
     assert "template.report.markdown" in ids

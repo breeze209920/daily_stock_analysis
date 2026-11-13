@@ -15,7 +15,6 @@ import { PortfolioPositionsTable } from '../components/portfolio/PortfolioPositi
 import type { FlatPosition } from '../components/portfolio/PortfolioPositionsTable';
 import { PortfolioImportPanel } from '../components/portfolio/PortfolioImportPanel';
 import { LockedStocksPanel } from '../components/portfolio/LockedStocksPanel';
-import { PortfolioExposureWidget } from '../components/portfolio/PortfolioExposureWidget';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { formatUiText } from '../i18n/uiText';
 import { PORTFOLIO_TEXT } from '../locales/featureText';
@@ -1704,7 +1703,6 @@ const PortfolioPage: React.FC<{
 
       {activeMainTab === 'tactical' && (
         <div className="flex-1 space-y-3">
-          <PortfolioExposureWidget priorityFilter="SHADOW" title={uiText('auto.pages.306')} />
           <LockedStocksPanel />
         </div>
       )}

@@ -1,4 +1,4 @@
-"""Database manager for the isolated stock trading platform schema."""
+"""Database manager for the multi-user identity and per-user data isolation schema."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _database_url() -> str:
 
 
 class StockPlatformDatabase:
-    """Own the trading platform engine without mixing its state into analysis tables."""
+    """Own the platform engine without mixing its state into analysis tables."""
 
     _instance: Optional["StockPlatformDatabase"] = None
     _instance_lock = threading.Lock()
@@ -50,17 +50,6 @@ class StockPlatformDatabase:
 
     def __init__(self, *, db_url: Optional[str] = None) -> None:
         resolved = (db_url or _database_url()).strip()
-        process_role = (os.getenv("STOCK_PLATFORM_PROCESS_ROLE") or "api").strip().lower()
-        allow_sqlite_trading = (
-            os.getenv("STOCK_PLATFORM_ALLOW_SQLITE_TRADING", "false").strip().lower()
-            == "true"
-        )
-        if process_role == "trading" and resolved.startswith("sqlite:") and not allow_sqlite_trading:
-            raise RuntimeError(
-                "The stock trading worker requires a shared non-SQLite database. "
-                "Set STOCK_PLATFORM_DATABASE_URL to PostgreSQL or explicitly set "
-                "STOCK_PLATFORM_ALLOW_SQLITE_TRADING=true for single-process development."
-            )
         if getattr(self, "_initialized", False) and self._db_url == resolved:
             return
         if getattr(self, "_initialized", False):
@@ -79,7 +68,6 @@ class StockPlatformDatabase:
         )
         self._install_sqlite_pragmas()
         StockPlatformBase.metadata.create_all(self._engine)
-        self._apply_column_upgrades()
         self._initialized = True
         logger.info("Stock platform database initialized: %s", resolved)
 
@@ -90,38 +78,6 @@ class StockPlatformDatabase:
             busy_timeout = int(os.getenv("STOCK_PLATFORM_SQLITE_BUSY_TIMEOUT_MS", "15000"))
             kwargs["connect_args"] = {"timeout": max(busy_timeout, 1000) / 1000.0}
         return create_engine(db_url, **kwargs)
-
-    # 补列清单：``create_all`` 只建新表、不会给已存在的表加列，存量库靠这里补齐。
-    COLUMN_UPGRADES: tuple[tuple[str, str, str], ...] = (
-        ("sp_order_intents", "source", "VARCHAR(24) NOT NULL DEFAULT 'manual'"),
-        ("sp_order_intents", "metadata_json", "TEXT NOT NULL DEFAULT '{}'"),
-    )
-
-    def _apply_column_upgrades(self) -> None:
-        """幂等补列（已存在则跳过）；失败只告警，不阻断服务启动。"""
-        try:
-            with self._engine.begin() as connection:
-                for table, column, ddl in self.COLUMN_UPGRADES:
-                    if column in self._existing_columns(connection, table):
-                        continue
-                    connection.exec_driver_sql(
-                        f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
-                    )
-                    logger.info(
-                        "Stock platform schema upgrade applied: %s.%s", table, column
-                    )
-        except Exception as exc:  # noqa: BLE001 - 补列失败时保留旧库可用性
-            logger.warning("Stock platform column upgrade skipped: %s", exc)
-
-    def _existing_columns(self, connection, table: str) -> set[str]:
-        if self.is_sqlite:
-            rows = connection.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
-            return {str(row[1]) for row in rows}
-        rows = connection.exec_driver_sql(
-            "SELECT column_name FROM information_schema.columns "
-            f"WHERE table_name = '{table}'"
-        ).fetchall()
-        return {str(row[0]) for row in rows}
 
     def _install_sqlite_pragmas(self) -> None:
         if self._engine.url.get_backend_name() != "sqlite":

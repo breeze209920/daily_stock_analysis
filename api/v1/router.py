@@ -26,7 +26,6 @@ from api.v1.endpoints import (
     decision_signals,
     dragon_catch,
     evaluation_metrics,
-    grid,
     health,
     history,
     internal_stock_members,
@@ -40,43 +39,28 @@ from api.v1.endpoints import (
     monitor_agents,
     new_stocks,
     news,
-    news_capture,
     news_link,
     notepad,
     notifications,
     platform_activity,
     platform_auth,
-    platform_backtests,
-    platform_brokers,
-    platform_credentials,
     platform_events,
     platform_favorites,
-    platform_fundamentals,
-    platform_instruments,
-    platform_market_data,
-    platform_orders,
-    platform_runtime,
     platform_settings,
-    platform_strategies,
     platform_sync,
-    platform_universes,
     platform_users,
     platform_watchlist,
     playbook,
     pool_analysis,
     portfolio,
-    portfolio_exposure,
     pre_market,
     prompts,
     recommendation,
     reconciliation,
     risk,
     robot,
-    sanctum_hub,
-    sanctum_seat,
-    sanctum_workbench,
+    sanctum,
     screening,
-    shadow_trading,
     short_term_review,
     sim,
     sim_execution,
@@ -130,12 +114,6 @@ router.include_router(
     platform_favorites.router,
     prefix="/platform/favorites",
     tags=["Platform Favorites"],
-)
-
-router.include_router(
-    news_capture.router,
-    prefix="/news-capture",
-    tags=["News Capture"],
 )
 
 router.include_router(
@@ -203,66 +181,6 @@ router.include_router(
     platform_watchlist.router,
     prefix="/platform/watchlist",
     tags=["Platform Watchlist"],
-)
-
-router.include_router(
-    platform_instruments.router,
-    prefix="/platform/instruments",
-    tags=["Platform Instruments"],
-)
-
-router.include_router(
-    platform_market_data.router,
-    prefix="/platform/market-data",
-    tags=["Platform Market Data"],
-)
-
-router.include_router(
-    platform_fundamentals.router,
-    prefix="/platform/fundamentals",
-    tags=["Platform Fundamentals"],
-)
-
-router.include_router(
-    platform_credentials.router,
-    prefix="/platform/broker-credentials",
-    tags=["Platform Broker Credentials"],
-)
-
-router.include_router(
-    platform_brokers.router,
-    prefix="/platform/brokers",
-    tags=["Platform Brokers"],
-)
-
-router.include_router(
-    platform_strategies.router,
-    prefix="/platform/strategies",
-    tags=["Platform Strategies"],
-)
-
-router.include_router(
-    platform_universes.router,
-    prefix="/platform/universes",
-    tags=["Platform Universes"],
-)
-
-router.include_router(
-    platform_orders.router,
-    prefix="/platform/orders",
-    tags=["Platform Orders"],
-)
-
-router.include_router(
-    platform_backtests.router,
-    prefix="/platform/backtests",
-    tags=["Platform Backtests"],
-)
-
-router.include_router(
-    platform_runtime.router,
-    prefix="/platform/runtime",
-    tags=["Platform Runtime"],
 )
 
 router.include_router(
@@ -482,18 +400,6 @@ router.include_router(
 )
 
 router.include_router(
-    shadow_trading.router,
-    prefix="/shadow-trading",
-    tags=["Shadow Trading"],
-)
-
-router.include_router(
-    portfolio_exposure.router,
-    prefix="/portfolio-exposure",
-    tags=["Portfolio Exposure"],
-)
-
-router.include_router(
     recommendation.router,
     prefix="/recommendation",
     tags=["Recommendation"],
@@ -503,11 +409,6 @@ router.include_router(
     robot.router,
     prefix="/robot",
     tags=["Robot"],
-)
-
-router.include_router(
-    grid.router,
-    tags=["Grid & Unwinding"],
 )
 
 router.include_router(
@@ -550,24 +451,12 @@ router.include_router(
 )
 
 # ---------------------------------------------------------------
-# 静研堂 (Sanctum) —— 股民投研静室
+# 静研堂 (Sanctum) —— 空间预约 / 投研工作台 / 在线交流统一模块
 # ---------------------------------------------------------------
 # 通过 SANCTUM_ENABLED 统一门控：关闭时所有 /sanctum/* 返回 503
 router.include_router(
-    sanctum_seat.router,
-    prefix="/sanctum/seats",
-    tags=["Sanctum · 空间预约"],
-    dependencies=[Depends(_sanctum_gate)],
-)
-router.include_router(
-    sanctum_workbench.router,
-    prefix="/sanctum/workbench",
-    tags=["Sanctum · 投研工作台"],
-    dependencies=[Depends(_sanctum_gate)],
-)
-router.include_router(
-    sanctum_hub.router,
-    prefix="/sanctum/hub",
-    tags=["Sanctum · 在线交流"],
+    sanctum.router,
+    prefix="/sanctum",
+    tags=["Sanctum"],
     dependencies=[Depends(_sanctum_gate)],
 )

@@ -53,11 +53,10 @@ const BacktestPage = lazyPage(PAGE_LOADERS['/backtest']);
 const SettingsPage = lazyPage(PAGE_LOADERS['/settings']);
 const LoginPage = lazyPage(() => import('./pages/LoginPage'));
 const NotFoundPage = lazyPage(() => import('./pages/NotFoundPage'));
-// 禅静室 (Sanctum) —— 页面占位，侧边栏默认隐藏。
-// 启用时把 SidebarNav.tsx 的 showSanctumNav 初始值改为 true。
-const SanctumSeatsPage = lazyPage(PAGE_LOADERS['/sanctum/seats']);
-const SanctumWorkbenchPage = lazyPage(PAGE_LOADERS['/sanctum/workbench']);
-const SanctumHubPage = lazyPage(PAGE_LOADERS['/sanctum/hub']);
+// 禅静室 (Sanctum) —— 空间预约、投研工作台与在线交流统一在一个模块内。
+const SanctumPage = lazyPage(PAGE_LOADERS['/sanctum']);
+
+
 const ChatPage = lazyPage(PAGE_LOADERS['/chat']);
 const PortfolioPage = lazyPage(PAGE_LOADERS['/portfolio']);
 const DecisionSignalsPage = lazyPage(PAGE_LOADERS['/decision-signals']);
@@ -67,11 +66,8 @@ const TokenUsagePage = lazyPage(PAGE_LOADERS['/usage']);
 const StockScreeningPage = lazyPage(PAGE_LOADERS['/screening']);
 const AgentWorkflowsPage = lazyPage(PAGE_LOADERS['/workflows']);
 const TradingPlaybookPage = lazyPage(PAGE_LOADERS['/playbook']);
-const ShadowTradingPage = lazyPage(PAGE_LOADERS['/shadow-trading']);
 const RobotDashboardPage = lazyPage(PAGE_LOADERS['/robot-dashboard']);
-const GridStrategyPage = lazyPage(PAGE_LOADERS['/grid']);
 const ServerFilesPage = lazyPage(PAGE_LOADERS['/server-files']);
-const TradingPlatformPage = lazyPage(PAGE_LOADERS['/trading-platform']);
 const SimTradingPage = lazyPage(PAGE_LOADERS['/sim']);
 const ToolsPage = lazyPage(PAGE_LOADERS['/tools']);
 const NotepadPage = lazyPage(PAGE_LOADERS['/notepad']);
@@ -170,22 +166,17 @@ const AppContent: React.FC = () => {
           <Route path="/ipo" element={<NewStockPage />} />
           <Route path="/usage" element={<TokenUsagePage />} />
           <Route path="/playbook" element={<TradingPlaybookPage />} />
-          <Route path="/grid" element={<GridStrategyPage />} />
-          <Route path="/shadow-trading" element={<ShadowTradingPage />} />
           <Route path="/robot-dashboard" element={<RobotDashboardPage />} />
           <Route path="/server-files" element={<ServerFilesPage />} />
-          <Route path="/trading-platform" element={<TradingPlatformPage />} />
           <Route path="/sim" element={<SimTradingPage />} />
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/notepad" element={<NotepadPage />} />
           <Route path="/settings" element={<SettingsPage />} />
-          {/* 静研堂 (Sanctum) —— 侧边栏默认隐藏；正式启用时把 SidebarNav 的 showSanctumNav 改为 true。
-              seats / workbench / hub 已是真实页面；review 尚未落地，先复用 404 占位。
-              页面入口与导航表共用 PAGE_LOADERS，避免两处登记不同步。 */}
-          <Route path="/sanctum/seats" element={<SanctumSeatsPage />} />
-          <Route path="/sanctum/workbench" element={<SanctumWorkbenchPage />} />
-          <Route path="/sanctum/review" element={<NotFoundPage />} />
-          <Route path="/sanctum/hub" element={<SanctumHubPage />} />
+          {/* 静研堂 (Sanctum) —— 所有子功能收敛到单一模块与单一入口。 */}
+          <Route path="/sanctum/seats" element={<Navigate to="/sanctum?tab=seats" replace />} />
+          <Route path="/sanctum/workbench" element={<Navigate to="/sanctum?tab=workbench" replace />} />
+          <Route path="/sanctum/hub" element={<Navigate to="/sanctum?tab=hub" replace />} />
+          <Route path="/sanctum" element={<SanctumPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

@@ -6,8 +6,7 @@
 
 - ``src/nodes/backtest_engine/factor_selection/portfolio_backtest.py``：接收裸 dict，
   无参数档位声明、无因子名校验，因子名写错只会静默算出空组合；
-- ``src/services/grid_strategy.py``、``src/services/quant/intraday_quant_engine.py``：
-  各自定义入参与出参，无法按名字统一调用；
+- ``src/services/quant/intraday_quant_engine.py``：自定义入参与出参，无法按名字统一调用；
 - ``src/agent/strategies/``：Prompt 级策略，与量化执行无关（边界见
   ``docs/module-registry.md``，本模块不与其重叠）。
 
@@ -222,28 +221,7 @@ class StrategyRegistry:
         from src.core.strategy.adapters import (
             DEFAULT_ROTATION_FACTORS,
             FactorRotationStrategy,
-            GridRepairStrategy,
             IntradayT0Strategy,
-        )
-
-        cls.register(
-            StrategySpec(
-                name="grid_repair",
-                display_name="网格/解套策略",
-                scope=StrategyScope.SINGLE_STOCK,
-                description="按 ATR 自适应网格步长生成分档加仓与解套计划",
-                evaluator=GridRepairStrategy(),
-                params=(
-                    StrategyParam(
-                        name="total_investment",
-                        type="float",
-                        default=50000.0,
-                        description="网格基础仓位总投入（元）",
-                        minimum=1000.0,
-                    ),
-                ),
-            ),
-            replace=force,
         )
 
         cls.register(

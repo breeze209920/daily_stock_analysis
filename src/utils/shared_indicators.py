@@ -9,10 +9,9 @@
 - ``TrendFactorProvider.compute``（MA5/10/20/60、SuperTrend 的 ATR(10)、DPO）
 - ``VolatilityFactorProvider.compute``（ATR(14)、ATR(10)、布林带 MA20/σ）
 - ``KLinePredictor.evaluate_signal``（MA、布林带、ATR(14)、MACD、KDJ、量能）
-- ``GridStrategyService``（ATR(14)）
 
 生产调用方全部是「各自传入原始 df」的形态（**没有任何帧穿透**，见
-``market_review_service`` / ``grid_strategy`` / ``batch_engine_scheduler``），
+``market_review_service`` / ``batch_engine_scheduler``），
 因此这里用**按输入数组内容记忆化**来消除重复，而不是改各入口的签名、或要求调用方
 预算并透传一个指标帧——后者会把改动扩散到所有调用方，且基准脚本与生产链路将各测一套。
 

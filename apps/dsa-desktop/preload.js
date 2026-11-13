@@ -6,7 +6,6 @@ const DESKTOP_CHECK_FOR_UPDATES_CHANNEL = 'desktop:check-for-updates';
 const DESKTOP_INSTALL_DOWNLOADED_UPDATE_CHANNEL = 'desktop:install-downloaded-update';
 const DESKTOP_OPEN_RELEASE_PAGE_CHANNEL = 'desktop:open-release-page';
 const DESKTOP_UPDATE_STATE_EVENT = 'desktop:update-state';
-const DESKTOP_NEWS_CAPTURE_TOGGLE_CHANNEL = 'desktop:news-capture-toggle';
 
 function readDesktopVersion(argv = process.argv) {
   const versionArg = argv.find(
@@ -46,22 +45,6 @@ function createDesktopBridge({
         renderer.removeListener(DESKTOP_UPDATE_STATE_EVENT, handler);
       };
     },
-    /**
-     * 桌面壳唤起「资讯速记」时回调（系统级热键 Ctrl/Cmd+Shift+S 或托盘菜单）。
-     * 返回取消订阅函数；网页版没有这个桥，调用方需自行兜底。
-     */
-    onNewsCaptureToggle(listener) {
-      if (typeof listener !== 'function') {
-        return () => undefined;
-      }
-      const handler = () => {
-        listener();
-      };
-      renderer.on(DESKTOP_NEWS_CAPTURE_TOGGLE_CHANNEL, handler);
-      return () => {
-        renderer.removeListener(DESKTOP_NEWS_CAPTURE_TOGGLE_CHANNEL, handler);
-      };
-    },
   };
 }
 
@@ -71,7 +54,6 @@ module.exports = {
   DESKTOP_CHECK_FOR_UPDATES_CHANNEL,
   DESKTOP_GET_UPDATE_STATE_CHANNEL,
   DESKTOP_INSTALL_DOWNLOADED_UPDATE_CHANNEL,
-  DESKTOP_NEWS_CAPTURE_TOGGLE_CHANNEL,
   DESKTOP_OPEN_RELEASE_PAGE_CHANNEL,
   DESKTOP_UPDATE_STATE_EVENT,
   DESKTOP_VERSION_ARG_PREFIX,

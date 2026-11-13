@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ALL_NAV_ITEMS, MOBILE_NAV_ITEMS, NAV_SECTIONS } from '../navigation';
 import { PAGE_LOADERS } from '../pageLoaders';
+import { ALL_TOOLS } from '../../pages/tools/toolRegistry';
 
 /** 全屏预览页刻意独立于 Shell 与导航，不登记入口。 */
 const STANDALONE_ROUTES = ['/force-map-preview'];
@@ -15,10 +16,11 @@ describe('navigation model', () => {
     }
   });
 
-  it('registers every shell route as a navigation entry', () => {
+  it('registers every shell route as a navigation or tool entry', () => {
     const navPaths = new Set(ALL_NAV_ITEMS.map((item) => item.to));
+    const toolPaths = new Set(ALL_TOOLS.map((item) => item.path));
     const orphans = routePaths.filter(
-      (path) => !STANDALONE_ROUTES.includes(path) && !navPaths.has(path),
+      (path) => !STANDALONE_ROUTES.includes(path) && !navPaths.has(path) && !toolPaths.has(path),
     );
     expect(orphans).toEqual([]);
   });

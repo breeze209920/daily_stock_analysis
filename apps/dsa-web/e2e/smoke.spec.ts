@@ -142,7 +142,7 @@ test.describe('web smoke', () => {
     }
 
     // Check if navigation is visible
-    await expect(page.getByRole('link', { name: '回测' })).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('link', { name: '工具' })).toBeVisible({ timeout: 5000 });
 
     await captureSmokeScreenshot(page, testInfo, 'smoke-mobile-shell-nav');
   });
@@ -202,9 +202,10 @@ test.describe('web smoke', () => {
   test('backtest page renders filter controls after login', async ({ page }, testInfo) => {
     await login(page);
 
-    // Navigate to backtest page by clicking the link
-    await page.getByRole('link', { name: '回测' }).click();
+    // Backtest is grouped inside the tools entry now.
+    await page.getByRole('link', { name: '工具' }).click();
     await page.waitForLoadState('domcontentloaded');
+    await page.getByRole('button', { name: '回测' }).click();
     await page.waitForTimeout(1000);
 
     // Check for filter controls

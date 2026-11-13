@@ -9,8 +9,8 @@ export type ToolItem = {
   Component: React.LazyExoticComponent<React.ComponentType>;
 };
 
-/** 与 `app/navigation.ts` 的 5 域保持一致，只保留承载内嵌控制台的低频工具域。 */
-export type ToolDomain = '行情分析' | '持仓与交易' | '监控预警' | '复盘研究';
+/** 与 `app/navigation.ts` 的域划分保持一致，只保留承载内嵌控制台的低频工具域。 */
+export type ToolDomain = '行情分析' | '持仓与交易' | '监控预警' | '复盘研究' | '系统运维';
 
 export type ToolGroup = {
   domain: ToolDomain;
@@ -19,9 +19,9 @@ export type ToolGroup = {
 
 /**
  * URL 稳定的低频工具清单。独立页面路由始终可用（书签 / 深链），
- * 这里只负责「工具」页内嵌控制台的分组与排序。
+ * 这里负责「工具」页内嵌控制台的分组与排序。
  *
- * 分组口径跟随主导航的域划分，避免同一功能在侧边栏和工具页里被归到两个体系。
+ * 分散在各业务域的低频模块统一收敛到这里，侧边栏只保留一个「工具」入口。
  */
 export const TOOL_GROUPS: readonly ToolGroup[] = [
   {
@@ -33,6 +33,13 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
         label: '决策 / 信号',
         hint: '决策信号与胜率跟踪',
         Component: lazy(() => import('../DecisionSignalsPage')),
+      },
+      {
+        key: 'ipo',
+        path: '/ipo',
+        label: '新股识别',
+        hint: '新股开板与打新机会识别',
+        Component: lazy(() => import('../NewStockPage')),
       },
     ],
   },
@@ -46,26 +53,6 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
         hint: '盘前作战指引与打法清单',
         Component: lazy(() => import('../TradingPlaybookPage')),
       },
-      {
-        key: 'grid',
-        path: '/grid',
-        label: '网格与解套',
-        hint: '网格策略与持仓解套',
-        Component: lazy(() => import('../GridStrategyPage').then((module) => ({
-          default: module.GridStrategyPage,
-        }))),
-      },
-      {
-        key: 'trading-platform',
-        path: '/trading-platform',
-        label: '交易平台',
-        hint: '多用户策略执行、券商账户与订单台账',
-        Component: lazy(() =>
-          import('../TradingPlatformPage').then((module) => ({
-            default: () => <module.default embedded />,
-          }))
-        ),
-      },
     ],
   },
   {
@@ -77,6 +64,15 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
         label: '告警',
         hint: '价格与指标告警规则',
         Component: lazy(() => import('../AlertsPage')),
+      },
+      {
+        key: 'robot-dashboard',
+        path: '/robot-dashboard',
+        label: '机器人看板',
+        hint: '自动化任务与机器人运行状态',
+        Component: lazy(() => import('../RobotDashboardPage').then((module) => ({
+          default: module.RobotDashboardPage,
+        }))),
       },
     ],
   },
@@ -97,6 +93,34 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
         hint: '多智能体分析流水线',
         Component: lazy(() => import('../AgentWorkflowsPage').then((module) => ({
           default: module.AgentWorkflowsPage,
+        }))),
+      },
+      {
+        key: 'usage',
+        path: '/usage',
+        label: '用量',
+        hint: 'Token 用量与成本监控',
+        Component: lazy(() => import('../TokenUsagePage')),
+      },
+      {
+        key: 'notepad',
+        path: '/notepad',
+        label: '记事本',
+        hint: '随账号同步的纯文字笔记',
+        Component: lazy(() => import('../NotepadPage')),
+      },
+    ],
+  },
+  {
+    domain: '系统运维',
+    items: [
+      {
+        key: 'server-files',
+        path: '/server-files',
+        label: '服务器目录',
+        hint: '服务器目录浏览与文件操作',
+        Component: lazy(() => import('../ServerFilesPage').then((module) => ({
+          default: module.ServerFilesPage,
         }))),
       },
     ],

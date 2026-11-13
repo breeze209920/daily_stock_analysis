@@ -80,10 +80,6 @@ vi.mock('./pages/LoginPage', () => ({
   default: () => <div data-testid="login-page">Login</div>,
 }));
 
-vi.mock('./pages/TradingPlatformPage', () => ({
-  default: () => <div data-testid="trading-platform-page">Trading Platform</div>,
-}));
-
 vi.mock('./pages/SimTradingPage', () => ({
   default: () => <div data-testid="sim-trading-page">Sim Trading</div>,
 }));
@@ -230,11 +226,11 @@ describe('App routing behavior', () => {
       loggedIn: true,
       setupState: 'enabled',
     }));
-    window.history.pushState({}, '', '/login?redirect=%2Ftrading-platform');
+    window.history.pushState({}, '', '/login?redirect=%2Fsim');
 
     render(<App />);
 
-    expect(await screen.findByTestId('trading-platform-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('sim-trading-page')).toBeInTheDocument();
     expect(screen.queryByTestId('home-page')).not.toBeInTheDocument();
   });
 

@@ -34,8 +34,7 @@ const formatUpdatedAt = (iso: string | null, language: UiLanguage): string => {
 /**
  * 记事本：左边列表 + 右边编辑器，边写边存。
  *
- * 与「资讯速记」分工不同——速记负责把网页 / 截图抓进来，记事本只负责写：
- * 纯文字、随账号走、跨设备同步，入口在侧边栏。
+ * 只负责写纯文字：随账号走、跨设备同步，入口在侧边栏。
  */
 export const NotepadPage: React.FC = () => {
   const { t, language } = useUiLanguage();

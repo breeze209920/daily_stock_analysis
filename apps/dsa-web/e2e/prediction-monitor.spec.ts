@@ -174,6 +174,10 @@ async function mockDashboardApi(page: Page) {
     if (path === '/api/v1/analysis/forecast') {
       return route.fulfill({ json: FORECAST_RESPONSE });
     }
+    // 多周期 K 线：预测面板挂载时会读缓存，缺少 periods 会直接打断渲染
+    if (path.startsWith('/api/v1/kline/')) {
+      return route.fulfill({ json: { periods: [{ period: 'day', bars: [] }] } });
+    }
 
     return route.fulfill({ json: {} });
   });
@@ -190,24 +194,28 @@ async function openReportPage(page: Page) {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
   // 自动选中首条历史记录并渲染预测面板标题
-  await expect(page.getByText('甲乙分析 K线未来 3 个交易日预测')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('甲乙分析 · 个股研判与 3 日 K 线预测')).toBeVisible({ timeout: 30_000 });
 }
 
 test.use({ locale: 'zh-CN' });
 
 test.describe('甲乙分析重命名 + 入监控按钮', () => {
+  // 首次访问需要等待首页与预测面板的懒加载分包编译完成
+  test.describe.configure({ timeout: 60_000 });
+
   test('预测面板与报告头部均展示新的品牌名和入监控入口', async ({ page }, testInfo) => {
     await openReportPage(page);
 
     // 1. 重命名后的预测面板标题（默认 3 日）
-    await expect(page.getByText('甲乙分析 K线未来 3 个交易日预测')).toBeVisible();
-    await expect(page.getByText('Kronos K线未来 3 个交易日预测')).toHaveCount(0);
+    await expect(page.getByText('甲乙分析 · 个股研判与 3 日 K 线预测')).toBeVisible();
+    await expect(page.getByText('Kronos · 个股研判与 3 日 K 线预测')).toHaveCount(0);
 
     // 2. 预测面板「+入监控」按钮
     await expect(page.getByRole('button', { name: '+入监控', exact: true })).toBeVisible();
 
-    // 3. 报告头部新增的「+ 入监控」按钮（通过 aria-label 精确定位）
-    const headerMonitor = page.getByRole('button', { name: '加入监控', exact: true });
+    // 3. 历史趋势抽屉内的「做T盯盘」按钮（通过 aria-label 精确定位）
+    await page.getByRole('button', { name: '历史趋势' }).click();
+    const headerMonitor = page.getByRole('button', { name: '做T盯盘', exact: true });
     await expect(headerMonitor).toBeVisible();
     await expect(headerMonitor).toHaveAttribute('aria-pressed', 'false');
 
@@ -217,23 +225,29 @@ test.describe('甲乙分析重命名 + 入监控按钮', () => {
     });
   });
 
-  test('报告头部点击入监控后与预测面板状态联动', async ({ page }) => {
+  test('历史趋势抽屉点击盯盘后与预测面板状态联动', async ({ page }) => {
     await openReportPage(page);
 
-    const headerMonitor = page.getByRole('button', { name: '加入监控', exact: true });
+    // 入口位于「历史趋势」抽屉的 K 线走势卡片
+    await page.getByRole('button', { name: '历史趋势' }).click();
+    const headerMonitor = page.getByRole('button', { name: '做T盯盘', exact: true });
     await headerMonitor.click();
 
-    // 报告头部按钮切换为已监控
-    const headerMonitored = page.getByRole('button', { name: '已加入监控', exact: true });
+    // 抽屉内按钮切换为已盯盘
+    const headerMonitored = page.getByRole('button', { name: '已盯盘', exact: true });
     await expect(headerMonitored).toBeVisible();
     await expect(headerMonitored).toHaveAttribute('aria-pressed', 'true');
 
-    // 预测面板按钮同步为已加监控
+    // 返回报告后，预测面板按钮同步为已加监控
+    await page.getByRole('button', { name: '返回当前报告' }).click();
     await expect(page.getByRole('button', { name: '已加监控', exact: true })).toBeVisible();
 
-    // 再次点击取消监控，两侧同时回退
-    await headerMonitored.click();
-    await expect(page.getByRole('button', { name: '加入监控', exact: true })).toBeVisible();
+    // 再次进入抽屉取消盯盘，两侧同时回退
+    await page.getByRole('button', { name: '历史趋势' }).click();
+    await page.getByRole('button', { name: '已盯盘', exact: true }).click();
+    await expect(page.getByRole('button', { name: '做T盯盘', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: '返回当前报告' }).click();
     await expect(page.getByRole('button', { name: '+入监控', exact: true })).toBeVisible();
   });
 
@@ -243,7 +257,10 @@ test.describe('甲乙分析重命名 + 入监控按钮', () => {
     await page.getByRole('button', { name: '+入监控', exact: true }).click();
 
     await expect(page.getByRole('button', { name: '已加监控', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: '已加入监控', exact: true })).toBeVisible();
+
+    // 抽屉内的盯盘按钮同步为已盯盘
+    await page.getByRole('button', { name: '历史趋势' }).click();
+    await expect(page.getByRole('button', { name: '已盯盘', exact: true })).toBeVisible();
 
     // 写入 localStorage（zustand persist key: t0-storage）
     const stored = await page.evaluate(() => window.localStorage.getItem('t0-storage'));
@@ -254,7 +271,8 @@ test.describe('甲乙分析重命名 + 入监控按钮', () => {
     await page.reload();
     await page.waitForLoadState('domcontentloaded');
     await expect(page.getByRole('button', { name: '已加监控', exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole('button', { name: '已加入监控', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '历史趋势' }).click();
+    await expect(page.getByRole('button', { name: '已盯盘', exact: true })).toBeVisible();
   });
 
   test('全屏模式标题使用新的品牌名', async ({ page }) => {
@@ -267,16 +285,16 @@ test.describe('甲乙分析重命名 + 入监控按钮', () => {
     await expect(page.getByText('Kronos K线预测')).toHaveCount(0);
 
     await page.getByRole('button', { name: '关闭全屏' }).click();
-    await expect(page.getByText('甲乙分析 K线未来 3 个交易日预测')).toBeVisible();
+    await expect(page.getByText('甲乙分析 · 个股研判与 3 日 K 线预测')).toBeVisible();
   });
 
   test('切换预测天数后标题同步更新', async ({ page }) => {
     await openReportPage(page);
 
     await page.getByRole('button', { name: '7日', exact: true }).click();
-    await expect(page.getByText('甲乙分析 K线未来 7 个交易日预测')).toBeVisible();
+    await expect(page.getByText('甲乙分析 · 个股研判与 7 日 K 线预测')).toBeVisible();
 
     await page.getByRole('button', { name: '5日', exact: true }).click();
-    await expect(page.getByText('甲乙分析 K线未来 5 个交易日预测')).toBeVisible();
+    await expect(page.getByText('甲乙分析 · 个股研判与 5 日 K 线预测')).toBeVisible();
   });
 });

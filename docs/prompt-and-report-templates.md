@@ -14,7 +14,6 @@ Prompt / 报告模板属于功能契约（影响分析输出结构与质量）�
 | `prompt.chat.system` | prompt | `src/agent/executor.py::CHAT_SYSTEM_PROMPT` | `AgentExecutor.chat()`（legacy 变体同上） |
 | `prompt.chat.summary` | prompt | `src/agent/chat_context.py::SUMMARY_SYSTEM_PROMPT` | `build_summary_messages()` |
 | `prompt.image.extract` | prompt | `src/services/image_stock_extractor.py::EXTRACT_PROMPT` | `call_vision_prompt()`（未显式传入 prompt 时） |
-| `prompt.news.ocr` | prompt | `src/stock_platform/news_capture.py::OCR_PROMPT` | `_ocr_with_vision()` |
 | `prompt.market.phase` | prompt | `src/market_phase_prompt.py::format_market_phase_prompt_section`（代码按语言 / 阶段动态生成） | `format_market_phase_prompt_section()` |
 | `template.report.markdown` | template | `templates/report_markdown.j2` | `src/services/report_renderer.py::render("markdown")` |
 | `template.report.brief` | template | `templates/report_brief.j2` | `src/services/report_renderer.py::render("brief")` |

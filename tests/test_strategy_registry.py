@@ -3,9 +3,6 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
-
-import pandas as pd
 import pytest
 
 from src.core.factors.registry import FactorRegistry
@@ -26,23 +23,6 @@ def _clean_registries():
     FactorRegistry.clear()
 
 
-def _kline_df(bars: int = 130) -> pd.DataFrame:
-    closes = [10.0 * (1 + 0.004) ** i for i in range(bars)]
-    rows = []
-    prev = closes[0]
-    for i, close in enumerate(closes):
-        rows.append({
-            "date": date(2026, 1, 1) + timedelta(days=i),
-            "open": prev,
-            "high": max(prev, close) * 1.002,
-            "low": min(prev, close) * 0.998,
-            "close": close,
-            "volume": 1_000_000.0,
-        })
-        prev = close
-    return pd.DataFrame(rows)
-
-
 class _ConformingEvaluator:
     """满足 IStrategyEvaluator 的最小实现（仅用于契约测试）。"""
 
@@ -55,9 +35,8 @@ class _ConformingEvaluator:
 def test_load_builtin_strategies_registers_all_scopes() -> None:
     load_builtin_strategies()
 
-    assert StrategyRegistry.names() == ["factor_rotation", "grid_repair", "intraday_t0"]
+    assert StrategyRegistry.names() == ["factor_rotation", "intraday_t0"]
     assert [s.name for s in StrategyRegistry.list_specs(scope=StrategyScope.SINGLE_STOCK)] == [
-        "grid_repair",
         "intraday_t0",
     ]
     assert [s.name for s in StrategyRegistry.list_specs(scope=StrategyScope.CROSS_SECTION)] == [
@@ -77,7 +56,6 @@ def test_single_stock_evaluator_satisfies_protocol() -> None:
     from src.core.engine_contracts import IStrategyEvaluator
 
     load_builtin_strategies()
-    assert isinstance(StrategyRegistry.require("grid_repair").evaluator, IStrategyEvaluator)
     assert isinstance(StrategyRegistry.require("intraday_t0").evaluator, IStrategyEvaluator)
 
 
@@ -211,23 +189,10 @@ def test_build_config_requires_dates() -> None:
         StrategyRegistry.build_config("factor_rotation", {"end_date": "20260101"})
 
 
-def test_evaluate_dispatches_to_grid_adapter() -> None:
-    load_builtin_strategies()
-
-    plan = StrategyRegistry.evaluate(
-        "grid_repair", "600000", 10.0, {}, df=_kline_df(), total_investment=20000.0
-    )
-
-    assert plan["strategy"] == "grid_repair"
-    assert plan["ok"] is True
-    assert plan["action"] == "grid"
-    assert plan["plan"]["grid_levels"]
-
-
 def test_evaluate_requires_df_for_single_stock_strategy() -> None:
     load_builtin_strategies()
     with pytest.raises(ValueError, match="df"):
-        StrategyRegistry.evaluate("grid_repair", "600000", 10.0, {})
+        StrategyRegistry.evaluate("intraday_t0", "600000", 10.0, {})
 
 
 def test_evaluate_rejects_cross_section_strategy() -> None:

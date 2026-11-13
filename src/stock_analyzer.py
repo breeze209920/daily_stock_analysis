@@ -807,7 +807,7 @@ class StockTrendAnalyzer:
     def _atr_columns(self, df: pd.DataFrame) -> Dict[str, Any]:
         """ATR 一列（Wilder 平滑口径）。
 
-        与 kline_predictor / volatility_factors / grid_strategy 的 ATR(14) 同源同参，
+        与 kline_predictor / volatility_factors 的 ATR(14) 同源同参，
         走 shared_atr 只算一次。
         """
         return {'ATR': shared_atr(df['high'], df['low'], df['close'], self.ATR_PERIOD)}

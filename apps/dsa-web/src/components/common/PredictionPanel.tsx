@@ -626,7 +626,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     let revalidateTimer: number | undefined;
     const params = { periods: ['day'] as KLinePeriod[], withAnnotations: false, fast: true };
     const cached = klineApi.getCachedMultiPeriodKLine(stockCode, params);
-    const cachedBars = cached?.periods.find((item) => item.period === 'day')?.bars;
+    const cachedBars = cached?.periods?.find((item) => item.period === 'day')?.bars;
     if (cachedBars?.length) {
       setFastHistoricalData(cachedBars);
     }

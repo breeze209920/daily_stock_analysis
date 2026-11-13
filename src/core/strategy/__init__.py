@@ -8,7 +8,6 @@
 from src.core.engine_contracts import IStrategyEvaluator
 from src.core.strategy.adapters import (
     FactorRotationStrategy,
-    GridRepairStrategy,
     IntradayT0Strategy,
 )
 from src.core.strategy.registry import (
@@ -22,7 +21,6 @@ from src.core.strategy.registry import (
 __all__ = [
     "IStrategyEvaluator",
     "FactorRotationStrategy",
-    "GridRepairStrategy",
     "IntradayT0Strategy",
     "StrategyParam",
     "StrategyRegistry",

@@ -7,7 +7,7 @@ another page.
 ## Global shell
 
 - `Shell`, `SidebarNav`, and `MobileBottomNav` own persistent navigation.
-- `PRIMARY_NAV_ITEMS` and `MOBILE_NAV_ITEMS` are defined only in
+- `NAV_SECTIONS` and `MOBILE_NAV_ITEMS` are defined only in
   `src/app/navigation.ts`.
 - Route-level lazy imports are defined only in `src/app/pageLoaders.ts`.
 - Hover/focus prefetch goes through `prefetchRoute`; pages must not create a
@@ -31,10 +31,12 @@ another page.
 ## Primary pages and tools
 
 - Primary navigation is reserved for repeated daily workflows: home, chat,
-  screening, portfolio, simulated trading, notes, tools, and settings.
+  screening, portfolio, simulated trading, tools, and settings.
 - Low-frequency pages keep standalone routes for bookmarks and direct links.
 - `pages/tools/toolRegistry.tsx` owns the embedded grouping of low-frequency
-  pages. `/tools?tool=<key>` is the canonical embedded-tool URL.
+  pages, including decision signals, playbook, alerts, robot dashboard, new
+  stocks, token usage, agent workflows, notepad, and server files.
+  `/tools?tool=<key>` is the canonical embedded-tool URL.
 - Embedding a page must reuse its existing page component; do not copy business
   logic into `ToolsPage`.
 
@@ -42,11 +44,9 @@ another page.
 
 - `/sim` owns simulated accounts, orders, matching, strategies, performance,
   monitoring, and research tools.
-- `/trading-platform` owns multi-user platform strategy execution, broker
-  integration, and platform order ledgers.
 - `/portfolio` owns real-position analysis, asset snapshots, and risk context.
-- `/grid` and `/shadow-trading` remain research/strategy utilities. They must
-  not silently write simulated orders owned by `/sim`.
+- `/sanctum` is a single module with tabs for space reservation, research
+  workbench, and online chat; it owns no trading execution.
 
 ## Layout system
 

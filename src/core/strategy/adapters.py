@@ -19,52 +19,6 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 
-class GridRepairStrategy:
-    """网格/解套策略：委托 ``GridStrategyService``（IStrategyEvaluator 实现）。"""
-
-    name = "grid_repair"
-
-    def __init__(self, service: Optional[Any] = None):
-        self._service = service
-
-    @property
-    def service(self) -> Any:
-        if self._service is None:
-            from src.services.grid_strategy import GridStrategyService
-
-            self._service = GridStrategyService()
-        return self._service
-
-    def generate_plan(
-        self,
-        code: str,
-        price: float,
-        prediction: Dict[str, Any],
-        **kwargs: Any,
-    ) -> Dict[str, Any]:
-        """生成网格分档计划。
-
-        kwargs:
-            df: 必填，标的日K（网格步长依赖 ATR）
-            total_investment: 网格总投入，缺省 50000
-        """
-        df = kwargs.get("df")
-        if df is None or len(df) == 0:
-            raise ValueError("grid_repair 需要非空 kwargs['df'] 才能计算 ATR 网格步长")
-
-        total_investment = float(kwargs.get("total_investment") or 50000.0)
-        plan = self.service.generate_grid_strategy(code, df, float(price), total_investment)
-
-        return {
-            "strategy": self.name,
-            "code": code,
-            "ok": True,
-            "action": "grid",
-            "plan": plan,
-            "reason": plan.get("suggestion", ""),
-        }
-
-
 class IntradayT0Strategy:
     """盘中做T策略：委托 ``IntradayQuantEngine``（IStrategyEvaluator 实现）。"""
 

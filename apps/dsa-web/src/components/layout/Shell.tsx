@@ -8,7 +8,6 @@ import { cn } from '../../utils/cn';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { useGlobalAlerts } from '../../hooks/useGlobalAlerts';
 import { useScreenMode } from '../../hooks/useScreenMode';
-import { NewsCaptureFloatingPanel } from '../newsCapture/NewsCaptureFloatingPanel';
 
 type ShellProps = {
   children?: React.ReactNode;
@@ -69,9 +68,6 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
       </div>
 
       <MobileBottomNav onOpenMenu={() => setMobileOpen(true)} />
-
-      {/* 全局悬浮的资讯速记：跨路由常驻，不跳页 */}
-      <NewsCaptureFloatingPanel />
 
       <Drawer
         isOpen={mobileOpen}
