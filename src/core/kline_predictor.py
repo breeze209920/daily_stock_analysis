@@ -364,6 +364,9 @@ _hit_rate_map: Dict[str, float] = {}
 _hit_rate_loaded_at: float = 0.0
 _hit_rate_lock = threading.Lock()
 _hit_rate_service: Optional[Any] = None
+# 缓存首次解析到的 DatabaseManager，避免调度线程在 cwd 漂移后重新 get_instance()
+# 而在临时目录创建并锁定 stock_analysis.db（WinError 32）。
+_hit_rate_db: Optional[Any] = None
 
 # evaluate_signal 要按位置读取的列：原始 4 列直接取自入参 df，其余由 _indicator_columns 产出。
 # 旧写法散落 16 处 df_ind[col].iloc[-1] / .tail(n) / .dropna()，实测合计 2.4ms，
@@ -379,11 +382,14 @@ _SIGNAL_COLUMNS: Tuple[str, ...] = _RAW_SIGNAL_COLUMNS + (
 
 def _get_hit_rate_service() -> Any:
     """复用同一验证服务实例（其构造含表结构自检，禁止逐次新建）。"""
-    global _hit_rate_service
+    global _hit_rate_service, _hit_rate_db
     if _hit_rate_service is None:
         from src.services.prediction_verification_service import PredictionVerificationService
+        from src.storage import get_db
 
-        _hit_rate_service = PredictionVerificationService()
+        if _hit_rate_db is None:
+            _hit_rate_db = get_db()
+        _hit_rate_service = PredictionVerificationService(db_manager=_hit_rate_db)
     return _hit_rate_service
 
 
@@ -416,11 +422,14 @@ _MARKET_SENTIMENT_TTL_SECONDS = 60.0
 _market_sentiment_cache: Optional[float] = None
 _market_sentiment_loaded_at: float = 0.0
 _market_sentiment_lock = threading.Lock()
+# 缓存首次解析到的 DatabaseManager，避免调度线程在 cwd 漂移后重新 get_instance()
+# 而在临时目录创建并锁定 stock_analysis.db（WinError 32）。
+_market_sentiment_db = None
 
 
 def _cached_market_sentiment() -> Optional[float]:
     """最新大盘情绪分（进程级 TTL 缓存）；不可用返回 None。"""
-    global _market_sentiment_cache, _market_sentiment_loaded_at
+    global _market_sentiment_cache, _market_sentiment_loaded_at, _market_sentiment_db
 
     if time.time() - _market_sentiment_loaded_at > _MARKET_SENTIMENT_TTL_SECONDS:
         with _market_sentiment_lock:
@@ -428,8 +437,13 @@ def _cached_market_sentiment() -> Optional[float]:
             if time.time() - _market_sentiment_loaded_at > _MARKET_SENTIMENT_TTL_SECONDS:
                 try:
                     from src.services.stock_value_service import StockValueService
+                    from src.storage import get_db
 
-                    _market_sentiment_cache = StockValueService.get_latest_market_sentiment()
+                    if _market_sentiment_db is None:
+                        _market_sentiment_db = get_db()
+                    _market_sentiment_cache = StockValueService.get_latest_market_sentiment(
+                        db=_market_sentiment_db
+                    )
                 except Exception as exc:  # noqa: BLE001 - 情绪读取失败不阻断引擎
                     logger.debug("[KLinePredictor] 大盘情绪读取失败: %s", exc)
                     _market_sentiment_cache = None

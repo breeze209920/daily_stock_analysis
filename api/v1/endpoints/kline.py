@@ -520,9 +520,9 @@ def _fetch_index_daily_bars(symbol: str, days: int) -> Tuple[Optional[pd.DataFra
     由上层按「数据获取失败」处理，不阻塞个股链路。
     """
     try:
-        import akshare as ak
+        from data_provider.akshare_fetcher import fetch_index_daily_sina
 
-        frame = ak.stock_zh_index_daily(symbol=symbol)
+        frame = fetch_index_daily_sina(symbol)
     except Exception as exc:  # noqa: BLE001 - 指数源失败交由上层降级
         logger.warning("[KLine] 获取指数日线失败 %s: %s", symbol, exc)
         return None, "error"

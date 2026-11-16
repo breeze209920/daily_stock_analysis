@@ -22,6 +22,7 @@ from src.services.acceptance.runner import (
     list_audit,
     run_acceptance,
     start_acceptance_scheduler,
+    stop_acceptance_scheduler,
     trigger_acceptance,
 )
 
@@ -34,5 +35,6 @@ __all__ = [
     "list_audit",
     "run_acceptance",
     "start_acceptance_scheduler",
+    "stop_acceptance_scheduler",
     "trigger_acceptance",
 ]

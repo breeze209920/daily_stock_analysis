@@ -32,6 +32,20 @@ from src.storage import DatabaseManager
 
 logger = logging.getLogger(__name__)
 
+# 预热调度线程首次解析到的全局 DatabaseManager（进程内缓存）。
+# 预热线程在 lifespan 启动时就已存在，若后续测试 chdir 后再调用
+# get_global_instance() 会在临时目录创建并锁定 stock_analysis.db（WinError 32）。
+_warmup_db: Optional[DatabaseManager] = None
+_warmup_stop_event: Optional[Any] = None
+
+
+def _get_warmup_db() -> DatabaseManager:
+    """返回预热调度用的全局 DatabaseManager（首次调用时缓存）。"""
+    global _warmup_db
+    if _warmup_db is None:
+        _warmup_db = DatabaseManager.get_global_instance()
+    return _warmup_db
+
 
 def _read_json_file(path: Path) -> Any:
     """读一个小 JSON 台账；不存在/读坏/类型不符都返回 None（由调用方决定兜底）。"""
@@ -853,7 +867,7 @@ def _watched_codes(limit: int = 120) -> List[str]:
     try:
         from src.storage import StockWatchlist, TrackedPrediction
 
-        db = DatabaseManager.get_global_instance()
+        db = _get_warmup_db()
         codes: List[str] = []
         with db.get_session() as session:
             for (value,) in session.query(TrackedPrediction.code).limit(limit).all():
@@ -942,7 +956,7 @@ def submit_warmup(
     if not universe:
         return {"ok": False, "message": "候选池为空（台账不可用且未显式指定 codes）", "submitted": 0}
 
-    global_db = DatabaseManager.get_global_instance()
+    global_db = _get_warmup_db()
     stale = global_db.pool_analysis_stale_codes(universe, max_age_hours)
     picked = stale[:budget]
     if not picked:
@@ -1072,6 +1086,7 @@ def start_background_scheduler(*, initial_delay_seconds: float = 120.0) -> Optio
       用户有分析在排队就整跳让路 —— 绝不把用户的分析排到预热任务后面；
     - 返回线程对象（便于测试/关闭）；``POOL_ANALYSIS_WARMUP_ENABLED=0`` 或间隔 0 时不启动。
     """
+    global _warmup_stop_event
     if not WARMUP_ENABLED:
         logger.info("[pool] 自动预热已关闭（POOL_ANALYSIS_WARMUP_ENABLED=0）")
         return None
@@ -1081,9 +1096,12 @@ def start_background_scheduler(*, initial_delay_seconds: float = 120.0) -> Optio
         return None
     import threading
 
+    _warmup_stop_event = threading.Event()
+
     def _loop() -> None:
-        time.sleep(max(5.0, float(initial_delay_seconds)))
-        while True:
+        if _warmup_stop_event.wait(max(5.0, float(initial_delay_seconds))):
+            return
+        while not _warmup_stop_event.is_set():
             try:
                 result = scheduler_tick()
                 logger.info(
@@ -1092,9 +1110,21 @@ def start_background_scheduler(*, initial_delay_seconds: float = 120.0) -> Optio
                 )
             except Exception as exc:  # noqa: BLE001 - 定时器绝不因单次失败退出
                 logger.warning("[pool] 预热失败（下一跳重试）: %s", exc)
-            time.sleep(interval)
+            if _warmup_stop_event.wait(interval):
+                return
 
     thread = threading.Thread(target=_loop, daemon=True, name="pool-analysis-warmup")
     thread.start()
     logger.info("[pool] 公共池滚动预热已启动（每 %.0fs 一跳，队列忙则跳过）", interval)
     return thread
+
+
+def stop_warmup_scheduler(*, timeout: float = 5.0) -> bool:
+    """停止公共池滚动预热线程（供 lifespan shutdown / 测试隔离调用）。"""
+    global _warmup_stop_event
+    stop = _warmup_stop_event
+    if stop is None:
+        return True
+    stop.set()
+    # 预热线程可能正阻塞在 time.sleep；Event.wait 已替代 sleep，可及时唤醒。
+    return True

@@ -10,6 +10,26 @@ import pytest
 from src.services.quant import category_impact_assessment as cia
 
 
+def _contract_dates(days_back: int = 1) -> tuple:
+    """构造自洽的 ``(锚点日, 目标日)``：锚点 = 今天之前第 N 个交易日，目标 = 锚点次一交易日。
+
+    四价产物要求目标日正好是锚点日的下一交易日；写死日期会随日历推进腐烂。
+    """
+    from datetime import date, timedelta
+
+    from src.core.trading_calendar import is_market_open, nth_trading_day
+
+    cursor = date.today()
+    anchor = None
+    remaining = days_back
+    while remaining > 0:
+        cursor -= timedelta(days=1)
+        if is_market_open("cn", cursor):
+            anchor = cursor
+            remaining -= 1
+    return anchor.isoformat(), nth_trading_day("cn", anchor, 2).isoformat()
+
+
 def _ready_assessment() -> dict:
     return {
         "schema_version": 1,
@@ -258,12 +278,15 @@ def test_build_all_rejects_output_when_consistency_fails(monkeypatch, tmp_path):
     from src.services.quant import jiayi_composite_score as score
 
     assessment = _ready_assessment()
+    as_of, target = _contract_dates()
     monkeypatch.setattr(cia, "ensure_assessment", lambda **_: (assessment, ""))
     monkeypatch.setattr(score, "_load_quant_universe", lambda: {"600519": {"name": "贵州茅台"}})
     monkeypatch.setattr(
         score,
         "predict_ohlc",
         lambda code, **_: {
+            "as_of_date": as_of,
+            "target_date": target,
             "open": 10.0,
             "high": 10.1,
             "low": 9.9,

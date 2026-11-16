@@ -501,11 +501,17 @@ class StockValueService:
         return [{"code": c, "name": n} for c, n in seen.items()]
 
     @staticmethod
-    def get_latest_market_sentiment() -> Optional[float]:
-        """最新大盘复盘情绪分（0-100），缺失返回 None。"""
+    def get_latest_market_sentiment(db=None) -> Optional[float]:
+        """最新大盘复盘情绪分（0-100），缺失返回 None。
+
+        Args:
+            db: 可选的 DatabaseManager 实例；不传时回退到全局 get_db()。
+                调度线程应传入构造时捕获的 db，避免 chdir 后重新解析路径。
+        """
         try:
             from src.storage import AnalysisHistory, get_db
-            db = get_db()
+            if db is None:
+                db = get_db()
             with db.get_session() as session:
                 row = (
                     session.query(AnalysisHistory)

@@ -102,9 +102,9 @@ def test_records_one_row_per_code_with_honest_caliber(ledger_path):
 
 
 def test_recording_is_idempotent(ledger_path):
-    target = _future_target()
-    first = fp_all.record_items_to_ledger(_items(target))
-    second = fp_all.record_items_to_ledger(_items(target))
+    as_of, target = _contract_dates()
+    first = fp_all.record_items_to_ledger(_items(target, as_of=as_of))
+    second = fp_all.record_items_to_ledger(_items(target, as_of=as_of))
 
     assert first["written"] == 2
     assert second == {"written": 0, "skipped": 2, "total": 2}
@@ -267,10 +267,10 @@ def test_build_all_carries_predictor_failure_reason(ledger_path, monkeypatch, tm
 def test_forecast_for_day_reads_exact_target_day(ledger_path):
     from src.services.kronos.next_day_ledger import forecast_for_day, record_forecast
 
-    target = _future_target()
+    as_of, target = _contract_dates()
     assert record_forecast(
         stock_code="600000.SH", stock_name="浦发银行",
-        as_of_date="2026-10-16", target_date=target,
+        as_of_date=as_of, target_date=target,
         summary={
             "last_close": 8.26, "next_day_open": 8.26, "next_day_high": 8.36,
             "next_day_low": 8.23, "next_day_close": 8.32,

@@ -85,27 +85,41 @@ class TestPoolCore:
         assert len(calls) == 2
 
     def test_concurrent_misses_compute_once(self):
+        # 用独立 key：单飞锁是进程级（按 key 全局共享）的，若复用 KEY_CURRENT，
+        # 同进程内别的用例遗留的后台刷新线程可能正握着这把锁（全仓运行时表现为
+        # 6 个线程全堵在锁上、一次都没算）。
+        key = "weather.test.concurrent"
         calls: List[int] = []
-        gate = threading.Event()
+        entered = threading.Event()            # 第一个线程已进入 compute
+        release = threading.Event()            # 放行 compute，让其余线程继续等锁
+        start = threading.Barrier(6, timeout=10)
 
         def compute() -> Dict[str, Any]:
             calls.append(1)
-            gate.wait(2)                       # 让其它线程都堵在锁上
+            entered.set()
+            release.wait(5)
             return {"status": "rain", "seq": len(calls)}
 
         results: List[Dict[str, Any]] = []
+        errors: List[BaseException] = []
 
         def worker() -> None:
-            payload, _ = weather_pool.get_snapshot(weather_pool.KEY_CURRENT, compute)
-            results.append(payload)
+            try:
+                start.wait()                   # 6 个读者同时起跑，保证真的并发
+                payload, _ = weather_pool.get_snapshot(key, compute)
+                results.append(payload)
+            except BaseException as exc:  # noqa: BLE001 - 线程内的失败要回传给主线程
+                errors.append(exc)
 
         threads = [threading.Thread(target=worker) for _ in range(6)]
         for thread in threads:
             thread.start()
-        gate.set()
+        assert entered.wait(5)                 # 确定第一次计算已开始
+        release.set()
         for thread in threads:
-            thread.join(timeout=5)
+            thread.join(timeout=10)
 
+        assert errors == []
         assert len(calls) == 1                 # 单飞：只算一次
         assert len(results) == 6
         assert {r["seq"] for r in results} == {1}

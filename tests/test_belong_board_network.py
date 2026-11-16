@@ -217,16 +217,23 @@ class TestManagerBelongBoardFallbackChainLive(unittest.TestCase):
 class TestAkshareBelongBoardReachableBranch(unittest.TestCase):
     """离线覆盖「端点可达 → fail loud」分支。
 
-    传输层 mock 返回真实格式的东财 200 载荷（探测与 akshare 共用同一
-    ``requests.get``），使 Live 类中依赖 200 的断言分支在 WAF 全拒窗口也能
-    被钉住。不标 network：mock 不触网，阻断门禁（``-m "not network"``）照常执行。
+    传输层 mock 返回真实格式的东财 200 载荷（同时覆盖探测用的
+    ``requests.get`` 与 akshare 1.20.44+ 改用的 ``requests.request``），使 Live
+    类中依赖 200 的断言分支在 WAF 全拒窗口也能被钉住。不标 network：mock 不触网，
+    阻断门禁（``-m "not network"``）照常执行。
     """
 
     def _install_transport_200(self, industry_by_code):
-        """把 requests.get 指到真实格式的 200 假传输，覆盖探测与 akshare 两条调用路径。"""
+        """把 requests 传输层指到真实格式的 200 假传输，覆盖探测与 akshare 两条调用路径。
+
+        akshare 1.20.44+ 的 ``stock_individual_info_em`` 改走
+        ``akshare.utils.http.request``（内部即 ``requests.request``），不再经过
+        ``requests.get``；因此这里同时 patch ``requests.get``（探测）与
+        ``requests.request``（akshare），保证两条路径都命中同一份 200 载荷。
+        """
         calls = []
 
-        def fake_get(url, params=None, timeout=None, **kwargs):
+        def _build_response(url, params):
             calls.append(str((params or {}).get("secid")))
             assert _PROBE_URL in url, f"mock 传输收到非预期 URL: {url}"
             code = str((params or {}).get("secid", "")).split(".")[-1]
@@ -234,9 +241,18 @@ class TestAkshareBelongBoardReachableBranch(unittest.TestCase):
             payload = _em_response_200(code, industry)
             return SimpleNamespace(status_code=200, json=lambda: payload)
 
+        def fake_get(url, params=None, timeout=None, **kwargs):
+            return _build_response(url, params)
+
+        def fake_request(method, url, params=None, **kwargs):
+            return _build_response(url, params)
+
         patcher = patch.object(requests, "get", fake_get)
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher_request = patch.object(requests, "request", fake_request)
+        patcher_request.start()
+        self.addCleanup(patcher_request.stop)
         return calls
 
     def test_reachable_branch_contract_assertions(self):

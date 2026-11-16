@@ -6,13 +6,17 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import unittest
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import pandas as pd
 
 from src.config import Config
+from src.services import signal_stats_service
 from src.services.intraday_execution_service import _cn_now
 from src.services.signal_stats_service import INTRADAY_SIGNAL_STATS_ENABLED_ENV, SignalStatsService
 from src.storage import DatabaseManager, IntradayExecutionSignalRecord
@@ -91,9 +95,22 @@ class SignalStatsServiceTestCase(unittest.TestCase):
 
     def test_scheduler_thread_starts(self) -> None:
         service = SignalStatsService(last_run_path=self.td_path / "last_run.txt")
-        thread = service.start_background_scheduler(interval_seconds=1)
-        self.assertTrue(thread.is_alive())
-        self.assertTrue(thread.daemon)
+        # 本用例只验证线程属性：显式挡掉 run_daily，避免真实任务写库/写报表
+        service.should_run_now = lambda *args, **kwargs: (False, "outside_window")
+        stop = threading.Event()
+
+        def _sleep(_seconds: float) -> None:
+            stop.wait(5)
+            raise KeyboardInterrupt          # 让 while True 循环 return，线程不跨用例存活
+
+        with mock.patch.object(signal_stats_service, "time", SimpleNamespace(sleep=_sleep)):
+            thread = service.start_background_scheduler(interval_seconds=1)
+            self.assertTrue(thread.is_alive())
+            self.assertTrue(thread.daemon)
+            stop.set()
+            thread.join(timeout=5)
+        # 守护线程若跨用例存活，会在下一个用例里打开被删的台账库并锁住临时目录
+        self.assertFalse(thread.is_alive())
 
 
 if __name__ == "__main__":

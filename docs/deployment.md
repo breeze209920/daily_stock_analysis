@@ -145,7 +145,7 @@ systemctl restart dsa-api.service
 - **跟随候选预热**（`sim-follow-candidate-prewarm` 线程）：批量 Kronos 推理，单轮约 24~46s，交易时段每 10 分钟一次。
 
 ```bash
-# 1) API 侧关掉进程内调度（手动触发接口与审计查询不受影响）
+# 1) API 侧关掉进程内调度（审计查询不受影响；总开关也会禁用 API 手动触发，独立脚本仍可执行）
 echo 'ACCEPTANCE_ENABLED=false' >> /root/daily_stock_analysis/.env
 echo 'SIM_FOLLOW_PREWARM_ENABLED=false' >> /root/daily_stock_analysis/.env
 

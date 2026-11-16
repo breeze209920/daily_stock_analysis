@@ -461,9 +461,9 @@ class MarketReviewService:
     def _fetch_index_history(self, symbol: str) -> Optional[pd.DataFrame]:
         """akshare 新浪指数日线（上证/深成/创业板）。"""
         try:
-            import akshare as ak
+            from data_provider.akshare_fetcher import fetch_index_daily_sina
 
-            df = ak.stock_zh_index_daily(symbol=symbol)
+            df = fetch_index_daily_sina(symbol)
             if df is None or df.empty:
                 return None
             df = df.tail(INDEX_HISTORY_DAYS).reset_index(drop=True)

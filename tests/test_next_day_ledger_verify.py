@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -57,6 +57,8 @@ def test_verify_pending_scans_all_rows_ignoring_page_size(monkeypatch, tmp_path)
 
 def test_verify_pending_unresolvable_row_does_not_block_others(monkeypatch, tmp_path):
     _use_tmp_ledger(monkeypatch, tmp_path)
+    # 固定台账窗口基准日，避免固定夹具随真实日期滑出 30 天保留窗口
+    monkeypatch.setattr(ledger, "_today", lambda: date(2026, 10, 15))
 
     def _maybe_actual(code, day):
         return None if code == "000001" else _fixed_actual(code, day)
@@ -79,6 +81,8 @@ def test_verify_pending_unresolvable_row_does_not_block_others(monkeypatch, tmp_
 
 def test_run_daily_backtest_defers_when_warehouse_not_refreshed(monkeypatch, tmp_path):
     _use_tmp_ledger(monkeypatch, tmp_path)
+    # 固定台账窗口基准日，避免固定夹具随真实日期滑出 30 天保留窗口
+    monkeypatch.setattr(ledger, "_today", lambda: date(2026, 10, 15))
     monkeypatch.setattr(ledger, "_load_actual", _fixed_actual)
     monkeypatch.setattr(ledger, "latest_closed_session", lambda: "2026-10-14")
     monkeypatch.setattr(ledger, "warehouse_bar_count", lambda day: 0)  # 当日 bar 还没刷新

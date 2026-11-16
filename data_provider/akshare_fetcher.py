@@ -23,6 +23,7 @@ AkshareFetcher - 主数据源 (Priority 1)
 - 筹码分布：获利比例、平均成本、筹码集中度
 """
 
+import inspect
 import logging
 import multiprocessing
 import os
@@ -522,6 +523,19 @@ def _akshare_call_with_timeout(
     if ok:
         return value
     raise value
+
+
+def fetch_index_daily_sina(symbol: str):
+    """新浪指数日线（sh000001 / sz399001 / sz399006）。
+
+    akshare 1.20.44 起把 ``stock_zh_index_daily`` 更名为 ``index_zh_daily_sina``，
+    旧名调用会直接抛异常；这里新名优先、旧名兜底，兼容 requirements 的
+    ``akshare>=1.12.0``。调用方仍需自行处理网络异常与空结果。
+    """
+    import akshare as ak
+
+    fetch = getattr(ak, "index_zh_daily_sina", None) or getattr(ak, "stock_zh_index_daily")
+    return fetch(symbol=symbol)
 
 
 def _akshare_timeout_worker(conn, func, args, kwargs) -> None:
@@ -2876,7 +2890,18 @@ class AkshareFetcher(BaseFetcher):
             self._last_realtime_request_time = time.time()
 
             logger.info(f"[API调用] ak.stock_individual_info_em(symbol={code}) 获取个股行业...")
-            df = ak.stock_individual_info_em(symbol=code, timeout=7.0)
+            info_fn = ak.stock_individual_info_em
+            # akshare 1.20.x 起 stock_individual_info_em 不再接受 timeout 参数；
+            # 支持时保留 7s 显式超时，不支持时由 akshare 自身请求配置兜底。
+            try:
+                timeout_kwargs = (
+                    {"timeout": 7.0}
+                    if "timeout" in inspect.signature(info_fn).parameters
+                    else {}
+                )
+            except (TypeError, ValueError):
+                timeout_kwargs = {}
+            df = info_fn(symbol=code, **timeout_kwargs)
             if df is None or df.empty or "item" not in df.columns:
                 logger.warning(f"[API返回] 未获取到 {code} 的个股资料")
                 return None

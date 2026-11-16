@@ -39,6 +39,7 @@ _SCHEDULER_STATE: Dict[str, Any] = {
     "started_at": None,
     "tick_seconds": None,
     "thread": None,
+    "stop_event": None,
 }
 
 _REPAIR_FUNCS = {
@@ -295,8 +296,28 @@ def start_acceptance_scheduler(
 
     thread = threading.Thread(target=_loop, name="acceptance-scheduler", daemon=True)
     _SCHEDULER_STATE.update(
-        {"started_at": datetime.now().isoformat(timespec="seconds"), "tick_seconds": interval, "thread": thread}
+        {
+            "started_at": datetime.now().isoformat(timespec="seconds"),
+            "tick_seconds": interval,
+            "thread": thread,
+            "stop_event": stop,
+        }
     )
     thread.start()
     logger.info("[acceptance] 自动验收调度已启动（每 %ds 一轮）", interval)
     return thread
+
+
+def stop_acceptance_scheduler(*, timeout: float = 5.0) -> bool:
+    """停止自动验收调度线程（供 lifespan shutdown / 测试隔离调用）。
+
+    设置内部 stop_event 并等待调度线程退出；正在执行的修复子线程不受影响
+    （它们是 daemon 线程，会随进程退出）。返回是否在 timeout 内退出。
+    """
+    stop = _SCHEDULER_STATE.get("stop_event")
+    thread = _SCHEDULER_STATE.get("thread")
+    if stop is None or thread is None or not thread.is_alive():
+        return True
+    stop.set()
+    thread.join(timeout=timeout)
+    return not thread.is_alive()

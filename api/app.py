@@ -102,12 +102,15 @@ def _read_static_payload(path: Path) -> tuple:
     return path.read_bytes(), f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
 
 
-# 大 JSON 的预压缩缓存：ETag -> (gzip, brotli)。
-# 选股索引 3.3MB，原先每个请求都要 GZipMiddleware 现压一遍（2 核机器上 1s 级 CPU），
-# 按 ETag 缓存后命中直接发预压缩字节；只保留最近几个版本，避免内存上涨。
+# 预压缩缓存：ETag -> (gzip, brotli)。
+# 选股索引 3.3MB、入口 JS ~500KB、主 CSS ~410KB，原先每个请求都要 GZipMiddleware
+# 现压一遍（2 核机器上 1s 级 CPU），按 ETag 缓存后命中直接发预压缩字节。
+# 之前只给大 JSON 用、缓存槽 8 个；现在 JS/CSS 也走预压缩，首屏就有 vendor-react /
+# vendor-router / index / 主 CSS 等十来个文件，8 个槽位会频繁淘汰重压缩。
+# 扩到 48：覆盖首屏全部静态资源 + 常用懒加载 chunk，内存占用 ~10-15MB（压缩后体积）。
 _encoded_payload_cache: "dict[str, tuple[bytes, Optional[bytes]]]" = {}
 _encoded_payload_lock = threading.Lock()
-_ENCODED_PAYLOAD_CACHE_MAX = 8
+_ENCODED_PAYLOAD_CACHE_MAX = 48
 
 
 def _encoded_payload(etag: str, payload: bytes) -> tuple:
@@ -1096,6 +1099,27 @@ async def app_lifespan(app: FastAPI):
             runtime_scheduler.stop()
             delattr(app.state, "runtime_scheduler_service")
 
+        # --- Stop Acceptance Scheduler ---
+        # 自动验收调度会启动子线程执行全市场修复，其中部分路径会重新调用
+        # DatabaseManager.get_instance()；若不在 shutdown 停止，遗留线程会在
+        # 后续测试 chdir 后在临时目录创建并锁定 stock_analysis.db（WinError 32）。
+        try:
+            from src.services.acceptance import stop_acceptance_scheduler
+
+            stop_acceptance_scheduler(timeout=5.0)
+        except Exception as exc:  # noqa: BLE001 - shutdown 阶段不抛异常
+            logger.warning("[acceptance] 停止自动验收调度失败: %s", exc)
+
+        # --- Stop Pool Warmup Scheduler ---
+        # 公共池预热同样会在循环内调用 get_global_instance()，需在 shutdown 停止
+        # 并让其使用首次缓存的 db，避免 chdir 后在临时目录建库锁库。
+        try:
+            from src.services.pool_analysis_cache import stop_warmup_scheduler
+
+            stop_warmup_scheduler()
+        except Exception as exc:  # noqa: BLE001 - shutdown 阶段不抛异常
+            logger.warning("[pool] 停止公共池预热调度失败: %s", exc)
+
 
 def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     """
@@ -1454,12 +1478,28 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         # 不再用 StaticFiles：它内部取 stat / 读文件同样要抢那 24 个槽位，
         # 统一改由 _static_file_response 走静态专用线程池。
 
+        # 生产环境禁止暴露 source map：
+        # 149 个 .map 文件共 15.88 MB（占静态目录 76%），且会把未压缩源码
+        # 直接暴露给任何能访问站点的人。vite 构建仍保留 sourceMappingURL 注释，
+        # 浏览器打开 DevTools 会自动请求；这里统一返回 404，既堵住源码泄露，
+        # 也省掉跨境链路上 15.88 MB 的无意义下载。
+        _BLOCKED_ASSET_SUFFIXES = frozenset({".map"})
+
+        def _is_blocked_asset(asset_path: str) -> bool:
+            return Path(asset_path).suffix.lower() in _BLOCKED_ASSET_SUFFIXES
+
         @app.api_route(
             "/assets/{asset_path:path}",
             methods=["GET", "HEAD"],
             include_in_schema=False,
         )
         async def serve_asset(request: Request, asset_path: str):
+            if _is_blocked_asset(asset_path):
+                return Response(
+                    content="not found",
+                    status_code=404,
+                    media_type="text/plain",
+                )
             file_path = _resolve_asset_path(assets_dir, asset_path)
             if file_path is None:
                 return Response(
@@ -1468,11 +1508,17 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                     media_type="text/plain",
                 )
             if file_path.is_file():
+                # JS/CSS 走预压缩缓存：文件名自带内容 hash（immutable），
+                # 按 ETag 缓存 gzip/brotli 字节后，命中即直发，避免每次请求
+                # 都让 GZipMiddleware 现压一遍（大文件在 2 核机器上 1s 级 CPU）。
+                media_type = _frontend_asset_media_type(asset_path)
+                precompress = media_type in _FRONTEND_ASSET_MEDIA_TYPES.values()
                 return await _static_file_response(
                     file_path,
                     request=request,
-                    media_type=_frontend_asset_media_type(asset_path),
+                    media_type=media_type,
                     headers=_FRONTEND_ASSET_LONG_CACHE_HEADERS,
+                    precompress=precompress,
                 )
             return Response(
                 content="asset not found",
@@ -1511,6 +1557,12 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             # the SPA fallback. Starlette's :path converter does not collapse
             # `..` segments, so static_dir / full_path can resolve outside
             # the bundle root if served unchecked.
+            if _is_blocked_asset(full_path):
+                return Response(
+                    content="not found",
+                    status_code=404,
+                    media_type="text/plain",
+                )
             file_path = _resolve_asset_path(static_dir, full_path) if full_path else None
             if file_path is not None and file_path.is_file():
                 if file_path == (static_dir / "index.html").resolve():

@@ -395,6 +395,8 @@ def test_mark_unavailable_flags_suspended_and_heals_when_bar_returns(tmp_path, m
     又让每个交易日的核对都白跑一遍仓库与行情快照（实例：600825 新华传媒 10-13 起停牌）。
     """
     db = tmp_path / "ledger.db"
+    # 固定台账窗口基准日，避免固定夹具随真实日期滑出 30 天保留窗口
+    monkeypatch.setattr(ndl, "_today", lambda: date(2026, 10, 15))
     _insert_pending(db, monkeypatch, code="600825", target="2026-10-13", as_of="2026-10-12")
     _insert_pending(db, monkeypatch, code="600519", target="2026-10-13", as_of="2026-10-12")
     monkeypatch.setattr(ndl, "_UNAVAILABLE_MARKET_MIN_BARS", 1)
@@ -429,6 +431,8 @@ def test_mark_unavailable_flags_suspended_and_heals_when_bar_returns(tmp_path, m
 def test_mark_unavailable_skips_when_warehouse_lags(tmp_path, monkeypatch):
     """仓库整体还没刷到该交易日时绝不能判定：否则会把全市场误判成停牌。"""
     db = tmp_path / "ledger.db"
+    # 固定台账窗口基准日，避免固定夹具随真实日期滑出 30 天保留窗口
+    monkeypatch.setattr(ndl, "_today", lambda: date(2026, 10, 15))
     _insert_pending(db, monkeypatch, code="600825", target="2026-10-13", as_of="2026-10-12")
     monkeypatch.setattr(ndl, "_warehouse_code_sets", lambda days: ({"600825"}, {d: set() for d in days}))
 

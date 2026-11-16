@@ -15,7 +15,7 @@ Environment=OPENBLAS_NUM_THREADS=1
 Environment=NUMEXPR_NUM_THREADS=1
 # 验收闭环里 market_ledger 的「回填实际四价」是 DuckDB 全市场扫描，原先挂在
 # API 进程内每 10 分钟一轮，稳定占满一个核。这里改成独立 oneshot，API 侧用
-# ACCEPTANCE_ENABLED=false 关掉进程内调度（手动触发接口仍然可用）。
+# ACCEPTANCE_ENABLED=false 关掉进程内调度（审计查询仍可用；独立 oneshot 直接调用执行器）。
 ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/scripts/run_acceptance_once.py --module all
 TimeoutStartSec=3600
 Nice=10

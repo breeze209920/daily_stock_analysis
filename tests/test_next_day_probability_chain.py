@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 import sqlite3
 import time
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -208,6 +209,9 @@ def test_ledger_persists_probability_fields(tmp_path, monkeypatch):
     monkeypatch.setenv("KRONOS_NEXT_DAY_VERIFY_ON_RECORD", "0")
 
     from src.services.kronos import next_day_ledger as ndl
+
+    # 固定台账保留窗口基准日，避免 2026-10 夹具随真实日期滑出 30 天窗口后写入即被裁剪
+    monkeypatch.setattr(ndl, "_today", lambda: date(2026, 10, 16))
 
     summary = _summary(103.0, ewma_vol=0.02, dispersion_pct=0.01)
     summary.update({

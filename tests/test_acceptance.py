@@ -281,7 +281,9 @@ def test_runner_self_heals_missing_ledger_and_audits(monkeypatch):
     assert record["after"]["status"] in ("ok", "warn", "fail")
 
 
-def test_run_acceptance_writes_audit_jsonl_and_reads_back():
+def test_run_acceptance_writes_audit_jsonl_and_reads_back(monkeypatch):
+    """固定验收时钟，避免历史夹具随真实日期变陈旧并触发全市场重算。"""
+    monkeypatch.setattr(checks_mod, "_now", lambda: NOW)
     _create_ledger(_cohort(3200) + [
         ("600001", "历史甲", "2026-10-15", "2026-10-16", "2026-10-15T19:30:00",
          10.0, 1.0, 10.0, 10.3, 9.9, 10.1, "engine", 10.05, "2026-10-16T19:00:00", None, "x"),
@@ -289,6 +291,9 @@ def test_run_acceptance_writes_audit_jsonl_and_reads_back():
     _write_artifact(3200)
 
     record = acceptance.run_acceptance("next_day_prediction", trigger="pytest")
+
+    assert record["before"]["status"] == "ok"
+    assert record["repairs"] == []
 
     import os
     from datetime import datetime

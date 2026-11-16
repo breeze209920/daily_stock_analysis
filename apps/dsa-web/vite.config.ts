@@ -260,7 +260,10 @@ export default defineConfig(({ mode }) => {
     // so a running build never empties the live static directory.
     outDir: path.resolve(__dirname, '../../static-stage'),
     emptyOutDir: true,
-    sourcemap: true,
+    // 生产环境不生成 source map：
+    // 149 个 .map 共 15.88 MB（占构建产物 76%），既暴露未压缩源码，
+    // 又拖慢跨境链路下载。源码调试走本地 dev server 或独立 source map 包。
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks: getVendorChunkName,

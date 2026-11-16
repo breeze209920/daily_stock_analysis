@@ -80,6 +80,16 @@ def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> 
 # 保留天数（「最多一月」）与台账文件路径，均可用环境变量覆盖。
 _LEDGER_KEEP_DAYS = _env_int("KRONOS_NEXT_DAY_LEDGER_DAYS", 30, minimum=1, maximum=3650)
 
+
+def _today() -> date:
+    """台账保留窗口的基准日（默认真实今天）。
+
+    单独抽成函数是为了让「窗口相关」用例能固定时钟：保留窗口、列表查询和统计
+    都按同一基准日计算，避免夹具日期随真实日期推移滑出窗口后无声失效。
+    """
+    return date.today()
+
+
 # ── 收盘后自动回测的定级阈值（收盘价相对偏离绝对值，%）───────────────────────
 # 精准 / 标准 / 偏离 / 错误 四档；方向反转（预测涨实际跌，或反之）一律判「错误」。
 # 阈值取自实盘精度基线：验收 MAPE ≈ 2.2%，故 1% 内算精准、2.5% 内算标准。
@@ -1639,7 +1649,7 @@ def mark_unavailable(*, today: Optional[date] = None) -> Dict[str, int]:
     自愈：已标记的行若后来又补上了当日 bar（数据源补抓 / 手工回填），这里会清掉标记，
     让它回到正常核对流程；不会出现「补了数据却永远不再核对」。
     """
-    ref = today or date.today()
+    ref = today or _today()
     conn = _connect()
     try:
         days = [
@@ -2048,7 +2058,7 @@ def repair_verified(
     """
     days = _LEDGER_KEEP_DAYS if days is None else int(days)
     tol = float(_REPAIR_TOLERANCE_PCT if tolerance_pct is None else tolerance_pct)
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    cutoff = (_today() - timedelta(days=days)).isoformat()
     result: Dict[str, Any] = {
         "scanned": 0, "repaired": 0, "cleared": 0, "ok": 0, "no_truth": 0,
         "dry_run": bool(dry_run), "tolerance_pct": tol,
@@ -2155,7 +2165,7 @@ def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection]
     days = _LEDGER_KEEP_DAYS if keep_days is None else int(keep_days)
     if days <= 0:
         return 0
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    cutoff = (_today() - timedelta(days=days)).isoformat()
     own = conn is None
     conn = conn or _connect()
     try:
@@ -2272,7 +2282,7 @@ def list_recent(
     :func:`_apply_baseline`），``dev_*`` / ``max_dev_field`` / ``grade`` 都按基准口径算。
     """
     days = _LEDGER_KEEP_DAYS if days is None else int(days)
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    cutoff = (_today() - timedelta(days=days)).isoformat()
     sql = "SELECT * FROM next_day_forecasts WHERE as_of_date >= ?"
     params: List[Any] = [cutoff]
     if code:
@@ -2302,7 +2312,7 @@ def _iter_ledger_rows(
     全市场每天数千条、保留 30 天时，按条数截断只会校验最近一小段。
     """
     days = _LEDGER_KEEP_DAYS if days is None else int(days)
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    cutoff = (_today() - timedelta(days=days)).isoformat()
     display = _display_by_target_map(days)
     conn = _connect()
     try:
@@ -2498,7 +2508,7 @@ def _unavailable_count(*, days: Optional[int] = None, code: Optional[str] = None
     而是标的当天根本没有行情，永远不会有实际四价。
     """
     window = _LEDGER_KEEP_DAYS if days is None else int(days)
-    cutoff = (date.today() - timedelta(days=window)).isoformat()
+    cutoff = (_today() - timedelta(days=window)).isoformat()
     sql = (
         "SELECT count(*) FROM next_day_forecasts WHERE unavailable_reason IS NOT NULL AND as_of_date >= ?"
     )

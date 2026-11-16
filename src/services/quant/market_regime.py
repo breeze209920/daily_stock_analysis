@@ -59,9 +59,9 @@ class MarketRegimeService:
         if cached and now - cached["at"] < 3600:
             return cached["df"]
         try:
-            import akshare as ak
+            from data_provider.akshare_fetcher import fetch_index_daily_sina
 
-            df = ak.stock_zh_index_daily(symbol=self.index_symbol)
+            df = fetch_index_daily_sina(self.index_symbol)
             if df is None or df.empty:
                 return None
             for col in ("open", "high", "low", "close", "volume"):
