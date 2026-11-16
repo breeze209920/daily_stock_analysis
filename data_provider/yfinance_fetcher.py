@@ -56,6 +56,25 @@ import os
 
 logger = logging.getLogger(__name__)
 
+# Yahoo 请求超时（秒）。yfinance 各版本对 ``download`` / ``PriceHistory.history``
+# 的 timeout 默认值并不统一，显式传入可确保底层 HTTP 客户端不会无限等待对端。
+# 2026-11-16 线上 dsa-ledger-market 卡死即发生在 Yahoo 连接长期无响应时。
+_YF_HTTP_TIMEOUT_SECONDS = 10.0
+
+
+def _call_yf_with_timeout(func, *args, **kwargs):
+    """调用 yfinance 入口并显式带上 ``timeout``。
+
+    老版本 ``download`` / ``history`` 没有 timeout 形参，硬传会抛 TypeError；
+    只在「异常明确指向 timeout 形参」时回退到不传，避免把真实错误一起吞掉。
+    """
+    try:
+        return func(*args, timeout=_YF_HTTP_TIMEOUT_SECONDS, **kwargs)
+    except TypeError as exc:
+        if "timeout" not in str(exc):
+            raise
+        return func(*args, **kwargs)
+
 
 class YfinanceFetcher(BaseFetcher):
     """
@@ -198,7 +217,8 @@ class YfinanceFetcher(BaseFetcher):
 
         try:
             # 使用 yfinance 下载数据
-            df = yf.download(
+            df = _call_yf_with_timeout(
+                yf.download,
                 tickers=yf_code,
                 start=start_date,
                 end=end_date,
@@ -327,7 +347,7 @@ class YfinanceFetcher(BaseFetcher):
             try:
                 ticker = yf.Ticker(sym)
                 # 拉取 10 天数据以确保跨周末与节假日时至少有 2 个有效交易日
-                hist = ticker.history(period='10d')
+                hist = _call_yf_with_timeout(ticker.history, period='10d')
                 if hist is None or hist.empty:
                     continue
                 hist = hist.dropna(subset=['Close'])
@@ -354,7 +374,7 @@ class YfinanceFetcher(BaseFetcher):
                         pass
                     if prev_close is None:
                         # 尝试更长周期取昨收
-                        hist_mo = ticker.history(period='1mo')
+                        hist_mo = _call_yf_with_timeout(ticker.history, period='1mo')
                         if hist_mo is not None and not hist_mo.empty:
                             hist_mo = hist_mo.dropna(subset=['Close'])
                             if len(hist_mo) >= 2:
@@ -760,7 +780,7 @@ class YfinanceFetcher(BaseFetcher):
                 volume = getattr(info, 'lastVolume', None) or getattr(info, 'last_volume', None)
             except Exception:
                 logger.debug("[Yfinance] fast_info 失败，尝试 history 方法")
-                hist = ticker.history(period='2d')
+                hist = _call_yf_with_timeout(ticker.history, period='2d')
                 if hist.empty:
                     logger.warning(f"[Yfinance] 无法获取 {yf_symbol} 的数据")
                     return None
@@ -889,7 +909,7 @@ class YfinanceFetcher(BaseFetcher):
             except Exception:
                 # 回退到 history 方法获取最新数据
                 logger.debug("[Yfinance] fast_info 失败，尝试 history 方法")
-                hist = ticker.history(period='2d')
+                hist = _call_yf_with_timeout(ticker.history, period='2d')
                 if hist.empty:
                     if is_us_symbol:
                         logger.warning(f"[Yfinance] 无法获取 {symbol} 的数据，尝试 Stooq 兜底")

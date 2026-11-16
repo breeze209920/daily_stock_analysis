@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pandas as pd
@@ -268,3 +269,98 @@ def test_explicit_historical_end_date_skips_realtime_alignment(
 
     assert source == "Ok"
     assert list(df["date"]) == ["2026-09-18"]
+
+
+# ── 4. 实例锁被遗弃线程占用时必须快速失败 ───────────────────────────────────
+
+class _LockProbeFetcher:
+    """只暴露 ``_call_fetcher_method`` 需要的 name / 目标方法。"""
+
+    name = "LockProbeFetcher"
+
+    def get_daily_data(self, stock_code: str) -> str:
+        return stock_code
+
+
+def test_call_fetcher_method_fails_fast_when_instance_lock_is_abandoned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """看守线程超时被遗弃后仍可能握着实例锁，调用方不能无限等。
+
+    2026-11-16 线上：dsa-ledger-market 的主线程停在对 per-fetcher 锁的 futex 等待上，
+    持锁线程阻塞在无响应的 socket 读里，整轮台账零 CPU 卡死 30+ 分钟。
+    """
+    manager = object.__new__(base_mod.DataFetcherManager)
+    fetcher = _LockProbeFetcher()
+    lock = manager._get_fetcher_call_lock(fetcher)
+
+    holder_ready = threading.Event()
+    release = threading.Event()
+
+    def _hold_lock() -> None:
+        with lock:
+            holder_ready.set()
+            release.wait(5.0)
+
+    holder = threading.Thread(target=_hold_lock, daemon=True)
+    holder.start()
+    try:
+        assert holder_ready.wait(2.0), "持锁线程未能就绪"
+        monkeypatch.setattr(base_mod, "_FETCHER_CALL_LOCK_TIMEOUT_SECONDS", 0.3)
+
+        started = time.time()
+        with pytest.raises(base_mod.DataFetchError, match="等待实例锁超时"):
+            manager._call_fetcher_method(fetcher, "get_daily_data", "600519")
+        elapsed = time.time() - started
+    finally:
+        release.set()
+        holder.join(2.0)
+
+    assert elapsed < 2.0, f"锁等待没有封顶，耗时 {elapsed:.1f}s"
+
+
+def test_call_fetcher_method_passes_through_when_lock_is_free() -> None:
+    manager = object.__new__(base_mod.DataFetcherManager)
+
+    assert manager._call_fetcher_method(_LockProbeFetcher(), "get_daily_data", "600519") == "600519"
+
+
+# ── 5. yfinance 调用显式带超时 ──────────────────────────────────────────────
+
+def test_yf_calls_pass_explicit_timeout() -> None:
+    from data_provider import yfinance_fetcher as yf_mod
+
+    seen: dict = {}
+
+    def _fake(*args, **kwargs):  # noqa: ANN002, ANN003
+        seen.update(kwargs)
+        return "ok"
+
+    assert yf_mod._call_yf_with_timeout(_fake, period="10d") == "ok"
+    assert seen["timeout"] == yf_mod._YF_HTTP_TIMEOUT_SECONDS
+
+
+def test_yf_calls_fall_back_when_timeout_kwarg_unsupported() -> None:
+    """老版本没有 timeout 形参时应回退，但真实 TypeError 不能被吞掉。"""
+    from data_provider import yfinance_fetcher as yf_mod
+
+    seen: dict = {}
+
+    def _legacy(*args, **kwargs):  # noqa: ANN002, ANN003
+        if "timeout" in kwargs:
+            raise TypeError("history() got an unexpected keyword argument 'timeout'")
+        seen.update(kwargs)
+        return "ok"
+
+    assert yf_mod._call_yf_with_timeout(_legacy, period="10d") == "ok"
+    assert "timeout" not in seen
+
+
+def test_yf_calls_do_not_swallow_unrelated_type_error() -> None:
+    from data_provider import yfinance_fetcher as yf_mod
+
+    def _broken(*args, **kwargs):  # noqa: ANN002, ANN003
+        raise TypeError("bad operand type")
+
+    with pytest.raises(TypeError, match="bad operand type"):
+        yf_mod._call_yf_with_timeout(_broken, period="10d")

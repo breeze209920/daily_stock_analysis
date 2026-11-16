@@ -899,6 +899,13 @@ _DAILY_SOURCE_TIMEOUT_SECONDS = float(os.getenv("DAILY_SOURCE_TIMEOUT_SECONDS", 
 # 「预算 + 一次后处理」而不是预算本身。超时即跳过对齐，直接用数据源原值返回（行数不变）。
 _REALTIME_ALIGN_TIMEOUT_SECONDS = float(os.getenv("REALTIME_ALIGN_TIMEOUT_SECONDS", "3") or 3)
 
+# per-fetcher 实例锁的等待上界（秒）。看守线程在超时后只是「放弃等待」，线程本身仍会
+# 握着自己刚拿到的实例锁阻塞在没有读超时的 socket 上；若后续调用在这里无限等锁，
+# 调用方主线程就会被永久拖死——2026-11-16 线上 dsa-ledger-market 正因此零 CPU 卡死
+# 30+ 分钟（主线程 futex 等锁，被遗弃线程 read 停在对端不响应的连接上）。
+# 超时即按「该数据源本次失败」处理，交给调用方切下一个源。
+_FETCHER_CALL_LOCK_TIMEOUT_SECONDS = 45.0
+
 # 上游 WAF / 限流拦截的响应特征。2026-10-08 事故：全市场刷新（5382 只 × 16 并发）
 # 触发腾讯 WAF，接口返回 501（响应体是 waf.tencent.com/501page.html）。这类响应是
 # 「被拦截」而不是「数据源坏了」，若照常计入熔断失败数，25 次即熔断，随后整轮
@@ -1149,8 +1156,17 @@ class DataFetcherManager:
     def _call_fetcher_method(self, fetcher: BaseFetcher, method_name: str, *args, **kwargs):
         """Serialize shared fetcher state access through manager-owned per-instance locks."""
         method = getattr(fetcher, method_name)
-        with self._get_fetcher_call_lock(fetcher):
+        lock = self._get_fetcher_call_lock(fetcher)
+        if not lock.acquire(timeout=_FETCHER_CALL_LOCK_TIMEOUT_SECONDS):
+            raise DataFetchError(
+                f"[{fetcher.name}] {method_name} 等待实例锁超时"
+                f"（>{_FETCHER_CALL_LOCK_TIMEOUT_SECONDS:.0f}s，疑似被遗弃的看守线程占用），"
+                "跳过该数据源"
+            )
+        try:
             return method(*args, **kwargs)
+        finally:
+            lock.release()
 
     def _call_with_deadline(
         self,
@@ -1167,8 +1183,9 @@ class DataFetcherManager:
 
         取舍：超时后线程被遗弃（daemon，不阻塞进程退出），它可能仍持有某个 fetcher 的
         实例锁直到自己结束（各 fetcher 内部另有超时：akshare 30s、baostock 8/12s）。
-        期间同一 fetcher 的其它尝试会等在锁上——但它们各自也受本方法限时约束，不会
-        无限等待；日线取数超时还会被记为失败、连续 3 次进入熔断冷却，实际影响有界。
+        期间同一 fetcher 的其它尝试会等在锁上——锁等待本身由
+        ``_FETCHER_CALL_LOCK_TIMEOUT_SECONDS`` 封顶，超时按该源失败处理，不会再无限
+        等待；日线取数超时还会被记为失败、连续 3 次进入熔断冷却，实际影响有界。
         """
         outcome: Dict[str, Any] = {}
 
