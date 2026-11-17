@@ -1,11 +1,15 @@
 [Unit]
-Description=DSA shared pool report warmup timer (every 20 minutes)
+Description=DSA shared pool report warmup timer (inactive-triggered)
 
 [Timer]
-OnCalendar=*-*-* *:00/20:00
-RandomizedDelaySec=45
-Persistent=true
-AccuracySec=10s
+# 纯 monotonic 触发：上一轮结束后 30 分钟再排下一轮，避免与长跑实例叠加。
+# systemd 的 OnUnitInactiveSec 只有在单元「曾经跑过」之后才会排下一次，
+# 首次装载的定时器会永远停在 Trigger: n/a（2026-10-21 起本单元即因此连续 5 天未触发）。
+# OnActiveSec 补一次启动后的首跳，保证链路自愈。
+OnActiveSec=120
+OnUnitInactiveSec=1800
+RandomizedDelaySec=300
+AccuracySec=30s
 Unit=dsa-pool-report.service
 
 [Install]

@@ -21,6 +21,18 @@ Environment=PYTHONUNBUFFERED=1
 # 启动快一倍；部署时由 scripts/restart_backend.py 预先 compileall。
 Environment=PYTHONDONTWRITEBYTECODE=0
 Environment=TZ=Asia/Shanghai
+# 线程封顶：2 vCPU 上 numpy/onnxruntime 默认会按物理核数狂开线程，
+# 反而放大上下文切换；日志线程池同步设上限避免无界堆积。
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+Environment=VECLIB_MAXIMUM_THREADS=1
+Environment=MALLOC_ARENA_MAX=2
+Environment=TOKENIZERS_PARALLELISM=false
+Environment=KLINE_REALTIME_MAX_WORKERS=10
+Environment=LOGGING_EXECUTOR_MAX_THREADS=8
+Environment=LOGGING_EXECUTOR_MAX_PENDING_TASKS=512
 ExecStartPre=+/bin/bash -c 'for p in $$(ss -tlnp sport = :8000 2>/dev/null | grep -oE "pid=[0-9]+" | grep -oE "[0-9]+"); do kill -9 $$p 2>/dev/null; done; sleep 1; true'
 ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/main.py --serve-only --host 0.0.0.0 --port 8000
 Restart=on-failure
@@ -30,9 +42,20 @@ KillMode=mixed
 KillSignal=SIGINT
 TimeoutStopSec=30
 PIDFile=/root/daily_stock_analysis/logs/api_server.pid
-StandardOutput=append:/root/daily_stock_analysis/logs/api_server_systemd.log
+# stdout 走 null：uvicorn 访问日志量大且无长期价值，异常统一走 err.log 的 append 文件。
+StandardOutput=null
 StandardError=append:/root/daily_stock_analysis/logs/api_server_systemd.err.log
 UMask=0027
+
+# 优先权（2026-10-17）：保证本机有测试/构建在跑时 API 仍有 CPU 与内存优先权。
+# - Nice=-5：比默认 nice 0 的测试进程更早拿到 CPU
+# - OOMScoreAdjust=-800：内存吃紧时内核优先杀测试/浏览器进程，而不是 dsa-api
+# - CPUShares=2048：cgroup 层面的相对权重
+Nice=-5
+OOMScoreAdjust=-800
+CPUShares=2048
+IOSchedulingClass=best-effort
+IOSchedulingPriority=2
 
 # 内存/交换上限（2026-10-14）：本机 2 核 / 3.5G，此前 API 进程峰值 RSS 2.4G + swap 2.4G，
 # 换页抖动把整机拖死。这里给 API 单独设上限：超限时只 OOM-kill 本单元并由
@@ -40,6 +63,10 @@ UMask=0027
 MemoryHigh=2300M
 MemoryMax=2800M
 MemorySwapMax=512M
+
+# CPU 配额（2026-10-19）：API 内的 sim-candidates-refresh / 行情对齐会与盘后全量构建争抢
+# 2 vCPU。正常运行仅用 0.03~0.2 核，限到 1 核可保证全量构建与在线请求都有余量。
+CPUQuota=100%
 
 [Install]
 WantedBy=multi-user.target

@@ -121,7 +121,7 @@ python scripts/check_pool_ledgers.py --refresh-snapshot   # 把当前线上文�
 
 `docker/systemd/` 现在覆盖线上全部单元：**15 个 service**（`dsa-api`、`dsa-acceptance`、`dsa-agent-data-sync`、`dsa-fourprice-build`、`dsa-ledger-backtest`、`dsa-ledger-market`、`dsa-pool-backfill`、`dsa-pool-day`、`dsa-pool-full-cycle`、`dsa-pool-incremental`、`dsa-pool-night`、`dsa-pool-report`、`dsa-pool-warm`、`dsa-sim-prewarm`、`dsa-warehouse-refresh`）与 **12 个 timer**（`dsa-api`、`dsa-pool-backfill`、`dsa-agent-data-sync` 无 timer，分别由部署脚本、人工触发、API 进程内调度驱动）。安装时把需要的文件 `cp` 到 `/etc/systemd/system/` 后执行 `systemctl daemon-reload`。
 
-**注意：线上部分单元还叠加了 `/etc/systemd/system/<unit>.d/*.conf` drop-in**，会覆盖 unit 正文里的 `ExecStart`、`CPUQuota` 和 timer 频率（例如 `dsa-pool-report` 正文声明 `75%`/`limit 40` 的配置实际被 `70-low-load.conf` 压到 `8%`/`limit 4`）。因此**只装仓库 unit 不等价于线上现状**，核对实际行为请用 `systemctl cat <unit>` 与 `systemctl show -p ExecStart,CPUQuotaPerSecUSec <unit>`；drop-in 的合并仍在推进中。
+**线上 drop-in 已合并进正文，仓库 unit 即单一真源**（2026-11-17）：此前 `/etc/systemd/system/dsa-*.d/*.conf` 会静默覆盖正文，`dsa-pool-report` 一度叠加 25% / 75% / 8% 三档配额、只有最后一档生效。现全部 15 份 drop-in 已备份到 `/root/systemd-backup/` 并从线上移除，生效值直接写在 unit 正文里（例如 `dsa-pool-report` 为每段 300s 预算、单 worker、每轮 4 只、`CPUQuota=8%`）。按仓库 `cp` 到 `/etc/systemd/system/` + `daemon-reload` 即等价线上现状，不再需要额外 drop-in；核对实际行为仍可用 `systemctl cat <unit>` 与 `systemctl show -p ExecStart,CPUQuotaPerSecUSec,MemoryMax <unit>`。
 
 **注意落库目标**：cron 用的 `market_review_service` 写 `MarketReviewAnalysis` 表，也就是 `GET /api/v1/market-review/latest`（开盘前综合研判面板）读的那张表；`main.py --market-review` 走 core `run_market_review()`，只写 `analysis_history`。两者**不可互换**。
 

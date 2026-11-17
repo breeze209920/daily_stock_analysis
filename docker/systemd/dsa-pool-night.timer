@@ -1,7 +1,8 @@
 [Unit]
 Description=Pool warmup (night, full speed)
 [Timer]
-OnCalendar=*-*-* 23,00,01,02,03,04,05,06:0/10
+# 夜间每 30 分钟一轮（原先 10 分钟；夜间无在线请求，仍保留间隔避免长占数据源）
+OnCalendar=*-*-* 23,00,01,02,03,04,05,06:0/30
 Persistent=false
 [Install]
 WantedBy=timers.target

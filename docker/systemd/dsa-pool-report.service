@@ -13,13 +13,27 @@ Environment=TZ=Asia/Shanghai
 # 公共池报告预热：跑真分析（与页面点分析同一个入口），但**在 API 进程之外**。
 # 线上 MAX_WORKERS=1，放进程里跑会占掉唯一的 worker；独立进程 + Nice + CPUQuota 后，
 # 池子能持续爬坡，而用户点开的分析永远不会排在池任务后面。
-ExecStart=/root/daily_stock_analysis/.venv/bin/python scripts/pool_report_warmup.py --budget-seconds 1000 --workers 5 --limit 12 --sleep 2 --risk-bypass
+#
+# 2026-11-17 收敛：此前线上叠加了 30/60/70 三个 drop-in（25% -> 75% -> 8%），
+# 只有最后一个生效，前两档实际是维护陷阱。现把生效值直接写进正文，drop-in 全部移除。
+# 低负载档：每段 300s 预算、单 worker、每轮最多 4 只、每只间隔 5s，约 8% CPU。
+ExecStart=/root/daily_stock_analysis/.venv/bin/python scripts/pool_report_warmup.py --budget-seconds 300 --workers 1 --limit 4 --sleep 5
+# 线程封顶防止 BLAS 在 2 vCPU 上开出过多线程。
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+Environment=VECLIB_MAXIMUM_THREADS=1
+Environment=TOKENIZERS_PARALLELISM=false
 Nice=19
-CPUQuota=50%
+CPUQuota=8%
+CPUWeight=10
+IOWeight=10
 IOSchedulingClass=idle
 # 内存护栏：本机只有 3.5G，API 已经用到 1.4G；宁可这里被杀，也不能把 API 拖进 OOM
-MemoryMax=1600M
-MemorySwapMax=256M
+MemoryHigh=450M
+MemoryMax=700M
+MemorySwapMax=128M
 TimeoutStartSec=3600
 StandardOutput=append:/root/daily_stock_analysis/logs/pool_report_warmup.log
 StandardError=append:/root/daily_stock_analysis/logs/pool_report_warmup.err.log

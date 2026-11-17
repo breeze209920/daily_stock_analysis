@@ -5,7 +5,21 @@ Description=DSA shared pool warmup (dsa-pool-day)
 Type=oneshot
 WorkingDirectory=/root/daily_stock_analysis
 EnvironmentFile=/root/daily_stock_analysis/.env
-ExecStart=/root/daily_stock_analysis/.venv/bin/python scripts/pool_analyze_batch.py --limit 200 --sleep 0.2 --quote-only
+# 白天只做轻量行情补全：限 60 只、每只间隔 1s，避免和数据源、API 抢额度。
+# 线程封顶防止 BLAS 在 2 vCPU 上开出过多线程。
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+Environment=VECLIB_MAXIMUM_THREADS=1
+Environment=TOKENIZERS_PARALLELISM=false
+ExecStart=/root/daily_stock_analysis/.venv/bin/python scripts/pool_analyze_batch.py --limit 60 --sleep 1 --quote-only
 Nice=19
-CPUQuota=40%
+CPUQuota=5%
+CPUWeight=10
+IOWeight=10
+IOSchedulingClass=idle
+MemoryHigh=300M
+MemoryMax=450M
+MemorySwapMax=64M
 TimeoutStartSec=3600

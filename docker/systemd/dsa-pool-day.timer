@@ -1,7 +1,8 @@
 [Unit]
 Description=Pool warmup (daytime, gentle)
 [Timer]
-OnCalendar=*-*-* 07..22:0/10
+# 白天每 30 分钟一轮（原 10 分钟，2026-11-12 降负载后拉长）
+OnCalendar=*-*-* 07..22:0/30
 Persistent=false
 [Install]
 WantedBy=timers.target

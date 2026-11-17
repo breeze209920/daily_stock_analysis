@@ -7,5 +7,11 @@ WorkingDirectory=/root/daily_stock_analysis
 EnvironmentFile=/root/daily_stock_analysis/.env
 ExecStart=/root/daily_stock_analysis/.venv/bin/python scripts/pool_analyze_batch.py --limit 8 --sleep 1.5
 Nice=19
-CPUQuota=40%
+CPUQuota=10%
+CPUWeight=10
+IOWeight=10
+# 内存护栏：本机只有 3.5G，宁可这里被杀，也不能把 API 拖进 OOM
+MemoryHigh=300M
+MemoryMax=500M
+MemorySwapMax=64M
 TimeoutStartSec=3600
