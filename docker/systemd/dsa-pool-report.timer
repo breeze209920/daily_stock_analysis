@@ -1,0 +1,12 @@
+[Unit]
+Description=DSA shared pool report warmup timer (every 20 minutes)
+
+[Timer]
+OnCalendar=*-*-* *:00/20:00
+RandomizedDelaySec=45
+Persistent=true
+AccuracySec=10s
+Unit=dsa-pool-report.service
+
+[Install]
+WantedBy=timers.target

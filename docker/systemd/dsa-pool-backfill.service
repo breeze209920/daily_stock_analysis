@@ -1,0 +1,22 @@
+[Unit]
+Description=DSA shared pool one-off gap backfill (gaps-only, fill to full coverage)
+After=network-online.target dsa-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+# 一次性全市场缺口回填：只补「池里完全没有」的标的，不限条数。
+# 独立进程 + Nice/CPUQuota 限流，避免和 API、20:30 四价全量构建抢 CPU。
+ExecStart=/root/daily_stock_analysis/.venv/bin/python scripts/pool_report_warmup.py --gaps-only --limit 0 --workers 3 --sleep 0 --risk-bypass
+Nice=19
+CPUQuota=40%
+IOSchedulingClass=idle
+MemoryMax=1000M
+MemorySwapMax=256M
+TimeoutStartSec=7200
+StandardOutput=append:/root/daily_stock_analysis/logs/pool_backfill.log
+StandardError=append:/root/daily_stock_analysis/logs/pool_backfill.err.log

@@ -117,6 +117,12 @@ python scripts/check_pool_ledgers.py --refresh-snapshot   # 把当前线上文�
 
 **为什么大盘复盘要单拎出来**：它会经 `get_market_stats()` 在东财 spot 受限时回退到新浪全市场分页抓取（约 70 页 / 单次约 1 分钟）。2026-10-14 事故即为该回退在 API 进程内并发执行。现在回退本身还有两道保护（见下），且不再在 API 进程里跑。
 
+### systemd 单元与线上 drop-in
+
+`docker/systemd/` 现在覆盖线上全部单元：**15 个 service**（`dsa-api`、`dsa-acceptance`、`dsa-agent-data-sync`、`dsa-fourprice-build`、`dsa-ledger-backtest`、`dsa-ledger-market`、`dsa-pool-backfill`、`dsa-pool-day`、`dsa-pool-full-cycle`、`dsa-pool-incremental`、`dsa-pool-night`、`dsa-pool-report`、`dsa-pool-warm`、`dsa-sim-prewarm`、`dsa-warehouse-refresh`）与 **12 个 timer**（`dsa-api`、`dsa-pool-backfill`、`dsa-agent-data-sync` 无 timer，分别由部署脚本、人工触发、API 进程内调度驱动）。安装时把需要的文件 `cp` 到 `/etc/systemd/system/` 后执行 `systemctl daemon-reload`。
+
+**注意：线上部分单元还叠加了 `/etc/systemd/system/<unit>.d/*.conf` drop-in**，会覆盖 unit 正文里的 `ExecStart`、`CPUQuota` 和 timer 频率（例如 `dsa-pool-report` 正文声明 `75%`/`limit 40` 的配置实际被 `70-low-load.conf` 压到 `8%`/`limit 4`）。因此**只装仓库 unit 不等价于线上现状**，核对实际行为请用 `systemctl cat <unit>` 与 `systemctl show -p ExecStart,CPUQuotaPerSecUSec <unit>`；drop-in 的合并仍在推进中。
+
 **注意落库目标**：cron 用的 `market_review_service` 写 `MarketReviewAnalysis` 表，也就是 `GET /api/v1/market-review/latest`（开盘前综合研判面板）读的那张表；`main.py --market-review` 走 core `run_market_review()`，只写 `analysis_history`。两者**不可互换**。
 
 ### Agent 节点也可以移出 API 进程

@@ -1,0 +1,11 @@
+[Unit]
+Description=DSA ledger daily backtest (isolated)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=/root/daily_stock_analysis/.env
+ExecStart=/root/daily_stock_analysis/.venv/bin/python -m src.services.kronos.next_day_ledger backtest
+Nice=19
+CPUQuota=40%
+TimeoutStartSec=3600

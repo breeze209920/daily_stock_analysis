@@ -1,0 +1,45 @@
+# ============================================================
+# JiaYi Analysis - Daily Stock Analysis API Server (FastAPI :8000)
+#   JiaYi 分析服务 + 每日股票分析（serve-only 模式）
+# ============================================================
+[Unit]
+Description=JiaYi Daily Stock Analysis FastAPI Server on TCP/8000
+Documentation=https://stock.jiayiai.vip/docs
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+StartLimitBurst=3
+StartLimitIntervalSec=300
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+# 允许写 .pyc（2026-10-24）：实测 import api.app 从 34s 降到 23s，
+# 启动快一倍；部署时由 scripts/restart_backend.py 预先 compileall。
+Environment=PYTHONDONTWRITEBYTECODE=0
+Environment=TZ=Asia/Shanghai
+ExecStartPre=+/bin/bash -c 'for p in $$(ss -tlnp sport = :8000 2>/dev/null | grep -oE "pid=[0-9]+" | grep -oE "[0-9]+"); do kill -9 $$p 2>/dev/null; done; sleep 1; true'
+ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/main.py --serve-only --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=12
+RestartPreventExitStatus=SIGINT SIGTERM
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStopSec=30
+PIDFile=/root/daily_stock_analysis/logs/api_server.pid
+StandardOutput=append:/root/daily_stock_analysis/logs/api_server_systemd.log
+StandardError=append:/root/daily_stock_analysis/logs/api_server_systemd.err.log
+UMask=0027
+
+# 内存/交换上限（2026-10-14）：本机 2 核 / 3.5G，此前 API 进程峰值 RSS 2.4G + swap 2.4G，
+# 换页抖动把整机拖死。这里给 API 单独设上限：超限时只 OOM-kill 本单元并由
+# Restart=on-failure 拉起，不再拖垮整机；MemorySwapMax 限制换页，避免 swap 抖动。
+MemoryHigh=2300M
+MemoryMax=2800M
+MemorySwapMax=512M
+
+[Install]
+WantedBy=multi-user.target

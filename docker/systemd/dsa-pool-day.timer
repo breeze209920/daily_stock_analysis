@@ -1,0 +1,7 @@
+[Unit]
+Description=Pool warmup (daytime, gentle)
+[Timer]
+OnCalendar=*-*-* 07..22:0/10
+Persistent=false
+[Install]
+WantedBy=timers.target

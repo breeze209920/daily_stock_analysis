@@ -1,0 +1,25 @@
+[Unit]
+Description=DSA shared pool report warmup (isolated process, off the API queue)
+Documentation=https://stock.jiayiai.vip/docs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+# 公共池报告预热：跑真分析（与页面点分析同一个入口），但**在 API 进程之外**。
+# 线上 MAX_WORKERS=1，放进程里跑会占掉唯一的 worker；独立进程 + Nice + CPUQuota 后，
+# 池子能持续爬坡，而用户点开的分析永远不会排在池任务后面。
+ExecStart=/root/daily_stock_analysis/.venv/bin/python scripts/pool_report_warmup.py --budget-seconds 1000 --workers 5 --limit 12 --sleep 2 --risk-bypass
+Nice=19
+CPUQuota=50%
+IOSchedulingClass=idle
+# 内存护栏：本机只有 3.5G，API 已经用到 1.4G；宁可这里被杀，也不能把 API 拖进 OOM
+MemoryMax=1600M
+MemorySwapMax=256M
+TimeoutStartSec=3600
+StandardOutput=append:/root/daily_stock_analysis/logs/pool_report_warmup.log
+StandardError=append:/root/daily_stock_analysis/logs/pool_report_warmup.err.log

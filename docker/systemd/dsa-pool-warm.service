@@ -1,0 +1,11 @@
+[Unit]
+Description=DSA shared pool analysis warmup (bounded batch)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=/root/daily_stock_analysis/.env
+ExecStart=/root/daily_stock_analysis/.venv/bin/python scripts/pool_analyze_batch.py --limit 8 --sleep 1.5
+Nice=19
+CPUQuota=40%
+TimeoutStartSec=3600
