@@ -17,7 +17,8 @@ Environment=NUMEXPR_NUM_THREADS=1
 # 原配置为 30 分钟预算 + CPUQuota 60%，配合 30 分钟触发间隔等于长期占满一颗核，
 # 与 dsa-api 争抢 2 核服务器的 CPU，导致网页切换与接口排队明显变慢。
 # 队列从池内最旧报告开始，状态落在 data/pool_reanalysis_state.db，跑完一段自动续跑。
-ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/scripts/pool_report_warmup.py --mode full --budget-seconds 900 --limit 12 --workers 2 --sleep 2 --risk-bypass
+# -X faulthandler：2026-11-17 08:02 曾出现 41s 内 SIGSEGV，异常时把原生栈打到 err.log 便于定位。
+ExecStart=/root/daily_stock_analysis/.venv/bin/python -X faulthandler /root/daily_stock_analysis/scripts/pool_report_warmup.py --mode full --budget-seconds 900 --limit 12 --workers 2 --sleep 2 --risk-bypass
 TimeoutStartSec=3600
 Nice=10
 CPUQuota=30%
