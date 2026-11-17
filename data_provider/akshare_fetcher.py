@@ -143,6 +143,13 @@ _AKSHARE_TIMEOUT_PROCESS_START_METHOD = "fork" if hasattr(os, "fork") else "spaw
 # 又快又稳（约 0.2s），故默认收紧到 1.5s，可用 AKSHARE_CHIP_CALL_TIMEOUT 覆盖。
 _AKSHARE_CHIP_CALL_TIMEOUT = max(0.2, float(os.getenv("AKSHARE_CHIP_CALL_TIMEOUT", "1.5") or 1.5))
 
+# ak.stock_cyq_em 内部会 new 一个 py_mini_racer（V8）实例，而 V8 初始化不是线程安全的：
+# 2026-11-17 20:47:49 线上 dsa-pool-full-cycle 进程两个线程同时进入该调用，
+# 直接在 py_mini_racer.py:__init__ 里 SIGSEGV（faulthandler 已抓到双线程栈）。
+# 这里用进程级互斥把真实接口调用串行化；锁等待同样受硬超时约束，避免某个卡死的
+# 线程永久占锁后把后续筹码请求无限阻塞。
+_CHIP_EM_CALL_LOCK = threading.Lock()
+
 # 新浪「所有 A 股实时行情」(ak.stock_zh_a_spot) 回退的进程内单飞锁。
 #
 # 这个回退是全市场分页抓取（约 70 页、单次约 1 分钟、约 5000 行 DataFrame），
@@ -2087,12 +2094,27 @@ class AkshareFetcher(BaseFetcher):
             df = None
             last_error = None
             chip_call_result: Dict[str, Any] = {}
+            abandoned = _threading.Event()
 
             def _fetch_cyq():
+                # 进程级互斥：stock_cyq_em 内部初始化 py_mini_racer(V8)，
+                # 并发初始化会直接把进程打成 SIGSEGV（2026-11-17 线上现场）。
+                if not _CHIP_EM_CALL_LOCK.acquire(timeout=_AKSHARE_CHIP_CALL_TIMEOUT):
+                    chip_call_result["error"] = (
+                        f"等待 stock_cyq_em 互斥锁超时(>{_AKSHARE_CHIP_CALL_TIMEOUT:g}s)，"
+                        "上一次调用仍未释放"
+                    )
+                    return
                 try:
+                    # 主线程已因硬超时放弃，被遗弃的线程不得再发起真实调用，
+                    # 否则又会与新的调用并发初始化 V8。
+                    if abandoned.is_set():
+                        return
                     chip_call_result["df"] = ak.stock_cyq_em(symbol=ak_code)
                 except BaseException as exc:  # noqa: BLE001 - 线程内异常需回传主线程处理
                     chip_call_result["error"] = exc
+                finally:
+                    _CHIP_EM_CALL_LOCK.release()
 
             # daemon 线程 + join 硬超时：避免 akshare 底层请求无 timeout 时挂死整条分析链路。
             # 这里不能用 ThreadPoolExecutor 的 with 语句，其退出时会 shutdown(wait=True) 阻塞等待
@@ -2106,6 +2128,7 @@ class AkshareFetcher(BaseFetcher):
             worker.join(_AKSHARE_CHIP_CALL_TIMEOUT)
 
             if worker.is_alive():
+                abandoned.set()
                 last_error = f"stock_cyq_em 超时(>{_AKSHARE_CHIP_CALL_TIMEOUT:g}s)，放弃重试，触发本地估算兜底"
                 logger.warning(
                     f"[API超时] {ak_code} stock_cyq_em 超过 {_AKSHARE_CHIP_CALL_TIMEOUT:g}s 无响应，快速失败"

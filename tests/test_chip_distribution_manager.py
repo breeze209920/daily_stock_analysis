@@ -443,3 +443,63 @@ def test_akshare_chip_call_maps_stock_cyq_em_columns_and_units():
     # 成本下移 0.68% + 获利扩大 8.4pct -> 应判为吸筹
     # （此前 _safe_ratio 误把 0~1 占比再除 100，该分支永远不可达）
     assert chip.main_force_trend == "accumulating"
+
+
+def test_akshare_chip_calls_are_serialized_across_threads():
+    """回归：ak.stock_cyq_em 内部初始化 py_mini_racer(V8)，并发调用会 SIGSEGV。
+
+    2026-11-17 20:47:49 线上 full-cycle 进程两个线程同时进入该接口，
+    直接在 py_mini_racer.py:__init__ 段错误退出。这里用并发计数验证：
+    4 个线程同时请求筹码时，任一时刻进入真实接口的线程数必须恒为 1，
+    且 4 次调用都真正走到了接口（否则断言会退化成空转）。
+    """
+    import sys
+    import threading
+    import time as _time
+    import types
+
+    from data_provider.akshare_fetcher import AkshareFetcher
+    from data_provider.realtime_types import get_chip_circuit_breaker
+
+    breaker = get_chip_circuit_breaker()
+    breaker.reset()
+
+    active = 0
+    max_active = 0
+    calls = 0
+    guard = threading.Lock()
+
+    def _slow_cyq(symbol: str, **kwargs):
+        nonlocal active, max_active, calls
+        with guard:
+            active += 1
+            calls += 1
+            max_active = max(max_active, active)
+        _time.sleep(0.15)
+        with guard:
+            active -= 1
+        raise RuntimeError("stub: no chip data")
+
+    stub_akshare = types.ModuleType("akshare")
+    stub_akshare.stock_cyq_em = _slow_cyq
+
+    fetcher = AkshareFetcher(sleep_min=0.0, sleep_max=0.0)
+    codes = ["600519", "600520", "600521", "600522"]
+    barrier = threading.Barrier(len(codes))
+
+    def _request(code: str) -> None:
+        barrier.wait(timeout=5)
+        fetcher.get_chip_distribution(code)
+
+    threads = [threading.Thread(target=_request, args=(c,)) for c in codes]
+    try:
+        with patch.dict(sys.modules, {"akshare": stub_akshare}):
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+    finally:
+        breaker.reset()
+
+    assert calls == len(codes), f"并非所有请求都走到了真实接口，calls={calls}"
+    assert max_active == 1, f"stock_cyq_em 被并发调用，最大并发 {max_active}"
