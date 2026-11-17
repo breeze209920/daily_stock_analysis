@@ -3,7 +3,13 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import time
 from datetime import datetime, timedelta
+
+import pytest
 
 from src.services import pool_reanalysis as reanalysis
 
@@ -137,6 +143,46 @@ def test_run_lock_is_single_instance(tmp_path):
     again = reanalysis.acquire_run_lock(db_path)
     assert again is not None
     reanalysis.release_run_lock(again, db_path)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows 上不做 PID 存活探测，依赖 stale 兜底")
+def test_run_lock_reclaimed_when_holder_pid_exited(tmp_path):
+    """持有进程异常退出（不走 atexit）时，下一次触发应立即回收锁，不等 stale。"""
+    db_path = _state(tmp_path)
+    lock_path = f"{db_path}.lock"
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait(timeout=60)
+    with open(lock_path, "w", encoding="utf-8") as fh:
+        fh.write(f"{proc.pid} 2026-11-17T08:02:20")
+
+    fd = reanalysis.acquire_run_lock(db_path, stale_seconds=4 * 3600)
+    assert fd is not None
+    reanalysis.release_run_lock(fd, db_path)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows 上不做 PID 存活探测，依赖 stale 兜底")
+def test_run_lock_blocked_when_holder_pid_alive(tmp_path):
+    """持有进程仍存活时应保持互斥，即使锁文件很旧。"""
+    db_path = _state(tmp_path)
+    lock_path = f"{db_path}.lock"
+    with open(lock_path, "w", encoding="utf-8") as fh:
+        fh.write(f"{os.getpid()} 2020-01-01T00:00:00")
+
+    assert reanalysis.acquire_run_lock(db_path, stale_seconds=4 * 3600) is None
+
+
+def test_run_lock_reclaimed_by_stale_without_pid(tmp_path):
+    """锁文件缺少可解析的 PID 时，仍按 mtime 的 stale 兜底回收。"""
+    db_path = _state(tmp_path)
+    lock_path = f"{db_path}.lock"
+    with open(lock_path, "w", encoding="utf-8") as fh:
+        fh.write("not-a-pid")
+    old = time.time() - 60
+    os.utime(lock_path, (old, old))
+
+    fd = reanalysis.acquire_run_lock(db_path, stale_seconds=30)
+    assert fd is not None
+    reanalysis.release_run_lock(fd, db_path)
 
 
 def test_report_fresh_since_cycle_start(monkeypatch):

@@ -33,7 +33,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_STATE_PATH = "./data/pool_reanalysis_state.db"
 DEFAULT_MAX_ATTEMPTS = 3
-DEFAULT_LOCK_STALE_SECONDS = 4 * 3600
+# 合法调用方（dsa-pool-*.service）最长持有时间受 TimeoutStartSec 约束（上限 1800s），
+# 45 分钟留足余量；崩溃遗留的锁最多只阻塞一次触发，而不是原 4 小时。
+DEFAULT_LOCK_STALE_SECONDS = 45 * 60
 
 _ACTIVE = "active"
 _COMPLETED = "completed"
@@ -465,10 +467,42 @@ def report_is_fresh_since(code: str, started_at: Optional[str]) -> bool:
     return generated_at >= cycle_started
 
 
+def _read_lock_pid(lock_path: str) -> Optional[int]:
+    """读取锁文件首行的 PID；内容缺失或损坏时返回 None。"""
+    try:
+        with open(lock_path, "r", encoding="utf-8", errors="replace") as fh:
+            head = fh.read(32).split(" ", 1)[0]
+        pid = int(head)
+    except (OSError, ValueError):
+        return None
+    return pid if pid > 0 else None
+
+
+def _pid_alive(pid: Optional[int]) -> Optional[bool]:
+    """判断锁持有进程是否存活；无法判断时返回 None，交给 stale 兜底。"""
+    if pid is None or os.name == "nt":
+        # Windows 上 os.kill(pid, 0) 会终止目标进程，因此不做存活探测。
+        return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
 def acquire_run_lock(
     db_path: Optional[str] = None, *, stale_seconds: Optional[float] = None
 ) -> Optional[int]:
-    """跨平台单实例锁；返回文件描述符，拿不到返回 None。"""
+    """跨平台单实例锁；返回文件描述符，拿不到返回 None。
+
+    锁文件记录 ``<pid> <时间>``。除按 mtime 的 stale 判定外，还会在 POSIX 上探测
+    持有进程是否存活：持有者异常退出（含 SIGSEGV/SIGKILL 这类不走 atexit 的情况）
+    时立即回收，避免遗留锁把后续触发全部挡住。
+    """
     lock_path = f"{_resolve(db_path)}.lock"
     Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
     stale = float(
@@ -488,12 +522,15 @@ def acquire_run_lock(
 
     fd = _create()
     if fd is None:
+        orphaned = _pid_alive(_read_lock_pid(lock_path)) is False
         try:
             age = time.time() - os.path.getmtime(lock_path)
         except OSError:
             return None
-        if age < stale:
+        if not orphaned and age < stale:
             return None
+        if orphaned:
+            logger.warning("[pool-reanalysis] 回收失主运行锁（持有进程已退出）: %s", lock_path)
         try:
             os.remove(lock_path)
         except OSError:
