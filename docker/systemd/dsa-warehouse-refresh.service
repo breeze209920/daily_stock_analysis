@@ -9,8 +9,29 @@ WorkingDirectory=/root/daily_stock_analysis
 EnvironmentFile=-/root/daily_stock_analysis/.env
 Environment=PYTHONUNBUFFERED=1
 Environment=TZ=Asia/Shanghai
-ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/scripts/build_daily_warehouse.py --incremental --workers 16 --retry-attempts 2 --retry-delay 5
-TimeoutStartSec=7200
+# 2026-10-08 事故复盘：
+# 1) 原参数 --workers 16 且 --shard-gap 默认 0.02（≈50 次/秒提交），全市场 5382 只
+#    刷洗会在十几分钟内触发腾讯 WAF（501，响应体 waf.tencent.com/501page.html）与东财
+#    IP 风控，各源失败计数越过熔断阈值后六源全开、整轮 0 行入库。
+#    --shard-gap 0.2 把聚合提交速率压到约 5 次/秒（叠加 base.py 的按源令牌桶）。
+# 2) 全市场刷新实测约 1.6s/只（含换手率覆盖），5382 只需 2.4h+，原来的
+#    TimeoutStartSec=7200（2h）会让**每天都跑不完**并被 systemd 杀掉。
+#    放宽到 4h，保证全量轮能收尾（含换手率覆盖与指标预计算阶段）。
+#
+# 2026-10-12 补记（写副本 + 原子换回）：
+# 3) 刷新进程整轮独占 DuckDB 写锁，锁多久，API 侧所有仓库读取就失败多久 —— 当日 18:30
+#    补跑期间 K 线预测面板直接报「无法获取 600623 的历史数据」（`Could not set lock on
+#    file "data/warehouse.duckdb"`），且当时其余日线源全被拦/熔断，没有任何兜底。
+#    现改为整轮只写副本，成功后原子换回线上库：
+#      ExecStartPre  复制线上库 -> data/warehouse.refresh.duckdb（清掉上轮残片）
+#      ExecStart     只写副本（DSA_WAREHOUSE_DB_PATH）
+#      ExecStartPost mv 副本 -> 线上库（同一分区，原子替换；读侧正在读的旧 inode 不受影响）
+#    刷新期间线上库始终可读；失败时 systemd 不执行 ExecStartPost，线上库一点不动。
+ExecStartPre=/bin/bash -c 'cd /root/daily_stock_analysis/data && rm -f warehouse.refresh.duckdb warehouse.refresh.duckdb.wal && cp -a warehouse.duckdb warehouse.refresh.duckdb'
+Environment=DSA_WAREHOUSE_DB_PATH=/root/daily_stock_analysis/data/warehouse.refresh.duckdb
+ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/scripts/build_daily_warehouse.py --incremental --workers 8 --shard-gap 0.2 --retry-attempts 2 --retry-delay 5
+ExecStartPost=/bin/bash -c 'cd /root/daily_stock_analysis/data && mv -f warehouse.refresh.duckdb warehouse.duckdb && rm -f warehouse.refresh.duckdb.wal'
+TimeoutStartSec=14400
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=6
