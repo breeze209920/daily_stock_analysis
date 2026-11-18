@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -28,6 +29,7 @@ import pandas as pd
 from sqlalchemy import (
     Boolean,
     Column,
+    CreateTable,
     Date,
     DateTime,
     Float,
@@ -412,7 +414,7 @@ class BacktestResult(Base):
 
     analysis_history_id = Column(
         Integer,
-        ForeignKey('analysis_history.id'),
+        ForeignKey('analysis_history.id', ondelete='CASCADE'),
         nullable=False,
         index=True,
     )
@@ -614,7 +616,7 @@ class BacktestExperimentRun(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     experiment_id = Column(
         Integer,
-        ForeignKey('backtest_experiments.id'),
+        ForeignKey('backtest_experiments.id', ondelete='CASCADE'),
         nullable=False,
         index=True,
     )
@@ -680,7 +682,7 @@ class PortfolioTrade(Base):
     __tablename__ = 'portfolio_trades'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('portfolio_accounts.id'), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey('portfolio_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
     trade_uid = Column(String(128))
     symbol = Column(String(16), nullable=False, index=True)
     market = Column(String(8), nullable=False, default='cn')
@@ -708,7 +710,7 @@ class PortfolioCashLedger(Base):
     __tablename__ = 'portfolio_cash_ledger'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('portfolio_accounts.id'), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey('portfolio_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
     event_date = Column(Date, nullable=False, index=True)
     direction = Column(String(8), nullable=False)  # in/out
     amount = Column(Float, nullable=False)
@@ -727,7 +729,7 @@ class PortfolioCorporateAction(Base):
     __tablename__ = 'portfolio_corporate_actions'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('portfolio_accounts.id'), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey('portfolio_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
     symbol = Column(String(16), nullable=False, index=True)
     market = Column(String(8), nullable=False, default='cn')
     currency = Column(String(8), nullable=False, default='CNY')
@@ -749,7 +751,7 @@ class PortfolioPosition(Base):
     __tablename__ = 'portfolio_positions'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('portfolio_accounts.id'), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey('portfolio_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
     cost_method = Column(String(8), nullable=False, default='fifo')
     symbol = Column(String(16), nullable=False, index=True)
     market = Column(String(8), nullable=False, default='cn')
@@ -781,7 +783,7 @@ class PortfolioPositionLot(Base):
     __tablename__ = 'portfolio_position_lots'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('portfolio_accounts.id'), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey('portfolio_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
     cost_method = Column(String(8), nullable=False, default='fifo')
     symbol = Column(String(16), nullable=False, index=True)
     market = Column(String(8), nullable=False, default='cn')
@@ -789,7 +791,7 @@ class PortfolioPositionLot(Base):
     open_date = Column(Date, nullable=False, index=True)
     remaining_quantity = Column(Float, nullable=False, default=0.0)
     unit_cost = Column(Float, nullable=False, default=0.0)
-    source_trade_id = Column(Integer, ForeignKey('portfolio_trades.id'))
+    source_trade_id = Column(Integer, ForeignKey('portfolio_trades.id', ondelete='SET NULL'))
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, index=True)
 
     __table_args__ = (
@@ -803,7 +805,7 @@ class PortfolioDailySnapshot(Base):
     __tablename__ = 'portfolio_daily_snapshots'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('portfolio_accounts.id'), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey('portfolio_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
     snapshot_date = Column(Date, nullable=False, index=True)
     cost_method = Column(String(8), nullable=False, default='fifo')  # fifo/avg
     base_currency = Column(String(8), nullable=False, default='CNY')
@@ -2104,7 +2106,7 @@ class SanctumReservation(Base):
     __tablename__ = 'sanctum_reservations'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    seat_id = Column(Integer, ForeignKey('sanctum_seats.id'), nullable=False)
+    seat_id = Column(Integer, ForeignKey('sanctum_seats.id', ondelete='CASCADE'), nullable=False)
     seat_code = Column(String(32), nullable=False, index=True)
     user_id = Column(String(64), nullable=False)
     user_name = Column(String(128))
@@ -2373,6 +2375,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_stock_category_mapping_columns()
             self._ensure_default_stock_categories()
             self._ensure_new_stock_columns()
+            self._ensure_backtest_results_cascade_fk()
+            self._ensure_declared_fk_ondelete()
 
             self._initialized = True
             logger.info(f"数据库初始化完成: {db_url}")
@@ -3035,6 +3039,399 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     continue
                 raise
 
+    def _ensure_backtest_results_cascade_fk(self) -> None:
+        """把 ``backtest_results.analysis_history_id`` 的外键动作补成 ON DELETE CASCADE。
+
+        SQLite 不支持 ``ALTER TABLE ... ADD / DROP CONSTRAINT``，只能用「临时表 → 拷贝 → 替换」
+        的方式重建 ``backtest_results``。触发条件：检测到外键存在但 on_delete 不是 CASCADE。
+
+        为什么要做：``DatabaseManager.cleanup_old_data`` 会按时间窗口删 ``analysis_history``，
+        而旧库的外键是 ``NO ACTION``，只要还有一条 ``backtest_results`` 引用到父行就会抛
+        ``FOREIGN KEY constraint failed`` 并跳过整个 ``analysis_history`` 表的清理 —— 告警
+        里看到的就是这个。级联后删父行时子行自动跟着没，再也不需要关心清理顺序。
+        """
+        if not self._is_sqlite_engine:
+            return
+        if not inspect(self._engine).has_table("backtest_results"):
+            return
+
+        try:
+            with self._engine.begin() as connection:
+                rows = connection.execute(
+                    text("PRAGMA foreign_key_list(backtest_results)")
+                ).fetchall()
+        except Exception as exc:
+            logger.warning("[BacktestResult] failed to inspect FKs; skip migration: %s", exc)
+            return
+
+        target_table = "analysis_history"
+        target_column = "analysis_history_id"
+        needs_rebuild = True  # 默认重建：FK 不存在也要重建回去（之前测试中曾把表换成无 FK 版本）
+        for row in rows:
+            # PRAGMA foreign_key_list 列顺序
+            # (id, seq, table=父表, from=子表列名, to=父表列名, on_update, on_delete, match)
+            if row[2] == target_table and row[3] == target_column:
+                # row[6] = on_delete，SQLite 的默认值字符串是 "NO ACTION"
+                if str(row[6] or "").upper() == "CASCADE":
+                    needs_rebuild = False  # FK 存在且是 CASCADE → 跳过
+                break
+        # 如果循环结束 needs_rebuild 仍是 True 且没有找到这个 FK，说明 FK 完全不存在 → 重建
+        # 如果循环里 break 过但 needs_rebuild 仍是 True，说明 FK 存在但 on_delete ≠ CASCADE → 重建
+
+        logger.info(
+            "Rebuilding backtest_results to add ON DELETE CASCADE on analysis_history FK"
+        )
+        temporary_table = f"backtest_results_rebuild_tmp_{int(time.time() * 1_000_000_000)}"
+        columns = [column.name for column in BacktestResult.__table__.columns]
+        select_clause = ", ".join(f'"{column}"' for column in columns)
+
+        # 用 CreateTable 生成 DDL，然后手工把 FK 子句改成 ON DELETE CASCADE。
+        # Column.copy() 会丢掉 ForeignKey，不能用来重建临时表；让 SQLAlchemy
+        # 整体生成再补丁替换是最稳的办法。
+        dialect = self._engine.dialect
+        create_sql = str(
+            CreateTable(BacktestResult.__table__).compile(dialect=dialect)
+        )
+        # SQLAlchemy 默认生成 "REFERENCES analysis_history(id)"（无 ON DELETE 子句），
+        # 替换成 "REFERENCES analysis_history(id) ON DELETE CASCADE"。
+        create_sql = create_sql.replace(
+            'REFERENCES analysis_history(id)',
+            'REFERENCES analysis_history(id) ON DELETE CASCADE',
+        )
+        create_sql = create_sql.replace('backtest_results', f'"{temporary_table}"', 1)
+
+        with self._engine.begin() as connection:
+            connection.execute(text(f'DROP TABLE IF EXISTS "{temporary_table}"'))
+            connection.execute(text(create_sql))
+            connection.execute(
+                text(
+                    f"INSERT INTO \"{temporary_table}\" ({select_clause}) "
+                    f"SELECT {select_clause} FROM backtest_results"
+                )
+            )
+            connection.execute(text('DROP TABLE "backtest_results"'))
+            connection.execute(
+                text(f'ALTER TABLE "{temporary_table}" RENAME TO backtest_results')
+            )
+        logger.info("backtest_results FK on analysis_history_id rebuilt with ON DELETE CASCADE")
+
+    # 子表清单：这些表历史上外键是 NO ACTION（ORM 未声明 ondelete），
+    # 需通过迁移把真实库的 FK ON DELETE 动作对齐到 ORM 声明。
+    # 覆盖 SQLite / MySQL / PostgreSQL 三种方言；不支持的方言仅做验证告警。
+    _FK_ONDELETE_SYNC_MODELS = (
+        BacktestResult,
+        BacktestExperimentRun,
+        PortfolioCashLedger,
+        PortfolioCorporateAction,
+        PortfolioDailySnapshot,
+        PortfolioPosition,
+        PortfolioPositionLot,
+        PortfolioTrade,
+        SanctumReservation,
+    )
+
+    @staticmethod
+    def _normalize_fk_ondelete(value: Any) -> str:
+        """把 ondelete 值归一化为大写枚举（None / 空串视为 NO ACTION）。"""
+        return str(value or "").strip().upper() or "NO ACTION"
+
+    def _collect_fk_ondelete_mismatches(self) -> List[Dict[str, Any]]:
+        """跨方言收集「真实库 FK on_delete 与 ORM 声明不一致」的清单（只读）。
+
+        使用 ``Inspector.get_foreign_keys`` 内省，兼容 SQLite（ondelete 位于
+        ``options`` 子字典）与 MySQL / PostgreSQL（ondelete 位于顶层）。
+
+        每条 mismatch 字段：table / parent_table / child_column / parent_column /
+        constraint_name / expected / actual。供迁移或验证复用；不修改数据库。
+        """
+        inspector = inspect(self._engine)
+        mismatches: List[Dict[str, Any]] = []
+        for model in self._FK_ONDELETE_SYNC_MODELS:
+            table_name = model.__tablename__
+            try:
+                if not inspector.has_table(table_name):
+                    continue
+                db_fk_rows = inspector.get_foreign_keys(table_name)
+            except Exception as exc:
+                logger.warning(
+                    "[FK migration] introspect FK for %s failed, skip: %s",
+                    table_name, exc,
+                )
+                continue
+            # (父表, 子列) -> (ondelete, constraint_name, 父列)
+            db_fks: Dict[Tuple[str, str], Tuple[str, str, str]] = {}
+            for row in db_fk_rows:
+                parent_table = str(row.get("referred_table") or "")
+                child_cols = row.get("constrained_columns") or []
+                parent_cols = row.get("referred_columns") or []
+                # 仅处理单列外键；本仓库清单内无复合外键
+                if len(child_cols) != 1 or len(parent_cols) != 1:
+                    continue
+                ondelete = row.get("ondelete")
+                if not ondelete:
+                    ondelete = (row.get("options") or {}).get("ondelete")
+                db_fks[(parent_table, str(child_cols[0]))] = (
+                    self._normalize_fk_ondelete(ondelete),
+                    str(row.get("name") or ""),
+                    str(parent_cols[0]),
+                )
+            for fk in model.__table__.foreign_keys:
+                parent_table = fk.column.table.name
+                child_column = fk.parent.name
+                parent_column = fk.column.name
+                expected = self._normalize_fk_ondelete(fk.ondelete)
+                actual_row = db_fks.get((parent_table, child_column))
+                actual = actual_row[0] if actual_row else None
+                if actual != expected:
+                    mismatches.append({
+                        "table": table_name,
+                        "model": model,
+                        "parent_table": parent_table,
+                        "child_column": child_column,
+                        "parent_column": parent_column,
+                        "constraint_name": actual_row[1] if actual_row else None,
+                        "expected": expected,
+                        "actual": actual,
+                    })
+        return mismatches
+
+    def check_fk_ondelete_mismatches(self) -> List[Dict[str, Any]]:
+        """对外只读验证入口：返回当前库与 ORM 声明不一致的 FK on_delete 清单。
+
+        适用于所有 ``Inspector`` 支持的方言（SQLite / MySQL / PostgreSQL 等），
+        不修改数据库。返回空列表表示全部对齐。
+        """
+        return self._collect_fk_ondelete_mismatches()
+
+    @staticmethod
+    def _mysql_alter_fk_ondelete_sql(
+        table: str,
+        changes: List[Tuple[str, str, str, str, str]],
+    ) -> str:
+        """生成 MySQL 的 ALTER TABLE 语句：替换若干外键的 ON DELETE 动作。
+
+        ``changes`` 每项为 ``(child_column, parent_table, parent_column,
+        constraint_name, ondelete)``；多条合并到一个 ALTER。
+        """
+        clauses = []
+        for child_column, parent_table, parent_column, name, ondelete in changes:
+            clauses.append(f"DROP FOREIGN KEY `{name}`")
+            clauses.append(
+                f"ADD CONSTRAINT `{name}` FOREIGN KEY (`{child_column}`) "
+                f"REFERENCES `{parent_table}` (`{parent_column}`) "
+                f"ON DELETE {ondelete}"
+            )
+        return f"ALTER TABLE `{table}` " + ", ".join(clauses)
+
+    @staticmethod
+    def _postgresql_alter_fk_ondelete_sql(
+        table: str,
+        changes: List[Tuple[str, str, str, str, str]],
+    ) -> str:
+        """生成 PostgreSQL 的 ALTER TABLE 语句：替换若干外键的 ON DELETE 动作。"""
+        clauses = []
+        for child_column, parent_table, parent_column, name, ondelete in changes:
+            clauses.append(f'DROP CONSTRAINT IF EXISTS "{name}"')
+            clauses.append(
+                f'ADD CONSTRAINT "{name}" FOREIGN KEY ("{child_column}") '
+                f'REFERENCES "{parent_table}" ("{parent_column}") '
+                f'ON DELETE {ondelete}'
+            )
+        return f'ALTER TABLE "{table}" ' + ", ".join(clauses)
+
+    def _migrate_fk_ondelete_mysql(self, mismatches: List[Dict[str, Any]]) -> None:
+        """MySQL：按约束名 ALTER TABLE 替换外键 ON DELETE。"""
+        by_table: Dict[str, List[Tuple[str, str, str, str, str]]] = {}
+        skipped = 0
+        for m in mismatches:
+            name = m.get("constraint_name")
+            if not name:
+                skipped += 1
+                logger.warning(
+                    "[FK migration] mysql: skip %s.%s -> %s, no constraint name",
+                    m["table"], m["child_column"], m["parent_table"],
+                )
+                continue
+            by_table.setdefault(m["table"], []).append((
+                m["child_column"], m["parent_table"], m["parent_column"],
+                name, m["expected"],
+            ))
+        if not by_table:
+            if skipped:
+                logger.warning("[FK migration] mysql: %d FK(s) skipped (no name)", skipped)
+            return
+        logger.info(
+            "[FK migration] mysql: aligning FK ON DELETE on %d table(s): %s",
+            len(by_table), list(by_table),
+        )
+        # 注意：MySQL 的 DDL 会隐式提交事务，无法跨多条 DDL 保证原子；
+        # 但 NO ACTION -> CASCADE/SET NULL 不会使既有数据失效，故中断仅可能
+        # 临时丢失某条外键约束，不会造成数据不一致。
+        with self._engine.begin() as connection:
+            for table, changes in by_table.items():
+                connection.execute(
+                    text(self._mysql_alter_fk_ondelete_sql(table, changes))
+                )
+
+    def _migrate_fk_ondelete_postgresql(self, mismatches: List[Dict[str, Any]]) -> None:
+        """PostgreSQL：按约束名 ALTER TABLE 替换外键 ON DELETE（事务内 DDL 原子）。"""
+        by_table: Dict[str, List[Tuple[str, str, str, str, str]]] = {}
+        skipped = 0
+        for m in mismatches:
+            name = m.get("constraint_name")
+            if not name:
+                skipped += 1
+                logger.warning(
+                    "[FK migration] postgresql: skip %s.%s -> %s, no constraint name",
+                    m["table"], m["child_column"], m["parent_table"],
+                )
+                continue
+            by_table.setdefault(m["table"], []).append((
+                m["child_column"], m["parent_table"], m["parent_column"],
+                name, m["expected"],
+            ))
+        if not by_table:
+            if skipped:
+                logger.warning("[FK migration] postgresql: %d FK(s) skipped (no name)", skipped)
+            return
+        logger.info(
+            "[FK migration] postgresql: aligning FK ON DELETE on %d table(s): %s",
+            len(by_table), list(by_table),
+        )
+        with self._engine.begin() as connection:
+            for table, changes in by_table.items():
+                connection.execute(
+                    text(self._postgresql_alter_fk_ondelete_sql(table, changes))
+                )
+
+    def _migrate_fk_ondelete_sqlite(self, mismatches: List[Dict[str, Any]]) -> None:
+        """SQLite 不支持 ALTER CONSTRAINT：对含不一致的表做 temp-table 重建。"""
+        dialect = self._engine.dialect
+        model_by_table = {m.__tablename__: m for m in self._FK_ONDELETE_SYNC_MODELS}
+        to_rebuild: List[Tuple[Any, str]] = []
+        seen = set()
+        for m in mismatches:
+            table = m["table"]
+            if table in seen:
+                continue
+            seen.add(table)
+            model = model_by_table.get(table)
+            if model is None:
+                continue
+            to_rebuild.append((
+                model,
+                str(CreateTable(model.__table__).compile(dialect=dialect)),
+            ))
+
+        if not to_rebuild:
+            return
+
+        logger.info(
+            "[FK migration] sqlite: rebuilding %d table(s) to align FK ON DELETE: %s",
+            len(to_rebuild), [m.__tablename__ for m, _ in to_rebuild],
+        )
+
+        # 用 raw_connection 关闭外键后批量重建（一个事务，原子）
+        dbapi_conn = self._engine.raw_connection()
+        try:
+            cur = dbapi_conn.cursor()
+            # PRAGMA foreign_keys 必须在事务外设置才能生效
+            cur.execute("PRAGMA foreign_keys=OFF")
+            cur.execute("BEGIN")
+            try:
+                for model, create_sql in to_rebuild:
+                    table_name = model.__tablename__
+                    tmp_name = (
+                        f"{table_name}_rebuild_tmp_{int(time.time() * 1_000_000_000)}"
+                    )
+                    # 把 CREATE TABLE 语句里的表名换成临时表名（兼容带/不带双引号）
+                    tmp_create_sql = re.sub(
+                        r'CREATE TABLE "?([A-Za-z0-9_]+)"?',
+                        f'CREATE TABLE "{tmp_name}"',
+                        create_sql,
+                        count=1,
+                    )
+                    cur.execute(f'DROP TABLE IF EXISTS "{tmp_name}"')
+                    cur.execute(tmp_create_sql)
+                    columns = [col.name for col in model.__table__.columns]
+                    select_clause = ", ".join(f'"{c}"' for c in columns)
+                    cur.execute(
+                        f'INSERT INTO "{tmp_name}" ({select_clause}) '
+                        f'SELECT {select_clause} FROM "{table_name}"'
+                    )
+                    cur.execute(f'DROP TABLE "{table_name}"')
+                    cur.execute(
+                        f'ALTER TABLE "{tmp_name}" RENAME TO "{table_name}"'
+                    )
+                # 提交前校验数据无孤儿；有问题则回滚，不动真实库
+                problems = cur.execute("PRAGMA foreign_key_check").fetchall()
+                if problems:
+                    cur.execute("ROLLBACK")
+                    logger.error(
+                        "[FK migration] foreign_key_check found violations after "
+                        "rebuild, rolled back. Violations: %s", problems,
+                    )
+                    return
+                cur.execute("COMMIT")
+                logger.info(
+                    "[FK migration] sqlite: rebuilt %d table(s) successfully",
+                    len(to_rebuild),
+                )
+            except Exception:
+                cur.execute("ROLLBACK")
+                raise
+            finally:
+                # 无论成败都还原外键，避免把 OFF 状态的连接还给连接池
+                cur.execute("PRAGMA foreign_keys=ON")
+                cur.close()
+        finally:
+            dbapi_conn.close()
+
+    def _ensure_declared_fk_ondelete(self) -> None:
+        """确保真实库中子表外键的 ON DELETE 与 ORM 声明一致。
+
+        覆盖 ``backtest_results`` / ``backtest_experiment_runs`` / ``portfolio_*`` /
+        ``sanctum_reservations`` 等子表。这些表历史建表时外键是默认的 ``NO ACTION``
+        （ORM 未声明 ondelete），现在 ORM 已显式声明 ``CASCADE`` / ``SET NULL``。
+
+        按方言分发：
+        * SQLite：不支持 ``ALTER CONSTRAINT``，对含不一致的表做 temp-table 重建
+          （关闭外键 → 单事务重建 → ``foreign_key_check`` 校验 → 还原外键）。
+        * MySQL / PostgreSQL：``ALTER TABLE ... DROP ... ADD CONSTRAINT ...``
+          按约束名替换 ondelete。
+        * 其它方言：仅通过 ``check_fk_ondelete_mismatches`` 记录告警，不修改库。
+
+        幂等：已对齐的外键跳过；启动时自动执行，可重复调用。
+        """
+        mismatches = self._collect_fk_ondelete_mismatches()
+        if not mismatches:
+            return
+        backend = self._engine.url.get_backend_name()
+        if backend == "sqlite":
+            self._migrate_fk_ondelete_sqlite(mismatches)
+        elif backend == "mysql":
+            self._migrate_fk_ondelete_mysql(mismatches)
+        elif backend == "postgresql":
+            self._migrate_fk_ondelete_postgresql(mismatches)
+        else:
+            for m in mismatches:
+                logger.warning(
+                    "[FK migration] %s: %s.%s -> %s expected %s but actual %s "
+                    "(dialect not auto-migrated)",
+                    backend, m["table"], m["child_column"], m["parent_table"],
+                    m["expected"], m["actual"],
+                )
+            return
+        # 迁移后复核：仍有不一致则记录错误（正常不应发生）
+        remaining = self._collect_fk_ondelete_mismatches()
+        if remaining:
+            logger.error(
+                "[FK migration] %d FK mismatch(es) remain after migration: %s",
+                len(remaining),
+                [(r["table"], r["child_column"], r["actual"], r["expected"])
+                 for r in remaining],
+            )
+
     @classmethod
     def get_instance(cls) -> 'DatabaseManager':
         """Return the manager for the current request scope or the global default."""
@@ -3249,6 +3646,23 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             # 失败发生在第几张，结果不确定（tests/test_storage_cleanup.py 有守卫）。
             cleaned: List[str] = []
             failed: List[str] = []
+            try:
+                # 先清子表 backtest_results（analysis_history_id 外键引用 analysis_history.id）。
+                # 即便已走 _ensure_backtest_results_cascade_fk 把 FK 改成 ON DELETE CASCADE，
+                # 这里保留兜底：万一遇到仍为 NO ACTION 的旧库且迁移未生效，也不会让
+                # analysis_history 清理因外键约束跳过整个表。
+                child_cutoff_sql = (
+                    "DELETE FROM backtest_results WHERE analysis_history_id IN ("
+                    "SELECT id FROM analysis_history "
+                    "WHERE created_at < datetime('now', 'localtime', '-90 days'))"
+                )
+                with self.session_scope() as session:
+                    session.execute(text(child_cutoff_sql))
+                logger.info("过期清理：已从 backtest_results 删除孤立子行（如有）")
+            except Exception as exc:
+                # 子表不存在 / 外键检查异常时只记录日志，不阻断三张主表清理
+                logger.warning("清理 backtest_results 子行失败（跳过，继续主表清理）: %s", exc)
+
             for table, time_col in (
                 ("analysis_history", "created_at"),
                 ("intelligence_items", "fetched_at"),
