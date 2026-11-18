@@ -29,7 +29,6 @@ import pandas as pd
 from sqlalchemy import (
     Boolean,
     Column,
-    CreateTable,
     Date,
     DateTime,
     Float,
@@ -62,6 +61,7 @@ from sqlalchemy.orm import (
     sessionmaker,
 )
 from sqlalchemy.pool import NullPool, StaticPool
+from sqlalchemy.schema import CreateTable
 
 from src.agent.provider_trace import PROVIDER_TRACE_RETENTION_LIMIT
 from src.config import get_config

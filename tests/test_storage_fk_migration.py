@@ -22,10 +22,11 @@ import sqlite3
 from typing import List, Tuple
 from unittest import mock
 
-from sqlalchemy import CreateTable, create_engine, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.dialects import mysql as mysql_dialect
 from sqlalchemy.dialects import postgresql as pg_dialect
 from sqlalchemy.dialects import sqlite as sqlite_dialect
+from sqlalchemy.schema import CreateTable
 
 import src.storage as storage_mod
 from src.storage import (
