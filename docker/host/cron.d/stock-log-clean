@@ -1,0 +1,2 @@
+# 应用日志保留 3 天（应用自身负责轮转，本任务仅删除过期文件）
+30 0 * * * root find /root/daily_stock_analysis/logs -type f -name "*.log*" -mtime +3 -delete

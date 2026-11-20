@@ -1,0 +1,24 @@
+/root/daily_stock_analysis/logs/*.log {
+    daily
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}
+
+/var/log/dsa_*.log
+/var/log/market_review_cron.log
+/var/log/pool_ledger_check.log
+/var/log/youzi_scraper.log
+/var/log/quote_api.log
+{
+    weekly
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

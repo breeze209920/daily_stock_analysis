@@ -1,0 +1,30 @@
+@reboot cd /root/daily_stock_analysis && setsid bash -c 'exec .venv/bin/python -u /root/quote_api.py' </dev/null >/var/log/quote_api.log 2>&1 &
+0 18 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python /root/youzi_scraper.py >> /var/log/youzi_scraper.log 2>&1 && chmod 644 /var/www/jiayiai/youzi/youzi_data.js
+20 16 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 bash scripts/recheck_3d_auto.sh >> /var/log/dsa_recheck_3d.log 2>&1
+0 23 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.prediction_verification_service --daily >> /var/log/pred_verify_daily.log 2>&1
+40 18 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.quant.capital_flow_snapshot --budget 3 >> /var/log/capital_flow_snapshot.log 2>&1
+# 原 12:05（午休、属盘中）已挪到收盘后 15:10：收盘前不得产出下一交易日预测
+10 15 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -c "from src.services.quant.jiayi_composite_score import refresh_composite_snapshot; refresh_composite_snapshot(force=True)" >> /var/log/jiayi_snapshot.log 2>&1
+35 15,16,19 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -c "from src.services.quant.jiayi_composite_score import refresh_composite_snapshot; refresh_composite_snapshot(force=True)" >> /var/log/jiayi_snapshot.log 2>&1
+# 30 20 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.quant.next_day_four_price_all >> /var/log/four_price_all_build.log 2>&1
+50 18 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python scripts/calibrate_limit_up_promotion.py >> /var/log/limit_up_promotion_calibration.log 2>&1
+40 15 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.limit_up_prob_ledger ingest >> /var/log/limit_up_prob_ledger.log 2>&1
+10 16 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.limit_up_prob_ledger fit >> /var/log/limit_up_factor_fit.log 2>&1
+# 大盘复盘（开盘前综合研判）：已移出 API 进程，改由 cron 独立进程执行
+# 每 20 分钟探一次；脚本内 should_run_now() 负责交易日 / 08:05-09:30 窗口 / 当日去重
+*/20 8-11 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.market_review_service >> /var/log/market_review_cron.log 2>&1
+0 19 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 /root/daily_stock_analysis/.venv/bin/python scripts/daily_forecast_review.py --days 30 >> /var/log/dsa_forecast_review.log 2>&1
+32 9 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 /root/daily_stock_analysis/.venv/bin/python scripts/audit_next_day_live.py --watch --minutes 116 --interval 60 >> /var/log/dsa_live_monitor.log 2>&1
+2 13 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 /root/daily_stock_analysis/.venv/bin/python scripts/audit_next_day_live.py --watch --minutes 116 --interval 60 >> /var/log/dsa_live_monitor.log 2>&1
+*/30 * * * * cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python scripts/check_pool_ledgers.py --prune --auto-heal >> /var/log/pool_ledger_check.log 2>&1
+30 5 * * * cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python scripts/check_pool_ledgers.py --prune --merge-dry-run >> /var/log/pool_ledger_check.log 2>&1
+0 6 * * 1 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python scripts/drill_clobber.py --all --detect-only >> /var/log/pool_drill.log 2>&1
+*/10 * * * * /bin/bash /root/dsa_static_guard.sh >> /var/log/dsa_static_guard.log 2>&1
+* * * * * /bin/bash /root/dsa_lowprio_guard.sh >/dev/null 2>&1
+*/30 9-15 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 .venv/bin/python scripts/build_market_force_map.py >> /var/log/dsa_market_force_map.log 2>&1
+
+# BEGIN DSA PRE-MARKET AUTOMATION
+*/10 8-9 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.pre_market_automation >> /var/log/pre_market_automation.log 2>&1
+# END DSA PRE-MARKET AUTOMATION
+5 19 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python scripts/build_market_force_map.py >> /var/log/dsa_market_force_map.log 2>&1
+30 19 * * 1-5 cd /root/daily_stock_analysis && mkdir -p data/kronos_tuning && nice -n 19 ionice -c3 .venv/bin/python scripts/walkforward_band_calibration.py --only-recorded --out data/kronos_tuning/walkforward_band_only_recorded.json >> /var/log/band_only_recorded.log 2>&1

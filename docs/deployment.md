@@ -100,6 +100,20 @@ python scripts/check_pool_ledgers.py --refresh-snapshot   # 把当前线上文�
 | `/var/log/dsa-deploy.log` | 部署日志 |
 | `dsa-api.service` | 服务单元；`WorkingDirectory` 即应用目录，`EnvironmentFile=.env` |
 
+### 换服务器时的主机侧资产
+
+代码与 systemd 单元都在仓库里，直接检出 + `cp docker/systemd/*` 即可；但主机上还有一批**不在应用目录**的资产，已按类型收进仓库，迁移时一并带过去：
+
+| 仓库路径 | 线上来源 | 用途 |
+| --- | --- | --- |
+| `docker/nginx/nginx.conf`、`docker/nginx/conf.d/{jiayiai,stock}.conf` | `/etc/nginx/` | 实际生效的反代与站点配置（`docker/nginx-reverse-proxy.conf` 只是通用模板，不是线上配置） |
+| `docker/cron/dsa.crontab` | `crontab -l` | 全部 DSA 定时任务（重活、盘中监控、台账、静态守护） |
+| `docker/host/cron.d/stock-log-clean`、`docker/host/logrotate/dsa-stock` | `/etc/cron.d/`、`/etc/logrotate.d/` | 日志保留与轮转 |
+| `docker/host/*.sh`、`docker/host/*.py` | `/root/*.sh`、`/root/*.py` | 主机侧运维脚本（`quote_api.py`、`youzi_scraper.py`、静态发布/守护、低优先级守护、救援脚本等），安装时 `cp` 回 `/root/` 并恢复可执行位 |
+| `local/server-secrets/`（gitignore，不入库） | `.env`、`/etc/letsencrypt/` | 真实密钥与 TLS 证书，仅用于本地留存/迁移，禁止提交 |
+
+`.env` 实际值不在仓库中，迁移前需单独备份；`local/` 已被 `.gitignore` 覆盖。
+
 ## 重活走独立进程（cron），不留在 API 进程内
 
 线上机器是 **2 核 / 3.5G**，任何「全市场」级别的批次放进 API 进程都会把整机拖死（事件循环被饿死 → 全站超时）。因此重活一律交 `crontab` 里的独立进程执行，API 只读结果缓存：
