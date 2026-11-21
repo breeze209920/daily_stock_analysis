@@ -122,25 +122,17 @@ describe('apiClient interceptors', () => {
     expect(hideAlertMock).not.toHaveBeenCalled();
   });
 
-  it('auto-retries transient network errors, then alerts after retries are exhausted', async () => {
-    vi.useFakeTimers();
-    try {
-      setupRetryLoop();
-      const err = makeError({ message: 'timeout', code: 'ECONNABORTED', config: { url: '/x', method: 'get' } });
-      // 立即挂接处理器，避免重试链上的 rejection 在计时器推进期间成为未处理拒绝
-      const rejection = onRejected(err).then(
-        () => undefined,
-        (e: unknown) => e,
-      );
-      // 三次自动重试的间隔：800ms + 2500ms + 6000ms
-      await vi.advanceTimersByTimeAsync(800 + 2500 + 6000);
-      const finalError = await rejection;
-      expect(finalError).toBeDefined();
-      expect(requestMock).toHaveBeenCalledTimes(3);
-      expect(showAlertMock).toHaveBeenCalledWith('network_error', expect.any(Function), expect.any(String));
-    } finally {
-      vi.useRealTimers();
-    }
+  it('does not auto-retry timed-out GET requests and alerts immediately', async () => {
+    setupRetryLoop('ECONNABORTED', 'timeout');
+    const err = makeError({ message: 'timeout', code: 'ECONNABORTED', config: { url: '/x', method: 'get' } });
+    await expect(onRejected(err)).rejects.toBe(err);
+    // 超时可能已在服务端执行，重试只会放大等待时间
+    expect(requestMock).not.toHaveBeenCalled();
+    expect(showAlertMock).toHaveBeenCalledWith(
+      'network_error',
+      expect.any(Function),
+      expect.stringContaining('请求超时'),
+    );
   });
 
   it('uses longer retry delays for ERR_NETWORK_CHANGED (network switch)', async () => {

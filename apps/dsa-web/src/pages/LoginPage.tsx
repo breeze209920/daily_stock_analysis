@@ -561,22 +561,13 @@ const LoginPage: React.FC = () => {
               {uiText('auto.pages.227')}
             </span>
             <a
-              href="https://www.jiayiai.vip/"
+              href="https://github.com/breeze209920/daily_stock_analysis"
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[var(--login-accent-text)]"
             >
               <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
-              https://www.jiayiai.vip/
-            </a>
-            <a
-              href="https://stock.jiayiai.vip/"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[var(--login-accent-text)]"
-            >
-              <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
-              https://stock.jiayiai.vip/
+              github.com/breeze209920/daily_stock_analysis
             </a>
           </div>
           <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--login-text-muted)] sm:text-xs">

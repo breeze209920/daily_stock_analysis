@@ -57,6 +57,7 @@ class MongoManager(BaseManager):
             client = AsyncIOMotorClient(
                 self._config.url,
                 maxPoolSize=self._config.max_pool_size,
+                serverSelectionTimeoutMS=self._config.server_selection_timeout_ms,
             )
             self._clients[key] = client
         return client

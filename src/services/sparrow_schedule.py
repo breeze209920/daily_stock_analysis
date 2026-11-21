@@ -111,7 +111,10 @@ async def _run_scheduled_once_async(
     from src.agent_core.settings import settings
     from src.services.screening_service import ScreeningService
 
-    client = AsyncIOMotorClient(settings.mongo.url)
+    client = AsyncIOMotorClient(
+        settings.mongo.url,
+        serverSelectionTimeoutMS=settings.mongo.server_selection_timeout_ms,
+    )
     db = client[settings.mongo.database]
     try:
         service = ScreeningService()

@@ -535,7 +535,10 @@ class ScreeningService:
         # 创建独立 Motor 客户端
         # 注意：Motor 4.x 已废弃 io_loop 参数，asyncio.set_event_loop(loop) 已在调用方设置，
         # Motor 会自动绑定到当前线程的事件循环。
-        client = AsyncIOMotorClient(mongo_url)
+        client = AsyncIOMotorClient(
+            mongo_url,
+            serverSelectionTimeoutMS=settings.mongo.server_selection_timeout_ms,
+        )
         db = client[db_name]
 
         # ── 注入 LLM API Key（核心修复：确保 litellm 能读取到凭证）──

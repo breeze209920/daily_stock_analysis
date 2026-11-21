@@ -10,15 +10,7 @@ import { RobotKLineChart } from '../components/robot/RobotKLineChart';
 import apiClient from '../api';
 import { uiText } from '../i18n/translate';
 
-const THOUGHT_STREAM = [
-  "正在初始化甲乙机器人核心引擎...",
-  "连接系统行情缓存池 (Cache Layer)...",
-  "开始全扫描 A股 5000+ 只标的...",
-  "发现「新能源车」板块多头异动，正在提取龙头信号...",
-  "计算 MACD/KDJ 共振指标，过滤杂音...",
-  "正在运行历史回测验证 (Walk-forward Analysis)...",
-  "提取完成，生成今日高胜率推荐阵列。"
-];
+type TaskLog = { at: string; text: string };
 
 export const RobotDashboardPage: React.FC = () => {
   const { 
@@ -30,7 +22,7 @@ export const RobotDashboardPage: React.FC = () => {
   
   const [selectedStock, setSelectedStock] = useState<any>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('breakout');
-  const [thoughts, setThoughts] = useState<string[]>([]);
+  const [thoughts, setThoughts] = useState<TaskLog[]>([]);
   const thoughtsEndRef = useRef<HTMLDivElement>(null);
 
   // 聊天交互相关状态
@@ -63,20 +55,17 @@ export const RobotDashboardPage: React.FC = () => {
     }
   }, [selectedStock]);
 
-  const simulateThoughts = async () => {
-    setThoughts([]);
-    for (let i = 0; i < THOUGHT_STREAM.length; i++) {
-      await new Promise(r => setTimeout(r, 600 + Math.random() * 500));
-      setThoughts(prev => [...prev, THOUGHT_STREAM[i]]);
-    }
+  const appendThought = (text: string) => {
+    const at = new Date().toLocaleTimeString('en-US', { hour12: false });
+    setThoughts(prev => [...prev, { at, text }]);
   };
 
   const handleRefresh = async () => {
     setRobotStatus('scanning');
+    setThoughts([]);
+    appendThought(isRealtimeMode ? '开始请求实时推荐数据...' : '开始读取缓存推荐数据...');
     setLatestMessage(isRealtimeMode ? '正在全盘执行 AI 深度巡逻...' : '正在从缓存读取推荐池...');
-    
-    const thoughtPromise = simulateThoughts();
-    
+
     try {
       const res = await apiClient.get<{
         status?: string;
@@ -84,17 +73,23 @@ export const RobotDashboardPage: React.FC = () => {
         message?: string;
       }>(`/api/v1/robot/recommendations?is_realtime=${isRealtimeMode}`);
       const data = res.data;
-      
-      await thoughtPromise; 
-      
+
       if (data.status === 'success') {
         setRecommendations(data.data);
         setLatestMessage(data.message ?? '');
+        const total = ['breakout', 'oversold', 'defensive'].reduce(
+          (sum, key) => sum + (Array.isArray(data.data?.[key]) ? data.data[key].length : 0),
+          0,
+        );
+        appendThought(`推荐数据已更新，共 ${total} 只标的`);
       } else {
-        setLatestMessage('获取推荐数据失败。');
+        const message = data.message || '获取推荐数据失败。';
+        setLatestMessage(message);
+        appendThought(`加载失败：${message}`);
       }
     } catch {
       setLatestMessage('网络请求异常，无法获取数据。');
+      appendThought('加载失败：网络异常或服务不可用，请点击「重新加载」重试');
     } finally {
       setRobotStatus('idle');
     }
@@ -165,28 +160,28 @@ export const RobotDashboardPage: React.FC = () => {
 
   return (
     <div className="flex flex-col lg:flex-row h-auto lg:h-[calc(100vh-4rem)] bg-slate-50/50 dark:bg-[#0a0e17]">
-      {/* 极左侧：动态思维流 */}
+      {/* 极左侧：任务日志（仅展示真实请求状态，不做模拟推演文案） */}
       <div className="w-full max-h-48 shrink-0 overflow-hidden lg:max-h-none lg:w-64 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800/60 bg-slate-900 text-slate-300 flex flex-col shadow-[inset_-10px_0_20px_-10px_rgba(0,0,0,0.3)]">
         <div className="p-4 border-b border-slate-800 flex items-center gap-2">
           <Terminal className="w-5 h-5 text-emerald-400" />
-          <span className="font-mono font-semibold text-sm tracking-wide text-emerald-400">AI_THOUGHT_STREAM</span>
+          <span className="font-mono font-semibold text-sm tracking-wide text-emerald-400">TASK_LOG</span>
         </div>
         <div className="flex-1 overflow-auto p-4 font-mono text-xs space-y-3">
-          {thoughts.map((thought, idx) => (
+          {thoughts.map((log, idx) => (
             <motion.div 
-              key={idx}
+              key={`${log.at}-${idx}`}
               initial={{ opacity: 0, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
               className="flex items-start gap-2"
             >
-              <span className="text-slate-600 select-none">{`[${new Date().toLocaleTimeString('en-US', {hour12:false})}]`}</span>
-              <span className={clsx("text-slate-300", idx === thoughts.length - 1 && robotStatus === 'scanning' && "animate-pulse text-blue-300")}>{thought}</span>
+              <span className="text-slate-600 select-none">{`[${log.at}]`}</span>
+              <span className={clsx("text-slate-300", idx === thoughts.length - 1 && robotStatus === 'scanning' && "animate-pulse text-blue-300")}>{log.text}</span>
             </motion.div>
           ))}
           {robotStatus === 'scanning' && (
             <div className="flex items-center gap-2 mt-4 text-emerald-500">
               <Activity className="w-4 h-4 animate-spin" />
-              <span className="animate-pulse">Processing...</span>
+              <span className="animate-pulse">请求中...</span>
             </div>
           )}
           <div ref={thoughtsEndRef} />

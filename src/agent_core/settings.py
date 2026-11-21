@@ -84,6 +84,8 @@ class MongoSettings(BaseSettings):
     database: str = "stock_agent"
     auth_source: str = "admin"
     max_pool_size: int = 50
+    # Mongo 不可用时应快速失败并走降级路径；默认 30s 会让每个读请求级联等待。
+    server_selection_timeout_ms: int = 3000
 
     @property
     def url(self) -> str:

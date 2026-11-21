@@ -6,7 +6,9 @@ import { useGlobalAlertStore } from '../stores/globalAlertStore';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 90000, // 弱网/高延迟环境下 30s 偏短，提升至 90s；考虑到后端 API 有多数据源 fallback 耗时较长
+  // 默认 30s：普通查询/列表接口超时后应尽快给用户反馈，而不是长时间挂起。
+  // AI 推理、筛选、模拟等确实耗时的接口会在各自 api 模块显式覆盖 timeout。
+  timeout: 30_000,
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
@@ -112,17 +114,18 @@ function isIdempotentMethod(config: AxiosRequestConfig | undefined): boolean {
 /**
  * 本次网络故障是否允许自动重试。
  *
- * 幂等请求照旧重试；只读型 POST（`retryOnNetworkError`）仅在「连接没建立/被断开」这类
- * 明确没有送达服务端的故障上重试，超时（ECONNABORTED，服务端可能已在算）不重试，
- * 避免弱网下把一次重推理放大成三轮。
+ * 超时（ECONNABORTED）说明服务端可能已经在执行，任何方法都直接失败返回，
+ * 避免把一次慢请求放大成多轮、并让用户多等数分钟。
+ * 其余瞬时故障：幂等请求照旧重试；只读型 POST（`retryOnNetworkError`）
+ * 仅在「连接没建立/被断开」这类明确没有送达服务端的故障上重试。
  */
 function canAutoRetryNetworkError(
   config: AxiosRequestConfig | undefined,
   error: unknown,
 ): boolean {
+  if ((error as { code?: string })?.code === 'ECONNABORTED') return false;
   if (isIdempotentMethod(config)) return true;
-  if (config?.retryOnNetworkError !== true) return false;
-  return (error as { code?: string })?.code !== 'ECONNABORTED';
+  return config?.retryOnNetworkError === true;
 }
 
 /** 是否属于「网关/服务刚重启，稍后即可恢复」的 5xx */
@@ -167,7 +170,7 @@ export async function probeServerConnection(): Promise<void> {
 function networkAlertDetail(error: unknown): string {
   const code = (error as { code?: string })?.code;
   if (code === 'ECONNABORTED') {
-    return '请求超时，服务器响应较慢，系统已自动重试。请稍后再试。';
+    return '请求超时，服务器响应较慢。系统未自动重试，请稍后再试。';
   }
   if (code === 'ECONNREFUSED' || code === 'ERR_CONNECTION_REFUSED') {
     return '无法连接服务器（连接被拒绝），系统已自动重试。服务可能正在重启，请稍后重试。';
@@ -210,7 +213,8 @@ apiClient.interceptors.response.use(
     const config = error?.config as AxiosRequestConfig | undefined;
     const retryCount = config?.__retryCount ?? 0;
 
-    // 瞬时网络故障自动重试：默认幂等请求、可选只读 POST，最多 3 次、间隔递增。
+    // 瞬时网络故障自动重试：仅幂等请求与显式只读 POST，最多 3 次、间隔递增；
+    // 超时不会进入此分支（见 canAutoRetryNetworkError）。
     // 重试请求若再次失败会重新进入本拦截器，由 __retryCount 标记控制总次数，
     // 重试耗尽后落到下方统一处理（弹窗 / 静默）。
     if (

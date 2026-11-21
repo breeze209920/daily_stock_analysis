@@ -3,7 +3,6 @@ import {
   ArrowUpRight,
   BriefcaseBusiness,
   Building2,
-  ExternalLink,
   Flame,
   RefreshCw,
   Search,
@@ -408,15 +407,6 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          <a
-            href="https://jiayiai.vip/youzi/"
-            target="_blank"
-            rel="noreferrer"
-            className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-[10px] text-muted-text transition-colors hover:border-amber-500/40 hover:text-amber-500"
-          >
-            <ExternalLink className="h-3 w-3" />
-            {uiText('auto.components.546')}
-          </a>
           <button
             type="button"
             onClick={() => void fetchData(true)}

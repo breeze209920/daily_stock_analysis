@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [修复] **前端请求超时从 90s 收紧到 30s，超时不再自动重试**（`apps/dsa-web/src/api/index.ts`）：超时后原本会对幂等 GET 继续按 800/2500/6000ms 退避重试 3 次，最坏接近 6 分钟才给用户反馈。现默认超时 30s，`ECONNABORTED` 对所有方法直接失败返回；AI 推理、筛选、模拟等真实长任务继续在各自 api 模块显式覆盖 `timeout`。同步更新超时提示文案与相关单测。回滚：恢复 90s 默认值并让 `canAutoRetryNetworkError` 对幂等请求重新放行超时。
+- [改进] **MongoDB 不可用时快速失败，避免读请求级联等待 30s**（`src/agent_core/settings.py`、`src/agent_core/managers/mongo_manager.py`、`src/services/screening_service.py`、`src/services/sparrow_schedule.py`、`.env.example`）：新增 `MONGO_SERVER_SELECTION_TIMEOUT_MS`（默认 3000），统一传给所有 `AsyncIOMotorClient`；连接失败仍走既有降级/告警分支，行为不变。回滚：移除该配置项并删除各客户端的 `serverSelectionTimeoutMS` 参数。
+- [改进] **移除阿里云域名外链并恢复移动端缩放**（`apps/dsa-web/src/pages/LoginPage.tsx`、`apps/dsa-web/src/components/dashboard/AllGoodZhuangPanel.tsx`、`apps/dsa-web/index.html`）：登录页两个 `jiayiai.vip` 链接合并为 GitHub 仓库入口，游资面板移除指向失效站点的「原始数据」外链；viewport 去掉 `maximum-scale=1.0, user-scalable=no`，允许用户缩放。回滚：恢复原链接与 viewport 配置。
+- [改进] **机器人页移除模拟扫描日志，改为真实请求状态**（`apps/dsa-web/src/pages/RobotDashboardPage.tsx`、`apps/dsa-web/src/i18n/uiTextAuto.ts`）：删除固定「扫描 A股 5000+ 只标的」等推演文案与定时器模拟，任务日志只记录真实请求开始、成功数量或失败原因；失败后停止加载动画，并保留重新加载入口。回滚：恢复 `THOUGHT_STREAM` 与 `simulateThoughts`。
 - [改进] **恢复 Web 前端源码与构建链路**：从历史版本恢复 `apps/dsa-web`、`web-gate`、Docker 前端构建阶段与相关脚本/测试，保留桌面端删除状态；API 根路径在前端产物存在时返回 Web UI，产物缺失时回退到 `/docs` 引导页。后续将在此基础上迭代新界面。回滚：重新移除 `apps/dsa-web` 并还原本条目之前的提交。
 - [chore] **停用阿里云部署链路，改为本地运行 + GitHub 托管**：移除指向阿里云 ECS 的 `origin` remote，`main` 上游切换为 `github/main`；服务器部署脚本、`docker/host`、`docker/nginx`、`docker/systemd`、`docker/cron` 及相关部署文档统一归档到 `archive/aliyun-legacy/`，不再位于默认可执行路径。本地 `.env` 的 Redis/Mongo 改为 `localhost` 并关闭依赖 MongoDB 的自动选股；`docs/deployment.md` 重写为本地 + GitHub 运行说明。回滚：从 `archive/aliyun-legacy/` 移回原路径，并重新添加 origin remote。
 - [改进] **移除阿里云 DashScope 的默认调用路径**（`src/agent_core/settings.py`、`.github/workflows/00-daily-analysis.yml`）：`agent_core` 默认 provider 由 `dashscope` 改为 `deepseek`，默认模型改为 `deepseek-chat`；每日分析 workflow 不再注入 `LLM_DASHSCOPE_*`。DashScope 仅保留为可选通道，不配置 key 时不会发起调用。回滚：恢复上述默认值与 workflow 环境变量。
