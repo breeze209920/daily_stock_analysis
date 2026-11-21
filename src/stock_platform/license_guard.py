@@ -27,6 +27,20 @@ class PlatformLicenseDenied(PermissionError):
     """Raised when the remote license center no longer allows this machine."""
 
 
+def _offline_mode() -> bool:
+    """Whether remote license verification is disabled for local-only deployments.
+
+    Only enabled when ``STOCK_PLATFORM_LICENSE_OFFLINE`` is explicitly set, so
+    deployments with a reachable license center keep the existing enforcement.
+    """
+    return (os.getenv("STOCK_PLATFORM_LICENSE_OFFLINE") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 @dataclass
 class _CacheEntry:
     checked_at: float
@@ -102,6 +116,8 @@ class PlatformLicenseGuard:
         machine_code: str = "",
     ) -> None:
         if user.legacy_source == "trial":
+            return
+        if _offline_mode():
             return
         if user.status != "active":
             raise PlatformLicenseDenied("Platform account is unavailable")
@@ -184,6 +200,15 @@ class PlatformLicenseGuard:
             current_machine_code or self._machine_code(user)
         ).strip()
         primary_machine_code = self._primary_machine_code(user)
+        if _offline_mode():
+            return _Resolution(
+                checked_at=time.monotonic(),
+                machine_code=current_machine_code or primary_machine_code,
+                payload={"registered": True, "isPermanent": True, "offline": True},
+                valid=True,
+                reason="离线模式：已跳过授权中心校验",
+                state="offline",
+            )
         resolution_key = self._resolution_key(
             user,
             current_machine_code,
