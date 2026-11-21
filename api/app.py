@@ -1242,7 +1242,14 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
 
         @app.get("/", include_in_schema=False)
         async def root(request: Request):
-            """根路由 - 返回前端页面"""
+            """根路由 - 返回前端页面；产物在运行期被移除时回退到 API 引导页"""
+            if not (static_dir / "index.html").exists():
+                return HTMLResponse(
+                    "<html><head><meta charset='utf-8'><title>DSA API</title></head><body>"
+                    "<h1>DSA API</h1><p>Web UI is not available. "
+                    "Visit <a href='/docs'>/docs</a> for the API documentation.</p>"
+                    "</body></html>"
+                )
             return await _frontend_index_response(static_dir, request)
     else:
         _FRONTEND_NOT_BUILT_HTML = """<!DOCTYPE html>
