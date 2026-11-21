@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [chore] **停用阿里云部署链路，改为本地运行 + GitHub 托管**：移除指向阿里云 ECS 的 `origin` remote，`main` 上游切换为 `github/main`；服务器部署脚本、`docker/host`、`docker/nginx`、`docker/systemd`、`docker/cron` 及相关部署文档统一归档到 `archive/aliyun-legacy/`，不再位于默认可执行路径。本地 `.env` 的 Redis/Mongo 改为 `localhost` 并关闭依赖 MongoDB 的自动选股；`docs/deployment.md` 重写为本地 + GitHub 运行说明。回滚：从 `archive/aliyun-legacy/` 移回原路径，并重新添加 origin remote。
+- [改进] **移除阿里云 DashScope 的默认调用路径**（`src/agent_core/settings.py`、`.github/workflows/00-daily-analysis.yml`）：`agent_core` 默认 provider 由 `dashscope` 改为 `deepseek`，默认模型改为 `deepseek-chat`；每日分析 workflow 不再注入 `LLM_DASHSCOPE_*`。DashScope 仅保留为可选通道，不配置 key 时不会发起调用。回滚：恢复上述默认值与 workflow 环境变量。
 - [新功能] **平台授权支持离线模式**（`src/stock_platform/license_guard.py`）：新增 `STOCK_PLATFORM_LICENSE_OFFLINE` 开关，显式设为 `1/true/yes/on` 时跳过远端授权中心校验，用于没有授权中心（`STOCK_PLATFORM_LICENSE_API_URL` 不可达）的纯本地部署；未配置时行为不变，仍按远端状态严格校验。注意：离线模式只放行已有账号登录，`注册码激活`（新机器注册）仍依赖授权中心。回滚：删除 `_offline_mode()` 及 `verify`、`resolve_entitlement` 中的两处分支。
 - [chore] **把主机侧配置与运维资产纳入仓库，为换服务器做准备**：新增 `docker/nginx/`（线上实际生效的 `nginx.conf` 与 `conf.d/{jiayiai,stock}.conf`）、`docker/cron/dsa.crontab`（线上完整 crontab）、`docker/host/`（`/etc/cron.d`、`/etc/logrotate.d` 与 `/root` 下 21 个运维脚本）。`docker/systemd/` 与线上 27 个单元逐字节一致、部署钩子与 `scripts/dsa_pre_deploy_gate.sh` 均与仓库副本相同，无需改动。真实 `.env` 与 TLS 证书只留存于 gitignore 覆盖的 `local/server-secrets/`，不入库。`docs/deployment.md` 补充主机侧资产清单。回滚：删除上述新增目录并回退文档。
 - [修复] **修复部分 SQLAlchemy 版本下 API 启动时 `CreateTable` 导入失败**（`src/storage.py`、`tests/test_storage_fk_migration.py`）：`CreateTable` 统一改从稳定路径 `sqlalchemy.schema` 导入，避免服务器环境不支持 `sqlalchemy` 顶层导出时，启动加载存储层即抛出 `ImportError`。回滚：`git revert` 对应修复提交。

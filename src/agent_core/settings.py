@@ -164,16 +164,16 @@ class LLMSettings(BaseSettings):
         extra="ignore",
     )
 
-    # 主模型提供商: openai, dashscope (阿里), zhipu, ollama, deepseek
-    provider: Literal["openai", "dashscope", "zhipu", "ollama", "deepseek"] = "dashscope"
+    # 主模型提供商: openai, deepseek, zhipu, ollama（dashscope 仅保留为可选兼容）
+    provider: Literal["openai", "dashscope", "zhipu", "ollama", "deepseek"] = "deepseek"
 
     # API 配置
     api_key: Optional[SecretStr] = None
     api_base: Optional[str] = None
 
     # 主模型名称
-    model_name: str = "qwen-plus"
-    embedding_model: str = "text-embedding-v3"
+    model_name: str = "deepseek-chat"
+    embedding_model: str = "text-embedding-3-small"
 
     # 模型路由 (可选，不配置则使用主模型)
     fast_model: Optional[str] = None       # 简单任务用的模型

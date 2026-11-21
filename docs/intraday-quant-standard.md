@@ -205,7 +205,7 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 - **入口**：`scripts/build_daily_warehouse.py --incremental`（短窗口 15 自然日，仅拉过期标的 + 换手率覆盖，断点续传语义与全量一致）；
 - **调度**：`.env` 设 `WAREHOUSE_REFRESH_ENABLED=true`、`WAREHOUSE_REFRESH_TIME=16:20`、`WAREHOUSE_REFRESH_WORKERS=8` 后，运行时调度器每个交易日盘后自动刷新（`RuntimeSchedulerService._run_warehouse_refresh_once`，非交易日跳过，后台线程执行）；
 - **新鲜度与补跑**：以 80% 全市场覆盖率为“最新完整交易日”判定，服务重启后若落后 `get_effective_trading_date("cn")`，自动补跑一次；失败股票默认按 `WAREHOUSE_REFRESH_RETRY_ATTEMPTS=2` 和 `WAREHOUSE_REFRESH_RETRY_BASE_DELAY=2.0` 做有界指数退避重试；网络抓取并发执行，DuckDB 按 100 只批量单写，历史截止日不会注入当前实时报价；
-- **独立 systemd timer（不启用全局调度时推荐）**：安装 `docker/systemd/dsa-warehouse-refresh.{service,timer}` 到 `/etc/systemd/system/` 后执行 `systemctl daemon-reload && systemctl enable --now dsa-warehouse-refresh.timer`。Timer 在工作日 `16:20` 触发，独立于 `SCHEDULE_ENABLED`，不会启动分析、推荐或通知任务；
+- **独立 systemd timer（服务器已停用，仅历史参考）**：原 `docker/systemd/dsa-warehouse-refresh.{service,timer}` 已归档到 `archive/aliyun-legacy/docker/systemd/`；本地运行请使用运行时调度器（见上一条 `WAREHOUSE_REFRESH_*` 配置）；
 - **执行验证**：`IntradayExecutionService.is_enabled()==True`；盘后 `run_once()` 返回 `skipped: outside_session`（服务链路正常）；全市场扫描 vectorized 模式 4955 只 / 106.7s / 通过 484 / 产 5 只妖股。
 
 ### 10.6 特征归因与引擎迭代（阶段二 · v1.4）

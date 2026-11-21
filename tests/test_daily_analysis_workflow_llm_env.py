@@ -29,6 +29,9 @@ EXPECTED_TEMPLATE_CHANNELS = {
     "ollama",
 }
 
+# 阿里云 DashScope 已停用：UI 模板保留为可选通道，但每日分析 workflow 不再注入。
+DISABLED_WORKFLOW_CHANNELS = {"dashscope"}
+
 
 def _extract_provider_templates() -> dict[str, str]:
     content = TEMPLATE_PATH.read_text(encoding="utf-8")
@@ -62,6 +65,8 @@ def test_daily_analysis_maps_all_provider_template_channels() -> None:
     env = _load_daily_analysis_env()
 
     for channel in templates:
+        if channel in DISABLED_WORKFLOW_CHANNELS:
+            continue
         prefix = f"LLM_{channel.upper()}_"
         for suffix in (
             "PROTOCOL",
@@ -75,6 +80,7 @@ def test_daily_analysis_maps_all_provider_template_channels() -> None:
             assert f"{prefix}{suffix}" in env
 
     assert not any(key.startswith("LLM_ARK_") for key in env)
+    assert not any(key.startswith("LLM_DASHSCOPE_") for key in env)
 
 
 def test_daily_analysis_keeps_channel_secrets_in_secrets_context() -> None:
@@ -82,6 +88,8 @@ def test_daily_analysis_keeps_channel_secrets_in_secrets_context() -> None:
     env = _load_daily_analysis_env()
 
     for channel in templates:
+        if channel in DISABLED_WORKFLOW_CHANNELS:
+            continue
         upper = channel.upper()
         for suffix in ("API_KEY", "API_KEYS"):
             key = f"LLM_{upper}_{suffix}"

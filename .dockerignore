@@ -27,6 +27,7 @@ env/
 # 忽略本地仓库、CI 元数据和运行产物
 .git/
 .github/
+archive/
 .claude/reviews/
 data/
 logs/
