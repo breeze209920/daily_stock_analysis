@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **机器人选股页改为真实量化扫描数据**（`api/v1/endpoints/robot.py`、`apps/dsa-web/src/pages/RobotDashboardPage.tsx`、`apps/dsa-web/src/components/robot/RobotKLineChart.tsx`、`apps/dsa-web/src/stores/robotStore.ts`、`apps/dsa-web/src/i18n/uiTextAuto.ts`）：后端不再用 `random` 生成推荐股、胜率、评分和买卖点，改为读取与 `daily-picks` 同源的全市场扫描缓存，返回妖股突破/稳健上涨/高股息防守三轨及真实评分、量比、RSI、动量、最大回撤等字段；K 线改为 `GET /api/v1/kline/{stock_code}` 真实日线，移除 `Math.random` 假行情与 `AI BUY` 标记；无缓存时展示空态并提供「开始全市场扫描」入口，扫描中自动轮询；移除无效的「实时/缓存」切换与 `toggle-realtime` 接口。回滚：恢复旧 `robot.py` 与 `RobotDashboardPage`/`RobotKLineChart`。
+- [改进] **登录页移除无法验证的客服与安全声明**（`apps/dsa-web/src/pages/LoginPage.tsx`）：删除「联系客服 QQVX：3332992」与「Secure Connection Established via JiaYi-V3-TLS」两处虚构信息，仅保留 GitHub 仓库入口。回滚：恢复对应文案。
 - [修复] **前端请求超时从 90s 收紧到 30s，超时不再自动重试**（`apps/dsa-web/src/api/index.ts`）：超时后原本会对幂等 GET 继续按 800/2500/6000ms 退避重试 3 次，最坏接近 6 分钟才给用户反馈。现默认超时 30s，`ECONNABORTED` 对所有方法直接失败返回；AI 推理、筛选、模拟等真实长任务继续在各自 api 模块显式覆盖 `timeout`。同步更新超时提示文案与相关单测。回滚：恢复 90s 默认值并让 `canAutoRetryNetworkError` 对幂等请求重新放行超时。
 - [改进] **MongoDB 不可用时快速失败，避免读请求级联等待 30s**（`src/agent_core/settings.py`、`src/agent_core/managers/mongo_manager.py`、`src/services/screening_service.py`、`src/services/sparrow_schedule.py`、`.env.example`）：新增 `MONGO_SERVER_SELECTION_TIMEOUT_MS`（默认 3000），统一传给所有 `AsyncIOMotorClient`；连接失败仍走既有降级/告警分支，行为不变。回滚：移除该配置项并删除各客户端的 `serverSelectionTimeoutMS` 参数。
 - [改进] **移除阿里云域名外链并恢复移动端缩放**（`apps/dsa-web/src/pages/LoginPage.tsx`、`apps/dsa-web/src/components/dashboard/AllGoodZhuangPanel.tsx`、`apps/dsa-web/index.html`）：登录页两个 `jiayiai.vip` 链接合并为 GitHub 仓库入口，游资面板移除指向失效站点的「原始数据」外链；viewport 去掉 `maximum-scale=1.0, user-scalable=no`，允许用户缩放。回滚：恢复原链接与 viewport 配置。

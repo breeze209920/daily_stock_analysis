@@ -9,7 +9,6 @@ import {
   Lock,
   Loader2,
   Cpu,
-  MessageCircle,
   TrendingUp,
   Network,
   ShieldCheck,
@@ -22,7 +21,6 @@ import { useAuth } from '../hooks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { SettingsAlert } from '../components/settings';
 import { WebBrowserDeviceNotice } from '../components/tasks/WebBrowserDeviceNotice';
-import { uiText } from '../i18n/translate';
 
 const LoginPage: React.FC = () => {
   const {
@@ -556,10 +554,6 @@ const LoginPage: React.FC = () => {
           className="mt-7 flex flex-col items-center gap-3 text-center"
         >
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] text-[var(--login-text-secondary)] sm:text-xs">
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <MessageCircle className="h-3.5 w-3.5 text-[var(--login-accent-text)]" aria-hidden="true" />
-              {uiText('auto.pages.227')}
-            </span>
             <a
               href="https://github.com/breeze209920/daily_stock_analysis"
               target="_blank"
@@ -570,9 +564,6 @@ const LoginPage: React.FC = () => {
               github.com/breeze209920/daily_stock_analysis
             </a>
           </div>
-          <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--login-text-muted)] sm:text-xs">
-            Secure Connection Established via JiaYi-V3-TLS
-          </p>
         </motion.div>
       </div>
 

@@ -1,70 +1,69 @@
-import React, { useEffect, useRef } from 'react';
-import { createChart, ColorType, CrosshairMode, CandlestickSeries, createSeriesMarkers } from 'lightweight-charts';
+import React, { useEffect, useRef, useState } from 'react';
+import { createChart, ColorType, CrosshairMode, CandlestickSeries } from 'lightweight-charts';
 import type { IChartApi } from 'lightweight-charts';
 import { useTheme } from 'next-themes';
+import { klineApi } from '../../api/kline';
 
 /**
- * ⚠️ 演示组件：K 线数据由 Math.random() 模拟生成，非真实行情。
- * 仅用于 RobotDashboardPage 的策略形态演示，禁止接入真实交易/盯盘逻辑。
+ * 真实日 K 线组件：数据来自 GET /api/v1/kline/{stock_code}。
+ * 不生成模拟行情，也不在图上标注买卖信号。
  */
 
 interface RobotKLineChartProps {
-  category: string;
+  stockCode: string;
 }
 
-// 模拟不同策略的 K线走势
-const generateKLineData = (category: string) => {
-  const data = [];
-  let basePrice = 100;
-  const days = 60;
-  const now = new Date();
-  
-  for (let i = days; i >= 0; i--) {
-    const time = new Date(now.getTime() - i * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    let volatility = 2;
-    let trend = 0;
-    
-    // 根据类别模拟形态
-    if (category === 'breakout') {
-      if (i > 5) {
-        trend = (Math.random() - 0.5) * 1; // 横盘震荡
-      } else {
-        trend = 3; // 强势突破
-        volatility = 4;
-      }
-    } else if (category === 'oversold') {
-      if (i > 10) {
-        trend = -2; // 连续下跌
-      } else if (i > 2) {
-        trend = -4; // 加速赶底
-        volatility = 5;
-      } else {
-        trend = 5; // 暴力反弹
-      }
-    } else { // defensive
-      trend = 0.5; // 慢牛推升
-      volatility = 1;
-    }
-    
-    const open = basePrice + (Math.random() - 0.5) * volatility;
-    const close = open + trend + (Math.random() - 0.5) * volatility;
-    const high = Math.max(open, close) + Math.random() * volatility;
-    const low = Math.min(open, close) - Math.random() * volatility;
-    
-    data.push({ time, open, high, low, close });
-    basePrice = close;
-  }
-  return data;
-};
+type ChartBar = { time: string; open: number; high: number; low: number; close: number };
 
-export const RobotKLineChart: React.FC<RobotKLineChartProps> = ({ category }) => {
+export const RobotKLineChart: React.FC<RobotKLineChartProps> = ({ stockCode }) => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const { resolvedTheme } = useTheme();
-  
+  const [bars, setBars] = useState<ChartBar[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!chartContainerRef.current) return;
-    
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setBars([]);
+
+    klineApi
+      .getMultiPeriodKLine(stockCode, { periods: ['day'], withAnnotations: false, fast: true })
+      .then((res) => {
+        if (cancelled) return;
+        const day = (res.periods ?? []).find((p) => p.period === 'day');
+        const nextBars = (day?.bars ?? [])
+          .filter((b) => b.open != null && b.high != null && b.low != null && b.close != null)
+          .map((b) => ({
+            time: String(b.date).slice(0, 10),
+            open: Number(b.open),
+            high: Number(b.high),
+            low: Number(b.low),
+            close: Number(b.close),
+          }));
+        if (nextBars.length === 0) {
+          setError(day?.error || '暂无真实 K 线数据');
+        } else {
+          setBars(nextBars);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError('K 线数据加载失败');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [stockCode]);
+
+  useEffect(() => {
+    if (!bars.length || !chartContainerRef.current) return;
+
     const isDark = resolvedTheme === 'dark';
     const chart = createChart(chartContainerRef.current, {
       layout: {
@@ -84,14 +83,14 @@ export const RobotKLineChart: React.FC<RobotKLineChartProps> = ({ category }) =>
       },
       timeScale: {
         borderVisible: false,
-        timeVisible: true,
+        timeVisible: false,
         fixRightEdge: true,
         rightOffset: 0,
       },
       handleScroll: false,
       handleScale: false,
     });
-    
+
     const candlestickSeries = chart.addSeries(CandlestickSeries, {
       upColor: '#ef4444',
       downColor: '#22c55e',
@@ -99,35 +98,34 @@ export const RobotKLineChart: React.FC<RobotKLineChartProps> = ({ category }) =>
       wickUpColor: '#ef4444',
       wickDownColor: '#22c55e',
     });
-    
-    const data = generateKLineData(category);
-    candlestickSeries.setData(data as any);
-    
-    // 在最后一天打上机器人的推荐 Marker
-    const lastData = data[data.length - 1];
-    createSeriesMarkers(candlestickSeries, [
-      {
-        time: lastData.time as any,
-        position: 'belowBar',
-        color: '#3b82f6',
-        shape: 'arrowUp',
-        text: 'AI BUY',
-      }
-    ]);
-    
+
+    candlestickSeries.setData(bars as never);
     chart.timeScale().fitContent();
     chartRef.current = chart;
-    
+
     const handleResize = () => {
       chart.applyOptions({ width: chartContainerRef.current?.clientWidth });
     };
     window.addEventListener('resize', handleResize);
-    
+
     return () => {
       window.removeEventListener('resize', handleResize);
       chart.remove();
+      chartRef.current = null;
     };
-  }, [category, resolvedTheme]);
+  }, [bars, resolvedTheme]);
+
+  if (loading) {
+    return <div className="h-[250px] flex items-center justify-center text-xs text-slate-500">K 线加载中...</div>;
+  }
+
+  if (error) {
+    return (
+      <div className="h-[250px] flex items-center justify-center px-4 text-center text-xs text-slate-500">
+        {error}
+      </div>
+    );
+  }
 
   return <div ref={chartContainerRef} className="w-full h-[250px]" />;
 };

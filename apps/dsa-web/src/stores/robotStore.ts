@@ -8,9 +8,6 @@ export interface SystemMessage {
 }
 
 interface RobotState {
-  isRealtimeMode: boolean;
-  setRealtimeMode: (val: boolean) => void;
-  
   isWidgetVisible: boolean;
   setWidgetVisible: (val: boolean) => void;
 
@@ -42,9 +39,6 @@ interface RobotState {
 }
 
 export const useRobotStore = create<RobotState>((set) => ({
-  isRealtimeMode: false,
-  setRealtimeMode: (val) => set({ isRealtimeMode: val }),
-  
   isWidgetVisible: true,
   setWidgetVisible: (val) => set({ isWidgetVisible: val }),
 

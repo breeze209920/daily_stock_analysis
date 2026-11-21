@@ -1,142 +1,162 @@
 # -*- coding: utf-8 -*-
-import asyncio
-import random
-from typing import Any, Dict
+"""机器人选股页数据接口。
+
+只读取全市场量化扫描的真实缓存（与 /api/v1/recommendation/daily-picks 同源），
+不再生成随机推荐、虚构胜率或买卖点。
+"""
+import logging
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
-from pydantic import BaseModel
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
-class ToggleRealtimeRequest(BaseModel):
-    is_realtime: bool
+# 扫描结果的三个真实分类（与 market_scan_service 保持一致）
+CATEGORIES = {
+    "yaogu": "妖股突破",
+    "steady": "稳健上涨",
+    "dividend": "高股息防守",
+}
 
-def _generate_cot(stock_name: str, category: str, money_flow: int, tech: int, fund: int) -> str:
-    if category == "breakout":
-        return f"""### 1. 资金面异动分析 (Money Flow)
-- **异动得分**: {money_flow}/100
-- **大单净额**: 持续 3 个交易日主力净流入，今日早盘开盘 30 分钟即出现明显的大单扫货痕迹。
-- **结论**: 资金有备而来，推升意愿强烈。
 
-### 2. 技术面突破确认 (Technical)
-- **技术得分**: {tech}/100
-- **形态解析**: {stock_name} 在经历了长达两个月的箱体震荡后，今日放量突破箱体上沿。MACD 在零轴上方形成金叉，KDJ 指标发散向上。
-- **量价配合**: 放量突破，量比达到 2.5 以上，属于有效突破。
+def _num(value: Any, digits: int = 2) -> Optional[float]:
+    """安全转 float，缺失或非法值返回 None。"""
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    if result != result or result in (float("inf"), float("-inf")):  # NaN / inf
+        return None
+    return round(result, digits)
 
-### 3. 基本面与风控 (Fundamental & Risk)
-- **基本面得分**: {fund}/100
-- **支撑逻辑**: 该股所属板块当前正处于行业高景气度周期，政策面有明确利好预期。
-- **风控建议**: 建议现价附近轻仓试错，**止损位严格设置在突破有效位（即昨日收盘价）下方 2% 处**。如若放量跌破则判定为假突破。
-"""
-    elif category == "oversold":
-        return f"""### 1. 情绪极限冰点 (Sentiment Extremes)
-- **技术得分**: {tech}/100
-- **形态解析**: {stock_name} 近期受板块整体恐慌情绪拖累，连续遭遇非理性抛售。目前 RSI 指标已跌破 20，进入严重超卖区域。乖离率 (BIAS) 偏离 20 日均线超过 15%。
-- **结论**: 存在极强的均线回归需求，技术性反弹一触即发。
 
-### 2. 资金面左侧建仓 (Money Flow)
-- **异动得分**: {money_flow}/100
-- **微观盘口**: 虽然股价连跌，但在下跌末端（近两日），下方托单明显增加，呈现“跌不动”的筹码锁定状态，且有部分先知先觉资金开始在左侧分批吸筹。
+def _text(value: Any) -> str:
+    return str(value).strip() if value is not None else ""
 
-### 3. 基本面与风控 (Fundamental & Risk)
-- **基本面得分**: {fund}/100
-- **支撑逻辑**: 公司核心基本面并未发生恶化，此次下跌纯属流动性杀跌。
-- **风控建议**: 抢反弹属于左侧交易，**仓位不宜超过 15%**。第一目标位看至 10 日均线附近。若出现放量继续破底，无条件止损。
-"""
-    else:
-        return f"""### 1. 防御属性分析 (Defensive Traits)
-- **基本面得分**: {fund}/100
-- **支撑逻辑**: {stock_name} 具备典型的高股息、低估值特征。在当前大盘震荡偏弱的格局下，此类资产具备极强的“避风港”效应。现金流极其充沛，业绩确定性高。
 
-### 2. 资金流向偏好 (Money Flow)
-- **异动得分**: {money_flow}/100
-- **机构行为**: 近期公募基金和北向资金（外资）持续在此类高股息标的抱团取暖，资金呈现缓慢但坚定的净流入态势，筹码结构极其稳定。
+def _pct(value: Optional[float]) -> Optional[str]:
+    return f"{value:+.2f}%" if value is not None else None
 
-### 3. 技术面稳健推升 (Technical)
-- **技术得分**: {tech}/100
-- **形态解析**: 股价沿着 20 日均线稳步推升，呈现“进二退一”的慢牛格局。
-- **风控建议**: 适合作为底仓配置，波动率较低。跌破 30 日均线作为趋势反转的防守线。中长期持有吃息与赚取稳健差价。
-"""
+
+def _pct_plain(value: Optional[float]) -> Optional[str]:
+    """回撤等幅度指标不带正负号，避免被误解为收益。"""
+    return f"{value:.2f}%" if value is not None else None
+
+
+def _build_summary(item: Dict[str, Any]) -> str:
+    """根据真实扫描字段生成摘要，不加入未经验证的结论或买卖建议。"""
+    lines: List[str] = ["### 量化扫描摘要"]
+
+    labels = [str(x) for x in (item.get("pick_labels") or [])]
+    if labels:
+        lines.append(f"- **量化标签**：{'、'.join(labels)}")
+    if item.get("reason"):
+        lines.append(f"- **入选理由**：{item['reason']}")
+
+    metrics = [
+        ("综合得分", item.get("score")),
+        ("最新价", item.get("price")),
+        ("量比", item.get("vol_ratio")),
+        ("RSI(14)", item.get("rsi14")),
+        ("5 日动量", _pct(item.get("momentum5"))),
+        ("20 日动量", _pct(item.get("momentum20"))),
+        ("60 日动量", _pct(item.get("momentum60"))),
+        ("20 日最大回撤", _pct_plain(item.get("max_drawdown_20"))),
+        ("连续上涨天数", item.get("consecutive_up")),
+        ("金叉次数", item.get("golden_crosses")),
+    ]
+    for label, value in metrics:
+        if value is None or value == "":
+            continue
+        lines.append(f"- **{label}**：{value}")
+
+    lines.append("")
+    lines.append("> 数据来自全市场量化扫描缓存，仅供参考，不构成投资建议。")
+    return "\n".join(lines)
+
+
+def _build_item(pick: Dict[str, Any], category_name: str) -> Optional[Dict[str, Any]]:
+    code = _text(pick.get("code"))
+    if not code:
+        return None
+
+    item: Dict[str, Any] = {
+        "id": code,
+        "code": code,
+        "name": _text(pick.get("name")) or code,
+        "category_name": category_name,
+        "reason": _text(pick.get("pick_reason")) or _text(pick.get("reason")),
+        "pick_labels": [str(x) for x in (pick.get("pick_labels") or [])],
+        "price": _num(pick.get("price")),
+        "score": _num(pick.get("score"), 1),
+        "vol_ratio": _num(pick.get("vol_ratio")),
+        "rsi14": _num(pick.get("rsi14"), 1),
+        "momentum5": _num(pick.get("momentum5")),
+        "momentum20": _num(pick.get("momentum20")),
+        "momentum60": _num(pick.get("momentum60")),
+        "max_drawdown_20": _num(pick.get("max_drawdown_20")),
+        "consecutive_up": pick.get("consecutive_up"),
+        "golden_crosses": pick.get("golden_crosses"),
+    }
+    item["cot_markdown"] = _build_summary(item)
+    return item
+
+
+def _empty_data() -> Dict[str, List[Dict[str, Any]]]:
+    return {key: [] for key in CATEGORIES}
+
 
 @router.get("/recommendations")
-async def get_robot_recommendations(is_realtime: bool = False) -> Dict[str, Any]:
-    """获取甲乙机器人推荐列表，包含分类和深入思维链"""
-    
-    # 模拟真实世界的大模型处理延迟
-    delay = 3.5 if is_realtime else 0.5
-    await asyncio.sleep(delay)
-    
-    # 随机生成或选取，制造每次推演不同的“智能感”
-    stocks_pool = [
-        ("宁德时代", "300750", "breakout"),
-        ("比亚迪", "002594", "breakout"),
-        ("中际旭创", "300308", "breakout"),
-        ("贵州茅台", "600519", "defensive"),
-        ("长江电力", "600900", "defensive"),
-        ("中国神华", "601088", "defensive"),
-        ("隆基绿能", "601012", "oversold"),
-        ("中国中免", "601888", "oversold"),
-        ("药明康德", "603259", "oversold"),
-    ]
-    
-    if is_realtime:
-        random.shuffle(stocks_pool)
-        selected = stocks_pool[:5] # 实时模式精选 5 只
-    else:
-        # 缓存模式固定返回一批
-        selected = [stocks_pool[0], stocks_pool[3], stocks_pool[6]]
-        
-    data = {
-        "breakout": [],
-        "oversold": [],
-        "defensive": []
-    }
-    
-    for name, code, category in selected:
-        p3 = random.randint(70, 85)
-        p5 = p3 + random.randint(-5, 10)
-        acc = random.randint(80, 95)
-        
-        mf = random.randint(75, 98)
-        tech = random.randint(70, 95)
-        fund = random.randint(80, 99)
-        
-        reasons = {
-            "breakout": "放量突破前期平台，MACD水上金叉，主力资金持续净流入。",
-            "oversold": "严重超跌，RSI底部背离，左侧资金开始吸筹。",
-            "defensive": "高股息低估值，大盘震荡期避险资金抱团首选。"
-        }
-        
-        item = {
-            "id": code,
-            "name": name,
-            "code": code,
-            "category_name": {"breakout": "强势突破", "oversold": "超跌反弹", "defensive": "高息防守"}[category],
-            "reason": reasons[category],
-            "p3": p3,
-            "p5": p5,
-            "acc": acc,
-            "scores": {
-                "money_flow": mf,
-                "technical": tech,
-                "fundamental": fund
-            },
-            "cot_markdown": _generate_cot(name, category, mf, tech, fund)
-        }
-        data[category].append(item)
-    
-    return {
-        "status": "success",
-        "data": data,
-        "mode": "realtime" if is_realtime else "cache",
-        "message": f"完成推演，发现 {len(selected)} 个符合系统规则的高胜率机会。"
-    }
+async def get_robot_recommendations() -> Dict[str, Any]:
+    """返回真实扫描缓存中的三轨精选；无缓存时返回明确空态。"""
+    try:
+        from src.services.market_scan_service import get_cached_picks, is_scanning
 
-@router.post("/toggle-realtime")
-async def toggle_realtime(req: ToggleRealtimeRequest) -> Dict[str, Any]:
-    """控制机器人巡逻搜索模式"""
+        scanning = is_scanning()
+        cached = get_cached_picks()
+    except Exception as exc:  # noqa: BLE001 - 扫描缓存读取失败不阻塞页面
+        logger.warning("[robot] 读取扫描缓存失败: %s", exc)
+        return {
+            "status": "empty",
+            "data": _empty_data(),
+            "meta": {"date": "", "scanned_at": "", "total_scanned": 0, "total_passed": 0},
+            "scanning": False,
+            "message": "读取扫描缓存失败，请稍后重试。",
+        }
+
+    data = _empty_data()
+    for key, category_name in CATEGORIES.items():
+        for pick in cached.get(key, []) if cached else []:
+            item = _build_item(pick, category_name)
+            if item:
+                data[key].append(item)
+
+    meta = {
+        "date": (cached or {}).get("date", ""),
+        "scanned_at": (cached or {}).get("scanned_at", ""),
+        "total_scanned": (cached or {}).get("total_scanned", 0),
+        "total_passed": (cached or {}).get("total_passed", 0),
+    }
+    total = sum(len(items) for items in data.values())
+
+    if total > 0:
+        message = f"已加载 {meta['date'] or '最近一次'} 全市场扫描结果，共 {total} 只标的。"
+        if scanning:
+            message += "后台扫描仍在进行，完成后可刷新。"
+        return {
+            "status": "success",
+            "data": data,
+            "meta": meta,
+            "scanning": scanning,
+            "message": message,
+        }
+
+    message = "全市场扫描进行中（约 3-5 分钟），完成后会自动刷新。" if scanning else "暂无真实扫描结果，请先启动全市场扫描。"
     return {
-        "status": "success",
-        "is_realtime": req.is_realtime,
-        "message": "深度算力已接入" if req.is_realtime else "已切换至高速缓存模式"
+        "status": "empty",
+        "data": data,
+        "meta": meta,
+        "scanning": scanning,
+        "message": message,
     }
