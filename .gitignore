@@ -50,6 +50,7 @@ env/
 .vscode/
 .vs/
 .trae/
+.trae-html-share-packages/
 *.swp
 *.swo
 *~
