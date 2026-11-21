@@ -30,18 +30,24 @@
 </div>
 
 
+## 🖥️ 产品预览
+
+<p align="center">
+  <img src="docs/assets/readme_workspace_tour_20260510.gif" alt="DSA Web 工作台演示" width="720">
+</p>
+
 ## ✨ 功能特性
 
 | 能力 | 覆盖内容 |
 |------|------|
 | AI 决策报告 | 核心结论、评分、趋势、买卖点位、风险警报、催化因素、操作检查清单 |
 | 多市场数据聚合 | 覆盖 A股、港股、美股、日股、韩股、台股和 ETF，支持行情、K 线、技术指标、新闻、公告、基本面与报告辅助数据；不同市场的数据源和能力边界见 [市场支持边界](docs/market-support.md) |
-| API 服务 | FastAPI 接口、任务进度、历史报告、完整 Markdown、回测与持仓查询，交互式文档见 `/docs` |
-| Agent 策略问股 | 多轮追问，支持均线、缠论、波浪、趋势、热点、事件、成长、预期等 15 种内置策略，覆盖 Bot/API |
+| Web / 桌面工作台 | 手动分析、任务进度、历史报告、完整 Markdown、回测、持仓、配置管理、浅色 / 深色主题 |
+| Agent 策略问股 | 多轮追问，支持均线、缠论、波浪、趋势、热点、事件、成长、预期等 15 种内置策略，覆盖 Web/Bot/API |
 | 智能导入与补全 | 图片、CSV/Excel、剪贴板导入；股票代码/名称/拼音/别名补全 |
 | 自动化与推送 | GitHub Actions、Docker、本地定时任务、FastAPI 服务和企业微信/飞书/Telegram/Discord/Slack/邮件推送 |
 
-> 功能细节、字段契约、基本面 P0 超时语义、交易纪律、数据源优先级、API 行为请看 [完整配置与部署指南](docs/full-guide.md)。
+> 功能细节、字段契约、基本面 P0 超时语义、交易纪律、数据源优先级、Web/API 行为请看 [完整配置与部署指南](docs/full-guide.md)。
 
 ### 技术栈与数据来源
 
@@ -158,7 +164,7 @@ python main.py --schedule
 python main.py --serve-only
 ```
 
-> Docker 部署、定时任务、云服务器访问请参考 [完整指南](docs/full-guide.md)。
+> Docker 部署、定时任务、云服务器访问请参考 [完整指南](docs/full-guide.md)；桌面客户端打包请参考 [桌面端打包说明](docs/desktop-package.md)。
 
 ## 📱 推送效果
 
@@ -213,27 +219,27 @@ python main.py --serve-only
 
 完整环境变量、模型渠道、通知渠道、数据源优先级、交易纪律、基本面 P0 语义和部署说明请参考 [完整配置指南](docs/full-guide.md)。
 
-## 🖥️ API 服务
+## 🖥️ Web 界面
 
-Web 前端源码已移除，仓库默认以 API 模式运行。启动方式：
+Web 工作台提供配置管理、任务监控、手动分析、历史报告、完整 Markdown 报告、Agent 问股、回测、持仓管理、智能导入和浅色 / 深色主题。启动方式：
 
 ```bash
-python main.py --serve
-python main.py --serve-only
+python main.py --webui
+python main.py --webui-only
 ```
 
-访问 `http://127.0.0.1:8000/docs` 查看交互式 API 文档；根路径会返回 API 引导页。如需界面，可将预先构建好的静态产物放入 `static/`。
+访问 `http://127.0.0.1:8000` 即可使用。认证、智能导入、搜索补全、历史报告复制、云服务器访问等细节见 [本地 WebUI 管理界面](docs/full-guide.md#本地-webui-管理界面)。
 
 ## 🤖 Agent 策略问股
 
-配置任意可用 AI API Key 后，可通过 `/chat` 接口使用策略问股；如需显式关闭可设置 `AGENT_MODE=false`。
+配置任意可用 AI API Key 后，Web `/chat` 页面即可使用策略问股；如需显式关闭可设置 `AGENT_MODE=false`。
 
 - 支持均线金叉、缠论、波浪理论、多头趋势、热点题材、事件驱动、成长质量、预期重估等内置策略
 - 支持实时行情、K 线、技术指标、新闻和风险信息调用
 - 支持多轮追问、会话导出、发送到通知渠道和后台执行
 - 支持自定义策略文件与多 Agent 编排（实验性）
 
-> Agent 具体参数、`skill` 命名兼容、多 Agent 模式和预算护栏见 [完整指南](docs/full-guide.md) 与 [LLM 配置指南](docs/LLM_CONFIG_GUIDE.md)。
+> Agent 具体参数、`skill` 命名兼容、多 Agent 模式和预算护栏见 [完整指南](docs/full-guide.md#本地-webui-管理界面) 与 [LLM 配置指南](docs/LLM_CONFIG_GUIDE.md)。
 
 ## 🧩 相关项目 (Related Projects)
 

@@ -4,21 +4,25 @@
 
 Default flow:
 1. Fetch Tushare stock lists into ``data/`` with ``--a-rk`` for A-share name correction.
-2. Generate ``static/stocks.index.json`` from CSV plus JP/KR seed rows.
+2. Generate ``apps/dsa-web/public/stocks.index.json`` from CSV plus JP/KR seed rows.
 3. Merge recent A-share new listings from the exchange listings into the index
    (akshare 不可用时原样返回，不阻断重建)。
+4. Copy the generated index to ``static/stocks.index.json`` for backend use.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+WEB_INDEX_PATH = REPO_ROOT / "apps" / "dsa-web" / "public" / "stocks.index.json"
+STATIC_INDEX_PATH = REPO_ROOT / "static" / "stocks.index.json"
 
 
 def _run(command: Sequence[str]) -> None:
@@ -49,6 +53,14 @@ def _sync_new_stocks() -> None:
     _run([sys.executable, "scripts/sync_index_new_stocks.py"])
 
 
+def _sync_static_index() -> None:
+    if not WEB_INDEX_PATH.is_file():
+        raise FileNotFoundError(f"generated Web index not found: {WEB_INDEX_PATH}")
+    STATIC_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(WEB_INDEX_PATH, STATIC_INDEX_PATH)
+    print(f"[refresh_stock_index] synced {WEB_INDEX_PATH} -> {STATIC_INDEX_PATH}", flush=True)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="刷新股票自动补全索引")
     parser.add_argument(
@@ -73,6 +85,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         _run([sys.executable, "scripts/generate_index_from_csv.py", "--source", "tushare"])
         _sync_new_stocks()
+        _sync_static_index()
 
     except subprocess.CalledProcessError as exc:
         print(

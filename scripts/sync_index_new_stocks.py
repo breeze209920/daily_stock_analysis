@@ -23,7 +23,8 @@ Tushare CSV 生成，往往落后于交易所最新名录，导致近期新股�
 
 用法：
     python scripts/sync_index_new_stocks.py
-    python scripts/sync_index_new_stocks.py --index static/stocks.index.json
+    python scripts/sync_index_new_stocks.py --index apps/dsa-web/public/stocks.index.json
+    python scripts/sync_index_new_stocks.py --also-static   # 同时写 static/ 副本
     python scripts/sync_index_new_stocks.py --fix-bse-market  # 把 CN+.BJ 条目迁移为 BSE
 """
 
@@ -47,8 +48,8 @@ if str(ROOT) not in sys.path:
 
 logger = logging.getLogger("sync_index_new_stocks")
 
-DEFAULT_INDEX_PATH = ROOT / "static" / "stocks.index.json"
-DEFAULT_STATIC_INDEX_PATH = DEFAULT_INDEX_PATH
+DEFAULT_INDEX_PATH = ROOT / "apps" / "dsa-web" / "public" / "stocks.index.json"
+DEFAULT_STATIC_INDEX_PATH = ROOT / "static" / "stocks.index.json"
 
 # 交易所名录 market → ts_code 后缀
 _MARKET_SUFFIX = {"sh": ".SH", "sz": ".SZ", "bj": ".BJ"}
@@ -279,7 +280,7 @@ def fix_bse_market(
     _write_index_atomic(path, payload)
     if also_static:
         static_path = Path(static_index_path)
-        if static_path.is_file() and static_path.resolve() != path.resolve():
+        if static_path.is_file():
             _write_index_atomic(static_path, payload)
             result["staticIndexPath"] = str(static_path)
     return result

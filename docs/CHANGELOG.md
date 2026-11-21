@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
-- [chore] **移除 Web 前端与桌面端源码**：删除 `apps/dsa-web`、`apps/dsa-desktop` 及 `web-gate`、`build-desktop`、`desktop-release` 工作流；API 根路径改为返回 `/docs` 引导页，股票索引生成脚本默认输出改为 `static/stocks.index.json`。如需 Web UI，可将预先构建的静态产物放入 `static/`。回滚：`git revert` 对应提交。
+- [改进] **恢复 Web 前端源码与构建链路**：从历史版本恢复 `apps/dsa-web`、`web-gate`、Docker 前端构建阶段与相关脚本/测试，保留桌面端删除状态；API 根路径在前端产物存在时返回 Web UI，产物缺失时回退到 `/docs` 引导页。后续将在此基础上迭代新界面。回滚：重新移除 `apps/dsa-web` 并还原本条目之前的提交。
 - [chore] **停用阿里云部署链路，改为本地运行 + GitHub 托管**：移除指向阿里云 ECS 的 `origin` remote，`main` 上游切换为 `github/main`；服务器部署脚本、`docker/host`、`docker/nginx`、`docker/systemd`、`docker/cron` 及相关部署文档统一归档到 `archive/aliyun-legacy/`，不再位于默认可执行路径。本地 `.env` 的 Redis/Mongo 改为 `localhost` 并关闭依赖 MongoDB 的自动选股；`docs/deployment.md` 重写为本地 + GitHub 运行说明。回滚：从 `archive/aliyun-legacy/` 移回原路径，并重新添加 origin remote。
 - [改进] **移除阿里云 DashScope 的默认调用路径**（`src/agent_core/settings.py`、`.github/workflows/00-daily-analysis.yml`）：`agent_core` 默认 provider 由 `dashscope` 改为 `deepseek`，默认模型改为 `deepseek-chat`；每日分析 workflow 不再注入 `LLM_DASHSCOPE_*`。DashScope 仅保留为可选通道，不配置 key 时不会发起调用。回滚：恢复上述默认值与 workflow 环境变量。
 - [新功能] **平台授权支持离线模式**（`src/stock_platform/license_guard.py`）：新增 `STOCK_PLATFORM_LICENSE_OFFLINE` 开关，显式设为 `1/true/yes/on` 时跳过远端授权中心校验，用于没有授权中心（`STOCK_PLATFORM_LICENSE_API_URL` 不可达）的纯本地部署；未配置时行为不变，仍按远端状态严格校验。注意：离线模式只放行已有账号登录，`注册码激活`（新机器注册）仍依赖授权中心。回滚：删除 `_offline_mode()` 及 `verify`、`resolve_entitlement` 中的两处分支。

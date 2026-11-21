@@ -3,8 +3,6 @@
 This document contains the complete configuration guide for the AI Stock Analysis System, intended for users who need advanced features or special deployment methods.
 
 > Quick start guide available in [README_EN.md](README_EN.md). This document covers advanced configuration.
->
-> ⚠️ The Web frontend (`apps/dsa-web`) and desktop (`apps/dsa-desktop`) sources have been removed. WebUI sections remain for historical reference; use the FastAPI `/docs`, Bot, or CLI instead. A prebuilt bundle can still be placed under `static/`.
 
 ## Project Structure
 
@@ -19,6 +17,7 @@ daily_stock_analysis/
 ├── data_provider/       # Multi-source data adapters
 ├── bot/                 # Bot interaction module
 ├── api/                 # FastAPI backend service
+├── apps/dsa-web/        # React frontend
 ├── docker/              # Docker configuration
 ├── docs/                # Project documentation
 └── .github/workflows/   # GitHub Actions

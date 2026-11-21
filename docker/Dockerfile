@@ -3,7 +3,18 @@
 # ===================================
 # A股自选股智能分析系统 - Docker 镜像
 # ===================================
-# 多阶段构建：后端运行
+# 多阶段构建：前端打包 + 后端运行
+
+FROM node:20-slim AS web-builder
+
+WORKDIR /app/apps/dsa-web
+
+COPY apps/dsa-web/package.json apps/dsa-web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+
+COPY apps/dsa-web/ ./
+RUN npm run build
+
 # Pin to bookworm: wkhtmltopdf was removed from Debian testing (2025)
 FROM python:3.11-slim-bookworm
 
@@ -47,8 +58,9 @@ COPY data_provider/ ./data_provider/
 COPY bot/ ./bot/
 COPY src/ ./src/
 COPY strategies/ ./strategies/
-# Web 前端源码已移除；如需静态界面，可将预构建产物挂载或复制到 /app/static。
-RUN mkdir -p /app/static
+# Web 构建产物目录由 apps/dsa-web/vite.config.ts 的 outDir 决定（仓库根 static-stage/），
+# 不再输出到 static/；COPY 路径需与之一致，否则镜像构建会报 "/app/static": not found。
+COPY --from=web-builder /app/static-stage ./static/
 COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Verify the bundled AlphaSift adapter from requirements (optional dependency).

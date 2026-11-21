@@ -80,14 +80,33 @@ python -m pytest -m "not network"
 
 ## Visual Evidence (if applicable)
 
-【必填】若本 PR 修改报告格式或报告渲染效果，请在此处附受影响报告截图；涉及前后差异时，优先附前后对比。Issue / PR 过程截图、审查截图、一次性验收截图和临时可视证据请放在 PR 描述、PR 评论、GitHub 附件、Actions artifact 或外部可访问链接中，不要作为仓库文件合入。
-*(EN) If this PR changes report formatting or report rendering, attach screenshots of the affected report here; before/after screenshots are preferred when relevant. Issue/PR process screenshots, review screenshots, one-off acceptance screenshots, and temporary visual evidence should be linked from the PR body/comments, GitHub attachments, Actions artifacts, or external accessible evidence; do not commit them as repository files.)*
+【必填】若本 PR 修改报告格式、报告渲染效果或 Web UI 界面，请在此处附受影响报告 / 页面截图；涉及前后差异时，优先附前后对比。Issue / PR 过程截图、审查截图、一次性验收截图和临时可视证据请放在 PR 描述、PR 评论、GitHub 附件、Actions artifact 或外部可访问链接中，不要作为仓库文件合入。
+*(EN) If this PR changes report formatting, report rendering, or Web UI, attach screenshots of the affected report/page here; before/after screenshots are preferred when relevant. Issue/PR process screenshots, review screenshots, one-off acceptance screenshots, and temporary visual evidence should be linked from the PR body/comments, GitHub attachments, Actions artifacts, or external accessible evidence; do not commit them as repository files.)*
 
-> 如截图无法获取，请在“原因”中明确写明替代证据（如渲染产物路径、审查链接）及其可追溯命令，不得留空。
+> 如截图无法获取，请在“原因”中明确写明替代证据（如 Playwright/e2e 产物路径、审查链接）及其可追溯命令，不得留空。涉及 Web 设置/报告渲染变更时，需确保截图或替代证据明确指向变更项。
+>
+> 若本 PR 修改 Web UI，建议至少补一条可复现路径，例如（优先 settings page）：
+>
+> - Playwright 截图产物：`apps/dsa-web/e2e/smoke.spec.ts`（`cd apps/dsa-web && npx playwright test e2e/smoke.spec.ts --grep "settings page renders title and save actions after login"`）
+> - 审查证据链接：可直接使用 Actions 产物、GitHub 评论附件或外部可访问链接。
 
-- 截图链接 / Screenshot links（报告改动项必填，未提供请在下方“不适用原因”给出替代证据）：
+> 替代证据模板（设置页变更建议）：
+> - 命令：`cd apps/dsa-web && npx playwright test e2e/smoke.spec.ts --grep "settings page"`
+> - 产物路径：`apps/dsa-web/test-results/**/smoke-settings-page-*.png`
+> - 说明：截图中应可见本次修改的系统设置项（字段、标签、帮助文案）
+
+- 截图链接 / Screenshot links（Web UI/报告改动项必填，未提供请在下方“不适用原因”给出替代证据）：
+- settings 页建议命名：`smoke-settings-page-zh` / `smoke-settings-page-en`
 - 前后对比 / Before & After（如有）：
+- settings 字段变更说明：截图或产物应明确包含 `MARKET_REVIEW_REGION` 字段与帮助文案区块（中文/英文）。
 - 不适用原因 / Reason if not applicable（若未附截图，此项务必填写，且包含可复现证据与命令）：
+  - Playwright 命令（无截图时）：`cd apps/dsa-web && npx playwright test e2e/smoke.spec.ts --grep "settings page"`
+  - 产物路径（无截图时）：`apps/dsa-web/test-results/**/smoke-settings-page-*.png`
+  - 说明：截图（或产物）必须可见本次修改的设置字段文案与帮助信息。
+
+> 若本 PR 修改 Web 设置字段（字段、文案或帮助文案），截图或替代证据必须可定位到对应设置项区域并可追溯至变更项；该项为必填。
+
+> 若本 PR 修改 Web UI 或报告展示且无法获取截图，原因栏必须给出可复现替代证据（例如 Playwright 截图产物路径 + 命令），且不得留空。
 
 ## Compatibility And Risk
 

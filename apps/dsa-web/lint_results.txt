@@ -1,0 +1,54 @@
+
+> dsa-web@0.0.0 lint
+> eslint .
+
+
+/Users/apple/代码仓库/daily_stock_analysis_clean/apps/dsa-web/src/api/screening.ts
+  75:78  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/Users/apple/代码仓库/daily_stock_analysis_clean/apps/dsa-web/src/components/backtest/QuantBacktestPanel.tsx
+  43:23  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  60:32  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  76:19  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/Users/apple/代码仓库/daily_stock_analysis_clean/apps/dsa-web/src/components/common/KLineChart.tsx
+  259:30  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  260:40  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  260:58  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  263:30  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  264:40  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  264:58  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  357:80  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  358:78  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  383:39  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  611:44  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  611:62  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  660:38  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  668:54  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/Users/apple/代码仓库/daily_stock_analysis_clean/apps/dsa-web/src/components/dashboard/TrackedPredictionsModal.tsx
+  11:50  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  15:47  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/Users/apple/代码仓库/daily_stock_analysis_clean/apps/dsa-web/src/pages/AgentScreeningPanel.tsx
+   62:40  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  114:58  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  129:55  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  163:69  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  199:37  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  200:26  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  207:42  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  632:54  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  637:37  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  639:41  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  657:54  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  662:50  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/Users/apple/代码仓库/daily_stock_analysis_clean/apps/dsa-web/src/types/backtest.ts
+  121:27  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/Users/apple/代码仓库/daily_stock_analysis_clean/apps/dsa-web/src/utils/__tests__/quantCalculations.test.ts
+  45:33  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+✖ 33 problems (33 errors, 0 warnings)
+

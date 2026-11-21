@@ -2,7 +2,7 @@
 
 阿里云 ECS 部署链路已停用。当前支持两种运行方式：
 
-- **本地运行**：本机执行分析并启动 API 服务。
+- **本地运行**：本机执行分析、启动 API 与 Web 前端。
 - **GitHub 托管**：由 GitHub Actions 托管 runner 执行每日分析，产物作为 workflow artifact 上传。
 
 服务器专用的部署脚本、systemd、nginx、cron 与主机运维资产已归档到 `archive/aliyun-legacy/`，仅作历史参考，不再参与默认流程。
@@ -32,11 +32,15 @@ python main.py --schedule
 uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 
-### 1.2 Web 前端（已移除）
+### 1.2 Web 前端
 
-`apps/dsa-web` 源码已删除，不再提供前端构建流程。访问 API 根路径会返回 API 引导页，交互式接口文档见 `/docs`。
+```bash
+cd apps/dsa-web
+npm ci
+npm run build
+```
 
-如需继续使用 Web UI，可将预先构建好的静态产物放入 `static/`，API 会按现有静态托管逻辑提供服务。
+开发模式按 `apps/dsa-web/package.json` 中的脚本执行。
 
 ### 1.3 本地配置
 
