@@ -3,6 +3,8 @@
 本文档包含 A股智能分析系统的完整配置说明，适合需要高级功能或特殊部署方式的用户。
 
 > 💡 快速上手请参考 [README.md](../README.md)，本文档为进阶配置。
+>
+> ⚠️ Web 前端（`apps/dsa-web`）与桌面端（`apps/dsa-desktop`）源码已移除。本文档中涉及 WebUI 页面操作的章节仅作历史参考；当前请通过 FastAPI `/docs`、Bot 或 CLI 使用功能。如需界面，可将预构建静态产物放入 `static/`。
 
 ## 📁 项目结构
 
@@ -17,7 +19,6 @@ daily_stock_analysis/
 ├── data_provider/       # 多数据源适配器
 ├── bot/                 # 机器人交互模块
 ├── api/                 # FastAPI 后端服务
-├── apps/dsa-web/        # React 前端
 ├── docker/              # Docker 配置
 ├── docs/                # 项目文档
 └── .github/workflows/   # GitHub Actions

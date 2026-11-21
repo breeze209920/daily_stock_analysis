@@ -338,19 +338,11 @@ deploy:
   ```
   构建完成后刷新浏览器缓存（`Ctrl+Shift+R`）再访问。
 
-- **直接部署（pip + python）**：先构建前端，再启动服务：
+- **直接部署（pip + python）**：直接启动 API 服务（Web 前端源码已移除）：
   ```bash
-  # 安装 Node.js 18+（推荐 20+，如尚未安装）
-  # 构建前端
-  cd apps/dsa-web
-  npm ci
-  npm run build
-  cd ../..
-  # 启动服务
-  python main.py --webui-only
+  # 启动 API 服务，交互式文档见 http://127.0.0.1:8000/docs
+  python main.py --serve-only
   ```
-
-**验证**：用浏览器开发者工具（F12 → Network）检查是否有 `/assets/index-*.js` 和 `/assets/index-*.css` 的 404 错误；如有，说明资源缺失，按上述步骤重新构建即可。
 
 ---
 

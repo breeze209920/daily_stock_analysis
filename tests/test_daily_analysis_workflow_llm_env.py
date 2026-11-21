@@ -3,17 +3,15 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import yaml
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-TEMPLATE_PATH = ROOT_DIR / "apps/dsa-web/src/components/settings/llmProviderTemplates.ts"
 WORKFLOW_PATH = ROOT_DIR / ".github/workflows/00-daily-analysis.yml"
 ENV_EXAMPLE_PATH = ROOT_DIR / ".env.example"
 
-EXPECTED_TEMPLATE_CHANNELS = {
+EXPECTED_CHANNELS = {
     "aihubmix",
     "deepseek",
     "dashscope",
@@ -29,23 +27,8 @@ EXPECTED_TEMPLATE_CHANNELS = {
     "ollama",
 }
 
-# 阿里云 DashScope 已停用：UI 模板保留为可选通道，但每日分析 workflow 不再注入。
+# 阿里云 DashScope 已停用：保留为可选通道，但每日分析 workflow 不再注入。
 DISABLED_WORKFLOW_CHANNELS = {"dashscope"}
-
-
-def _extract_provider_templates() -> dict[str, str]:
-    content = TEMPLATE_PATH.read_text(encoding="utf-8")
-    matches = re.findall(
-        r"channelId:\s*'(?P<channel>[^']+)'.*?baseUrl:\s*'(?P<base_url>[^']*)'",
-        content,
-        flags=re.DOTALL,
-    )
-    assert matches, "No provider channelId entries were found in llmProviderTemplates.ts"
-
-    templates = {channel: base_url for channel, base_url in matches if channel != "custom"}
-    assert EXPECTED_TEMPLATE_CHANNELS.issubset(templates.keys())
-    assert "ark" not in templates
-    return templates
 
 
 def _load_daily_analysis_env() -> dict[str, str]:
@@ -60,11 +43,10 @@ def _load_daily_analysis_env() -> dict[str, str]:
     return analyze_step["env"]
 
 
-def test_daily_analysis_maps_all_provider_template_channels() -> None:
-    templates = _extract_provider_templates()
+def test_daily_analysis_maps_all_provider_channels() -> None:
     env = _load_daily_analysis_env()
 
-    for channel in templates:
+    for channel in EXPECTED_CHANNELS:
         if channel in DISABLED_WORKFLOW_CHANNELS:
             continue
         prefix = f"LLM_{channel.upper()}_"
@@ -84,10 +66,9 @@ def test_daily_analysis_maps_all_provider_template_channels() -> None:
 
 
 def test_daily_analysis_keeps_channel_secrets_in_secrets_context() -> None:
-    templates = _extract_provider_templates()
     env = _load_daily_analysis_env()
 
-    for channel in templates:
+    for channel in EXPECTED_CHANNELS:
         if channel in DISABLED_WORKFLOW_CHANNELS:
             continue
         upper = channel.upper()
@@ -150,20 +131,16 @@ def test_daily_analysis_generation_fallback_defaults_to_litellm() -> None:
     )
 
 
-def test_env_example_includes_provider_template_channel_examples() -> None:
-    templates = _extract_provider_templates()
+def test_env_example_includes_provider_channel_examples() -> None:
     env_example = ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
 
-    for channel, base_url in templates.items():
+    for channel in EXPECTED_CHANNELS:
         upper = channel.upper()
         assert f"LLM_CHANNELS={channel}" in env_example
         assert f"LLM_{upper}_MODELS=" in env_example
 
         if channel != "ollama":
             assert f"LLM_{upper}_API_KEY=" in env_example
-        if base_url:
-            assert f"LLM_{upper}_BASE_URL=" in env_example
-        if channel != "ollama":
             assert f"LLM_{upper}_PROTOCOL=" in env_example
 
     assert "LLM_CHANNELS=ark" not in env_example

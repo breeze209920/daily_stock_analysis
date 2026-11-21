@@ -562,49 +562,6 @@ class TestEnvExampleWebSettingsCoverage(unittest.TestCase):
         )
 
 
-class TestSettingsHelpContract(unittest.TestCase):
-    """Help keys must map to registry metadata or be editor-only.
-
-    The LLM Channel editor uses internal field-level keys prefixed with
-    ``settings.llm_channel.``. Those keys are valid for UI only and should not be
-    expected in the backend registry.
-    """
-
-    _LLM_CHANNEL_HELP_PREFIX = "settings.llm_channel."
-    _SETTINGS_HELP_FILE = Path(__file__).resolve().parents[1] / "apps/dsa-web/src/locales/settingsHelp.ts"
-
-    @classmethod
-    def _collect_registry_help_keys(cls) -> set[str]:
-        keys = set()
-        for key in get_registered_field_keys():
-            definition = get_field_definition(key)
-            help_key = definition.get("help_key")
-            if help_key:
-                keys.add(help_key)
-        return keys
-
-    @classmethod
-    def _collect_locale_help_keys(cls) -> set[str]:
-        content = cls._SETTINGS_HELP_FILE.read_text(encoding="utf-8")
-        return set(re.findall(r"^\s*'([^']+)'\s*:\s*\{", content, flags=re.MULTILINE))
-
-    def test_registry_help_keys_exist_in_locales(self) -> None:
-        locale_keys = self._collect_locale_help_keys()
-        registry_help_keys = self._collect_registry_help_keys()
-        missing = sorted(registry_help_keys - locale_keys)
-        self.assertEqual(missing, [], f"Registry help keys missing locale: {missing}")
-
-    def test_locale_help_keys_are_registry_or_llm_channel_internal(self) -> None:
-        registry_help_keys = self._collect_registry_help_keys()
-        locale_keys = self._collect_locale_help_keys()
-        external_keys = sorted(
-            key
-            for key in locale_keys
-            if key not in registry_help_keys and not key.startswith(self._LLM_CHANNEL_HELP_PREFIX)
-        )
-        self.assertEqual(external_keys, [], f"Unexpected locale-only help keys: {external_keys}")
-
-
 class TestSensitiveFieldsUsePasswordControl(unittest.TestCase):
     """Every is_sensitive field must use ui_control='password' to avoid
     leaking secrets in the Web settings page."""

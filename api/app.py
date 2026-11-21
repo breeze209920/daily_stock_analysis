@@ -291,7 +291,7 @@ from src.agent_core.managers import mongo_manager, redis_manager
 from src.auth import is_auth_enabled
 from src.data.stock_index_loader import find_existing_stock_index_path
 
-# 仅保留主前端（dsa-web）实际消费的 Web Node 路由：量化回测。
+# 仅保留量化回测相关的 Web Node 路由。
 # auth/user/task/stock/market/subscription/report 仅服务已停更的 dsa-vue 前端，
 # 且 auth 三端点与 v1 同路径（v1 先注册，sa 版不可达），不再挂载到主 API。
 from src.nodes.web.api import backtest_router as sa_backtest_router
@@ -319,10 +319,6 @@ _STOCK_INDEX_FILENAME = "stocks.index.json"
 _STOCK_INDEX_HEADERS = {
     "Cache-Control": "no-cache",
 }
-
-
-def _bundled_stock_index_path() -> Path:
-    return Path(__file__).parent.parent / "apps" / "dsa-web" / "public" / _STOCK_INDEX_FILENAME
 
 
 async def _reconcile_orphaned_screening_tasks() -> None:
@@ -1251,7 +1247,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     else:
         _FRONTEND_NOT_BUILT_HTML = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DSA - Frontend Not Built</title>
+<title>DSA API</title>
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
   body{min-height:100vh;display:flex;align-items:center;justify-content:center;
@@ -1266,19 +1262,16 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
   a:hover{text-decoration:underline}
   .status{margin-top:1rem;font-size:.8rem;color:#475569}
 </style></head><body><div class="card">
-<h1>&#9888;&#65039; Frontend Not Built</h1>
-<p>API is running, but the Web UI has not been built yet.</p>
-<p>Build the frontend first:</p>
-<p><code>cd apps/dsa-web &amp;&amp; npm install &amp;&amp; npm run build</code></p>
-<p>Or start with auto-build:</p>
-<p><code>python main.py --serve-only</code></p>
-<div class="hint"><p>If you only need the API, visit <a href="/docs">/docs</a> for the interactive API documentation.</p></div>
+<h1>DSA API</h1>
+<p>API is running. The Web UI source has been removed from this repository.</p>
+<p>Use the interactive API documentation below.</p>
+<div class="hint"><p>Visit <a href="/docs">/docs</a> for the interactive API documentation.</p></div>
 <p class="status">API Version 1.0.0 &bull; <a href="/api/health">/api/health</a></p>
 </div></body></html>"""
 
         @app.get("/", include_in_schema=False)
         async def root():
-            """根路由 - 前端未构建时返回引导页面"""
+            """根路由 - 无前端构建产物时返回 API 引导页面"""
             return HTMLResponse(content=_FRONTEND_NOT_BUILT_HTML)
 
     @app.get(
@@ -1303,10 +1296,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         )
 
     def _stock_index_candidate_paths() -> tuple[Path, ...]:
-        local_candidates = (
-            static_dir / _STOCK_INDEX_FILENAME,
-            _bundled_stock_index_path(),
-        )
+        local_candidates = (static_dir / _STOCK_INDEX_FILENAME,)
         local_path = next((path for path in local_candidates if path.is_file()), None)
         if local_path is None:
             return (get_remote_stock_index_cache_path(),)

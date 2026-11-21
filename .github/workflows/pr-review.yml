@@ -14,7 +14,6 @@ on:
       - 'docs/**'
       - 'README.md'
       - 'AGENTS.md'
-      - 'apps/dsa-web/**'
       - 'requirements.txt'
       - '.github/requirements-ci.txt'
       - 'pyproject.toml'

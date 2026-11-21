@@ -80,8 +80,8 @@ def main(argv: List[str]) -> int:
     except FileNotFoundError as exc:
         print(f"[check_static_assets] ERROR: {exc}", file=sys.stderr)
         print(
-            "[check_static_assets] Hint: build the frontend first via "
-            "`cd apps/dsa-web && npm install && npm run build`.",
+            "[check_static_assets] Hint: the Web UI source has been removed; "
+            "place a prebuilt bundle in the static directory.",
             file=sys.stderr,
         )
         return 2
