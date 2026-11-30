@@ -42,17 +42,23 @@ const item = (over: Record<string, unknown> = {}) => ({
   amplitudePct: 2.86,
   probUp: 71.2,
   engineTier: 'engine',
+  // 综合口径：三口径百分位均值 + 综合名次（单口径榜行内也会展示综合分做横向对照）
+  compositeScore: 61.2,
+  compositeRank: 7,
+  pctPrevClose: 52.0,
+  pctOpenToClose: 66.0,
+  pctLowToClose: 65.6,
   targetDate: '2026-10-19',
   predictedAt: '2026-10-16T20:31:00',
   ...over,
 });
 
 const payload = (over: Record<string, unknown> = {}) => ({
-  basis: 'low_to_close',
+  basis: 'composite',
   targetDate: '2026-10-19',
   asOf: '2026-10-16T17:29:05',
   cohortSize: 5361,
-  // 首个 gainer 只给 fillProb、不给 lowToCloseAdjPct：覆盖"旧后端没有加权字段"时的前端兜底计算
+  // 首个 gainer 带 fillProb 字段（历史遗留，前端不再消费加权展示）
   gainers: [
     item({ fillProb: 0.5 }),
     item({ stockCode: '301041', stockName: '甲', engineTier: 'kronos', expectedPct: 12.31 }),
@@ -88,6 +94,8 @@ const selfCheck = (over: Record<string, unknown> = {}) => ({
 
 describe('FourPriceRankPanel（四价强弱榜）', () => {
   beforeEach(() => {
+    // 「只看高精度」默认开启且会持久化：清掉上个用例留下的选择，保证从默认状态起步
+    window.localStorage.removeItem('dsa_four_price_accuracy_high');
     getFourPriceRankMock.mockReset();
     poolStatsMock.mockReset();
     poolStatsMock.mockResolvedValue({ total: 0, fresh24h: 0 });
@@ -150,7 +158,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
 
     const link = await screen.findByTestId('four-price-rank-csv');
     expect(link.getAttribute('href')).toBe(
-      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=low_to_close',
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=composite&accuracy=high',
     );
     expect(link.getAttribute('download')).not.toBeNull();
     expect(link.getAttribute('aria-label')).toBe(
@@ -217,10 +225,11 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(getFourPriceRankMock).toHaveBeenCalledWith({
       limit: 10,
       tier: 'all',
-      basis: 'low_to_close',
+      basis: 'composite',
+      accuracy: 'high',
     });
     expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
-      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=low_to_close',
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=composite&accuracy=high',
     );
 
     fireEvent.click(screen.getByTestId('four-price-tier-strict'));
@@ -229,34 +238,129 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
       expect(getFourPriceRankMock).toHaveBeenCalledWith({
         limit: 10,
         tier: 'strict',
-        basis: 'low_to_close',
+        basis: 'composite',
+        accuracy: 'high',
       });
     });
     expect(screen.getByTestId('four-price-tier-strict').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('four-price-tier-all').getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
-      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&tier=strict&basis=low_to_close',
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&tier=strict&basis=composite&accuracy=high',
     );
   });
 
-  it('默认低→收（预LC）；开→收 / 低→收 各自独立成榜，行内只显示当前口径', async () => {
+  it('「只看高精度」默认开启并记住选择：关闭后请求与导出链接回到旧契约', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({
+        accuracy: 'high',
+        accuracyRule: '近 3 期已核对 ≥2 期，准确率（精准+标准）≥2/3，精准率（精准）≥1/2',
+        accuracyExcluded: 5073,
+        accuracyFilteredSize: 318,
+      }),
+    );
+
+    renderPanel();
+
+    await screen.findByTestId('four-price-rank-gainers');
+    // 默认只看高精度：首屏请求就带 accuracy
+    expect(getFourPriceRankMock).toHaveBeenCalledWith({
+      limit: 10,
+      tier: 'all',
+      basis: 'composite',
+      accuracy: 'high',
+    });
+    expect(screen.getByTestId('four-price-accuracy-high').getAttribute('aria-checked')).toBe('true');
+    // 门槛在全量样本上判，可排名只数（318）直接写在开关上
+    expect(screen.getByTestId('four-price-accuracy-high').textContent).toContain('318');
+    expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('高精度 · 综合强度前 5');
+    // 导出链接必须跟面板同一口径，否则“筛完再导出”会拿到未过滤的全量
+    expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=composite&accuracy=high',
+    );
+
+    // 关掉高精度 → 回到全量，请求对象与旧契约逐字一致，并把选择写进 localStorage
+    fireEvent.click(screen.getByTestId('four-price-accuracy-high'));
+
+    await waitFor(() => {
+      expect(getFourPriceRankMock).toHaveBeenCalledWith({
+        limit: 10,
+        tier: 'all',
+        basis: 'composite',
+      });
+    });
+    expect(screen.getByTestId('four-price-accuracy-high').getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=composite',
+    );
+    expect(window.localStorage.getItem('dsa_four_price_accuracy_high')).toBe('false');
+  });
+
+  it('高精度过滤后没有任何标的：空态说明门槛，而不是误报「台账为空」', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({
+        gainers: [],
+        losers: [],
+        accuracy: 'high',
+        accuracyExcluded: 5291,
+        accuracyFilteredSize: 0,
+      }),
+    );
+
+    renderPanel();
+
+    // 默认只看高精度：首屏即命中空态，不需要再点开关
+    await waitFor(() => {
+      const text = screen.getByTestId('four-price-rank-panel').textContent || '';
+      expect(text).toContain('没有通过精度门槛的标的');
+      expect(text).toContain('准确率（精准+标准）≥2/3');
+    });
+  });
+
+  it('默认综合强度（三口径百分位均值）；切到低→收 / 开→收 时整榜换数据，行内只显示当前口径', async () => {
     getFourPriceRankMock.mockResolvedValue(payload());
 
     renderPanel();
 
     const gainers = await screen.findByTestId('four-price-rank-gainers');
-    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
-    expect(screen.getByText('低→收预期跌幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 综合强度前 5（全量百分位均值）')).toBeInTheDocument();
+    expect(screen.getByTestId('four-price-gain-composite').getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(getFourPriceRankMock).toHaveBeenCalledWith({
+      limit: 10,
+      tier: 'all',
+      basis: 'composite',
+      accuracy: 'high',
+    }));
+    // 综合榜右侧直接给 0~100 的综合分与全量综合名次
+    expect(
+      within(gainers).getByTestId('four-price-composite-score-600623').textContent,
+    ).toContain('61.2');
+    // 综合榜行内并列「低→收」原始涨幅（(8.46 − 8.22) / 8.22 = +2.92%），只随行展示、不参与综合排序
+    expect(
+      within(gainers).getByTestId('four-price-composite-low-600623').textContent,
+    ).toContain('+2.92%');
+
+    fireEvent.click(screen.getByTestId('four-price-gain-low-ohlc'));
+
+    await waitFor(() => expect(getFourPriceRankMock).toHaveBeenCalledWith({
+      limit: 10,
+      tier: 'all',
+      basis: 'low_to_close',
+      accuracy: 'high',
+    }));
+    expect(screen.getByText('高精度 · 低→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 低→收预期跌幅前 5')).toBeInTheDocument();
     const lowGains = within(gainers).getAllByTestId(/four-price-day-gains-/)[0];
     expect(lowGains.textContent).toContain('低→收');
     expect(lowGains.textContent).toContain('+2.92%');
-    // 名次按原始 LC，加权值只作可成交性提示：行内必须有，但不能顶替原始值
-    expect(within(gainers).getByTestId('four-price-lc-weighted-600623').textContent).toBe('加权 +1.46%');
+    // 名次按原始 LC；加权值已废弃，行内不再展示
+    expect(within(gainers).queryByTestId(/four-price-lc-weighted-/)).toBeNull();
     // 开→收 不再作为副指标并排展示，避免被误读成同一榜单的名次
     expect(lowGains.textContent).not.toContain('开→收');
     expect(lowGains.textContent).not.toContain('+1.44%');
     expect(lowGains.textContent).not.toContain('8.46');
     expect(screen.getByTestId('four-price-gain-low-ohlc').getAttribute('aria-pressed')).toBe('true');
+    // 单口径榜行内保留综合分徽标：换个口径也能按同一把尺子对照名次
+    expect(within(gainers).getByTestId('four-price-composite-600623')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('four-price-gain-day-ohlc'));
 
@@ -265,9 +369,10 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
       limit: 10,
       tier: 'all',
       basis: 'open_to_close',
+      accuracy: 'high',
     }));
-    expect(screen.getByText('开→收预期涨幅前 5')).toBeInTheDocument();
-    expect(screen.getByText('开→收预期跌幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 开→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 开→收预期跌幅前 5')).toBeInTheDocument();
     await waitFor(() => {
       const dayGains = within(screen.getByTestId('four-price-rank-gainers'))
         .getAllByTestId(/four-price-day-gains-/)[0];
@@ -283,9 +388,10 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
       limit: 10,
       tier: 'all',
       basis: 'prev_close',
+      accuracy: 'high',
     }));
-    expect(screen.getByText('收盘预期涨幅前 5')).toBeInTheDocument();
-    expect(screen.getByText('收盘预期跌幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 收盘预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 收盘预期跌幅前 5')).toBeInTheDocument();
     await waitFor(() => {
       expect(
         within(screen.getByTestId('four-price-rank-gainers'))
@@ -298,17 +404,19 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(prevCloseGainers.textContent).toContain('+2.30%');
   });
 
-  it('首屏后预取另外两种口径，切换时直接命中缓存、不出现空列表', async () => {
+  it('首屏后预取另外三种口径，切换时直接命中缓存、不出现空列表', async () => {
     getFourPriceRankMock.mockImplementation(async ({ basis }: { basis?: string }) => (
       payload({
         basis,
         gainers: [
           item(
-            basis === 'open_to_close'
-              ? { stockCode: '600901', stockName: '日内冠军' }
-              : basis === 'low_to_close'
-                ? { stockCode: '600902', stockName: '低收冠军' }
-                : { stockCode: '600903', stockName: '持仓冠军' },
+            !basis || basis === 'composite'
+              ? { stockCode: '600904', stockName: '综合冠军' }
+              : basis === 'open_to_close'
+                ? { stockCode: '600901', stockName: '日内冠军' }
+                : basis === 'low_to_close'
+                  ? { stockCode: '600902', stockName: '低收冠军' }
+                  : { stockCode: '600903', stockName: '持仓冠军' },
           ),
         ],
         losers: [],
@@ -316,10 +424,13 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     ));
 
     renderPanel();
-    expect(await screen.findByText('低收冠军')).toBeInTheDocument();
-    // 首屏回来后会在后台把「开→收」和「前收→收盘」都取进来（同一 SWR 缓存）
+    expect(await screen.findByText('综合冠军')).toBeInTheDocument();
+    // 首屏回来后会在后台把其余三种口径都取进来（同一 SWR 缓存）
     await waitFor(() => expect(getFourPriceRankMock).toHaveBeenCalledWith(
       expect.objectContaining({ basis: 'open_to_close' }),
+    ));
+    await waitFor(() => expect(getFourPriceRankMock).toHaveBeenCalledWith(
+      expect.objectContaining({ basis: 'low_to_close' }),
     ));
     await waitFor(() => expect(getFourPriceRankMock).toHaveBeenCalledWith(
       expect.objectContaining({ basis: 'prev_close' }),
@@ -339,11 +450,13 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
         basis,
         gainers: [
           item(
-            basis === 'open_to_close'
-              ? { stockCode: '600901', stockName: '日内冠军' }
-              : basis === 'low_to_close'
-                ? { stockCode: '600902', stockName: '低收冠军' }
-                : { stockCode: '600903', stockName: '持仓冠军' },
+            !basis || basis === 'composite'
+              ? { stockCode: '600904', stockName: '综合冠军' }
+              : basis === 'open_to_close'
+                ? { stockCode: '600901', stockName: '日内冠军' }
+                : basis === 'low_to_close'
+                  ? { stockCode: '600902', stockName: '低收冠军' }
+                  : { stockCode: '600903', stockName: '持仓冠军' },
           ),
         ],
         losers: [],
@@ -351,12 +464,12 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     ));
 
     renderPanel();
-    expect(await screen.findByText('低收冠军')).toBeInTheDocument();
+    expect(await screen.findByText('综合冠军')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('four-price-gain-day-ohlc'));
 
     expect(await screen.findByText('日内冠军')).toBeInTheDocument();
-    expect(screen.queryByText('低收冠军')).not.toBeInTheDocument();
+    expect(screen.queryByText('综合冠军')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('four-price-gain-prev-close'));
 
@@ -382,7 +495,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     const losers = screen.getByTestId('four-price-rank-losers');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(5));
     expect(within(losers).getAllByRole('button')).toHaveLength(5);
-    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 综合强度前 5（全量百分位均值）')).toBeInTheDocument();
 
     const toggle = screen.getByTestId('four-price-top10-toggle');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
@@ -395,13 +508,13 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(10));
     expect(within(losers).getAllByRole('button')).toHaveLength(10);
-    expect(screen.getByText('低→收预期涨幅前 10')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 综合强度前 10（全量百分位均值）')).toBeInTheDocument();
     expect(getFourPriceRankMock.mock.calls.length).toBe(callsBeforeToggle);
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     await waitFor(() => expect(within(gainers).getAllByRole('button')).toHaveLength(5));
-    expect(screen.getByText('低→收预期涨幅前 5')).toBeInTheDocument();
+    expect(screen.getByText('高精度 · 综合强度前 5（全量百分位均值）')).toBeInTheDocument();
   });
 
   it('档位与涨幅口径选项都位于台账自检摘要行内', async () => {
@@ -414,6 +527,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(within(selfCheckRow).getByTestId('four-price-gain-mode')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('同时全部')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('引擎+面板')).toBeInTheDocument();
+    expect(within(selfCheckRow).getByText('综合 全口径')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('日内 开→收')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('日内 低→收（预LC）')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('持仓 前收→收盘')).toBeInTheDocument();
@@ -542,7 +656,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(row.textContent).toContain('低→收中位 +0.42%');
     // 名次回到原始 LC 后，中位就是原始值，不再单列「低→收原始中位」造成重复读数
     expect(row.textContent).not.toContain('原始中位');
-    expect(row.textContent).toContain('可成交中位 51%');
+    expect(row.textContent).not.toContain('可成交中位');
   });
 
   it('旧后端不返回 stats：整行不渲染，不留空壳', async () => {
@@ -552,5 +666,43 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
 
     await screen.findByTestId('four-price-rank-gainers');
     expect(screen.queryByTestId('four-price-aggregate')).toBeNull();
+  });
+
+  it('行内给「最近3期」四档计数：不新增行，悬停才展开 MAPE / ≤1% / 区间覆盖', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({
+        gainers: [
+          item({
+            recentAccuracy: {
+              periods: 3,
+              targetDates: ['2026-10-21', '2026-10-20', '2026-10-19'],
+              verified: 2,
+              pending: 1,
+              grades: { 精准: 1, 标准: 0, 偏离: 0, 错误: 1 },
+              mapeClosePct: 5.8,
+              hit1Pct: 50,
+              rangeCoveragePct: 50,
+            },
+          }),
+        ],
+      }),
+    );
+
+    renderPanel();
+
+    const chip = await screen.findByTestId('four-price-recent-600623');
+    // 极简计数：只放期数与非零档位，零值档位留给悬停明细
+    expect(chip.textContent).toContain('3期');
+    expect(chip.textContent).toContain('准1');
+    expect(chip.textContent).toContain('错1');
+    expect(chip.textContent).not.toContain('标0');
+    expect(chip.textContent).not.toContain('偏0');
+
+    fireEvent.mouseEnter(chip.parentElement as HTMLElement);
+    const tip = await screen.findByRole('tooltip');
+    expect(tip.textContent).toContain('收盘 MAPE 5.80%');
+    expect(tip.textContent).toContain('≤1% 50.0%');
+    expect(tip.textContent).toContain('区间覆盖 50.0%');
+    expect(tip.textContent).toContain('待核对 1');
   });
 });

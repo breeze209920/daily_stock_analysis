@@ -203,8 +203,13 @@ def get_four_price_rank(
     ),
     basis: str = Query(
         default="prev_close",
-        pattern="^(prev_close|open_to_close|low_to_close)$",
-        description="排序口径：prev_close=前收→收盘；open_to_close=开→收；low_to_close=低→收",
+        pattern="^(prev_close|open_to_close|low_to_close|composite)$",
+        description="排序口径：prev_close=前收→收盘；open_to_close=开→收；low_to_close=低→收；composite=三口径百分位等权平均",
+    ),
+    accuracy: str = Query(
+        default="all",
+        pattern="^(all|high)$",
+        description="精度过滤：all=全收；high=只要近 3 期准确率≥2/3 且精准率≥1/2 的标的",
     ),
 ) -> dict:
     """「四价强弱榜」：从生产台账里挑出四价最优涨幅 / 最差跌幅的前 N 只（只读）。
@@ -214,15 +219,17 @@ def get_four_price_rank(
     剔除 `unavailable_reason` 与零价行；历史目标日会顺带返回事后偏差（`dev_*`）。
     `tier=strict` 时剔除兜底/未标档（没有全市场量化快照的那批，精度最低）。
     `basis` 决定排名依据，必须与前端展示的列一致（开→收 榜单不能按前收→收 排序）。
+    `accuracy=high` 时只在近 3 期「准确率 + 精准率」都达标的票里排名，
+    `stats` 仍是全市场分布（不把「全市场」悄悄换成子集）。
     排名在全量可用样本上完成，`limit` 只截取返回条数。
     """
     from src.services.ledger_four_price_rank import rank
 
-    cache_key = (target_date, limit, tier, basis)
+    cache_key = (target_date, limit, tier, basis, accuracy)
     cached = _FOUR_PRICE_RANK_CACHE.get(cache_key)
     if cached is not None:
         return cached
-    result = rank(target_date=target_date, limit=limit, tier=tier, basis=basis)
+    result = rank(target_date=target_date, limit=limit, tier=tier, basis=basis, accuracy=accuracy)
     _FOUR_PRICE_RANK_CACHE.set(cache_key, result)
     return result
 
@@ -240,28 +247,42 @@ async def export_four_price_rank_csv(
     ),
     basis: str = Query(
         default="prev_close",
-        pattern="^(prev_close|open_to_close|low_to_close)$",
-        description="导出行排序口径：prev_close=前收→收盘；open_to_close=开→收；low_to_close=低→收",
+        pattern="^(prev_close|open_to_close|low_to_close|composite)$",
+        description="导出行排序口径：prev_close=前收→收盘；open_to_close=开→收；low_to_close=低→收；composite=三口径百分位等权平均",
+    ),
+    accuracy: str = Query(
+        default="all",
+        pattern="^(all|high)$",
+        description="精度过滤：all=全量；high=只导近 3 期准确率≥2/3 且精准率≥1/2 的标的",
     ),
 ) -> Response:
-    """导出该目标日**全量**可用标的（每只票最新一次写入）为 CSV。
+    """导出该目标日**全量**可用标的（每票最新一次写入）为 CSV。
 
     为什么单独给一个出口：列表接口的 ``limit`` 上限是 50（面板只展示前 5/后 5），
     而"想看全量 5000+ 只的预期涨跌、自己排序/过滤档位"只能靠导出。
     口径与 `/four-price-rank` 完全一致（同一段 SQL、同一个 `_row_to_item`）。
-    文件同时包含前收→收、开→收、低→收三列，可按 ``basis`` 决定导出行顺序。
+    文件同时包含前收→收、开→收、低→收三列与 ``pct_*`` / ``composite_score`` /
+    ``composite_rank``，可按 ``basis`` 决定导出行顺序，也可直接按综合名次筛选。
+    ``accuracy=high`` 时只导高精度票，并附 ``recent_verified`` /
+    ``recent_precise_pct`` / ``recent_accurate_pct`` 便于离线复核。
     """
     from src.services.ledger_four_price_rank import export_rows, render_csv
 
-    # 直接调用（非 FastAPI 路由）时 tier/basis 可能是 Query 默认对象，先落地成字符串
+    # 直接调用（非 FastAPI 路由）时 tier/basis/accuracy 可能是 Query 默认对象，先落地成字符串
     tier_value = tier if tier in ("all", "strict") else "all"
     basis_value = (
-        basis if basis in ("prev_close", "open_to_close", "low_to_close") else "prev_close"
+        basis if basis in ("prev_close", "open_to_close", "low_to_close", "composite")
+        else "prev_close"
     )
-    payload = await run_in_threadpool(export_rows, target_date, tier_value, basis_value)
+    accuracy_value = accuracy if accuracy in ("all", "high") else "all"
+    payload = await run_in_threadpool(
+        export_rows, target_date, tier_value, basis_value, accuracy_value
+    )
     text = "\ufeff" + render_csv(payload.get("rows") or [])
     stamp = payload.get("target_date") or "latest"
     suffix = "" if tier_value == "all" else f"_{tier_value}"
+    if accuracy_value == "high":
+        suffix += "_highacc"
     filename = f"four_price_rank_{stamp}{suffix}.csv"
     return Response(
         content=text,

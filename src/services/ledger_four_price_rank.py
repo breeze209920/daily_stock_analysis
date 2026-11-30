@@ -60,11 +60,35 @@ _FALLBACK_TIER_SQL = (
 #: 它没有引擎/面板的方向信息，混进榜单会让「最小样本先验」冒充当日最强/最弱。
 _EXCLUDE_PRIOR_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) <> 'listing-prior'"
 
+#: 精度口径过滤：``all`` 全收（默认）；``high`` 只保留近 3 期「准确率 + 精准率」都达标的票
+ACCURACY_FILTERS = ("all", "high")
+
+#: 高精度门槛（用户 2026-11-24：榜单要能把「预测得准」的票单独拎出来看）：
+#:   · 近 3 期至少核对 2 期 —— 只核对 1 期时命中无法区分能力与运气；
+#:   · 准确率 = (精准 + 标准) / 已核对 ≥ 2/3 —— 方向和幅度大体可用；
+#:   · 精准率 = 精准 / 已核对 ≥ 1/2 —— 至少一半是「精准」，不能全凭「标准」凑数。
+#: 两个率必须同时达标：只看准确率会让「三期全标准」的票留下来，而它对幅度几乎没预测力。
+HIGH_ACCURACY_MIN_VERIFIED = 2
+HIGH_ACCURACY_MIN_ACCURATE_RATIO = 2 / 3
+HIGH_ACCURACY_MIN_PRECISE_RATIO = 0.5
+#: 门槛文案由后端下发，前端（含悬停说明 / 空态）直接展示，避免两处口径各说一套
+HIGH_ACCURACY_RULE = "近 3 期已核对 ≥2 期，准确率（精准+标准）≥2/3，精准率（精准）≥1/2"
+
 #: 排序口径 → 参与排序的字段名（字段在 `_row_to_item` 里算好，排名与展示同源）
 #: ``low_to_close`` 按**原始低→收涨幅**排序（用户 2026-11-11 确认：榜单要的是「LC 前 N」，
 #: 与 T+0 预LC 直接对照），`low_to_close_adj_pct`（LC × 可成交概率）仅随行展示、
 #: 不再决定名次——它只用来提示"这个低点挂得深不深、大概率买不买得到"。
+#: ``composite`` 不是原始涨幅，而是三口径**全样本百分位**的等权平均（0~100）：
+#: 它不是某个字段，放在这里是为了让 rank / export / 前端切换共用同一套「排序键」契约。
 _BASIS_FIELDS = {
+    "prev_close": "expected_pct",
+    "open_to_close": "open_to_close_pct",
+    "low_to_close": "low_to_close_pct",
+    "composite": "composite_score",
+}
+
+#: 三个原始口径 → 归一化字段名（综合分就是这三列百分位的均值）。
+_PERCENTILE_BASES = {
     "prev_close": "expected_pct",
     "open_to_close": "open_to_close_pct",
     "low_to_close": "low_to_close_pct",
@@ -789,8 +813,15 @@ def _resolve_target_date(conn: sqlite3.Connection, target_date: Optional[str]) -
     规则：
       · 显式 ``target_date`` 一律尊重（回测/回看场景）；
       · 候选日 = 台账目标日 ∪ 全量文件目标日，按日期倒序；
-      · 取第一个「台账可用代码 ∪ 文件代码」达到门槛（≈ universe 90%，且不低于
-        ``MIN_COHORT_ABS``）的日期；全都不达标才退回台账最新日期。
+      · 最新台账日：台账可用代码 ≥ universe × 0.85 即可通过（不依赖全量四价文件
+        补数）——盘中监控小批次（≈28 只）远达不到这个比例，会继续回退；
+      · 更老日期：沿用原 merged ≥ 0.90 × universe 门槛，让全量四价文件补历史批次；
+      · 全都不达标才退回台账最新日期。
+
+    2026-11-23 问题复盘：全量四价文件只跑到 11-23，11-24 台账有 4905 只（少了
+    674 只，可能盘后还在跑），被 0.90 × 5579 = 5021 阈值挡回了 11-23 批次，
+    导致榜单显示的是 11-23 预测 11-24 会跌的分布（涨 549 / 跌 4207），与用户
+    预期严重不符。
     """
     if target_date:
         return str(target_date)
@@ -801,17 +832,30 @@ def _resolve_target_date(conn: sqlite3.Connection, target_date: Optional[str]) -
         candidates.add(str(latest))
     if not candidates:
         return latest
-    # universe 已知时按比例判「全市场覆盖」；未知时退回绝对下限。
-    # 不能用 max(MIN_COHORT_ABS, universe*ratio)：小 universe（测试/局部批次）会被
-    # 4000 的死线永久判死，永远回退不了。
-    threshold = (
+    latest_str = str(latest) if latest else None
+    # 最新日阈值放宽（0.85），不依赖全量四价文件补数；老日期保持 0.90
+    latest_threshold = (
+        int(universe * 0.85) if universe > 0 else MIN_COHORT_ABS
+    )
+    old_threshold = (
         int(universe * UNIVERSE_MIN_RATIO) if universe > 0 else MIN_COHORT_ABS
     )
     for day in sorted(candidates, reverse=True):
-        merged = _ledger_usable_codes(conn, day) | file_codes.get(day, set())
-        if len(merged) >= threshold:
-            return day
-    return str(latest) if latest else max(candidates)
+        ledger_codes = _ledger_usable_codes(conn, day)
+        if day == latest_str:
+            # 最新日：只要台账本身就够大，直接接受
+            if len(ledger_codes) >= latest_threshold:
+                return day
+            # 台账不够，但全量四价文件补后够，也接受
+            merged = ledger_codes | file_codes.get(day, set())
+            if len(merged) >= old_threshold:
+                return day
+        else:
+            # 老日期：merged ≥ 0.90 门槛
+            merged = ledger_codes | file_codes.get(day, set())
+            if len(merged) >= old_threshold:
+                return day
+    return latest_str or max(candidates)
 
 
 def resolve_universe(target_date: Optional[str] = None) -> Dict[str, Any]:
@@ -912,9 +956,104 @@ def _normalize_tier(tier: Optional[str]) -> str:
 
 
 def _normalize_basis(basis: Optional[str]) -> str:
-    """排序口径归一：只认三种已定义口径，其余回落到 ``prev_close``。"""
+    """排序口径归一：只认已定义口径（含 ``composite``），其余回落到 ``prev_close``。"""
     value = str(basis or "").strip().lower()
     return value if value in _BASIS_FIELDS else "prev_close"
+
+
+def _normalize_accuracy(accuracy: Optional[str]) -> str:
+    """精度口径归一：``all`` / ``high``，其余回落到 ``all``。"""
+    value = str(accuracy or "").strip().lower()
+    return value if value in ACCURACY_FILTERS else "all"
+
+
+def _accuracy_rates(acc: Optional[Dict[str, Any]]) -> Optional[tuple]:
+    """把「最近 3 期」摘要折成 (准确率, 精准率)，取值 0~1；没有已核对样本时为 None。"""
+    if not acc:
+        return None
+    verified = int(acc.get("verified") or 0)
+    if verified <= 0:
+        return None
+    grades = acc.get("grades") or {}
+    precise = float(grades.get("精准") or 0)
+    standard = float(grades.get("标准") or 0)
+    return (precise + standard) / verified, precise / verified
+
+
+def _is_high_accuracy(acc: Optional[Dict[str, Any]]) -> bool:
+    """是否同时满足高精度门槛（见 ``HIGH_ACCURACY_*``）。
+
+    用比例而非四舍五入后的百分比比较：2/3 = 66.666…%，若先 round 成 66.7 再比较，
+    「3 期里 2 期达标」会被误判为不达标（正好踩在门槛上）。
+    """
+    rates = _accuracy_rates(acc)
+    if rates is None:
+        return False
+    accurate, precise = rates
+    return (
+        int(acc.get("verified") or 0) >= HIGH_ACCURACY_MIN_VERIFIED
+        and accurate >= HIGH_ACCURACY_MIN_ACCURATE_RATIO - 1e-9
+        and precise >= HIGH_ACCURACY_MIN_PRECISE_RATIO - 1e-9
+    )
+
+
+def _lookup_accuracy(
+    accuracy_map: Dict[str, Dict[str, Any]],
+    code: Any,
+) -> Optional[Dict[str, Any]]:
+    """按台账口径取精度摘要（全量文件里的代码可能带 ``.SH`` / ``.SZ`` 后缀）。"""
+    key = str(code or "").strip().upper()
+    if not key:
+        return None
+    hit = accuracy_map.get(key)
+    if hit is None and "." in key:
+        hit = accuracy_map.get(key.split(".")[0])
+    return hit
+
+
+#: 全市场精度摘要缓存（按「台账文件签名 + 目标日」失效），rank / 导出共用
+_ACCURACY_CACHE: Dict[tuple, Dict[str, Dict[str, Any]]] = {}
+_ACCURACY_CACHE_MAX_ENTRIES = 4
+
+
+def _all_ledger_codes(path: Path) -> List[str]:
+    conn = _open_ledger(path)
+    try:
+        return [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT DISTINCT stock_code FROM next_day_forecasts"
+            ).fetchall()
+            if str(row[0] or "").strip()
+        ]
+    finally:
+        conn.close()
+
+
+def _accuracy_map(path: Path, target_date: str) -> Dict[str, Dict[str, Any]]:
+    """整市场「最近 3 期」精度摘要（按台账版本 + 目标日缓存，读失败返回空）。
+
+    高精度过滤必须在**全量样本**上判，不能只算榜单前 N 行：那样“精度高”会与
+    “涨幅高”绑死，过滤后往往只剩零星几行，看起来像功能坏了。全市场约 5400 只、
+    实测 ~1s，按文件签名缓存后同一版台账只算一次（rank / 导出 / 档位切换共用）。
+    """
+    key = (*_ledger_signature(path), str(target_date))
+    with _SNAPSHOT_LOCK:
+        hit = _ACCURACY_CACHE.get(key)
+    if hit is not None:
+        return hit
+    try:
+        from src.services.kronos.next_day_ledger import recent_accuracy_by_code
+
+        result = recent_accuracy_by_code(_all_ledger_codes(path), anchor_date=target_date)
+    except Exception as exc:  # noqa: BLE001 - 精度摘要不可用不影响榜单
+        logger.warning("[four-price-rank] 全市场精度摘要不可用: %s", exc)
+        return {}
+    with _SNAPSHOT_LOCK:
+        if len(_ACCURACY_CACHE) >= _ACCURACY_CACHE_MAX_ENTRIES:
+            _ACCURACY_CACHE.clear()
+        _ACCURACY_CACHE[key] = result
+    return result
 
 
 def _median(values: List[float]) -> Optional[float]:
@@ -994,13 +1133,15 @@ def _aggregate_stats(
     gainers_median = _median(gainer_values)
     losers_median = _median(loser_values)
 
-    tier_counts = {"engine": 0, "kronos": 0, "fallback": 0}
+    tier_counts = {"engine": 0, "kronos": 0, "random": 0, "fallback": 0}
     for item in rankable:
         tier = str(item.get("engine_tier") or "").strip().lower()
         if tier == "engine":
             tier_counts["engine"] += 1
         elif tier == "kronos":
             tier_counts["kronos"] += 1
+        elif tier == "random":
+            tier_counts["random"] += 1
         else:
             # 兜底 / 未标档（listing-prior 已在样本层剔除）
             tier_counts["fallback"] += 1
@@ -1108,6 +1249,64 @@ def _full_file_signature() -> tuple:
         return ("", 0, 0)
 
 
+def _annotate_composite(items: List[Dict[str, Any]]) -> Dict[str, int]:
+    """为每行补三口径**全样本百分位**与综合分（0~100），返回各口径有效样本量。
+
+    为什么需要：三张榜单原本各自按原始涨幅排序，名次无法跨口径对照（开→收 的
+    「第 1」和低→收 的「第 1」不是同一把尺子）。先把每个口径归一成「该口径全样本
+    百分位」，再等权平均，得到一个与口径无关的强度刻度，综合榜与单口径榜才能互相比较。
+
+    百分位定义 ``(升序平均名次 − 0.5) / N × 100``：
+      · 越高越强，取值 (0, 100)，同值取平均名次（不因并列把后面的票整体推后）；
+      · 缺该口径字段（如缺预测开盘）的票不参与该口径统计，但仍可用其余口径算综合分；
+      · 三个口径的有效样本量可能不同，所以 ``pct_*`` 之间比较的是「名次位置」而不是原始涨幅。
+    """
+    percentiles: Dict[str, Dict[int, float]] = {}
+    sizes: Dict[str, int] = {}
+    for name, field in _PERCENTILE_BASES.items():
+        pairs = [
+            (idx, float(it[field]))
+            for idx, it in enumerate(items)
+            if it.get(field) is not None and math.isfinite(float(it[field]))
+        ]
+        sizes[name] = len(pairs)
+        if not pairs:
+            continue
+        pairs.sort(key=lambda pair: pair[1])
+        mapping: Dict[int, float] = {}
+        total = len(pairs)
+        start = 0
+        while start < total:
+            end = start
+            while end + 1 < total and pairs[end + 1][1] == pairs[start][1]:
+                end += 1
+            # 升序 1-based 平均名次 → 0~100 百分位
+            avg_rank = (start + end) / 2.0 + 1.0
+            pct = (avg_rank - 0.5) / total * 100.0
+            for pos in range(start, end + 1):
+                mapping[pairs[pos][0]] = pct
+            start = end + 1
+        percentiles[name] = mapping
+
+    for idx, it in enumerate(items):
+        available: List[float] = []
+        for name in _PERCENTILE_BASES:
+            value = percentiles.get(name, {}).get(idx)
+            it[f"pct_{name}"] = round(value, 2) if value is not None else None
+            if value is not None:
+                available.append(value)
+        it["composite_score"] = round(sum(available) / len(available), 2) if available else None
+        it["composite_rank"] = None
+
+    ranked = sorted(
+        (it for it in items if it.get("composite_score") is not None),
+        key=lambda it: (-float(it["composite_score"]), str(it["stock_code"])),
+    )
+    for position, it in enumerate(ranked, 1):
+        it["composite_rank"] = position
+    return sizes
+
+
 def _load_snapshot(
     path: Path,
     target_date: str,
@@ -1159,6 +1358,9 @@ def _load_snapshot(
             seen.add(code)
             merged.append(item)
         file_cohort = len(merged) - len(ledger_items)
+        # 三口径百分位 / 综合分在样本加载时算一次（与排序无关、只依赖样本本身），
+        # rank / export / 所有口径切换共用，避免每次请求重复排序归一。
+        basis_sizes = _annotate_composite(merged)
         self_check = _self_check(
             conn,
             target_date,
@@ -1175,6 +1377,7 @@ def _load_snapshot(
         "self_check": self_check,
         "file_cohort": file_cohort,
         "universe_size": universe_size,
+        "basis_sizes": basis_sizes,
     }
     with _SNAPSHOT_LOCK:
         if len(_SNAPSHOT_CACHE) >= _SNAPSHOT_MAX_ENTRIES:
@@ -1188,6 +1391,7 @@ def rank(
     limit: int = DEFAULT_LIMIT,
     tier: str = "all",
     basis: str = "prev_close",
+    accuracy: str = "all",
 ) -> Dict[str, Any]:
     """返回 `{target_date, as_of, cohort_size, stats, gainers, losers, caliber}`；库不可用时 `error`。
 
@@ -1196,11 +1400,17 @@ def rank(
       · ``prev_close``   前收→收盘（默认，持仓口径）
       · ``open_to_close`` 开→收（日内口径）
       · ``low_to_close`` 低→收
+      · ``composite``    综合强度：三口径全样本百分位（0~100）的等权平均
+    ``accuracy='high'`` 时只在**近 3 期准确率与精准率都达标**的票里排名
+    （门槛见 ``HIGH_ACCURACY_RULE``）；全市场分布 ``stats`` 仍按未过滤样本统计，
+    避免把「全市场」悄悄换成「高精度子集」。
     排名始终在**该目标日全量可用样本**上完成，再截取前 N；`limit` 只影响返回条数，
-    不影响名次（无抽样）。
+    不影响名次（无抽样）。每行都带 ``pct_*`` / ``composite_score`` / ``composite_rank``，
+    因此单口径榜也能直接读到「同一把尺子」下的综合名次。
     """
     size = max(1, min(int(limit or DEFAULT_LIMIT), 50))
     tier_filter = _normalize_tier(tier)
+    accuracy_filter = _normalize_accuracy(accuracy)
     path = _ledger_path()
     auto_target = target_date is None
     latest_ledger_target = None
@@ -1220,6 +1430,8 @@ def rank(
         if not target_date:
             return {"target_date": None, "cohort_size": 0, "gainers": [], "losers": [],
                     "caliber": "台账为空", "tier": tier_filter, "excluded_fallback": 0,
+                    "accuracy": accuracy_filter, "accuracy_rule": HIGH_ACCURACY_RULE,
+                    "accuracy_excluded": 0, "accuracy_filtered_size": 0,
                     "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
                                    "summary": "台账为空，无样本可自检", "cohort_size": 0, "raw_rows": 0,
                                    "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
@@ -1232,6 +1444,8 @@ def rank(
         return {"target_date": target_date, "cohort_size": 0, "gainers": [], "losers": [],
                 "error": str(exc), "error_code": error_code, "tier": tier_filter,
                 "excluded_fallback": 0,
+                "accuracy": accuracy_filter, "accuracy_rule": HIGH_ACCURACY_RULE,
+                "accuracy_excluded": 0, "accuracy_filtered_size": 0,
                 "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
                                "summary": "台账读取失败，自检未执行", "cohort_size": 0, "raw_rows": 0,
                                "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
@@ -1245,18 +1459,53 @@ def rank(
     sort_key = _BASIS_FIELDS.get(basis_name, _BASIS_FIELDS["prev_close"])
     # 排序依据缺失的行无法参与该口径排名（例如缺预测开盘），单独计数并排除，
     # 避免它们被当成 0% 挤进涨/跌榜两端。
-    rankable = [it for it in items if it.get(sort_key) is not None]
+    rankable_all = [it for it in items if it.get(sort_key) is not None]
+    rankable = rankable_all
+    accuracy_excluded = 0
+    accuracy_map: Dict[str, Dict[str, Any]] = {}
+    if accuracy_filter == "high":
+        # 门槛在全量样本上判，再在剩下的票里取涨幅前 N / 跌幅前 N；
+        # 精度只覆盖可核对的历史批次，新上市 / 从未回填的票会被剔除（这是预期行为）。
+        accuracy_map = _accuracy_map(path, target_date)
+        rankable = [
+            it for it in rankable_all
+            if _is_high_accuracy(_lookup_accuracy(accuracy_map, it["stock_code"]))
+        ]
+        accuracy_excluded = len(rankable_all) - len(rankable)
     ordered = sorted(rankable, key=lambda it: float(it[sort_key]))
     gainers = list(reversed(ordered[-size:]))     # 涨幅最大在前
     losers = ordered[:size]                       # 跌幅最大在前
+    # 「最近 3 期」精度摘要：每行附带该票最近 3 个目标日的定级分布 / MAPE / 区间覆盖，
+    # 让「预期涨得最猛」与「最近预测准不准」能同屏判断，而不是只能看单日预期涨幅。
+    # 摘要读失败不回滚榜单：排名本身与台账同源，精度列只是附加信息。
+    try:
+        from src.services.kronos.next_day_ledger import recent_accuracy_by_code
+
+        recent_map = recent_accuracy_by_code(
+            [it["stock_code"] for it in (*gainers, *losers)],
+            anchor_date=target_date,
+        )
+    except Exception as exc:  # noqa: BLE001 - 精度摘要不可用不影响榜单
+        logger.warning("[four-price-rank] 最近3期精度摘要不可用: %s", exc)
+        recent_map = {}
+    if accuracy_map:
+        # 高精度模式已算过全市场摘要（含这 20 行），直接复用，避免重复查台账
+        recent_map = accuracy_map
+    for it in (*gainers, *losers):
+        # 全量四价文件里的代码可能带 .SH/.SZ 后缀，台账口径是 6 位裸代码
+        it["recent_accuracy"] = _lookup_accuracy(recent_map, it["stock_code"])
     return {
         "target_date": target_date,
         "as_of": max((it["predicted_at"] or "" for it in items), default=None),
         "cohort_size": len(items),
-        "ranked_size": len(rankable),
+        "ranked_size": len(rankable_all),
         "basis": basis_name,
+        "accuracy": accuracy_filter,
+        "accuracy_rule": HIGH_ACCURACY_RULE,
+        "accuracy_excluded": accuracy_excluded,
+        "accuracy_filtered_size": len(rankable),
         # 全市场分布 + 榜单聚合：与上面名次同一份 rankable / sort_key，前端不再另算
-        "stats": _aggregate_stats(rankable, basis_name, sort_key, gainers, losers),
+        "stats": _aggregate_stats(rankable_all, basis_name, sort_key, gainers, losers),
         "gainers": gainers,
         "losers": losers,
         "caliber": CALIBER,
@@ -1267,6 +1516,9 @@ def rank(
         "file_cohort_size": int(snapshot.get("file_cohort") or 0),
         # 全市场口径：universe 来自全量四价文件；coverage 是合并样本对 universe 的占比。
         "universe_size": int(snapshot.get("universe_size") or 0),
+        # 各口径的有效样本量：三口径可比较名次都基于各自的全样本百分位，
+        # 前端悬停/导出要把「第 X 名 / N」的 N 说清楚（缺开盘/最低价的票会少算）。
+        "basis_sizes": snapshot.get("basis_sizes") or {},
         "coverage_pct": (
             round(len(items) / snapshot["universe_size"] * 100.0, 2)
             if int(snapshot.get("universe_size") or 0) > 0 else None
@@ -1293,7 +1545,12 @@ _CSV_COLUMNS = [
     "anchor_close", "open", "high", "low", "close", "expected_pct",
     # 日内两条路径单独成列：开→收与低→收各自可排序、可筛选，不再只存在于展示文案里
     "open_to_close_pct", "low_to_close_pct",
+    # 三口径全样本百分位与综合分/综合名次：跨口径可比较的同一把尺子
+    "pct_prev_close", "pct_open_to_close", "pct_low_to_close",
+    "composite_score", "composite_rank",
     "amplitude_pct", "prob_up", "dev_close_pct", "dev_high_pct", "dev_low_pct",
+    # 近 3 期精度（高精度过滤的依据）：导出后可直接按这两率复核/二次筛选
+    "recent_verified", "recent_precise_pct", "recent_accurate_pct",
 ]
 
 
@@ -1314,6 +1571,7 @@ def export_rows(
     target_date: Optional[str] = None,
     tier: str = "all",
     basis: str = "prev_close",
+    accuracy: str = "all",
 ) -> Dict[str, Any]:
     """返回**全量**可用标的（每只票取最新一次写入），按 ``basis`` 从高到低。
 
@@ -1323,10 +1581,17 @@ def export_rows(
     ``tier='strict'`` 时同样只导引擎/面板两档。
 
     ``basis`` 与榜单的排序口径同源：``prev_close``（默认）/ ``open_to_close`` /
-    ``low_to_close``。导出文件同时包含三列，便于在 Excel 里独立复核任一排序。
+    ``low_to_close`` / ``composite``（三口径百分位等权平均）。导出文件同时包含
+    三列原始涨幅与 ``pct_*`` / ``composite_score`` / ``composite_rank``，便于在 Excel
+    里独立复核任一排序，也能直接按综合名次筛选。
+
+    ``accuracy='high'`` 时只导满足 ``HIGH_ACCURACY_RULE`` 的票；每行都会带上
+    ``recent_verified`` / ``recent_precise_pct`` / ``recent_accurate_pct``，
+    让文件本身能解释「为什么这只票算准」，不必回面板核对。
     """
     tier_filter = _normalize_tier(tier)
     basis_filter = _normalize_basis(basis)
+    accuracy_filter = _normalize_accuracy(accuracy)
     path = _ledger_path()
     latest_ledger_target = None
     latest_ledger_samples = None
@@ -1344,7 +1609,9 @@ def export_rows(
             conn.close()
         if not resolved:
             return {"target_date": None, "cohort_size": 0, "as_of": None, "rows": [],
-                    "caliber": "台账为空", "tier": tier_filter, "basis": basis_filter}
+                    "caliber": "台账为空", "tier": tier_filter, "basis": basis_filter,
+                    "accuracy": accuracy_filter, "accuracy_rule": HIGH_ACCURACY_RULE,
+                    "accuracy_excluded": 0}
         # 复制一份再排序：缓存里的 items 是多个口径共享的，不能被原地排序污染
         snapshot = _load_snapshot(path, resolved, tier_filter)
         items = list(snapshot["items"])
@@ -1353,12 +1620,32 @@ def export_rows(
         logger.warning("[four-price-rank] 导出读取台账失败(%s): %s", error_code, exc)
         return {"target_date": target_date, "cohort_size": 0, "as_of": None, "rows": [],
                 "error": str(exc), "error_code": error_code, "caliber": "台账读取失败",
-                "tier": tier_filter, "basis": basis_filter}
+                "tier": tier_filter, "basis": basis_filter,
+                "accuracy": accuracy_filter, "accuracy_rule": HIGH_ACCURACY_RULE,
+                "accuracy_excluded": 0}
+
+    # 精度两率来自整市场摘要（台账里没有现成列），按台账版本缓存，与 rank() 共用。
+    # 即使没开高精度过滤也算：导出文件要能自证「准不准」，否则筛完也说不清依据。
+    accuracy_map = _accuracy_map(path, resolved)
+    accuracy_excluded = 0
+    if accuracy_filter == "high":
+        kept = [
+            it for it in items
+            if _is_high_accuracy(_lookup_accuracy(accuracy_map, it["stock_code"]))
+        ]
+        accuracy_excluded = len(items) - len(kept)
+        items = kept
+    for it in items:
+        acc = _lookup_accuracy(accuracy_map, it["stock_code"])
+        rates = _accuracy_rates(acc)
+        it["recent_verified"] = int(acc.get("verified") or 0) if acc else ""
+        it["recent_precise_pct"] = round(rates[1] * 100, 1) if rates else ""
+        it["recent_accurate_pct"] = round(rates[0] * 100, 1) if rates else ""
 
     # 与 rank() 共用 `_BASIS_FIELDS`：排序依据缺失的行沉底，不折成 0% 混进榜首/榜尾。
     sort_key = _BASIS_FIELDS[basis_filter]
     items.sort(
-        key=lambda it: it[sort_key] if it[sort_key] is not None else float("-inf"),
+        key=lambda it: it.get(sort_key) if it.get(sort_key) is not None else float("-inf"),
         reverse=True,
     )
     return {
@@ -1369,9 +1656,13 @@ def export_rows(
         "caliber": CALIBER,
         "tier": tier_filter,
         "basis": basis_filter,
+        "accuracy": accuracy_filter,
+        "accuracy_rule": HIGH_ACCURACY_RULE,
+        "accuracy_excluded": accuracy_excluded,
         "cohort_source": "ledger+full" if snapshot.get("file_cohort") else "ledger",
         "file_cohort_size": int(snapshot.get("file_cohort") or 0),
         "universe_size": int(snapshot.get("universe_size") or 0),
+        "basis_sizes": snapshot.get("basis_sizes") or {},
         "coverage_pct": (
             round(len(items) / snapshot["universe_size"] * 100.0, 2)
             if int(snapshot.get("universe_size") or 0) > 0 else None

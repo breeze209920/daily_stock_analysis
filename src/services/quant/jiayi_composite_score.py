@@ -1044,6 +1044,8 @@ def predict_ohlc(
     """取某只股票的「甲乙K线分析」次日预测四价。
 
     ``tier="panel"`` 优先走 Kronos 面板口径；失败或 ``tier="engine"`` 时走确定性引擎口径。
+    ``tier="random"`` 走 EWMA 波动率随机游走基线。
+    ``tier="auto"`` 按系统设置 ``FORECAST_ENGINE_MODE`` 选择单一口径，且**严格不降级**。
     ``tier="listing-prior"`` 直接走**新股统计先验**（同板块 × 上市第 N 个交易日的中位数）。
     引擎档失败且该股只有 1~19 根日线时，也会自动落到新股先验，保证全量四价不漏股。
     返回 ``{open, high, low, close, prev_close, confidence, prob_up, change_pct, source,
@@ -1080,6 +1082,19 @@ def predict_ohlc(
                     "[JiayiScore] %s 前置类目影响评估缺失，阻断四价生成: %s", code, gate_error
                 )
                 return None
+    # 口径单选（系统设置 FORECAST_ENGINE_MODE）：``auto`` 表示按设置取唯一口径，
+    # 且严格不降级；显式传入 panel/engine/random/listing-prior 的调用方（测试、审计脚本、
+    # 评分快照）保持原有行为。
+    strict_mode = str(tier or "").strip().lower() == "auto"
+    if strict_mode:
+        from src.services.kronos.forecast_mode import resolve_forecast_tier
+
+        tier = resolve_forecast_tier()
+    elif str(tier or "").strip().lower() not in ("panel", "engine", "random", "listing-prior"):
+        tier = "engine"
+    if strict_mode:
+        # 严格口径下不再额外取另一口径做融合，避免结果里混入其他口径。
+        collect_engine = False
     summary: Optional[Dict[str, Any]] = None
     source = ""
     # 预测锚点日 / 目标交易日：必须与四价一起透出。
@@ -1092,6 +1107,10 @@ def predict_ohlc(
     # （例如「已取到 16 个交易日的日线数据，量化引擎预测至少需要 30 个交易日」），
     # 比一句 ``prediction_unavailable`` 更能说明卡在哪。
     engine_error = ""
+    # 面板口径失败原因：严格单选口径下用于 error_out，不再伪装成引擎错误。
+    panel_error = ""
+    # 随机游走基线失败原因：严格口径下用于 error_out，不冒充引擎错误。
+    random_error = ""
     # 新股统计先验：只在「日线 1~19 根、引擎/兜底都算不出」时兜底，口径必须与引擎区分。
     prior_meta: Optional[Dict[str, Any]] = None
     degraded = False
@@ -1100,6 +1119,24 @@ def predict_ohlc(
     # 带宽口径留痕（见 ``_finalize_display_prices`` 的 ``band_meta_out``）：只有真正做过
     # 分档加宽的档位才填，空字典 = 未加宽（面板档 / 新股先验 / raw 口径）。
     band_meta: Dict[str, Any] = {}
+
+    if tier == "random":
+        try:
+            from src.services.kronos.deterministic import fallback_forecast
+
+            res = fallback_forecast(
+                code, lookback=180, pred_len=3, apply_price_limit=True, preset_df=preset_df
+            )
+            if res and res.get("success"):
+                summary = res.get("summary") or {}
+                source = "random"
+                anchor_day = res.get("as_of_date")
+                target_day = res.get("next_trading_date")
+            else:
+                random_error = str((res or {}).get("error") or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            random_error = f"{type(exc).__name__}: {exc}"
+            logger.info("[JiayiScore] %s 随机游走预测不可用: %s", code, exc)
 
     if tier == "panel":
         try:
@@ -1129,12 +1166,18 @@ def predict_ohlc(
                 source = "panel"
                 anchor_day = res.get("as_of_date")
                 target_day = res.get("next_trading_date")
-        except Exception as exc:  # noqa: BLE001 - 面板不可用时静默降级
+            else:
+                panel_error = str((res or {}).get("error") or "").strip()
+        except Exception as exc:  # noqa: BLE001 - 面板不可用时按口径严格失败
             if panel_future is not None:
                 panel_future.cancel()
-            logger.info("[JiayiScore] %s 面板预测不可用，降级引擎: %s", code, exc)
+            panel_error = f"{type(exc).__name__}: {exc}"
+            logger.info("[JiayiScore] %s 面板预测不可用: %s", code, exc)
 
-    if summary is None and tier != "listing-prior":
+    # 引擎档：显式 engine 必走；显式 panel 保留历史「面板失败降级引擎」；
+    # ``auto``（严格单选口径）下选中面板失败就直接失败，不再降级。
+    allow_engine = tier == "engine" or (tier == "panel" and not strict_mode)
+    if summary is None and allow_engine:
         try:
             from src.services.kronos.deterministic import deterministic_forecast
 
@@ -1156,7 +1199,7 @@ def predict_ohlc(
     # 兜底门槛 20 根都过不了。用同板块 × 同上市天数的历史样本中位数外推，**来源必须标成
     # listing-prior**，不得冒充 engine，也不参与定级/模拟盘信号。
     prior_error = ""
-    if summary is None:
+    if summary is None and tier != "random" and not strict_mode:
         try:
             from src.services.kronos.new_listing_prior import prior_forecast
 
@@ -1181,7 +1224,7 @@ def predict_ohlc(
 
     if not summary:
         if error_out is not None:
-            hints = [engine_error, prior_error]
+            hints = [panel_error, random_error, engine_error, prior_error]
             error_out["reason"] = "；".join(h.strip() for h in hints if h and h.strip()) or "prediction_unavailable"
         return None
 
@@ -1247,7 +1290,7 @@ def predict_ohlc(
             # 幅度收缩只对引擎档生效：面板档最优方向相反；新股先验本身就是样本中位数，
             # 再收缩会把「同阶段真实分布」压成凭空捏造的窄区间。
             band_calibration=(
-                source not in ("panel", "listing-prior") or NEXT_DAY_BAND_SCOPE_ALL
+                source not in ("panel", "listing-prior", "random") or NEXT_DAY_BAND_SCOPE_ALL
             ),
             skip_price_limit=prior_no_limit,
             band_meta_out=band_meta,
@@ -1272,7 +1315,7 @@ def predict_ohlc(
         )
 
         impact = resolve_category_impact(assessment, code)
-        if impact and source != "listing-prior" and _four_price_mode != "raw":
+        if impact and source not in ("listing-prior", "random") and _four_price_mode != "raw":
             applied_bias_pct = category_bias_pct(assessment, code)
             if applied_bias_pct and None not in (display_open, display_high, display_low, display_close):
                 factor = 1.0 + applied_bias_pct / 100.0
@@ -1297,10 +1340,10 @@ def predict_ohlc(
         if display_close is not None and prev_close else _num("next_day_change_pct")
     )
     if assessment and impact:
-        if source == "listing-prior":
+        if source in ("listing-prior", "random"):
             category_consistency = {
                 "status": "skipped",
-                "reason": "listing_prior_source",
+                "reason": f"{source.replace('-', '_')}_source",
                 "category_code": impact.get("category_code"),
             }
         else:
@@ -1389,13 +1432,18 @@ def predict_ohlc(
             )
             if source == "listing-prior" and prior_meta
             else (
-                "显示四价为**融合口径**：以 Kronos 原始首根 bar 为基准"
-                "（连板/涨停标的改用含近期漂移的路径校准值，见 fusion.base_source），"
-                "叠加多维市场与新闻的方向修正（幅度以 ATR% 为量纲），"
-                "并按该股板块涨跌停裁剪到 [跌停, 涨停]。"
-                "model_raw_* 为模型原始、calibrated_* 为旧收敛口径、raw_* 为路径校准值，"
-                "均只作对照与回滚，不再作为展示口径。"
-                "模型对次日幅度信息量有限（实测 MAPE≈随机游走），不构成精度承诺。"
+                "随机游走口径（random）：以最近收盘为基准，按 EWMA 波动率生成次日随机路径；"
+                "仅供基线对照，不构成交易依据。"
+                if source == "random"
+                else (
+                    "显示四价为**融合口径**：以 Kronos 原始首根 bar 为基准"
+                    "（连板/涨停标的改用含近期漂移的路径校准值，见 fusion.base_source），"
+                    "叠加多维市场与新闻的方向修正（幅度以 ATR% 为量纲），"
+                    "并按该股板块涨跌停裁剪到 [跌停, 涨停]。"
+                    "model_raw_* 为模型原始、calibrated_* 为旧收敛口径、raw_* 为路径校准值，"
+                    "均只作对照与回滚，不再作为展示口径。"
+                    "模型对次日幅度信息量有限（实测 MAPE≈随机游走），不构成精度承诺。"
+                )
             )
         ),
     }
@@ -2469,18 +2517,22 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
     consistency_items: Dict[str, Dict[str, Any]] = {}
     panel_used = 0
     engine_used = 0
+    random_used = 0
     failed: List[str] = []
+    # 评分卡也归「次日预测链路」：按系统设置的单一口径取数，严格不混用其他口径。
+    # Kronos 成本高，仍只覆盖面板重点集；未进入面板集合的标的不再静默改用引擎。
+    from src.services.kronos.forecast_mode import MODE_KRONOS, get_forecast_mode
+
+    forecast_mode = get_forecast_mode()
     for code in codes:
         row = quant_universe.get(code)
         ladder_row = ladder_by_code.get(code)
-        tier = "panel" if code in panel_codes else "engine"
-        pred = predict_ohlc(
-            code, tier=tier, collect_engine=True, assessment=assessment,
-            record_ledger=True,
-        )
-        if pred is None and tier == "panel":
+        if forecast_mode == MODE_KRONOS and code not in panel_codes:
+            # 严格 Kronos 口径：未进入面板重点集的标的不再静默改用引擎。
+            pred = None
+        else:
             pred = predict_ohlc(
-                code, tier="engine", collect_engine=True, assessment=assessment,
+                code, tier="auto", collect_engine=False, assessment=assessment,
                 record_ledger=True,
             )
         if pred is not None and not pred.get("prev_close"):
@@ -2490,6 +2542,8 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
             failed.append(code)
         elif pred.get("source") == "panel":
             panel_used += 1
+        elif pred.get("source") == "random":
+            random_used += 1
         else:
             engine_used += 1
         if pred is not None:
@@ -2530,6 +2584,7 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
             "total": len(items),
             "prediction_panel": panel_used,
             "prediction_engine": engine_used,
+            "prediction_random": random_used,
             "prediction_missing": len(failed),
             "fundamental_covered": len(funds),
         },

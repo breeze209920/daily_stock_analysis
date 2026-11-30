@@ -57,6 +57,30 @@ export interface JiayiLiveDynamic {
 }
 
 /** 当天涨跌预判（以动态预估收盘对昨收的偏离为准；不是固定预测） */
+/** 「最近 3 期」预测精度摘要（后端按全市场最近 3 个目标日统计） */
+export interface FourPriceRecentAccuracy {
+  /** 参与统计的期数（最近 N 个目标日，默认 3；台账不足时为实际天数） */
+  periods: number;
+  /** 参与统计的目标日（倒序，最新在前） */
+  targetDates?: string[];
+  /** 已核对并参与精度统计的期数 */
+  verified: number;
+  /** 有预测但还没回填实际值的期数 */
+  pending: number;
+  /** 停牌/退市等无法核对的期数 */
+  unavailable?: number;
+  /** 除权/行情错位被剔除出精度统计的期数 */
+  excludedQuality?: number;
+  /** 四档定级计数（未核对的期数不计入） */
+  grades?: Partial<Record<'精准' | '标准' | '偏离' | '错误', number>> | null;
+  /** 收盘价 MAPE（%），无已核对样本时为 null */
+  mapeClosePct?: number | null;
+  /** 收盘偏离 ≤1% 的命中率（%），无已核对样本时为 null */
+  hit1Pct?: number | null;
+  /** 收盘落在预测区间 [rangeLow, rangeHigh] 的比例（%），无区间样本时为 null */
+  rangeCoveragePct?: number | null;
+}
+
 /** 「四价强弱榜」的一行：预测四价 + 预期涨跌幅（口径见后端 ledger_four_price_rank） */
 export interface FourPriceRankItem {
   stockCode: string;
@@ -94,6 +118,16 @@ export interface FourPriceRankItem {
   devClosePct?: number | null;
   devHighPct?: number | null;
   devLowPct?: number | null;
+  /** 该股最近 3 期的预测精度摘要；台账里没有记录时为 null */
+  recentAccuracy?: FourPriceRecentAccuracy | null;
+  /** 三口径全样本百分位（0~100）：开了哪一列就代表该口径的「名次位置」，可跨口径对照 */
+  pctPrevClose?: number | null;
+  pctOpenToClose?: number | null;
+  pctLowToClose?: number | null;
+  /** 综合强度 = 可用口径百分位的等权平均（0~100）；缺字段的口径不参与 */
+  compositeScore?: number | null;
+  /** 综合名次（1 起，按 compositeScore 降序，在全量样本内排名） */
+  compositeRank?: number | null;
 }
 
 export type FourPriceSelfCheckLevel = 'ok' | 'warn' | 'fail';
@@ -189,10 +223,20 @@ export interface FourPriceRank {
    * 与 `cohortSize` 的差值 = 该口径下无法排名（字段缺失）的只数，用于核对覆盖率。
    */
   rankedSize?: number | null;
+  /** 本次生效的精度口径：all=全收；high=只保留近 3 期准确率/精准率都达标的票 */
+  accuracy?: FourPriceAccuracyFilter | null;
+  /** 高精度门槛说明（后端下发），面板直接展示，避免前端另写一套口径 */
+  accuracyRule?: string | null;
+  /** 高精度过滤剔除的只数（可排名样本里不达标的部分） */
+  accuracyExcluded?: number | null;
+  /** 高精度过滤后仍可排名的只数（开启过滤时有意义） */
+  accuracyFilteredSize?: number | null;
   /** 该目标日里被 strict 口径排除掉的只数（兜底 + 未标档） */
   excludedFallback?: number | null;
   /** 全市场分母（全量四价文件声明的 universe）；文件缺失时为 0 */
   universeSize?: number | null;
+  /** 各口径的有效样本量（键为 prevClose/openToClose/lowToClose），用于说明百分位分母 */
+  basisSizes?: Record<string, number> | null;
   /** 合并样本 / universe 的覆盖率（%）；universe 未知时为 null */
   coveragePct?: number | null;
   /** 台账里最新的目标日（可能只是盘中监控小批次） */
@@ -219,7 +263,20 @@ export interface FourPriceRank {
   selfCheck?: FourPriceSelfCheck | null;
 }
 
-export type FourPriceRankBasis = 'prev_close' | 'open_to_close' | 'low_to_close';
+export type FourPriceRankBasis =
+  | 'prev_close'
+  | 'open_to_close'
+  | 'low_to_close'
+  /** 三口径百分位等权平均（0~100）：与单口径榜共用同一份全量样本，可跨口径比较 */
+  | 'composite';
+
+/**
+ * 精度口径：`all` 全收；`high` 只要近 3 期「准确率 + 精准率」都达标的票。
+ *
+ * 门槛由后端下发（`FourPriceRank.accuracyRule`），前端只负责展示，
+ * 避免「面板说一套、后端筛一套」。
+ */
+export type FourPriceAccuracyFilter = 'all' | 'high';
 
 /**
  * 「四价强弱榜」：从生产台账里取四价最优涨幅 / 最差跌幅前 N。
@@ -234,6 +291,7 @@ export const getFourPriceRank = async (
     limit?: number;
     tier?: FourPriceTier;
     basis?: FourPriceRankBasis;
+    accuracy?: FourPriceAccuracyFilter;
   } = {},
 ): Promise<FourPriceRank> => {
   const { data } = await apiClient.get('/api/v1/jiayi-score/four-price-rank', {
@@ -242,6 +300,7 @@ export const getFourPriceRank = async (
       ...(params.limit ? { limit: params.limit } : {}),
       ...(params.tier && params.tier !== 'all' ? { tier: params.tier } : {}),
       ...(params.basis ? { basis: params.basis } : {}),
+      ...(params.accuracy && params.accuracy !== 'all' ? { accuracy: params.accuracy } : {}),
     },
     silent: true,
   });
@@ -261,12 +320,14 @@ export const fourPriceRankCsvUrl = (
   targetDate?: string | null,
   tier?: FourPriceTier | null,
   basis?: FourPriceRankBasis | null,
+  accuracy?: FourPriceAccuracyFilter | null,
 ): string => {
   const params = new URLSearchParams();
   if (targetDate) params.set('target_date', targetDate);
   if (tier && tier !== 'all') params.set('tier', tier);
   // 默认口径（前收→收）不写进 URL，保持旧下载链接契约不变
   if (basis && basis !== 'prev_close') params.set('basis', basis);
+  if (accuracy && accuracy !== 'all') params.set('accuracy', accuracy);
   const query = params.toString();
   return `/api/v1/jiayi-score/four-price-rank.csv${query ? `?${query}` : ''}`;
 };

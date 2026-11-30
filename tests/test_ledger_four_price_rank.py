@@ -119,6 +119,157 @@ def test_rank_fails_open_when_ledger_missing(monkeypatch, tmp_path):
     assert rank_mod._classify_ledger_error(FileNotFoundError("x")) == rank_mod.LEDGER_MISSING
 
 
+def _accuracy_ledger(tmp_path, monkeypatch):
+    """最近 3 期精度摘要用的台账：3 个最新目标日 + 1 个窗口外日期。"""
+    path = tmp_path / "recent_accuracy.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE next_day_forecasts (
+            stock_code TEXT, stock_name TEXT, target_date TEXT, predicted_at TEXT,
+            anchor_close REAL, pred_open REAL, pred_high REAL, pred_low REAL, pred_close REAL,
+            model_raw_amplitude_pct REAL, prob_up REAL, engine_tier TEXT, unavailable_reason TEXT,
+            dev_close_pct REAL, dev_high_pct REAL, dev_low_pct REAL,
+            actual_close REAL, range_low REAL, range_high REAL, actual_quality_reason TEXT
+        );
+        """
+    )
+    columns = (
+        "stock_code, stock_name, target_date, predicted_at, anchor_close,"
+        " pred_open, pred_high, pred_low, pred_close, model_raw_amplitude_pct, prob_up,"
+        " engine_tier, unavailable_reason, dev_close_pct, dev_high_pct, dev_low_pct,"
+        " actual_close, range_low, range_high, actual_quality_reason"
+    )
+    rows = [
+        # 10-21：最新一批还没回填实际值 → 待核对
+        ("600001", "甲", "2026-10-21", "2026-10-20T20:31:00", 10.0, 10.0, 10.5, 9.5, 10.0,
+         3.0, 70.0, "engine", None, None, None, None, None, 9.5, 10.5, None),
+        # 10-20：预测 10 / 实际 10.05（-0.50%）→ 精准，且落在区间内
+        ("600001", "甲", "2026-10-20", "2026-10-19T20:31:00", 10.0, 10.0, 10.2, 9.9, 10.0,
+         3.0, 70.0, "engine", None, -0.498, None, None, 10.05, 9.9, 10.2, None),
+        # 10-19：预测 10 / 实际 9.0（+11.11%）→ 错误，且落在区间外
+        ("600001", "甲", "2026-10-19", "2026-10-18T20:31:00", 10.0, 10.0, 10.5, 9.5, 10.0,
+         3.0, 70.0, "engine", None, 11.111, None, None, 9.0, 9.5, 10.5, None),
+        # 10-18：窗口外，不应进入最近 3 期
+        ("600001", "甲", "2026-10-18", "2026-10-17T20:31:00", 10.0, 10.0, 10.5, 9.5, 10.0,
+         3.0, 70.0, "engine", None, -0.1, None, None, 10.01, 9.5, 10.5, None),
+        # 只有最新一批，历史两个目标日无记录：periods 仍按全市场 3 期口径
+        ("600002", "乙", "2026-10-21", "2026-10-20T20:31:00", 20.0, 20.0, 20.5, 19.5, 20.0,
+         3.0, 60.0, "engine", None, None, None, None, None, 19.5, 20.5, None),
+    ]
+    conn.executemany(f"INSERT INTO next_day_forecasts ({columns}) VALUES ({','.join('?' * 20)})", rows)
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+    return path
+
+
+def test_recent_accuracy_summarizes_latest_three_target_days(tmp_path, monkeypatch):
+    _accuracy_ledger(tmp_path, monkeypatch)
+    from src.services.kronos.next_day_ledger import recent_accuracy_by_code
+
+    item = recent_accuracy_by_code(["600001"])["600001"]
+    assert item["periods"] == 3
+    assert item["target_dates"] == ["2026-10-21", "2026-10-20", "2026-10-19"]
+    assert item["pending"] == 1
+    assert item["verified"] == 2
+    assert item["grades"] == {"精准": 1, "标准": 0, "偏离": 0, "错误": 1}
+    assert item["mape_close_pct"] == pytest.approx((0.498 + 11.111) / 2, abs=0.01)
+    assert item["hit_1pct"] == 50.0
+    assert item["range_coverage_pct"] == 50.0
+    # 窗口内只有最新一批的票：仍标 3 期，未记录的两个目标日不算待核对
+    only_latest = recent_accuracy_by_code(["600002"])["600002"]
+    assert only_latest["periods"] == 3 and only_latest["pending"] == 1
+    assert only_latest["verified"] == 0 and only_latest["mape_close_pct"] is None
+
+
+def _high_accuracy_ledger(tmp_path, monkeypatch):
+    """高精度过滤用台账：3 只梯度不同的票 + 1 只样本不足的票，同一 3 个目标日。
+
+    预测收盘与锚点都取 10.0（中性死区），因此定级只看收盘偏离：
+      · 600011：0.5% / 0.5% / 2% → 精准 / 精准 / 标准 → 准确率 100%、精准率 66.7%
+      · 600012：2% × 3 → 标准 ×3 → 准确率 100%、精准率 0%（幅度可用但从不「精准」）
+      · 600013：0.5% / 10% / 10% → 精准 / 错误 / 错误 → 两个率都只有 33.3%
+      · 600014：仅 1 期可核对 → 样本不足
+    """
+    path = tmp_path / "high_accuracy.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE next_day_forecasts (
+            stock_code TEXT, stock_name TEXT, target_date TEXT, predicted_at TEXT,
+            anchor_close REAL, pred_open REAL, pred_high REAL, pred_low REAL, pred_close REAL,
+            model_raw_amplitude_pct REAL, prob_up REAL, engine_tier TEXT, unavailable_reason TEXT,
+            dev_close_pct REAL, dev_high_pct REAL, dev_low_pct REAL,
+            actual_close REAL, range_low REAL, range_high REAL, actual_quality_reason TEXT
+        );
+        """
+    )
+    columns = (
+        "stock_code, stock_name, target_date, predicted_at, anchor_close,"
+        " pred_open, pred_high, pred_low, pred_close, model_raw_amplitude_pct, prob_up,"
+        " engine_tier, unavailable_reason, dev_close_pct, dev_high_pct, dev_low_pct,"
+        " actual_close, range_low, range_high, actual_quality_reason"
+    )
+
+    def row(code: str, day: str, actual: float) -> tuple:
+        return (
+            code, code, day, f"{day}T20:31:00", 10.0, 10.0, 10.5, 9.5, 10.0,
+            3.0, 70.0, "engine", None, (actual - 10.0) / 10.0 * 100.0, None, None,
+            actual, 9.5, 10.5, None,
+        )
+
+    days = ("2026-10-21", "2026-10-20", "2026-10-19")
+    rows = [
+        row("600011", days[0], 9.95), row("600011", days[1], 9.95), row("600011", days[2], 10.2),
+        row("600012", days[0], 10.2), row("600012", days[1], 10.2), row("600012", days[2], 10.2),
+        row("600013", days[0], 9.95), row("600013", days[1], 11.0), row("600013", days[2], 11.0),
+        row("600014", days[0], 9.95),
+    ]
+    conn.executemany(f"INSERT INTO next_day_forecasts ({columns}) VALUES ({','.join('?' * 20)})", rows)
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+    return path
+
+
+def test_rank_high_accuracy_filters_full_pool(tmp_path, monkeypatch):
+    """accuracy=high：在全量样本上判「近 3 期准确率 + 精准率」，而不是只筛榜单前 N。"""
+    _high_accuracy_ledger(tmp_path, monkeypatch)
+
+    out = rank_mod.rank(target_date="2026-10-21", limit=5, accuracy="high")
+
+    assert out["accuracy"] == "high"
+    assert out["accuracy_rule"] == rank_mod.HIGH_ACCURACY_RULE
+    # 只有 600011 同时满足「已核对 ≥2 期 + 准确率 ≥2/3 + 精准率 ≥1/2」
+    assert {it["stock_code"] for it in (*out["gainers"], *out["losers"])} == {"600011"}
+    assert out["accuracy_filtered_size"] == 1
+    assert out["accuracy_excluded"] == 3
+    # ranked_size / stats 仍是**未过滤**的全量口径：名次与「全市场分布」不能偷偷变成子集
+    assert out["ranked_size"] == 4
+    assert out["stats"]["n"] == 4
+    assert out["gainers"][0]["recent_accuracy"]["grades"] == {"精准": 2, "标准": 1, "偏离": 0, "错误": 0}
+
+    base = rank_mod.rank(target_date="2026-10-21", limit=5)
+    assert base["accuracy"] == "all"
+    assert {it["stock_code"] for it in (*base["gainers"], *base["losers"])} == {
+        "600011", "600012", "600013", "600014",
+    }
+    assert base["accuracy_filtered_size"] == 4
+
+
+def test_rank_attaches_recent_accuracy_to_each_row(tmp_path, monkeypatch):
+    _accuracy_ledger(tmp_path, monkeypatch)
+    out = rank_mod.rank(target_date="2026-10-20", limit=5)
+
+    assert out["gainers"][0]["stock_code"] == "600001"
+    acc = out["gainers"][0]["recent_accuracy"]
+    # 以榜单目标日为锚点向前取 3 期：不会把更新的 10-21 盘中批次算进来
+    assert acc["target_dates"] == ["2026-10-20", "2026-10-19", "2026-10-18"]
+    assert acc["periods"] == 3 and acc["verified"] == 3
+    assert acc["grades"]["精准"] == 2 and acc["grades"]["错误"] == 1
+
+
 def test_rank_reports_missing_when_schema_not_initialized(monkeypatch, tmp_path):
     """文件在但表还没建（空库）→ 同样属于「尚未生成」，不能落到读取失败。"""
     empty = tmp_path / "empty.db"
@@ -555,6 +706,49 @@ def test_rank_basis_matches_displayed_column(tmp_path, monkeypatch):
     assert rank_mod.rank(basis="whatever")["basis"] == "prev_close"
 
 
+def test_rank_composite_percentiles_are_comparable_across_bases(tmp_path, monkeypatch):
+    """综合口径：三口径各自全量百分位等权平均，名次跨口径可比（同一把尺子）。
+
+    构造三只票，让每条原始口径的强弱顺序都不同（n=3 时百分位 = 83.33 / 50 / 16.67）：
+      · 600101：前收→收最强、开→收居中、低→收最弱 → 综合 (83.33+50+16.67)/3 = 50.00
+      · 600102：开→收与低→收都最强、前收→收居中 → 综合 (50+83.33+83.33)/3 = 72.22
+      · 600103：前收→收最弱、开→收最弱、低→收居中 → 综合 (16.67+16.67+50)/3 = 27.78
+    综合排序应为 600102 → 600101 → 600103，与任何单一原始口径的排序都不同。
+    """
+    path = tmp_path / "composite.db"
+    _write_ledger(path, [
+        # code, name, target, predicted_at, anchor, open, high, low, close, amp, prob, tier...
+        ("600101", "前收最强", "2026-10-19", "2026-10-16T20:31:00",
+         10.0, 10.89, 11.1, 10.88, 11.0, 3.0, 60.0, "engine", None, None, None, None),
+        ("600102", "日内最强", "2026-10-19", "2026-10-16T20:31:00",
+         10.0, 10.0, 10.6, 9.9, 10.5, 3.0, 60.0, "engine", None, None, None, None),
+        ("600103", "两头最弱", "2026-10-19", "2026-10-16T20:31:00",
+         10.0, 10.1, 10.3, 10.05, 10.2, 3.0, 60.0, "engine", None, None, None, None),
+    ])
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+
+    out = rank_mod.rank(limit=3, basis="composite")
+
+    assert out["basis"] == "composite"
+    assert out["basis_sizes"] == {"prev_close": 3, "open_to_close": 3, "low_to_close": 3}
+    assert [it["stock_code"] for it in out["gainers"]] == ["600102", "600101", "600103"]
+    assert [it["composite_score"] for it in out["gainers"]] == [72.22, 50.0, 27.78]
+    assert [it["composite_rank"] for it in out["gainers"]] == [1, 2, 3]
+    # 同一行同时带三口径分位：这才是"跨口径可比较"的依据，而不是各自重算名次
+    by_code = {it["stock_code"]: it for it in out["gainers"]}
+    assert by_code["600101"]["pct_prev_close"] == 83.33
+    assert by_code["600101"]["pct_open_to_close"] == 50.0
+    assert by_code["600101"]["pct_low_to_close"] == 16.67
+    assert out["stats"]["basis"] == "composite"
+    assert out["stats"]["median_pct"] == 50.0
+
+    # 导出与榜单同源：按综合名次降序，并带综合列，便于在表格里复核
+    exported = rank_mod.export_rows(basis="composite")
+    assert [row["stock_code"] for row in exported["rows"]] == ["600102", "600101", "600103"]
+    assert exported["rows"][0]["composite_rank"] == 1
+    assert exported["basis_sizes"] == {"prev_close": 3, "open_to_close": 3, "low_to_close": 3}
+
+
 def test_self_check_reports_open_low_coverage(tmp_path, monkeypatch):
     """开→收 / 低→收 的覆盖率必须在全量可用行上核验；缺失要给 warn。"""
     import datetime as dt
@@ -860,7 +1054,7 @@ def test_rank_returns_market_distribution_and_board_aggregate(tmp_path, monkeypa
     assert stats["low_to_close_median_pct"] == pytest.approx(3.06, abs=0.02)
     assert 0.0 <= stats["fill_prob_median"] <= 1.0
     assert stats["amplitude_median_pct"] > 0
-    assert stats["tier_counts"] == {"engine": 2, "kronos": 1, "fallback": 1}
+    assert stats["tier_counts"] == {"engine": 2, "kronos": 1, "random": 0, "fallback": 1}
     # 榜单聚合只统计本次回传的 TOP2，与 gainers / losers 同一批行
     assert stats["top_n"] == 2
     assert stats["gainers_median_pct"] == pytest.approx(7.5, abs=1e-9)

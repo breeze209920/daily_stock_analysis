@@ -82,6 +82,7 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
 
     ledger_path = tmp_path / "ledger.db"
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(ledger_path))
+    monkeypatch.setenv("FORECAST_ENGINE_MODE", "engine")
     monkeypatch.setattr(ndl, "_market_codes", lambda **_: ["600048", "000001", "300750"])
     monkeypatch.setattr(ndl, "_market_of", lambda code: "cn")
 
@@ -128,6 +129,7 @@ def test_market_retention_skips_unfinished_anchor(tmp_path, monkeypatch):
     import types
 
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "ledger2.db"))
+    monkeypatch.setenv("FORECAST_ENGINE_MODE", "engine")
     monkeypatch.setattr(ndl, "_market_codes", lambda **_: ["600048"])
     monkeypatch.setattr(ndl, "_anchor_is_unfinished", lambda anchor_day, market="cn": True)
 

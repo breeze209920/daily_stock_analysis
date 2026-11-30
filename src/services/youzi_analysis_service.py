@@ -17,8 +17,8 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_YOUZI_DATA_URL = "https://jiayiai.vip/youzi/youzi_data.js"
-DEFAULT_SIMU_HOLDINGS_URL = "https://jiayiai.vip/youzi/simu_holdings.js"
+# 阿里云站点（jiayiai.vip）已停用：默认只读本地快照 data/youzi/，不再发起远程请求。
+# 如需接入新的远程数据源，显式配置 YOUZI_DATA_URL / YOUZI_SIMU_HOLDINGS_URL（两者需同时配置）。
 DEFAULT_CACHE_SECONDS = 1800
 
 _CACHE_LOCK = threading.Lock()
@@ -446,14 +446,13 @@ def _load_payload(force: bool = False, *, allow_fetch: bool = True) -> Dict[str,
             return cached
 
     try:
-        if allow_fetch:
-            youzi_url = (os.getenv("YOUZI_DATA_URL") or DEFAULT_YOUZI_DATA_URL).strip()
-            simu_url = (
-                os.getenv("YOUZI_SIMU_HOLDINGS_URL") or DEFAULT_SIMU_HOLDINGS_URL
-            ).strip()
+        youzi_url = (os.getenv("YOUZI_DATA_URL") or "").strip()
+        simu_url = (os.getenv("YOUZI_SIMU_HOLDINGS_URL") or "").strip()
+        if allow_fetch and youzi_url and simu_url:
             youzi_text = _fetch_text(youzi_url, "youzi_data.js")
             simu_text = _fetch_text(simu_url, "simu_holdings.js")
         else:
+            # 默认路径：仅本地快照，不访问任何远程站点
             youzi_text = _load_local_text("youzi_data.js")
             simu_text = _load_local_text("simu_holdings.js")
             if not youzi_text or not simu_text:

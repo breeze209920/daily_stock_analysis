@@ -144,6 +144,35 @@ KPI（n=3，§8 有样本量声明）：
   分布与名次共用同一批 `rankable` 行和同一个 `sort_key`，切口径时不会出现「名次按 A 排、
   分布按 B 算」的错位；`top_n` 只统计实际回传的前 N 行。前端在样本/口径说明下新增一行紧凑汇总
   （悬停看完整明细），旧后端不返回 `stats` 时整行不渲染。
+- **跨口径可比较名次与「综合强度」（2026-11-24）**：三条原始口径（前收→收 / 开→收 / 低→收）
+  各自先在全量样本内归一成百分位（`(升序平均名次 − 0.5) / N × 100`，同值取平均名次），
+  再等权平均得到 `composite_score`（0~100）与 `composite_rank`；`basis=composite` 时按综合分排序。
+  `rank()` 与 CSV 导出的每一行都带 `pct_prev_close` / `pct_open_to_close` / `pct_low_to_close`，
+  响应新增 `basis_sizes`（各口径有效样本量）。这样「开→收第 1」与「低→收第 1」不再是两个不相干的
+  数字：单口径榜行内也能读到同一把尺子下的综合分与综合名次，跨口径可直接对照。
+  前端默认展示「综合 全口径」，单口径榜行内保留综合分徽标；三口径有效样本量可能不同
+  （缺预测开盘/最低价的票会少算），比较的是名次位置而不是原始涨幅。
+  综合榜行内**并列展示「低→收」原始涨幅**（`low_to_close_pct`，窄屏 `<640px` 隐藏），
+  只随行展示、不参与综合排序——综合分是 0~100 的百分位均值，看不出买点路径的原始幅度，
+  补这一条便于与 T+0 预LC 直接对照；综合名次仍只由 `composite_score` 决定。
+- **行内「最近 3 期」精度摘要（2026-11-24）**：`rank()` 返回的 `gainers` / `losers` 每行新增
+  `recent_accuracy`——以榜单 `target_date` 为锚点向前取**全市场最近 3 个目标日**（不会把更新的
+  盘中监控小批次算进来），按 `grade_row` 定级后统计 `periods` / `verified` / `pending` /
+  `unavailable` / `excluded_quality` / `grades`（精准/标准/偏离/错误）/ `mape_close_pct` /
+  `hit_1pct` / `range_coverage_pct`。每票同一目标日仍只认最新一次写入；除权/行情错位行
+  不计入精度统计。前端只在行内放「3期 + 非零档位计数」（如 `3期 准1 错1`，零值档位省略，
+  不新增行高，窄屏 `<640px` 隐藏），MAPE、≤1%、区间覆盖、完整四档计数与目标日区间收进悬停；
+  台账无记录时该行不渲染摘要。
+  精度读取失败 fail-open，不影响排名与导出。
+- **「只看高精度」过滤（2026-11-24）**：面板新增开关，开启后 `rank(accuracy='high')` 只在
+  近 3 期「已核对 ≥ 2 期 + 准确率（精准+标准）/已核对 ≥ 2/3 + 精准率（精准）/已核对 ≥ 1/2」
+  的标的里排名（门槛常量 `HIGH_ACCURACY_*`，文案由响应 `accuracy_rule` 下发，前端不另写一套）。
+  判定在**全量样本**上完成再截 TOP N，不是只筛榜单前几行——精度高的票与涨幅最高的票几乎不重合，
+  只筛前 N 常会只剩 0~1 行。`ranked_size` / `stats` / `composite_rank` 仍按未过滤全量样本，
+  响应另给 `accuracy_excluded`（剔除只数）与 `accuracy_filtered_size`（可排名只数）。
+  CSV 导出同样支持 `accuracy=high`，并新增 `recent_verified` / `recent_precise_pct` /
+  `recent_accurate_pct` 三列便于离线复核。全市场精度摘要按「台账签名 + 目标日」缓存
+  （约 1s，rank / 导出共用），代码查询按 400 只分块，避开老版本 SQLite 的 999 个绑定变量上限。
 - **默认目标日必须全市场口径（2026-10-31）**：候选日 = 台账目标日 ∪ 全量文件目标日，按日期倒序取第一个
   「台账可用代码 ∪ 文件代码」达到 `universe × 90%` 的日期；全都不达标才退回台账最新日。
   这样盘中 T+0 监控为少量标的（如 28 只）写入的下一目标日，不会再把 5000+ 只的榜单缩成监控池小样本。
@@ -241,20 +270,25 @@ KPI（n=3，§8 有样本量声明）：
   `coverage.degraded_codes` 逐只列出 `{code, board, age, sample}`。若 `degraded_codes` 出现
   20 根以上的票，说明本地引擎链路有回归，应先查引擎而不是接受先验结果。
 
-## 11. 引擎层级与兜底策略（2026-10-30）
+## 11. 引擎层级与单一口径（2026-10-30，2026-11-24 更新）
 
-- **引擎层级**：
-  - Tier 1 `kronos`：Kronos 大模型时序外推（`src/services/kronos/service.py`，需 torch）。
-  - Tier 2 `engine`：本地确定性引擎（`deterministic.py` `engine_forecast`，`engine-v3`），
-    **系统默认兜底**：Kronos 不可用或 `fast_only` 时 `deterministic_forecast` 直接走本档。
-- **Tier 3 已移除**：原「最简 EWMA 兜底」（`fallback-v1`）不再参与预测链路；
-  本地引擎失败时直接返回失败，不再产出无方向能力的随机游走结果。
-  `fallback_forecast` 仅保留实现用于历史 A/B 与回滚，业务链路不得调用。
+- **系统设置「次日预测口径」`FORECAST_ENGINE_MODE`（2026-11-24 起）**：三选一，单选且严格，
+  作用于详情页预测、全量四价、次日台账与夜间全盘留存：
+  - `kronos`：Tier 1 Kronos 大模型时序外推（`src/services/kronos/service.py`，需 torch），默认值；
+  - `engine`：Tier 2 本地确定性引擎（`deterministic.py` `engine_forecast`，`engine-v3`）；
+  - `random`：EWMA 波动率随机游走基线（`fallback_forecast`，`fallback-v1`），仅作基线对照。
+- **严格不回退**：选中口径不可用时直接返回失败/缺失，不再静默改用其他口径；
+  旧行为中的「面板失败自动降级 engine」「引擎失败自动落 listing-prior」只保留给
+  显式传入档位的脚本与测试，生产链路统一走 `tier="auto"`。
+- **旧开关兼容**：未配置 `FORECAST_ENGINE_MODE` 时，`KRONOS_NEXT_DAY_FOURPRICE_TIER=engine`
+  仍可作为回滚开关；一旦配置新键，新键优先。
 - **策略配置**（`engine_policy.py`）：`ALLOWED_ENGINES = ("kronos", "engine")`；
-  `FORECAST_FALLBACK_ENGINE` 不再读取，兜底档固定为 `engine`；
-  状态文件中历史遗留的 `active_engine="fallback"` 会自动按 `engine` 继续（不回落 Kronos）。
+  `FORECAST_FALLBACK_ENGINE` 不再读取。
 - **不是引擎档的降级层**：`listing-prior`（§10，新股统计先验）仍保留，
   仅用于全量覆盖审计的 `degraded` 区分，不参与引擎优先级与降级判定。
+- **`fast_only`**：选择 `kronos` 时浏览态快速预览不再降级引擎，而是明确提示打开详情页等待完整预测。
+- **夜间全市场留存**：`run_market_retention` 单选口径执行；`kronos` 因逐只全市场推理成本过高
+  （约 37s/只）会明确跳过并告警，需要全盘留存请选择 `engine` 或 `random`。
 
 ## 12. 前置类目影响评估（2026-11-06）
 

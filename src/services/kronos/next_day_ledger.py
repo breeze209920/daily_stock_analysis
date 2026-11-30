@@ -224,7 +224,7 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     confidence    REAL,
     range_low     REAL, range_high REAL,
     range_risk    TEXT,
-    engine_tier   TEXT,               -- 预测来源层级：kronos(Tier1) / engine(Tier2，系统默认兜底)
+    engine_tier   TEXT,               -- 预测口径：kronos / engine / random（系统设置单选）
     validation_status TEXT,           -- 入库校验状态：passed / warning / failed / pending / skipped
     prob_up       REAL,               -- 次日收涨概率（%，展示口径；启用校准时为校准后值）
     prob_raw      REAL,               -- 校准前的原始概率（%），供再拟合与回滚归因
@@ -500,6 +500,18 @@ def ensure_schema() -> None:
     """
     conn = _connect()
     conn.close()
+
+
+def _connect_readonly() -> sqlite3.Connection:
+    """只读连接：不建表、不补列、不改文件 mtime。
+
+    榜单快照缓存按「台账文件版本」失效，若读精度摘要时走 :func:`_connect`，
+    ``executescript(_SCHEMA)`` / ``_ensure_columns`` 会刷新文件时间戳，导致每次请求都
+    重新全量扫榜；老库缺少索引列时还会直接抛错。这里显式用 ``mode=ro``。
+    """
+    conn = sqlite3.connect(f"{_ledger_path().as_uri()}?mode=ro", uri=True, timeout=5)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
 def _iso_day(value: Any) -> Optional[str]:
@@ -2601,6 +2613,144 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
     return result
 
 
+#: 「最近 N 期」精度的默认期数（四价强弱榜行内摘要用）
+RECENT_ACCURACY_PERIODS = 3
+
+#: 单次 IN 查询的代码块大小：老版本 SQLite 绑定变量上限 999，
+#: 全市场（5000+ 只）必须分块，否则查询直接失败。
+_CODE_QUERY_CHUNK = 400
+
+
+def recent_accuracy_by_code(
+    codes: List[str],
+    *,
+    periods: int = RECENT_ACCURACY_PERIODS,
+    anchor_date: Optional[str] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """批量计算每只票「最近 N 期」的预测精度摘要（只读，供榜单行内展示）。
+
+    期数口径：取台账里**全市场最近 N 个目标日**，而不是每只票各自最近 N 行——
+    这样横向比较时所有票看的是同一批交易日，不会出现「某票停牌后拿更早的行情充近 3 期」。
+
+    传入 ``anchor_date`` 时以该目标日为锚点向前取（榜单应传当前榜的目标日），
+    避免把更新但未成批的盘中批次算进「最近 3 期」。
+
+    每只票的同一目标日只取**最新一次写入**（与榜单排名口径一致），随后按
+    :func:`grade_row` 定级并统计：四档计数、待核对 / 停牌、收盘 MAPE、≤1% 命中率、
+    区间覆盖率。除权/行情错位的行（:func:`_is_quality_excluded`）不参与精度统计。
+
+    返回 ``{code: {...}}``；窗口内没有任何记录的票不出现在结果里。
+    读表失败直接抛给调用方（榜单侧会 fail-open，不影响排名）。
+    """
+    wanted = {_canonical_code(code) for code in codes if str(code or "").strip()}
+    if not wanted:
+        return {}
+    size = max(1, int(periods))
+    anchor = str(anchor_date)[:10] if anchor_date else None
+    conn = _connect_readonly()
+    try:
+        if anchor:
+            day_rows = conn.execute(
+                "SELECT DISTINCT target_date FROM next_day_forecasts "
+                "WHERE target_date <= ? ORDER BY target_date DESC",
+                (anchor,),
+            ).fetchall()
+        else:
+            day_rows = conn.execute(
+                "SELECT DISTINCT target_date FROM next_day_forecasts "
+                "ORDER BY target_date DESC"
+            ).fetchall()
+        # 归一化到 YYYY-MM-DD 后再去重并截取 N 期：个别老行 target_date 带时间后缀，
+        # 直接对原始值 DISTINCT 会把同一天算成两期。
+        target_days: List[str] = []
+        seen_days = set()
+        for row in day_rows:
+            day = str(row[0] or "")[:10]
+            if day and day not in seen_days:
+                seen_days.add(day)
+                target_days.append(day)
+        target_days = target_days[:size]
+        if not target_days:
+            return {}
+        day_marks = ",".join("?" * len(target_days))
+        rows: List[Dict[str, Any]] = []
+        # 全市场一次要 5000+ 个代码（四价强弱榜的高精度过滤），而老版本 SQLite 的
+        # 绑定变量上限只有 999：直接拼一个超长 IN 会整条查询失败，榜单静默变空。
+        # 按代码分块查询再合并；同一代码只会落在一个块里，顺序语义不变。
+        ordered_codes = sorted(wanted)
+        for start in range(0, len(ordered_codes), _CODE_QUERY_CHUNK):
+            chunk = ordered_codes[start:start + _CODE_QUERY_CHUNK]
+            code_marks = ",".join("?" * len(chunk))
+            rows.extend(
+                dict(row)
+                for row in conn.execute(
+                    f"SELECT * FROM next_day_forecasts WHERE stock_code IN ({code_marks}) "
+                    f"AND target_date IN ({day_marks}) "
+                    "ORDER BY stock_code ASC, target_date DESC, predicted_at DESC",
+                    [*chunk, *target_days],
+                ).fetchall()
+            )
+    finally:
+        conn.close()
+
+    # 同一 (code, target_date) 只认最新写入（SQL 已按 predicted_at 倒序）
+    newest: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for row in rows:
+        code = _canonical_code(row.get("stock_code"))
+        day = str(row.get("target_date") or "")[:10]
+        if not code or not day:
+            continue
+        newest.setdefault(code, {}).setdefault(day, row)
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for code, by_day in newest.items():
+        grades = {"精准": 0, "标准": 0, "偏离": 0, "错误": 0}
+        pending = unavailable = excluded = 0
+        ape: List[float] = []
+        covered = covered_n = 0
+        for day in target_days:
+            row = by_day.get(day)
+            if row is None:
+                continue
+            # 无面板档时基准价退回 pred_*，同时把偏离按「预测 vs 实际」重算，
+            # 避免老行 dev_close_pct 为空导致有实际值却定不了级。
+            _apply_baseline(row, None)
+            if str(row.get("unavailable_reason") or "").strip():
+                unavailable += 1
+                continue
+            actual = row.get("actual_close")
+            if actual is None or float(actual) <= 0:
+                pending += 1
+                continue
+            if _is_quality_excluded(row):
+                excluded += 1
+                continue
+            grade = grade_row(row).get("grade")
+            if grade in grades:
+                grades[grade] += 1
+            pred = _baseline_price(row, "close")
+            if pred is None:
+                continue
+            ape.append(abs(float(pred) - float(actual)) / float(actual) * 100.0)
+            low, high = row.get("range_low"), row.get("range_high")
+            if low is not None and high is not None:
+                covered_n += 1
+                covered += int(float(low) <= float(actual) <= float(high))
+        out[code] = {
+            "periods": len(target_days),
+            "target_dates": target_days,
+            "verified": len(ape),
+            "pending": pending,
+            "unavailable": unavailable,
+            "excluded_quality": excluded,
+            "grades": grades,
+            "mape_close_pct": round(sum(ape) / len(ape), 3) if ape else None,
+            "hit_1pct": round(sum(1 for x in ape if x <= 1.0) / len(ape) * 100.0, 2) if ape else None,
+            "range_coverage_pct": round(covered / covered_n * 100.0, 2) if covered_n else None,
+        }
+    return out
+
+
 # CSV 导出列（顺序固定，便于本地表格/脚本直接消费）
 _CSV_COLUMNS = [
     "stock_code", "stock_name", "as_of_date", "target_date", "market",
@@ -2871,7 +3021,7 @@ def run_market_retention(
     progress_every: int = 200,
     now: Any = None,
 ) -> Dict[str, Any]:
-    """跑一遍全市场（Tier 2 引擎）并写入台账；可重入，已存在的目标日自动跳过。
+    """按系统设置的单一口径跑一遍全市场并写入台账；可重入，已存在的目标日自动跳过。
 
     2026-10-30 变更：本路径此前**跳过** ``_finalize_display_prices`` 的分档加宽，
     导致全市场行 ``band_mode`` 全空、带宽比仅 1.06x。现在写入前统一调
@@ -2882,7 +3032,32 @@ def run_market_retention(
     if not codes:
         return {"success": False, "message": "仓库不可用或没有可用代码", "total": 0}
 
-    from src.services.kronos.deterministic import deterministic_forecast
+    from src.services.kronos.forecast_mode import (
+        MODE_ENGINE,
+        MODE_KRONOS,
+        MODE_RANDOM,
+        get_forecast_mode,
+    )
+
+    mode = get_forecast_mode()
+    if mode == MODE_KRONOS:
+        # 全盘留存要逐只跑完整模型（约 37s/只），Kronos 口径下全市场需数十小时，
+        # 不能作为夜间任务执行；按单选口径也不允许偷换成引擎，因此明确跳过并告警。
+        logger.warning(
+            "[NDL] 全盘留存跳过：当前口径为 Kronos，逐只全市场推理成本过高；"
+            "如需全盘留存请在系统设置切换到 engine 或 random。"
+        )
+        return {
+            "success": False,
+            "skipped": True,
+            "reason": "kronos_mode_full_market_retention_unsupported",
+            "message": "Kronos 口径不支持全市场夜间留存，请切换到 engine 或 random。",
+            "total": 0,
+        }
+    if mode == MODE_RANDOM:
+        from src.services.kronos.deterministic import fallback_forecast as _forecast
+    else:
+        from src.services.kronos.deterministic import deterministic_forecast as _forecast
 
     conn = _connect()
     try:
@@ -2898,7 +3073,7 @@ def run_market_retention(
     target_date = ""
     for index, code in enumerate(codes, start=1):
         try:
-            result = deterministic_forecast(code)
+            result = _forecast(code)
         except Exception as exc:  # noqa: BLE001 - 单只失败不影响全盘
             failed += 1
             logger.debug("[NDL] 全盘留存单只失败 %s: %s", code, exc)
@@ -2919,14 +3094,16 @@ def run_market_retention(
         summary = result.get("summary") or {}
         # 引擎档补「区间分档加宽」：本路径不走面板档的 _finalize_display_prices，
         # 不补就等于 v3 校准只标定不生效（线上 6 万余行 band_mode 全空的成因）。
-        anchor_close = _round(summary.get("last_close")) or 0.0
-        summary = _apply_band_calibration(summary, code=code, anchor_close=anchor_close)
-        # 引擎档补「收盘口径」：同一路径此前也绕过 KRONOS_NEXT_DAY_CLOSE_MODE，
-        # 模型收盘 MAPE 2.711% 输给昨收基线 2.649%（VER-1）。
-        summary = _apply_close_mode(summary, code=code, anchor_close=anchor_close)
-        # 引擎档补「高低振幅地板」：同路径此前也绕过 HIGH/LOW_FLOOR_PCT。
-        # 必须排在加宽与收盘口径之后——地板是最终包络下沿，先夹会被加宽结果覆盖。
-        summary = _apply_high_low_floor(summary, code=code, anchor_close=anchor_close)
+        # 这些标定只属于 engine 口径，Kronos / 随机口径不得套用。
+        if mode == MODE_ENGINE:
+            anchor_close = _round(summary.get("last_close")) or 0.0
+            summary = _apply_band_calibration(summary, code=code, anchor_close=anchor_close)
+            # 引擎档补「收盘口径」：同一路径此前也绕过 KRONOS_NEXT_DAY_CLOSE_MODE，
+            # 模型收盘 MAPE 2.711% 输给昨收基线 2.649%（VER-1）。
+            summary = _apply_close_mode(summary, code=code, anchor_close=anchor_close)
+            # 引擎档补「高低振幅地板」：同路径此前也绕过 HIGH/LOW_FLOOR_PCT。
+            # 必须排在加宽与收盘口径之后——地板是最终包络下沿，先夹会被加宽结果覆盖。
+            summary = _apply_high_low_floor(summary, code=code, anchor_close=anchor_close)
         if record_forecast(
             stock_code=code,
             stock_name=result.get("stock_name"),
@@ -2934,7 +3111,11 @@ def run_market_retention(
             target_date=target,
             summary=summary,
             market=market,
-            engine_tier=str(result.get("engine_tier") or result.get("model_type") or "engine"),
+            engine_tier=(
+                "random"
+                if mode == MODE_RANDOM
+                else str(result.get("engine_tier") or result.get("model_type") or mode)
+            ),
             # 写入来源审计：全盘留存先于 20:30 全量执行时，台账首写者会是本路径；
             # 落 source_path 后可直接区分「market-retention」与「fourprice-all」的行，
             # 避免展示值（全量产物）与台账值不同源却无从追溯。
@@ -2960,7 +3141,7 @@ def run_market_retention(
         "skipped_unfinished_anchor": skipped_unfinished,
         "failed": failed,
         "target_date": target_date,
-        "engine_tier": "engine",
+        "engine_tier": mode,
         "elapsed_seconds": round(elapsed, 1),
     }
     logger.info(

@@ -3,12 +3,15 @@ import useSWR from 'swr';
 import { AlertTriangle, Download, Maximize2, Minimize2, RefreshCw, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react';
 import { Tooltip } from '../common';
 import { cn } from '../../utils/cn';
+import { readPersistedFlag, writePersistedFlag } from '../../utils/persistedFlag';
 import {
   fourPriceRankCsvUrl,
   getFourPriceRank,
   type FourPriceRank,
   type FourPriceRankBasis,
   type FourPriceRankItem,
+  type FourPriceRecentAccuracy,
+  type FourPriceAccuracyFilter,
   type FourPriceSelfCheckLevel,
   type FourPriceTier,
 } from '../../api/jiayiScore';
@@ -25,6 +28,9 @@ const SELF_CHECK_LABEL: Record<FourPriceSelfCheckLevel, string> = {
   warn: '告警',
   fail: '未通过',
 };
+
+/** 「只看高精度」默认开启，并记住用户最后一次选择（关闭后下次仍保持全量）。 */
+const ACCURACY_HIGH_KEY = 'dsa_four_price_accuracy_high';
 
 interface FourPriceRankPanelProps {
   /**
@@ -60,6 +66,11 @@ const TIER_META: Record<string, { label: string; className: string; tip: string 
     className: 'border-amber-500/30 bg-amber-500/10 text-amber-500',
     tip: '面板档（Kronos）｜台账实测 close MAPE 4.9%、高低包住率 38%，仅作参考',
   },
+  random: {
+    label: '随机',
+    className: 'border-purple-500/30 bg-purple-500/10 text-purple-500',
+    tip: '随机游走口径｜按 EWMA 波动率随机生成次日路径，仅作基线对照',
+  },
   fallback: {
     label: '兜底',
     className: 'border-border/60 bg-surface/40 text-muted-text',
@@ -72,15 +83,17 @@ const UNKNOWN_TIER = {
   tip: '台账没写档位（老批次写入）｜预期涨幅按 (预测收盘−锚定价)/锚定价 计',
 };
 
-type GainDisplayMode = 'day-ohlc' | 'low-ohlc' | 'prev-close';
+type GainDisplayMode = 'composite' | 'day-ohlc' | 'low-ohlc' | 'prev-close';
 
 /**
- * 三种排序口径互相独立：开→收 / 低→收（预LC）/ 前收→收。
+ * 四种排序口径：综合强度 / 开→收 / 低→收（预LC）/ 前收→收。
  *
- * 每条榜单都在后端全量样本上按各自 basis 排序后再截取，前端不做二次重排；
- * 因此「开→收 TOP1」行里的低→收读数不能当低→收榜第一名用（两者是不同榜单）。
+ * 三条原始口径的「名次」不能直接比大小（开→收第 1 与低→收第 1 不是同一把尺子）。
+ * 后端把每条口径先归一成**该口径全样本百分位（0~100）**，再等权平均得到综合分：
+ * 综合榜与单口径榜都基于同一份全量样本，行内同时带三口径分位与综合名次，因此可跨口径对照。
  */
 const GAIN_MODE_BASIS: Record<GainDisplayMode, FourPriceRankBasis> = {
+  composite: 'composite',
   'day-ohlc': 'open_to_close',
   'low-ohlc': 'low_to_close',
   'prev-close': 'prev_close',
@@ -93,6 +106,48 @@ const EXPANDED_VISIBLE = 10;
 const formatPct = (value: number | null | undefined) => {
   if (value == null || !Number.isFinite(value)) return '--';
   return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
+};
+
+/** 精度摘要里的数值：不带正负号，缺失时显示 -- */
+const formatRate = (value: number | null | undefined, digits = 1) => (
+  value == null || !Number.isFinite(value) ? '--' : `${value.toFixed(digits)}%`
+);
+
+/**
+ * 行内「最近 3 期」精度摘要的悬停说明。
+ *
+ * 行内只放四档定级计数（极简，不撑高榜单），其余指标全部收进这里：
+ * 待核对 / 停牌、收盘 MAPE、≤1% 命中率、区间覆盖率，以及统计所用的目标日区间。
+ */
+const recentAccuracyTip = (acc: FourPriceRecentAccuracy) => {
+  const grades = acc.grades ?? {};
+  const dates = acc.targetDates ?? [];
+  const span = dates.length > 1 ? `${dates[dates.length - 1]} ~ ${dates[0]}` : dates[0];
+  return (
+    <div className="max-w-[280px] space-y-0.5">
+      <div className="font-bold">
+        {`最近 ${acc.periods} 期预测精度${span ? `（${span}）` : ''}`}
+      </div>
+      <div>
+        {`精准 ${grades['精准'] ?? 0} · 标准 ${grades['标准'] ?? 0} · 偏离 ${grades['偏离'] ?? 0} · 错误 ${grades['错误'] ?? 0}`}
+      </div>
+      <div>
+        {`已核对 ${acc.verified} · 待核对 ${acc.pending}`}
+        {acc.unavailable ? ` · 停牌/不可用 ${acc.unavailable}` : ''}
+      </div>
+      {acc.verified > 0 ? (
+        <div>
+          {`收盘 MAPE ${formatRate(acc.mapeClosePct, 2)} · ≤1% ${formatRate(acc.hit1Pct)}`}
+          {acc.rangeCoveragePct != null ? ` · 区间覆盖 ${formatRate(acc.rangeCoveragePct)}` : ''}
+        </div>
+      ) : (
+        <div className="text-muted-text">{`最近 ${acc.periods} 期暂无可核对样本`}</div>
+      )}
+      {acc.excludedQuality ? (
+        <div className="text-muted-text">{`另有 ${acc.excludedQuality} 期因除权/行情错位剔除`}</div>
+      ) : null}
+    </div>
+  );
 };
 
 const pctBetween = (value: number | null, reference: number | null) => {
@@ -113,12 +168,13 @@ const pctBetween = (value: number | null, reference: number | null) => {
  *
  * 口径（与后端 `ledger_four_price_rank` 一致，前端只展示不另算）：
  *   · 默认取台账**最新目标交易日**；每只票只取**最新一次写入**（盘中重算的旧批次不参与排名）；
+ *   · 「综合强度」= 三条口径各自的全量百分位（0~100）等权平均，默认展示；
  *   · 「开→收」按 (预测收盘 − 预测开盘) / 预测开盘排序；
  *   · 「低→收（预LC）」按 (预测收盘 − 预测最低) / 预测最低排序；
  *   · 「前收→收盘」按 (预测收盘 − 锚定价) / 锚定价排序；
- *   · 三种口径各自在后端全量样本上独立排序、独立成榜，切换时整榜换数据；
- *     行内只展示当前口径那一条路径，不再把另一口径的读数并排展示造成误读；
- *   · 默认展示「低→收（预LC）」，与 T+0 监控的预LC同口径，首屏即可直接对照。
+ *   · 四种口径都在后端同一份全量样本上排序、再截取前 N；单口径榜行内也带综合分与
+ *     三口径分位，因此「开→收第 1」和「低→收第 1」可以按同一把尺子（百分位）对照，
+ *     不再出现"换个口径名次就不可比"的断层。
  *
  * 两档都收，但**逐行标档位**、并在顶部标明面板档的实测精度——因为面板档（kronos）在台账上
  * 实测 close MAPE 4.9%、高低包住率仅 38%（engine 档 2.16% / 63%），不标注会让读者把
@@ -134,12 +190,31 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
    * 兜底/未标档整行剔除——那批票没有全市场量化快照，跌幅榜前 5 里经常占 3 席。
    */
   const [tierFilter, setTierFilter] = useState<FourPriceTier>('all');
-  // 默认与 T+0 监控的「预LC」同口径：低→收，避免首屏把开→收强度误读成低收强度
-  const [gainMode, setGainMode] = useState<GainDisplayMode>('low-ohlc');
+  // 默认「综合强度」：三口径百分位等权平均，避免首屏只代表某一条路径；
+  // 需要盯单一交易口径时再切到开→收 / 低→收 / 前收→收（行内保留综合分，仍可横向对照）。
+  const [gainMode, setGainMode] = useState<GainDisplayMode>('composite');
   /** TOP10 展开开关：默认关闭 → 首屏只展示 TOP5 */
   const [expanded, setExpanded] = useState(false);
   /** 只看持仓：仅做展示过滤，不改变后端排序与 basis 口径 */
   const [holdingOnly, setHoldingOnly] = useState(false);
+  /**
+   * 精度口径：**默认只看高精度**（用户已将「只看高精度」设为默认显示），并记住最后一次选择。
+   * 开启后**后端**只在近 3 期准确率 + 精准率都达标的票里排名。
+   *
+   * 不能在前端对 TOP10 二次过滤：精度高的票与涨幅最高的票几乎不重合，
+   * 那样筛完经常只剩 0~1 行，看起来像功能坏了。门槛文案由后端 `accuracyRule`
+   * 下发，前端只展示，避免两处口径漂移。
+   */
+  const [accuracyFilter, setAccuracyFilter] = useState<FourPriceAccuracyFilter>(
+    () => (readPersistedFlag(ACCURACY_HIGH_KEY, true) ? 'high' : 'all'),
+  );
+  const toggleAccuracyFilter = () => {
+    setAccuracyFilter((value) => {
+      const next: FourPriceAccuracyFilter = value === 'high' ? 'all' : 'high';
+      writePersistedFlag(ACCURACY_HIGH_KEY, next === 'high');
+      return next;
+    });
+  };
   const holdingsOverview = useHoldingsOverview();
   const { byCode: holdingByCode, accountId, positions, account, refresh: refreshHoldings } = holdingsOverview;
   /** 「只看持仓」与计数同时覆盖模拟与真实两段 */
@@ -147,12 +222,19 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const availableCash = account?.cashAvailable ?? 0;
   const visibleCount = expanded ? EXPANDED_VISIBLE : DEFAULT_VISIBLE;
   const rankBasis = GAIN_MODE_BASIS[gainMode];
-  const gainModeLabel = gainMode === 'day-ohlc' ? '开→收' : gainMode === 'low-ohlc' ? '低→收' : '收盘';
-  // 低→收按原始涨幅排名（与 T+0 预LC 同口径），行内另给「LC × 可成交概率」加权值供参考
-  // 一次取满 TOP10，展开/收起只是本地截取 → 切换零请求、零等待
+  const gainModeLabel = gainMode === 'composite'
+    ? '综合强度'
+    : gainMode === 'day-ohlc' ? '开→收' : gainMode === 'low-ohlc' ? '低→收' : '收盘';
+  // 低→收按原始涨幅排名（与 T+0 预LC 同口径）；一次取满 TOP10，展开/收起只是本地截取 → 切换零请求、零等待
   const { data, error, isLoading, isValidating, mutate } = useSWR<FourPriceRank>(
-    ['four-price-rank:latest', tierFilter, rankBasis],
-    () => getFourPriceRank({ limit: EXPANDED_VISIBLE, tier: tierFilter, basis: rankBasis }),
+    ['four-price-rank:latest', tierFilter, rankBasis, accuracyFilter],
+    () => getFourPriceRank({
+      limit: EXPANDED_VISIBLE,
+      tier: tierFilter,
+      basis: rankBasis,
+      // 只有开着高精度才多带 accuracy 字段；切回全量时请求对象与旧契约逐字一致
+      ...(accuracyFilter === 'high' ? { accuracy: 'high' as const } : {}),
+    }),
     { refreshInterval, revalidateOnFocus: false, keepPreviousData: false, shouldRetryOnError: false },
   );
 
@@ -167,7 +249,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       : '台账读取失败，稍后自动重试（不影响其它模块）';
 
   /**
-   * 双口径预取：首屏回来后再把另一种口径取进**同一个 SWR 缓存**。
+   * 多口径预取：首屏回来后再把其余三个口径取进**同一个 SWR 缓存**。
    *
    * 为什么不在切换时才请求：切换口径是高频交互（每天看榜都会来回切），
    * 而 `keepPreviousData: false` 会让列表在等待往返时短暂空掉；
@@ -178,13 +260,33 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const otherBases = (Object.values(GAIN_MODE_BASIS) as FourPriceRankBasis[])
     .filter((basis) => basis !== rankBasis);
   useSWR(
-    data ? ['four-price-rank:latest', tierFilter, otherBases[0]] : null,
-    () => getFourPriceRank({ limit: EXPANDED_VISIBLE, tier: tierFilter, basis: otherBases[0] }),
+    data ? ['four-price-rank:latest', tierFilter, otherBases[0], accuracyFilter] : null,
+    () => getFourPriceRank({
+      limit: EXPANDED_VISIBLE,
+      tier: tierFilter,
+      basis: otherBases[0],
+      ...(accuracyFilter === 'high' ? { accuracy: 'high' as const } : {}),
+    }),
     { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 0 },
   );
   useSWR(
-    data ? ['four-price-rank:latest', tierFilter, otherBases[1]] : null,
-    () => getFourPriceRank({ limit: EXPANDED_VISIBLE, tier: tierFilter, basis: otherBases[1] }),
+    data ? ['four-price-rank:latest', tierFilter, otherBases[1], accuracyFilter] : null,
+    () => getFourPriceRank({
+      limit: EXPANDED_VISIBLE,
+      tier: tierFilter,
+      basis: otherBases[1],
+      ...(accuracyFilter === 'high' ? { accuracy: 'high' as const } : {}),
+    }),
+    { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 0 },
+  );
+  useSWR(
+    data ? ['four-price-rank:latest', tierFilter, otherBases[2], accuracyFilter] : null,
+    () => getFourPriceRank({
+      limit: EXPANDED_VISIBLE,
+      tier: tierFilter,
+      basis: otherBases[2],
+      ...(accuracyFilter === 'high' ? { accuracy: 'high' as const } : {}),
+    }),
     { revalidateOnFocus: false, shouldRetryOnError: false, refreshInterval: 0 },
   );
 
@@ -207,6 +309,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const gainers = filterHoldings(allGainers).slice(0, visibleCount);
   const losers = filterHoldings(allLosers).slice(0, visibleCount);
   const hasRows = allGainers.length > 0 || allLosers.length > 0;
+  /** 精度门槛文案：后端下发优先；旧后端未返回时用同一套规则兜底（仅展示，不参与判定） */
+  const accuracyRule = data?.accuracyRule
+    ?? '近 3 期已核对 ≥2 期，准确率（精准+标准）≥2/3，精准率（精准）≥1/2';
   const canExpand = allGainers.length > DEFAULT_VISIBLE || allLosers.length > DEFAULT_VISIBLE;
 
   /**
@@ -284,10 +389,22 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       ? '开→收'
       : stats.basis === 'low_to_close'
         ? '低→收'
-        : '前收→收'
+        : stats.basis === 'composite'
+          ? '综合强度'
+          : '前收→收'
     : '';
+  /** 综合口径的分布是 0~100 分，不是涨跌幅：带 % 会把"百分位"误读成"收益"。 */
+  const statsIsComposite = stats?.basis === 'composite';
+  const formatStat = (value: number | null | undefined) => (
+    statsIsComposite
+      ? (value == null || !Number.isFinite(value) ? '--' : value.toFixed(1))
+      : formatPct(value)
+  );
   const ledgerControls = (
-    <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+    <div
+      className="ml-auto flex flex-wrap items-center justify-end gap-1.5"
+      data-testid="four-price-ledger-controls"
+    >
       <Tooltip
         content={
           expanded
@@ -336,6 +453,36 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           <span className="hidden md:inline">只看持仓{holdingCount > 0 ? `（${holdingCount}）` : ''}</span>
         </button>
       </Tooltip>
+      <Tooltip
+        content={
+          accuracyFilter === 'high'
+            ? `${accuracyRule}；已剔除低精度 ${data?.accuracyExcluded ?? 0} 只，剩 ${data?.accuracyFilteredSize ?? 0} 只可排名`
+            : `只显示近 3 期「准确率 + 精准率」都达标的标的（${accuracyRule}）`
+        }
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={accuracyFilter === 'high'}
+          aria-label="只看高精度"
+          data-testid="four-price-accuracy-high"
+          onClick={toggleAccuracyFilter}
+          className={cn(
+            'flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors',
+            accuracyFilter === 'high'
+              ? 'border-success/40 bg-success/15 text-success'
+              : 'border-border/50 text-muted-text hover:text-foreground',
+          )}
+        >
+          🎯<span className="md:hidden">精准</span>
+          <span className="hidden md:inline">
+            只看高精度
+            {accuracyFilter === 'high' && data?.accuracyFilteredSize != null
+              ? `（${data.accuracyFilteredSize}）`
+              : ''}
+          </span>
+        </button>
+      </Tooltip>
       <div
         className="flex flex-wrap items-center gap-0.5 rounded border border-border/50"
         data-testid="four-price-tier-filter"
@@ -380,21 +527,31 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       >
         {([
           {
+            value: 'composite' as GainDisplayMode,
+            label: '综合 全口径',
+            emoji: '🧭',
+            short: '综合',
+            tip: '综合强度：前收→收 / 开→收 / 低→收 三条口径先各自归一成全量百分位（0~100），再等权平均后排序；三口径名次在同一份全量样本上可横向对照；行内并列展示「低→收」原始涨幅，便于直接对照买点路径',
+          },
+          {
             value: 'day-ohlc' as GainDisplayMode,
             label: '日内 开→收',
-            short: '📈开→收',
-            tip: '日内开→收：按预测开盘到预测收盘的全市场涨幅独立排序（不与低→收混排）',
+            emoji: '📈',
+            short: '开→收',
+            tip: '日内开→收：按预测开盘到预测收盘的全市场涨幅独立排序；行内同时给出综合分，便于与其它口径对照',
           },
           {
             value: 'low-ohlc' as GainDisplayMode,
             label: '日内 低→收（预LC）',
-            short: '📉低→收',
-            tip: '日内低→收（预LC）：按预测最低→预测收盘涨幅（原始 LC）独立排序，行内另给「LC × 可成交概率」加权值，提示这个低点大概率的可成交性',
+            emoji: '📉',
+            short: '低→收',
+            tip: '日内低→收（预LC）：按预测最低→预测收盘涨幅（原始 LC）独立排序，直接展示原始涨幅数值；行内同时给出综合分',
           },
           {
             value: 'prev-close' as GainDisplayMode,
             label: '持仓 前收→收盘',
-            short: '💼前收→收',
+            emoji: '💼',
+            short: '前收→收',
             tip: '持仓口径：按锚定前收到预测收盘的全市场涨幅排序，用于持仓盈亏判断',
           },
         ]).map((option) => (
@@ -411,7 +568,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                   : 'text-muted-text hover:text-foreground',
               )}
             >
-              <span className="md:hidden">{option.short}</span>
+              {/*
+                320px 级窄屏（老款 iPhone SE）与 iOS Safari：四个短标签带 emoji 时单行只剩几像素余量，
+                Safari 字体略宽就会把组拆成两行；低于 360px 先隐藏 emoji，标签本身保持不变。
+              */}
+              <span className="md:hidden">
+                <span className="max-[359px]:hidden">{option.emoji}</span>
+                {option.short}
+              </span>
               <span className="hidden md:inline">{option.label}</span>
             </button>
           </Tooltip>
@@ -428,10 +592,23 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     const pathLabel = gainMode === 'day-ohlc' ? '开→收' : '低→收';
     const pathPrice = gainMode === 'day-ohlc' ? item.open : item.low;
     const pathPct = gainMode === 'day-ohlc' ? openToClosePct : lowToClosePct;
-    // 名次按原始 LC；加权值（LC × 可成交概率）只提示这个低点大概率买不买得到。
-    const lowToCloseAdjPct =
-      item.lowToCloseAdjPct ??
-      (lowToClosePct != null && item.fillProb != null ? lowToClosePct * item.fillProb : null);
+    // 综合分是 0~100 的百分位均值，不是收益：悬停里把三口径分位与综合名次一次说清，
+    // 让单口径榜的行也能读到"同一把尺子"下的位置（用户 2026-11-24 要求跨口径可比较）。
+    const compositeTip = (
+      <div className="max-w-[260px] space-y-0.5">
+        <div className="font-bold">
+          {item.compositeScore != null
+            ? `综合分 ${item.compositeScore.toFixed(1)} / 100（三口径百分位等权平均）`
+            : '综合分不可用（该行缺少可归一的口径）'}
+        </div>
+        <div>{`前收→收 ${item.pctPrevClose?.toFixed(1) ?? '--'} · 开→收 ${item.pctOpenToClose?.toFixed(1) ?? '--'} · 低→收 ${item.pctLowToClose?.toFixed(1) ?? '--'}`}</div>
+        {item.compositeRank != null ? (
+          <div>{`综合名次 第 ${item.compositeRank}${typeof data?.rankedSize === 'number' ? ` / ${data.rankedSize}` : ''} 名（全量样本内）`}</div>
+        ) : null}
+        <div className="text-muted-text">分位越高越强；不同口径有效样本量可能不同，比较的是名次位置而非原始涨幅。</div>
+      </div>
+    );
+    // 名次按原始 LC；不再随行展示加权值（历史字段 low_to_close_adj_pct 已废弃）。
     const tier = (item.engineTier || '').toLowerCase();
     const tierMeta = TIER_META[tier] ?? UNKNOWN_TIER;
     // 低价待核：锚定价过低（<1 元）常见于面值退市风险股或行情错价，只标注不删除
@@ -466,6 +643,18 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 {tierMeta.label}
               </span>
             </Tooltip>
+            {/* 单口径榜内也标综合分：同一行既能看当前路径涨幅，也能按"跨口径百分位"与别的榜对照。
+                综合榜本身已按综合分排序，右侧会展示完整分值，这里不再重复。 */}
+            {gainMode !== 'composite' && item.compositeScore != null ? (
+              <Tooltip content={compositeTip}>
+                <span
+                  data-testid={`four-price-composite-${item.stockCode}`}
+                  className="hidden shrink-0 items-center rounded border border-violet-500/30 bg-violet-500/10 px-1 py-px font-mono text-[9px] font-bold tabular-nums text-violet-400 sm:inline-flex"
+                >
+                  {`综${Math.round(item.compositeScore)}`}
+                </span>
+              </Tooltip>
+            ) : null}
             {lowPriceSuspect ? (
               <Tooltip content={`锚定价 ${item.anchorClose?.toFixed(2)} 元偏低，可能是面值退市风险股或行情错价，请人工核对`}>
                 <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500">
@@ -473,11 +662,85 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 </span>
               </Tooltip>
             ) : null}
+            {/* 最近 3 期精度：行内只放非零档位计数（极简、不增加行高、不挤压股票名），
+                MAPE / ≤1% / 区间覆盖与零值档位全部收进悬停。 */}
+            {item.recentAccuracy ? (
+              <Tooltip content={recentAccuracyTip(item.recentAccuracy)}>
+                <span
+                  data-testid={`four-price-recent-${item.stockCode}`}
+                  className="hidden shrink-0 items-center gap-x-0.5 whitespace-nowrap rounded border border-border/40 bg-background/50 px-0.5 py-px font-mono text-[9px] tabular-nums sm:inline-flex"
+                >
+                  <span className="text-muted-text">{`${item.recentAccuracy.periods}期`}</span>
+                  {item.recentAccuracy.verified > 0 ? (
+                    <>
+                      {(item.recentAccuracy.grades?.['精准'] ?? 0) > 0 ? (
+                        <span className="text-sky-500">{`准${item.recentAccuracy.grades?.['精准']}`}</span>
+                      ) : null}
+                      {(item.recentAccuracy.grades?.['标准'] ?? 0) > 0 ? (
+                        <span className="text-cyan-500">{`标${item.recentAccuracy.grades?.['标准']}`}</span>
+                      ) : null}
+                      {(item.recentAccuracy.grades?.['偏离'] ?? 0) > 0 ? (
+                        <span className="text-amber-500">{`偏${item.recentAccuracy.grades?.['偏离']}`}</span>
+                      ) : null}
+                      {(item.recentAccuracy.grades?.['错误'] ?? 0) > 0 ? (
+                        <span className="text-danger">{`错${item.recentAccuracy.grades?.['错误']}`}</span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="text-muted-text">{`待核${item.recentAccuracy.pending}`}</span>
+                  )}
+                </span>
+              </Tooltip>
+            ) : null}
             {holding ? (
               <HoldingBadge holding={holding} compact className="hidden shrink-0 sm:inline-flex" />
             ) : null}
           </span>
-          {gainMode !== 'prev-close' ? (
+          {gainMode === 'composite' ? (
+            <>
+              {/* 综合榜行内并列「低→收」原始涨幅：综合分只是三口径百分位均值（0~100），
+                  看不出买点路径的原始幅度；这里补一条与 T+0 预LC 直接对照的口径，
+                  只随行展示、不参与综合排序（名次仍按 composite_score）。 */}
+              <Tooltip
+                content="日内低→收（预LC）：(预测收盘 − 预测最低) / 预测最低；行内随综合展示，不参与综合排序"
+                className="shrink-0"
+              >
+                <span
+                  data-testid={`four-price-composite-low-${item.stockCode}`}
+                  className="hidden shrink-0 flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-[9px] tabular-nums sm:inline-flex"
+                >
+                  <span className="text-muted-text">低→收</span>
+                  <span
+                    className={cn(
+                      'font-bold',
+                      lowToClosePct == null || lowToClosePct === 0
+                        ? 'text-muted-text'
+                        : lowToClosePct > 0
+                          ? 'text-danger'
+                          : 'text-success',
+                    )}
+                  >
+                    {formatPct(lowToClosePct)}
+                  </span>
+                </span>
+              </Tooltip>
+              {/* 综合榜：右侧展示 0~100 的综合分与全量综合名次；三口径分位收进悬停。 */}
+              <Tooltip content={compositeTip} className="shrink-0">
+                <span
+                  data-testid={`four-price-composite-score-${item.stockCode}`}
+                  className="flex shrink-0 flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-[9px] tabular-nums"
+                >
+                  <span className="text-muted-text">综合</span>
+                  <span className={cn('font-bold', tone === 'up' ? 'text-danger' : 'text-success')}>
+                    {item.compositeScore != null ? item.compositeScore.toFixed(1) : '--'}
+                  </span>
+                  {item.compositeRank != null ? (
+                    <span className="hidden text-muted-text sm:inline">{`#${item.compositeRank}`}</span>
+                  ) : null}
+                </span>
+              </Tooltip>
+            </>
+          ) : gainMode !== 'prev-close' ? (
             // 开→收 / 低→收 各自独立成榜：只展示当前排序依据那一条路径，避免把另一口径的读数误当名次。
             <Tooltip
               content={
@@ -508,22 +771,6 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 >
                   {formatPct(pathPct)}
                 </span>
-                {/* 可成交性参考（低→收时）：原始 LC 挂得深的票，加权值会明显缩水 */}
-                {gainMode === 'low-ohlc' && lowToCloseAdjPct != null ? (
-                  <Tooltip
-                    content={`可成交性参考：低→收 × 可成交概率 = ${formatPct(lowToClosePct)} × ${
-                      item.fillProb != null ? `${Math.round(item.fillProb * 100)}%` : '--'
-                    } = ${formatPct(lowToCloseAdjPct)}（名次仍按左侧原始低→收排序）`}
-                    className="shrink-0"
-                  >
-                    <span
-                      data-testid={`four-price-lc-weighted-${item.stockCode}`}
-                      className="hidden text-muted-text sm:inline"
-                    >
-                      {`加权 ${formatPct(lowToCloseAdjPct)}`}
-                    </span>
-                  </Tooltip>
-                ) : null}
               </span>
             </Tooltip>
           ) : (
@@ -599,7 +846,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <Tooltip content={uiText('auto.components.661')}>
             <a
-              href={fourPriceRankCsvUrl(data?.targetDate, tierFilter, rankBasis)}
+              href={fourPriceRankCsvUrl(data?.targetDate, tierFilter, rankBasis, accuracyFilter)}
               download
               data-testid="four-price-rank-csv"
               aria-label={uiText('auto.components.662')}
@@ -619,7 +866,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         </div>
       </div>
       {/* 持仓汇总：与其它三个面板同一数据源（useHoldingsOverview），展开即是持仓管理表 */}
-      <HoldingsSummaryBar overview={holdingsOverview} className="mt-2" />
+      <HoldingsSummaryBar overview={holdingsOverview} className="mt-2" onSelectStock={onSelectStock} />
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] text-muted-text">
         <Tooltip content={uiText('auto.components.656')}>
           <span>
@@ -787,26 +1034,25 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           content={
             <div className="max-w-[460px] space-y-0.5">
               <div className="font-bold">
-                {`${statsBasisLabel}全市场分布（n=${stats.n}）：均值 ${formatPct(stats.meanPct)} · 中位 ${formatPct(stats.medianPct)} · p90 ${formatPct(stats.p90Pct)} · p10 ${formatPct(stats.p10Pct)}`}
+                {`${statsBasisLabel}全市场分布（n=${stats.n}）：均值 ${formatStat(stats.meanPct)} · 中位 ${formatStat(stats.medianPct)} · p90 ${formatStat(stats.p90Pct)} · p10 ${formatStat(stats.p10Pct)}`}
               </div>
               <div>
-                {`预测振幅中位 ${formatPct(stats.amplitudeMedianPct)} · 可成交概率中位 ${
-                  stats.fillProbMedian != null ? `${Math.round(stats.fillProbMedian * 100)}%` : '--'
-                }`}
+                {`预测振幅中位 ${formatPct(stats.amplitudeMedianPct)}`}
               </div>
               <div>
-                {`档位构成：引擎 ${stats.tierCounts?.engine ?? 0} / 面板 ${stats.tierCounts?.kronos ?? 0} / 兜底 ${stats.tierCounts?.fallback ?? 0}`}
+                {`档位构成：引擎 ${stats.tierCounts?.engine ?? 0} / 面板 ${stats.tierCounts?.kronos ?? 0} / 随机 ${stats.tierCounts?.random ?? 0} / 兜底 ${stats.tierCounts?.fallback ?? 0}`}
               </div>
               <div>
                 {`榜单聚合（TOP${stats.topN}）：涨榜中位 ${formatPct(stats.gainersMedianPct)}（均值 ${formatPct(stats.gainersMeanPct)}）· 跌榜中位 ${formatPct(stats.losersMedianPct)}（均值 ${formatPct(stats.losersMeanPct)}）`}
               </div>
               <div>
-                {`涨榜相对全市场中位 ${stats.gainersExcessPct != null ? `${stats.gainersExcessPct > 0 ? '+' : ''}${stats.gainersExcessPct.toFixed(2)}pp` : '--'}${
+                {`涨榜相对全市场中位 ${stats.gainersExcessPct != null ? `${stats.gainersExcessPct > 0 ? '+' : ''}${stats.gainersExcessPct.toFixed(2)}${statsIsComposite ? '分' : 'pp'}` : '--'}${
                   stats.gainersMultiple != null ? `（${stats.gainersMultiple}×）` : ''
                 }`}
               </div>
               <div className="pt-0.5 text-muted-text">
-                涨/跌/平 固定按前收→收；中位、分位按当前排序口径；可成交概率、振幅是口径无关的旁路读数；行内加权值（LC × 可成交概率）只提示可成交性，不参与排名。
+                涨/跌/平 固定按前收→收；中位、分位按当前排序口径；振幅是口径无关的旁路读数。
+                {statsIsComposite ? ' 综合口径的分值是三口径百分位均值（0~100），不是涨跌幅。' : ''}
               </div>
             </div>
           }
@@ -823,14 +1069,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               {' / '}
               <span>{`平 ${stats.flat}`}</span>
             </span>
-            <span>{`${statsBasisLabel}中位 ${formatPct(stats.medianPct)}`}</span>
+            <span>{`${statsBasisLabel}中位 ${formatStat(stats.medianPct)}`}</span>
             <span className="hidden sm:inline">
-              {`p90 ${formatPct(stats.p90Pct)} / p10 ${formatPct(stats.p10Pct)}`}
-            </span>
-            <span className="hidden md:inline">
-              {`可成交中位 ${
-                stats.fillProbMedian != null ? `${Math.round(stats.fillProbMedian * 100)}%` : '--'
-              }`}
+              {`p90 ${formatStat(stats.p90Pct)} / p10 ${formatStat(stats.p10Pct)}`}
             </span>
           </div>
         </Tooltip>
@@ -842,6 +1083,13 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         </div>
       ) : isLoading && !hasRows ? (
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">{uiText('auto.components.666')}</div>
+      ) : accuracyFilter === 'high' && !hasRows && (data?.cohortSize ?? 0) > 0 ? (
+        <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">
+          当前「{gainModeLabel}」口径下没有通过精度门槛的标的
+          <span className="mt-0.5 block text-[9px] text-muted-text/80">
+            门槛：{accuracyRule}。门槛在近 3 期可核对的样本上判，样本不足的新票也会被剔除。
+          </span>
+        </div>
       ) : !hasRows ? (
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">
           {uiText('auto.components.667')}
@@ -855,12 +1103,16 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-danger">
               <TrendingUp className="h-3 w-3" />
-              {`${gainModeLabel}预期涨幅前 ${visibleCount}`}
+              {gainMode === 'composite'
+                ? `${accuracyFilter === 'high' ? '高精度 · ' : ''}综合强度前 ${visibleCount}（全量百分位均值）`
+                : `${accuracyFilter === 'high' ? '高精度 · ' : ''}${gainModeLabel}预期涨幅前 ${visibleCount}`}
             </div>
             <div className="space-y-1" data-testid="four-price-rank-gainers">
               {gainers.length > 0 ? gainers.map((item) => renderRow(item, 'up')) : (
                 <div className="px-2 py-2 text-center text-[10px] text-muted-text">
-                  {holdingOnly ? `TOP${visibleCount} 内无持仓` : uiText('auto.components.668')}
+                  {holdingOnly
+                    ? `TOP${visibleCount} 内无持仓`
+                    : accuracyFilter === 'high' ? '高精度样本内暂无' : uiText('auto.components.668')}
                 </div>
               )}
             </div>
@@ -868,12 +1120,16 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-success">
               <TrendingDown className="h-3 w-3" />
-              {`${gainModeLabel}预期跌幅前 ${visibleCount}`}
+              {gainMode === 'composite'
+                ? `${accuracyFilter === 'high' ? '高精度 · ' : ''}综合强度后 ${visibleCount}（全量百分位均值）`
+                : `${accuracyFilter === 'high' ? '高精度 · ' : ''}${gainModeLabel}预期跌幅前 ${visibleCount}`}
             </div>
             <div className="space-y-1" data-testid="four-price-rank-losers">
               {losers.length > 0 ? losers.map((item) => renderRow(item, 'down')) : (
                 <div className="px-2 py-2 text-center text-[10px] text-muted-text">
-                  {holdingOnly ? `TOP${visibleCount} 内无持仓` : uiText('auto.components.668')}
+                  {holdingOnly
+                    ? `TOP${visibleCount} 内无持仓`
+                    : accuracyFilter === 'high' ? '高精度样本内暂无' : uiText('auto.components.668')}
                 </div>
               )}
             </div>

@@ -146,4 +146,24 @@ describe('FourPriceRankPanel 持仓联动', () => {
     // 该侧没有持仓 → 显示明确的空态提示，而不是静默消失
     expect(within(losers).getByText('TOP5 内无持仓')).toBeInTheDocument();
   });
+
+  it('展开「我的持仓」后点击个股行 → 把代码与名称透传给 onSelectStock（中控台跳转）', async () => {
+    const onSelectStock = vi.fn();
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <FourPriceRankPanel onSelectStock={onSelectStock} />
+      </SWRConfig>,
+    );
+
+    await screen.findByTestId('four-price-rank-gainers');
+    // 持仓汇总条默认收起：先点标题展开，再点个股行
+    const headerButton = screen.getByRole('button', { name: /我的持仓/ });
+    fireEvent.click(headerButton);
+
+    const section = headerButton.closest('section') as HTMLElement;
+    expect(section).not.toBeNull();
+    fireEvent.click(within(section).getByRole('button', { name: /301041/ }));
+
+    expect(onSelectStock).toHaveBeenCalledWith('301041', '甲');
+  });
 });
