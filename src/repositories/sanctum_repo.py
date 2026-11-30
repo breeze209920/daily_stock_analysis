@@ -10,9 +10,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
-from datetime import datetime, timedelta, date
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, delete, select

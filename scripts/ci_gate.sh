@@ -15,6 +15,13 @@ flake8_checks() {
   flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
 }
 
+# 审计 H3 第二批：裸 except 门禁（当前已清零目录 + 按批次扩展）
+# 每收编一个目录，把该目录加入清单并清零其 BLE001，防止回潮。
+blind_except_gate() {
+  echo "==> backend-gate: blind-except (BLE001) scoped gate"
+  python3 -m ruff check --select BLE001 --no-cache src/repositories/
+}
+
 deterministic_checks() {
   echo "==> backend-gate: local deterministic checks"
   ./scripts/test.sh code
@@ -29,6 +36,7 @@ offline_test_suite() {
 run_all() {
   syntax_check
   flake8_checks
+  blind_except_gate
   deterministic_checks
   offline_test_suite
   echo "==> backend-gate: all checks passed"
@@ -46,6 +54,9 @@ case "$phase" in
   flake8)
     flake8_checks
     ;;
+  blind-except)
+    blind_except_gate
+    ;;
   deterministic)
     deterministic_checks
     ;;
@@ -53,7 +64,7 @@ case "$phase" in
     offline_test_suite
     ;;
   *)
-    echo "Usage: $0 [all|syntax|flake8|deterministic|offline-tests]" >&2
+    echo "Usage: $0 [all|syntax|flake8|blind-except|deterministic|offline-tests]" >&2
     exit 2
     ;;
 esac

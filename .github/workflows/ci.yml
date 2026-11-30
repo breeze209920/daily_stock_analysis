@@ -80,6 +80,8 @@ jobs:
         run: ./scripts/ci_gate.sh syntax
       - name: ✅ Flake8 critical checks
         run: ./scripts/ci_gate.sh flake8
+      - name: ✅ Blind-except scoped gate (audit H3)
+        run: ./scripts/ci_gate.sh blind-except
       - name: ✅ Local deterministic checks
         run: ./scripts/ci_gate.sh deterministic
       - name: ✅ Offline test suite

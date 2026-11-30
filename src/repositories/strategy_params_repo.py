@@ -45,8 +45,8 @@ class StrategyParamsRepo:
                 cls._cache.setdefault(strategy_name, {})[param_key] = default_value
                 return default_value
                 
-        except Exception as e:
-            logger.warning(f"Failed to fetch param {strategy_name}.{param_key}: {e}. Using fallback {default_value}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.warning(f"Failed to fetch param {strategy_name}.{param_key}: {e}. Using fallback {default_value}", exc_info=True)
             return default_value
 
     @classmethod

@@ -91,8 +91,8 @@ class StockRepository:
             if df.is_empty():
                 return []
             return [StockDaily.from_dict(d) for d in df.to_dicts()]
-        except Exception as e:
-            logger.error(f"获取最新数据失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"获取最新数据失败: {e}", exc_info=True)
             return []
 
     def get_range(self, code: str, start_date: date, end_date: date) -> List[StockDaily]:
@@ -106,8 +106,8 @@ class StockRepository:
             if df.is_empty():
                 return []
             return [StockDaily.from_dict(d) for d in df.to_dicts()]
-        except Exception as e:
-            logger.error(f"获取日期范围数据失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"获取日期范围数据失败: {e}", exc_info=True)
             return []
 
     def save_dataframe(self, df, code: str, data_source: str = "Unknown") -> int:
@@ -139,8 +139,8 @@ class StockRepository:
 
             self.ch_manager.insert_df("stock_daily", df)
             return df.height
-        except Exception as e:
-            logger.error(f"保存日线数据失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"保存日线数据失败: {e}", exc_info=True)
             return 0
 
     def has_today_data(self, code: str, target_date: Optional[date] = None) -> bool:
@@ -151,8 +151,8 @@ class StockRepository:
             if df.is_empty():
                 return False
             return df["c"][0] > 0
-        except Exception as e:
-            logger.error(f"检查数据存在失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"检查数据存在失败: {e}", exc_info=True)
             return False
 
     def get_analysis_context(self, code: str, target_date: Optional[date] = None) -> Optional[Dict[str, Any]]:
@@ -171,8 +171,8 @@ class StockRepository:
             if not df.is_empty():
                 return StockDaily.from_dict(df.to_dicts()[0])
             return self._get_start_daily_from_sqlite(code=code, analysis_date=analysis_date)
-        except Exception as e:
-            logger.error(f"Error get_start_daily: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"Error get_start_daily: {e}", exc_info=True)
             return self._get_start_daily_from_sqlite(code=code, analysis_date=analysis_date)
 
     def _get_start_daily_from_sqlite(self, *, code: str, analysis_date: date) -> Optional[StockDaily]:
@@ -187,8 +187,8 @@ class StockRepository:
             if row is None:
                 return None
             return StockDaily.from_dict(row.to_dict())
-        except Exception as e:
-            logger.error(f"Error fetching start daily from SQLite for {code}: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"Error fetching start daily from SQLite for {code}: {e}", exc_info=True)
             return None
 
     def get_daily_on_date(self, *, code: str, target_date: date) -> Optional[StockDaily]:
@@ -202,8 +202,8 @@ class StockRepository:
             if not df.is_empty():
                 return StockDaily.from_dict(df.to_dicts()[0])
             return self._get_daily_on_date_from_sqlite(code=code, target_date=target_date)
-        except Exception as e:
-            logger.error(f"Error get_daily_on_date: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"Error get_daily_on_date: {e}", exc_info=True)
             return self._get_daily_on_date_from_sqlite(code=code, target_date=target_date)
 
     def _get_daily_on_date_from_sqlite(self, *, code: str, target_date: date) -> Optional[StockDaily]:
@@ -217,8 +217,8 @@ class StockRepository:
             if row is None:
                 return None
             return StockDaily.from_dict(row.to_dict())
-        except Exception as e:
-            logger.error(f"Error fetching daily on date from SQLite for {code}: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"Error fetching daily on date from SQLite for {code}: {e}", exc_info=True)
             return None
 
     def get_forward_bars(self, *, code: str, analysis_date: date, eval_window_days: int) -> List[StockDaily]:
@@ -234,8 +234,8 @@ class StockRepository:
             return self._get_forward_bars_from_sqlite(
                 code=code, analysis_date=analysis_date, eval_window_days=eval_window_days
             )
-        except Exception as e:
-            logger.error(f"Error get_forward_bars: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"Error get_forward_bars: {e}", exc_info=True)
             return self._get_forward_bars_from_sqlite(
                 code=code, analysis_date=analysis_date, eval_window_days=eval_window_days
             )
@@ -252,6 +252,6 @@ class StockRepository:
                     .limit(eval_window_days)
                 ).scalars().all()
             return [StockDaily.from_dict(row.to_dict()) for row in rows]
-        except Exception as e:
-            logger.error(f"Error fetching forward bars from SQLite for {code}: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"Error fetching forward bars from SQLite for {code}: {e}", exc_info=True)
             return []

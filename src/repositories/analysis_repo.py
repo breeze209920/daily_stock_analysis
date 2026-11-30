@@ -46,8 +46,8 @@ class AnalysisRepository:
         try:
             records = self.db.get_analysis_history(query_id=query_id, limit=1)
             return records[0] if records else None
-        except Exception as e:
-            logger.error(f"查询分析记录失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"查询分析记录失败: {e}", exc_info=True)
             return None
 
     def get_list(
@@ -73,8 +73,8 @@ class AnalysisRepository:
                 days=days,
                 limit=limit
             )
-        except Exception as e:
-            logger.error(f"获取分析列表失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"获取分析列表失败: {e}", exc_info=True)
             return []
 
     def save(
@@ -106,8 +106,8 @@ class AnalysisRepository:
                 news_content=news_content,
                 context_snapshot=context_snapshot
             )
-        except Exception as e:
-            logger.error(f"保存分析结果失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"保存分析结果失败: {e}", exc_info=True)
             return 0
 
     def count_by_code(self, code: str, days: int = 30) -> int:
@@ -124,6 +124,6 @@ class AnalysisRepository:
         try:
             records = self.db.get_analysis_history(code=code, days=days, limit=1000)
             return len(records)
-        except Exception as e:
-            logger.error(f"统计分析记录失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"统计分析记录失败: {e}", exc_info=True)
             return 0

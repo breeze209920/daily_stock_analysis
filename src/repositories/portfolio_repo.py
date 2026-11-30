@@ -728,8 +728,8 @@ class PortfolioRepository:
             df = clickhouse_manager.query_df(query)
             if not df.is_empty():
                 return float(df["close"][0]), df["date"][0].date() if hasattr(df["date"][0], "date") else df["date"][0]
-        except Exception as e:
-            logger.error(f"Error fetching latest close from ClickHouse for {symbol}: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"Error fetching latest close from ClickHouse for {symbol}: {e}", exc_info=True)
 
         return self._get_latest_close_from_sqlite(symbol=symbol, as_of=as_of)
 
@@ -745,8 +745,8 @@ class PortfolioRepository:
             if row is None or row.close is None:
                 return None
             return float(row.close), row.date
-        except Exception as e:
-            logger.error(f"Error fetching latest close from SQLite for {symbol}: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"Error fetching latest close from SQLite for {symbol}: {e}", exc_info=True)
             return None
 
     def save_fx_rate(

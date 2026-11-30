@@ -448,7 +448,7 @@ class BacktestRepository:
 
         try:
             return datetime.strptime(str(date_str)[:10], "%Y-%m-%d").date()
-        except Exception:
+        except ValueError:  # 审计 H3 第二批：strptime 仅抛 ValueError，收窄异常类型
             return None
 
     def get_distinct_eval_windows(

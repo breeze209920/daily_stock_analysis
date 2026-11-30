@@ -45,8 +45,8 @@ class NewStockRepository:
                 return session.execute(
                     select(NewStockRegistry).where(NewStockRegistry.code == code).limit(1)
                 ).scalar_one_or_none()
-        except Exception as e:
-            logger.error(f"获取新股台账 {code} 失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"获取新股台账 {code} 失败: {e}", exc_info=True)
             return None
 
     def list_registry(self, limit: int = 100) -> List[NewStockRegistry]:
@@ -62,8 +62,8 @@ class NewStockRepository:
                     .limit(max(1, int(limit)))
                 ).scalars().all()
                 return list(rows)
-        except Exception as e:
-            logger.error(f"查询新股台账列表失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"查询新股台账列表失败: {e}", exc_info=True)
             return []
 
     def upsert_registry(
@@ -146,8 +146,8 @@ class NewStockRepository:
                     ).scalar()
                     or 0
                 )
-        except Exception as e:
-            logger.error(f"聚合新股台账状态失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"聚合新股台账状态失败: {e}", exc_info=True)
         return result
 
     # ------------------------------------------------------------------
@@ -189,8 +189,8 @@ class NewStockRepository:
                     .order_by(NewStockNotice.id.asc())
                 ).scalars().all()
                 return list(rows)
-        except Exception as e:
-            logger.error(f"查询新股提醒失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"查询新股提醒失败: {e}", exc_info=True)
             return []
 
     # ------------------------------------------------------------------
@@ -221,8 +221,8 @@ class NewStockRepository:
                     ).scalar()
                     or 0
                 )
-        except Exception as e:
-            logger.error(f"统计新股纠正数失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"统计新股纠正数失败: {e}", exc_info=True)
             return 0
 
     # ------------------------------------------------------------------

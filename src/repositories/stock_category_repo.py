@@ -53,8 +53,8 @@ class StockCategoryRepository:
                 return session.execute(
                     select(StockCategory).where(StockCategory.code == code)
                 ).scalar_one_or_none()
-        except Exception as e:
-            logger.error(f"获取分类 {code} 失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"获取分类 {code} 失败: {e}", exc_info=True)
             return None
 
     def create_category(
@@ -168,8 +168,8 @@ class StockCategoryRepository:
                 session.delete(category)
                 session.commit()
                 return True
-        except Exception as e:
-            logger.error(f"删除分类 {code} 失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"删除分类 {code} 失败: {e}", exc_info=True)
             return False
 
     # ------------------------------------------------------------------
@@ -182,8 +182,8 @@ class StockCategoryRepository:
                 return session.execute(
                     select(StockCategoryMapping).where(StockCategoryMapping.stock_code == stock_code)
                 ).scalar_one_or_none()
-        except Exception as e:
-            logger.error(f"获取股票分类映射 {stock_code} 失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"获取股票分类映射 {stock_code} 失败: {e}", exc_info=True)
             return None
 
     def get_mappings_by_codes(self, stock_codes: List[str]) -> Dict[str, StockCategoryMapping]:
@@ -196,8 +196,8 @@ class StockCategoryRepository:
                     select(StockCategoryMapping).where(StockCategoryMapping.stock_code.in_(stock_codes))
                 ).scalars().all()
                 return {row.stock_code: row for row in rows}
-        except Exception as e:
-            logger.error(f"批量获取股票分类映射失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"批量获取股票分类映射失败: {e}", exc_info=True)
             return {}
 
     def list_mappings(
@@ -346,8 +346,8 @@ class StockCategoryRepository:
                 session.commit()
                 session.refresh(existing)
                 return existing
-        except Exception as e:
-            logger.error(f"更新股票自定义标签失败 {stock_code}: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"更新股票自定义标签失败 {stock_code}: {e}", exc_info=True)
             return None
 
     def batch_update_custom_tags(
@@ -374,7 +374,8 @@ class StockCategoryRepository:
                         if m.custom_tags:
                             try:
                                 current = json.loads(m.custom_tags)
-                            except Exception:
+                            except Exception as exc:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+                                logger.debug("custom_tags JSON 解析失败（降级为逗号切分）: %s", exc)
                                 current = [x.strip() for x in str(m.custom_tags).split(",") if x.strip()]
                         cur_set = set(current)
                         if tags_to_add:
@@ -450,8 +451,8 @@ class StockCategoryRepository:
                     .group_by(StockCategoryMapping.category_code)
                 ).all()
                 return {row[0]: row[1] for row in rows}
-        except Exception as e:
-            logger.error(f"统计各分类股票数失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"统计各分类股票数失败: {e}", exc_info=True)
             return {}
 
     def get_all_mappings(self) -> List[StockCategoryMapping]:
@@ -459,6 +460,6 @@ class StockCategoryRepository:
         try:
             with self.db.get_session() as session:
                 return list(session.execute(select(StockCategoryMapping).order_by(StockCategoryMapping.stock_code.asc())).scalars().all())
-        except Exception as e:
-            logger.error(f"获取全量股票分类映射失败: {e}")
+        except Exception as e:  # noqa: BLE001 - DB 边界降级（审计 H3 第二批）
+            logger.error(f"获取全量股票分类映射失败: {e}", exc_info=True)
             return []
