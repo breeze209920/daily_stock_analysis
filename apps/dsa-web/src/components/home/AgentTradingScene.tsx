@@ -2919,12 +2919,12 @@ export function AgentTradingScene({
               <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${hubDotClass}`} />
               <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
             </span>
-            <span className="shrink-0 font-semibold text-foreground">盯盘工作台</span>
+            <span className="shrink-0 font-semibold text-foreground">{uiText('auto.components.2629')}</span>
             <span className="hidden truncate text-muted-foreground sm:inline">
               {hubStatusText} · {agentHeadline}
             </span>
             <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground">
-              展开
+              {uiText('auto.components.1936')}
               <span aria-hidden className="transition-transform duration-300 group-hover:-translate-y-0.5">▲</span>
             </span>
           </button>
@@ -2956,7 +2956,7 @@ export function AgentTradingScene({
               className="group inline-flex items-center gap-1.5 font-semibold text-foreground"
             >
               <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
-              盯盘工作台
+              {uiText('auto.components.2629')}
               <span className="font-normal text-muted-foreground">
                 {hubStatusText} · {agentHeadline}
               </span>
@@ -2966,10 +2966,10 @@ export function AgentTradingScene({
               >
                 ▲
               </span>
-              <span className="text-[10px] font-normal text-muted-foreground">返回大屏</span>
+              <span className="text-[10px] font-normal text-muted-foreground">{uiText('auto.components.2630')}</span>
             </button>
             <span className="ml-auto hidden text-[10px] text-muted-foreground sm:inline">
-              中枢/天气 · 系统控制 · Agent 单元 · 模块验收
+              {uiText('auto.components.2631')}
             </span>
           </div>
 
@@ -3010,7 +3010,7 @@ export function AgentTradingScene({
                 onClick={() => setAgentPage(null)}
                 className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
               >
-                ← 返回大屏
+                {uiText('auto.components.2632')}
               </button>
               <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
                 <span
@@ -3024,7 +3024,7 @@ export function AgentTradingScene({
               <span className="text-[10px] text-muted-foreground">
                 {focusedSkill?.sub ?? ''}
                 {' · '}
-                {focusedOutput ? statusTextOf(focusedOutput.status) : '暂无结果'}
+                {focusedOutput ? statusTextOf(focusedOutput.status) : uiText('auto.pages.433')}
               </span>
               <span className="ml-auto inline-flex items-center gap-1.5">
                 <button
@@ -3034,7 +3034,7 @@ export function AgentTradingScene({
                   onClick={() => void agents.debugAgent(agentPage)}
                   className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
                 >
-                  运行该单元
+                  {uiText('auto.components.2633')}
                 </button>
                 <button
                   type="button"
@@ -3046,7 +3046,7 @@ export function AgentTradingScene({
                       : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  {focusedEnabled ? '停用' : '启用'}
+                  {focusedEnabled ? uiText('auto.components.1579') : uiText('auto.components.1580')}
                 </button>
               </span>
             </div>
@@ -3060,25 +3060,25 @@ export function AgentTradingScene({
 
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
-                      <p className="text-[10px] text-muted-foreground">分数</p>
+                      <p className="text-[10px] text-muted-foreground">{uiText('auto.components.2634')}</p>
                       <p className="font-mono text-sm font-semibold text-foreground">
                         {focusedOutput.score == null ? '—' : focusedOutput.score.toFixed(0)}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
-                      <p className="text-[10px] text-muted-foreground">方向</p>
+                      <p className="text-[10px] text-muted-foreground">{uiText('auto.components.764')}</p>
                       <p className="text-sm font-semibold text-foreground">
                         {BIAS_CHAR[focusedOutput.bias] ?? focusedOutput.bias}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
-                      <p className="text-[10px] text-muted-foreground">置信度</p>
+                      <p className="text-[10px] text-muted-foreground">{uiText('auto.components.270')}</p>
                       <p className="font-mono text-sm font-semibold text-foreground">
                         {focusedOutput.confidence.toFixed(2)}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
-                      <p className="text-[10px] text-muted-foreground">耗时</p>
+                      <p className="text-[10px] text-muted-foreground">{uiText('auto.pages.132')}</p>
                       <p className="font-mono text-sm font-semibold text-foreground">
                         {focusedOutput.elapsedMs.toFixed(0)}ms
                       </p>
@@ -3094,12 +3094,12 @@ export function AgentTradingScene({
                   ) : null}
 
                   {focusedOutput.error ? (
-                    <p className="text-[10px] text-rose-500">异常：{focusedOutput.error}</p>
+                    <p className="text-[10px] text-rose-500">{uiText('auto.components.2635')}{focusedOutput.error}</p>
                   ) : null}
 
                   {focusedFeatures.length > 0 ? (
                     <div>
-                      <p className="mb-1 text-[10px] font-semibold text-muted-foreground">特征</p>
+                      <p className="mb-1 text-[10px] font-semibold text-muted-foreground">{uiText('auto.components.2636')}</p>
                       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-3">
                         {focusedFeatures.map(([key, value]) => (
                           <div
@@ -3118,7 +3118,7 @@ export function AgentTradingScene({
                 </>
               ) : (
                 <p className="text-[11px] text-muted-foreground">
-                  该单元暂无链路结果，点右上角「运行该单元」先跑一次（会自动带上游依赖）。
+                  {uiText('auto.components.2637')}
                 </p>
               )}
             </div>

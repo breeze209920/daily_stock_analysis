@@ -825,7 +825,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   data-testid="stock-bar-quote-invalid"
                   data-tooltip="行情返回的价格为空 / 非数 / 非正，已隐藏异常值"
                 >
-                  行情异常
+                  {uiText('auto.components.2698')}
                 </span>
               )}
               {engineSignal?.available && engineSignal.score != null && (
@@ -856,7 +856,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                           className="shrink-0 cursor-help text-[9px] leading-none text-amber-500"
                           data-tooltip={row.hint}
                           data-testid={`stock-bar-${row.key}-ohlc-warning`}
-                          aria-label="预测价格存在异常，已做最小校验"
+                          aria-label={uiText('auto.components.2699')}
                         >
                           ⚠
                         </span>

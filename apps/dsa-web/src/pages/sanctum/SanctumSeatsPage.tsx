@@ -23,6 +23,7 @@ import {
 } from '../../components/common';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 // --------------------------------------------------------------------------- #
 // 静态配置                                                                      #
@@ -134,18 +135,18 @@ const SeatCard: React.FC<SeatCardProps> = ({ seat, disabled = false, onReserve }
           <span className="uppercase tracking-wide">{seat.seat_code}</span>
         </div>
         <Badge variant={seat.status === 'active' ? 'default' : 'secondary'} className="text-[10px]">
-          {seat.status === 'active' ? '可用' : '停用'}
+          {seat.status === 'active' ? uiText('auto.components.2256') : uiText('auto.components.1579')}
         </Badge>
       </div>
 
       <div className="text-xs leading-snug text-muted-text">
-        <div>{meta.label} · {seat.capacity}人</div>
+        <div>{meta.label} · {seat.capacity}{uiText('auto.pages.768')}</div>
         {seat.description ? <div className="mt-0.5 line-clamp-2">{seat.description}</div> : null}
       </div>
 
       <div className="mt-auto flex items-center justify-between">
         <span className="text-[11px] text-muted-text">
-          {rateFree ? '免费' : `¥${seat.hourly_rate.toFixed(2)}/h`}
+          {rateFree ? uiText('auto.pages.769') : `¥${seat.hourly_rate.toFixed(2)}/h`}
         </span>
         <Button
           variant="primary"
@@ -154,7 +155,7 @@ const SeatCard: React.FC<SeatCardProps> = ({ seat, disabled = false, onReserve }
           onClick={() => onReserve(seat)}
         >
           <CalendarDays className="mr-1 h-3 w-3" aria-hidden="true" />
-          预约
+          {uiText('auto.pages.770')}
         </Button>
       </div>
     </div>
@@ -187,25 +188,25 @@ const ReservationItem: React.FC<ReservationItemProps> = ({ reservation, onCancel
       <div className="text-muted-text">{formatMoney(reservation.amount)}</div>
       <Tag color={meta.color}>{meta.label}</Tag>
       {reservation.notes ? (
-        <div className="max-w-[220px] truncate text-muted-text">备注: {reservation.notes}</div>
+        <div className="max-w-[220px] truncate text-muted-text">{uiText('auto.pages.771')} {reservation.notes}</div>
       ) : null}
       <div className="ml-auto flex items-center gap-1.5">
         {canCheckIn ? (
           <Button variant="success" size="xs" onClick={() => onCheckIn(reservation.id)}>
             <DoorOpen className="mr-1 h-3 w-3" aria-hidden="true" />
-            签到
+            {uiText('auto.pages.772')}
           </Button>
         ) : null}
         {canCheckOut ? (
           <Button variant="primary" size="xs" onClick={() => onCheckOut(reservation.id)}>
             <Check className="mr-1 h-3 w-3" aria-hidden="true" />
-            签出
+            {uiText('auto.pages.773')}
           </Button>
         ) : null}
         {canCancel ? (
           <Button variant="danger" size="xs" onClick={() => onCancel(reservation.id)}>
             <Trash2 className="mr-1 h-3 w-3" aria-hidden="true" />
-            取消
+            {uiText('auto.components.295')}
           </Button>
         ) : null}
       </div>
@@ -388,8 +389,8 @@ export const SanctumSeatsPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="禅静室 · 空间预约"
-        description="一人一桌一电脑，分时切换禅静独处与小组推研。开盘时段禅静区优先留给盯盘用户。"
+        title={uiText('auto.pages.774')}
+        description={uiText('auto.pages.775')}
         actions={
           <Button variant="secondary" size="sm" onClick={() => void reloadAll()} disabled={loadingSeats}>
             <RefreshCw className={cn('mr-1.5 h-4 w-4', loadingSeats && 'animate-spin')} aria-hidden="true" />
@@ -431,9 +432,9 @@ export const SanctumSeatsPage: React.FC = () => {
       </div>
 
       {/* 座位网格 */}
-      <SectionCard title="可用座位" className="mt-3">
+      <SectionCard title={uiText('auto.pages.776')} className="mt-3">
         {loadingSeats ? (
-          <div className="py-12 text-center text-xs text-muted-text">加载中…</div>
+          <div className="py-12 text-center text-xs text-muted-text">{uiText('auto.components.333')}</div>
         ) : sortedSeats.length > 0 ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {sortedSeats.map((seat) => (
@@ -443,16 +444,16 @@ export const SanctumSeatsPage: React.FC = () => {
         ) : (
           <EmptyState
             icon={<Armchair className="h-8 w-8" aria-hidden="true" />}
-            title={activeZone ? `${ZONE_META[activeZone].label} 暂无可用座位` : '暂无可用座位'}
-            description="请稍后再来查看，或切换其它区域。"
+            title={activeZone ? `${ZONE_META[activeZone].label} 暂无可用座位` : uiText('auto.pages.777')}
+            description={uiText('auto.pages.778')}
           />
         )}
       </SectionCard>
 
       {/* 我的预约 */}
-      <SectionCard title="我的预约" className="mt-4">
+      <SectionCard title={uiText('auto.pages.779')} className="mt-4">
         {loadingReservations ? (
-          <div className="py-6 text-center text-xs text-muted-text">加载中…</div>
+          <div className="py-6 text-center text-xs text-muted-text">{uiText('auto.components.333')}</div>
         ) : reservations.length > 0 ? (
           <div className="flex flex-col gap-2">
             {reservations.map((r) => (
@@ -468,8 +469,8 @@ export const SanctumSeatsPage: React.FC = () => {
         ) : (
           <EmptyState
             icon={<CalendarDays className="h-6 w-6" aria-hidden="true" />}
-            title="还没有预约"
-            description="从上方座位卡片点击「预约」开启第一次禅静体验。"
+            title={uiText('auto.pages.780')}
+            description={uiText('auto.pages.781')}
           />
         )}
       </SectionCard>
@@ -477,26 +478,26 @@ export const SanctumSeatsPage: React.FC = () => {
       {/* 预约弹窗 */}
       <Modal
         open={reservingSeat !== null}
-        title={reservingSeat ? `预约 ${reservingSeat.seat_code} · ${ZONE_META[reservingSeat.zone].label}` : '预约'}
+        title={reservingSeat ? `预约 ${reservingSeat.seat_code} · ${ZONE_META[reservingSeat.zone].label}` : uiText('auto.pages.770')}
         width={460}
         onOk={submitReservation}
         onCancel={closeReserveModal}
         confirmLoading={reserving}
         okText="确认预约"
-        cancelText="取消"
+        cancelText={uiText('auto.components.295')}
       >
         {reservingSeat ? (
           <div className="space-y-3 py-1">
             <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-text">
               {reservingSeat.description || ZONE_META[reservingSeat.zone].desc}
               <span className="ml-2 text-primary">
-                {reservingSeat.hourly_rate > 0 ? `¥${reservingSeat.hourly_rate.toFixed(2)}/h` : '免费'}
+                {reservingSeat.hourly_rate > 0 ? `¥${reservingSeat.hourly_rate.toFixed(2)}/h` : uiText('auto.pages.769')}
               </span>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-xs">
-                <span className="mb-1 block font-medium text-muted-text">开始时间</span>
+                <span className="mb-1 block font-medium text-muted-text">{uiText('auto.pages.782')}</span>
                 <input
                   type="datetime-local"
                   value={draftStart}
@@ -505,7 +506,7 @@ export const SanctumSeatsPage: React.FC = () => {
                 />
               </label>
               <label className="block text-xs">
-                <span className="mb-1 block font-medium text-muted-text">结束时间</span>
+                <span className="mb-1 block font-medium text-muted-text">{uiText('auto.pages.783')}</span>
                 <input
                   type="datetime-local"
                   value={draftEnd}
@@ -516,12 +517,12 @@ export const SanctumSeatsPage: React.FC = () => {
             </div>
 
             <label className="block text-xs">
-              <span className="mb-1 block font-medium text-muted-text">备注（可选）</span>
+              <span className="mb-1 block font-medium text-muted-text">{uiText('auto.components.1683')}</span>
               <input
                 type="text"
                 value={draftNotes}
                 onChange={(e) => setDraftNotes(e.target.value)}
-                placeholder="开盘盯盘 / 财报阅读 / K 线推演…"
+                placeholder={uiText('auto.pages.784')}
                 maxLength={120}
                 className="w-full rounded-lg border border-border/60 bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-text focus:border-primary/50 focus:outline-none"
               />
@@ -534,8 +535,7 @@ export const SanctumSeatsPage: React.FC = () => {
             ) : null}
 
             <p className="pt-1 text-[11px] leading-relaxed text-muted-text">
-              ⚠️ 禅静区（{ZONE_META.zen.label}）开盘时段（9:00-11:30 / 13:00-15:00）严格静音管控，
-              禁止交谈。研讨舱（{ZONE_META.booth.label}）允许讨论推演，但严禁荐股、喊单、预测涨跌。
+              {uiText('auto.pages.785')}{ZONE_META.zen.label}{uiText('auto.pages.786')}{ZONE_META.booth.label}{uiText('auto.pages.787')}
             </p>
           </div>
         ) : null}
@@ -544,17 +544,17 @@ export const SanctumSeatsPage: React.FC = () => {
       {/* 取消确认弹窗 */}
       <Modal
         open={pendingCancel !== null}
-        title="确认取消预约？"
+        title={uiText('auto.pages.788')}
         width={380}
         onOk={confirmCancel}
         onCancel={() => setPendingCancel(null)}
         confirmLoading={cancelling}
         okText="确认取消"
-        cancelText="再想想"
+        cancelText={uiText('auto.pages.789')}
       >
         {pendingCancel ? (
           <p className="py-2 text-sm text-muted-text">
-            确定取消 <span className="font-mono text-foreground">{pendingCancel.seat_code}</span> 的预约？
+            {uiText('auto.pages.790')} <span className="font-mono text-foreground">{pendingCancel.seat_code}</span> {uiText('auto.pages.791')}
             <br />
             {formatDateTime(pendingCancel.start_time)} → {formatDateTime(pendingCancel.end_time)}
           </p>

@@ -55,9 +55,9 @@ const ConsoleFollowPanel: React.FC = () => {
   return (
     <div className="dashboard-card p-2.5 md:p-3" data-testid="console-follow-panel">
       <div className="flex items-center gap-2">
-        <span className="min-w-0 truncate text-sm font-bold text-foreground">跟随交易</span>
+        <span className="min-w-0 truncate text-sm font-bold text-foreground">{uiText('auto.pages.738')}</span>
         <span className="shrink-0 rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-text">
-          {account?.id ? `模拟账户 #${account.id}` : '模拟账户未就绪'}
+          {account?.id ? `模拟账户 #${account.id}` : uiText('auto.pages.739')}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
@@ -66,7 +66,7 @@ const ConsoleFollowPanel: React.FC = () => {
               setRefreshToken((value) => value + 1);
               void mutate();
             }}
-            aria-label="刷新跟随交易"
+            aria-label={uiText('auto.pages.740')}
             className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
           >
             <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} />
@@ -82,7 +82,7 @@ const ConsoleFollowPanel: React.FC = () => {
           />
         ) : (
           <p className="rounded-xl border border-border/60 bg-background/35 p-4 text-center text-xs text-muted-text">
-            模拟账户准备中，稍后自动刷新。
+            {uiText('auto.pages.741')}
           </p>
         )}
       </div>

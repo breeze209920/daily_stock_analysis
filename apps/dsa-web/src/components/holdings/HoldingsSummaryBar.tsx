@@ -6,6 +6,7 @@ import { Button } from '../common/Button';
 import { PositionQuickActions } from './PositionQuickActions';
 import { HoldingAlertBanner } from './HoldingAlertBanner';
 import { alertRowClass, fmtCompactMoney, fmtPct, fmtPrice, fmtQty, pctToneClass } from './formatters';
+import { uiText } from '../../i18n/translate';
 
 export interface HoldingsSummaryBarProps {
   overview: HoldingsOverview;
@@ -34,7 +35,7 @@ function ThresholdChip({
   return (
     <span className={cn('rounded border px-1 py-0.5 text-[10px] tabular-nums', tone)}>
       {label} {value != null ? fmtPrice(value) : '--'}
-      {state === 'breach' ? ' 已触发' : state === 'near' ? ' 接近' : ''}
+      {state === 'breach' ? ' ' + uiText('auto.components.2706') : state === 'near' ? ' ' + uiText('auto.components.2707') : ''}
     </span>
   );
 }
@@ -44,17 +45,17 @@ function GroupMetrics({ summary }: { summary: HoldingsSummary }) {
   return (
     <>
       <span className="text-[11px] text-muted-text">
-        今日 <span className={cn('font-mono tabular-nums', pctToneClass(summary.dayChangePct))}>{fmtPct(summary.dayChangePct)}</span>
+        {uiText('auto.components.1859')} <span className={cn('font-mono tabular-nums', pctToneClass(summary.dayChangePct))}>{fmtPct(summary.dayChangePct)}</span>
       </span>
       <span className="text-[11px] text-muted-text">
-        浮盈 <span className={cn('font-mono tabular-nums', pctToneClass(summary.pnlPct))}>{fmtPct(summary.pnlPct)}</span>
+        {uiText('auto.components.2708')} <span className={cn('font-mono tabular-nums', pctToneClass(summary.pnlPct))}>{fmtPct(summary.pnlPct)}</span>
       </span>
       <span className="text-[11px] text-muted-text">
-        市值 <span className="font-mono tabular-nums text-foreground">{fmtCompactMoney(summary.marketValue)}</span>
+        {uiText('auto.components.707')} <span className="font-mono tabular-nums text-foreground">{fmtCompactMoney(summary.marketValue)}</span>
       </span>
       {summary.alertCount > 0 ? (
         <span className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
-          {summary.alertCount} 只触发阈值
+          {summary.alertCount} {uiText('auto.components.2709')}
         </span>
       ) : null}
     </>
@@ -117,12 +118,12 @@ export function HoldingsSummaryBar({
           {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           {title}
           <span className="rounded bg-cyan/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan">
-            {totalCount} 只
+            {totalCount} {uiText('auto.components.292')}
           </span>
         </button>
         {totalAlertCount > 0 ? (
           <span className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
-            共 {totalAlertCount} 只触发阈值
+            {uiText('auto.components.541')} {totalAlertCount} {uiText('auto.components.2709')}
           </span>
         ) : null}
         <div className="ml-auto flex items-center gap-2">
@@ -132,7 +133,7 @@ export function HoldingsSummaryBar({
             size="xsm"
             onClick={() => void refresh()}
             disabled={loading}
-            title="刷新持仓与阈值"
+            title={uiText('auto.components.2710')}
           >
             <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
           </Button>
@@ -141,12 +142,12 @@ export function HoldingsSummaryBar({
 
       {open ? (
         <div className="hidden grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,0.9fr))_minmax(0,1.6fr)] gap-2 border-t border-border/60 px-3 py-1.5 text-[10px] text-muted-text sm:grid">
-          <span>个股</span>
-          <span className="text-right">成本 / 现价</span>
-          <span className="text-right">数量（可用）</span>
-          <span className="text-right">今日</span>
-          <span className="text-right">浮盈</span>
-          <span>阈值 / 操作</span>
+          <span>{uiText('auto.components.702')}</span>
+          <span className="text-right">{uiText('auto.components.2711')}</span>
+          <span className="text-right">{uiText('auto.components.2712')}</span>
+          <span className="text-right">{uiText('auto.components.1859')}</span>
+          <span className="text-right">{uiText('auto.components.2708')}</span>
+          <span>{uiText('auto.components.2713')}</span>
         </div>
       ) : null}
 
@@ -154,10 +155,10 @@ export function HoldingsSummaryBar({
         <div key={group.key} className="border-t border-border/60">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
             <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-medium', group.badgeClass)}>{group.label}</span>
-            <span className="font-mono text-[10px] text-muted-text">{group.groupSummary.count} 只</span>
+            <span className="font-mono text-[10px] text-muted-text">{group.groupSummary.count} {uiText('auto.components.292')}</span>
             <GroupMetrics summary={group.groupSummary} />
             {group.key === 'real' ? (
-              <span className="text-[10px] text-muted-text">来自持仓盯盘（标记买入）</span>
+              <span className="text-[10px] text-muted-text">{uiText('auto.components.2714')}</span>
             ) : null}
           </div>
 
@@ -194,8 +195,8 @@ export function HoldingsSummaryBar({
                     {fmtPct(holding.pnlPct)}
                   </div>
                   <div className="col-span-2 flex flex-wrap items-center gap-1 sm:col-span-1 sm:justify-end">
-                    <ThresholdChip label="止" value={holding.stopLoss} state={holding.stopState} />
-                    <ThresholdChip label="盈" value={holding.takeProfit} state={holding.takeState} />
+                    <ThresholdChip label={uiText('auto.components.2715')} value={holding.stopLoss} state={holding.stopState} />
+                    <ThresholdChip label={uiText('auto.components.2716')} value={holding.takeProfit} state={holding.takeState} />
                     {group.allowActions ? (
                       <PositionQuickActions
                         compact

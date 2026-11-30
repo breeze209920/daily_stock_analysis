@@ -537,9 +537,9 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
-        title="删除跟随记录"
+        title={uiText('auto.components.2735')}
         message={`确认删除 ${deleteTarget?.symbol || ''} ${deleteTarget?.name || ''} 这条跟随记录？只清掉记录列表，历史委托与成交仍保留。`}
-        confirmText={busy ? '删除中…' : '删除'}
+        confirmText={busy ? uiText('auto.components.2736') : uiText('auto.components.1284')}
         isDanger
         confirmDisabled={busy}
         onCancel={() => {
@@ -550,9 +550,9 @@ export const SimFollowPanel: React.FC<SimFollowPanelProps> = ({ accountId, onCha
 
       <ConfirmDialog
         isOpen={clearOpen}
-        title="清除已结束记录"
+        title={uiText('auto.components.2737')}
         message={`确认清除 ${finishedCount} 条已完成 / 已取消的跟随记录？进行中的计划会保留，历史委托与成交不受影响。`}
-        confirmText={busy ? '清除中…' : '清除'}
+        confirmText={busy ? uiText('auto.components.2738') : uiText('auto.components.1991')}
         isDanger
         confirmDisabled={busy}
         onCancel={() => {

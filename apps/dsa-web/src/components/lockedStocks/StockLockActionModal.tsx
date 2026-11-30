@@ -214,7 +214,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
 
       {phase === 'lock' && readFailed && (
         <Text type="warning" className="block mb-3">
-          未能读取已有锁定状态（请求超时或失败），已切换为录入模式；若该股此前已锁定，请刷新页面后在持仓管理中操作。
+          {uiText('auto.components.2733')}
         </Text>
       )}
 

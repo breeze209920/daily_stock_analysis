@@ -2,6 +2,7 @@ import { BellRing } from 'lucide-react';
 import type { HoldingsOverview } from '../../hooks/useHoldingsOverview';
 import { Button } from '../common/Button';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 export interface HoldingAlertBannerProps {
   overview: HoldingsOverview;
@@ -35,8 +36,8 @@ export function HoldingAlertBanner({ overview, className }: HoldingAlertBannerPr
     >
       <span className="flex items-center gap-1 text-xs font-semibold text-danger">
         <BellRing className="h-3.5 w-3.5" />
-        持仓告警
-        <span className="rounded bg-danger/20 px-1 font-mono text-[10px]">{unreadAlertCount} 条新触发</span>
+        {uiText('auto.components.2700')}
+        <span className="rounded bg-danger/20 px-1 font-mono text-[10px]">{unreadAlertCount} {uiText('auto.components.2701')}</span>
       </span>
       <ul className="min-w-0 flex-1 space-y-0.5 text-[11px] text-secondary-text">
         {latest.map((item) => (
@@ -46,8 +47,8 @@ export function HoldingAlertBanner({ overview, className }: HoldingAlertBannerPr
           </li>
         ))}
       </ul>
-      <Button variant="ghost" size="xsm" onClick={markAlertsRead} title="标记这些触发为已读">
-        知道了
+      <Button variant="ghost" size="xsm" onClick={markAlertsRead} title={uiText('auto.components.2702')}>
+        {uiText('auto.components.31')}
       </Button>
     </div>
   );

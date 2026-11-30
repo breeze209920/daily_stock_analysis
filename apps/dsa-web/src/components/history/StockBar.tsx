@@ -1046,7 +1046,7 @@ export const StockBar: React.FC<StockBarProps> = ({
               {' · '}{sideLabel} <span className="font-mono font-bold">{target.toFixed(2)}</span>
             </div>
             <div className={side === 'high' ? 'text-xs text-danger font-semibold mt-1' : 'text-xs text-success font-semibold mt-1'}>
-              {levelLabel}LH{side === 'high' ? '上沿' : '下沿'} · 距阈值 {distancePct.toFixed(2)}%，{sideHint}
+              {levelLabel}LH{side === 'high' ? uiText('auto.components.2694') : uiText('auto.components.2695')} {uiText('auto.components.2696')} {distancePct.toFixed(2)}%，{sideHint}
             </div>
             <div className="text-[11px] text-primary mt-1 border-t border-border/30 pt-1">{uiText('auto.components.1402')}{name}{uiText('auto.components.1403')}</div>
           </div>
@@ -2266,7 +2266,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                             className="rounded-sm bg-danger/10 px-1 py-0.5 text-danger"
                             data-tooltip={`该结果生成于 ${todayRecommendDateKey}，不是今日`}
                           >
-                            非今日
+                            {uiText('auto.components.2697')}
                           </span>
                         )}
                         <span className="font-normal text-muted-text/70">{uiText('auto.components.1489')}</span>

@@ -30,6 +30,7 @@ import {
   Tag,
 } from '../../components/common';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 // --------------------------------------------------------------------------- #
 // 常量                                                                          #
@@ -327,8 +328,8 @@ export const SanctumWorkbenchPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="禅静室 · 投研工作台"
-        description="自选股池 · 持仓索引 · 研报笔记；全部本地侧数据管理，服务器不托管成本/盈亏明文。"
+        title={uiText('auto.pages.792')}
+        description={uiText('auto.pages.793')}
         actions={
           <div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => void handleSyncFromSystem()} disabled={syncing}>
@@ -379,14 +380,14 @@ export const SanctumWorkbenchPage: React.FC = () => {
       {activeTab === 'workspace' ? (
         <div className="mt-3 grid gap-3 lg:grid-cols-[200px_minmax(0,1fr)]">
           {/* 左侧分组 */}
-          <SectionCard title="分组" className="min-h-[360px]">
+          <SectionCard title={uiText('auto.components.2096')} className="min-h-[360px]">
             <button
               type="button"
               onClick={() => setWsAddOpen(true)}
               className="mb-2 flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-border/60 py-1.5 text-[11px] text-muted-text hover:border-primary/40 hover:text-primary"
             >
               <Plus className="h-3 w-3" aria-hidden="true" />
-              添加股票
+              {uiText('auto.pages.794')}
             </button>
             <div className="space-y-1">
               {groups.map((g) => (
@@ -410,7 +411,7 @@ export const SanctumWorkbenchPage: React.FC = () => {
           {/* 右侧条目 */}
           <SectionCard title={`${activeGroup} · 自选股 (${workspaceItems.length})`} className="min-h-[360px]">
             {workspaceLoading ? (
-              <div className="py-10 text-center text-xs text-muted-text">加载中…</div>
+              <div className="py-10 text-center text-xs text-muted-text">{uiText('auto.components.333')}</div>
             ) : workspaceItems.length > 0 ? (
               <div className="flex flex-col gap-2">
                 {workspaceItems.map((item) => (
@@ -438,7 +439,7 @@ export const SanctumWorkbenchPage: React.FC = () => {
                       type="button"
                       onClick={() => handleRemoveWorkspace(item)}
                       className="rounded-lg p-1 text-muted-text transition-colors hover:bg-red-500/10 hover:text-red-500"
-                      aria-label="删除"
+                      aria-label={uiText('auto.components.1284')}
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -449,7 +450,7 @@ export const SanctumWorkbenchPage: React.FC = () => {
               <EmptyState
                 icon={<BookmarkPlus className="h-6 w-6" aria-hidden="true" />}
                 title={`「${activeGroup}」暂无股票`}
-                description="点击左侧「添加股票」或使用顶部「从系统同步」。"
+                description={uiText('auto.pages.795')}
               />
             )}
           </SectionCard>
@@ -472,12 +473,11 @@ export const SanctumWorkbenchPage: React.FC = () => {
           }
         >
           <div className="mb-3 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
-            🔒 合规声明：静研堂不存储成本、盈亏、仓位等敏感数据，仅保存个股代码 + 标签 + 笔记。
-            真实持仓请以券商账户为准。
+            {uiText('auto.pages.796')}
           </div>
 
           {holdingsLoading ? (
-            <div className="py-10 text-center text-xs text-muted-text">加载中…</div>
+            <div className="py-10 text-center text-xs text-muted-text">{uiText('auto.components.333')}</div>
           ) : holdings.length > 0 ? (
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {holdings.map((h) => (
@@ -506,7 +506,7 @@ export const SanctumWorkbenchPage: React.FC = () => {
                     type="button"
                     onClick={() => handleRemoveHolding(h)}
                     className="shrink-0 rounded-lg p-1 text-muted-text transition-colors hover:bg-red-500/10 hover:text-red-500"
-                    aria-label="移除"
+                    aria-label={uiText('auto.pages.797')}
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -516,8 +516,8 @@ export const SanctumWorkbenchPage: React.FC = () => {
           ) : (
             <EmptyState
               icon={<Wallet className="h-6 w-6" aria-hidden="true" />}
-              title="暂无持仓索引"
-              description="通过后端 API 或从系统 watchlist 同步后即可看到。"
+              title={uiText('auto.pages.798')}
+              description={uiText('auto.pages.799')}
             />
           )}
         </SectionCard>
@@ -538,11 +538,11 @@ export const SanctumWorkbenchPage: React.FC = () => {
               setNoteFormOpen(true);
             }}>
               <Plus className="mr-1 h-3 w-3" aria-hidden="true" />
-              新建笔记
+              {uiText('auto.pages.800')}
             </Button>
             <div className="space-y-1">
               {notesLoading ? (
-                <div className="py-6 text-center text-[11px] text-muted-text">加载中…</div>
+                <div className="py-6 text-center text-[11px] text-muted-text">{uiText('auto.components.333')}</div>
               ) : notes.length > 0 ? (
                 notes.map((n) => (
                   <button
@@ -563,7 +563,7 @@ export const SanctumWorkbenchPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="mt-0.5 truncate text-[10px] text-muted-text">
-                      {n.content.slice(0, 40) || '(空)'}
+                      {n.content.slice(0, 40) || uiText('auto.pages.801')}
                     </div>
                     <div className="mt-0.5 flex items-center justify-between">
                       <Tag color="blue" className="text-[9px]">{n.category}</Tag>
@@ -572,14 +572,14 @@ export const SanctumWorkbenchPage: React.FC = () => {
                   </button>
                 ))
               ) : (
-                <div className="py-6 text-center text-[11px] text-muted-text">暂无笔记</div>
+                <div className="py-6 text-center text-[11px] text-muted-text">{uiText('auto.pages.802')}</div>
               )}
             </div>
           </SectionCard>
 
           {/* 右编辑器 */}
           <SectionCard
-            title={selectedNoteId ? '编辑笔记' : '选择或新建笔记'}
+            title={selectedNoteId ? uiText('auto.pages.803') : uiText('auto.pages.804')}
             className="min-h-[360px]"
             actions={
               selectedNoteId ? (
@@ -604,13 +604,13 @@ export const SanctumWorkbenchPage: React.FC = () => {
                 <input
                   value={noteDraft.title}
                   onChange={(e) => setNoteDraft({ ...noteDraft, title: e.target.value })}
-                  placeholder="笔记标题"
+                  placeholder={uiText('auto.pages.805')}
                   className="w-full border-b border-border/60 bg-transparent pb-2 text-base font-semibold text-foreground focus:border-primary/50 focus:outline-none"
                 />
                 <textarea
                   value={noteDraft.content}
                   onChange={(e) => setNoteDraft({ ...noteDraft, content: e.target.value })}
-                  placeholder="粘贴财报摘要、K线推演笔记、基本面要点…"
+                  placeholder={uiText('auto.pages.806')}
                   className="min-h-[220px] w-full rounded-lg border border-border/50 bg-background/50 p-3 text-sm leading-relaxed text-foreground placeholder:text-muted-text focus:border-primary/50 focus:outline-none"
                 />
                 <div className="flex justify-end gap-2">
@@ -618,21 +618,21 @@ export const SanctumWorkbenchPage: React.FC = () => {
                     const n = notes.find((x) => x.id === selectedNoteId);
                     if (n) handleSelectNote(n);
                   }}>
-                    重置
+                    {uiText('auto.pages.807')}
                   </Button>
                   <Button variant="primary" size="sm" onClick={() => handleSaveNote({
                     ...noteDraft,
                     category: notes.find((x) => x.id === selectedNoteId)?.category ?? '研报摘要',
                   })}>
-                    保存
+                    {uiText('auto.components.1862')}
                   </Button>
                 </div>
               </div>
             ) : (
               <EmptyState
                 icon={<NotebookPen className="h-6 w-6" aria-hidden="true" />}
-                title="选择或新建笔记"
-                description="左侧选择一条已有笔记，或点击「新建笔记」创建。"
+                title={uiText('auto.pages.804')}
+                description={uiText('auto.pages.808')}
                 action={
                   <Button variant="primary" size="sm" onClick={() => {
                     setSelectedNoteId(null);
@@ -687,10 +687,10 @@ export const SanctumWorkbenchPage: React.FC = () => {
           onOk={confirmDeleteAction}
           onCancel={() => setConfirmDelete(null)}
           okText="确认删除"
-          cancelText="再想想"
+          cancelText={uiText('auto.pages.789')}
         >
           <p className="py-2 text-sm text-muted-text">
-            确定删除 <span className="text-foreground">{confirmDelete.label}</span>？此操作不可撤销。
+            {uiText('auto.pages.809')} <span className="text-foreground">{confirmDelete.label}</span>{uiText('auto.pages.810')}
           </p>
         </Modal>
       ) : null}
@@ -736,12 +736,12 @@ const AddWorkspaceModal: React.FC<AddWorkspaceModalProps> = ({ groupName, onCanc
       onCancel={onCancel}
       confirmLoading={submitting}
       okText="添加"
-      cancelText="取消"
+      cancelText={uiText('auto.components.295')}
     >
       <div className="space-y-3 py-1">
         <label className="block text-xs">
           <span className="mb-1 flex items-center gap-1 font-medium text-muted-text">
-            <Code2 className="h-3 w-3" /> 股票代码 <span className="text-red-500">*</span>
+            <Code2 className="h-3 w-3" /> {uiText('auto.components.1225')} <span className="text-red-500">*</span>
           </span>
           <input
             value={code}
@@ -752,31 +752,31 @@ const AddWorkspaceModal: React.FC<AddWorkspaceModalProps> = ({ groupName, onCanc
           />
         </label>
         <label className="block text-xs">
-          <span className="mb-1 block font-medium text-muted-text">名称（可选）</span>
+          <span className="mb-1 block font-medium text-muted-text">{uiText('auto.pages.811')}</span>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="贵州茅台"
+            placeholder={uiText('auto.pages.812')}
             className="w-full rounded-lg border border-border/60 bg-background px-3 py-2 text-sm text-foreground focus:border-primary/50 focus:outline-none"
           />
         </label>
         <label className="block text-xs">
           <span className="mb-1 flex items-center gap-1 font-medium text-muted-text">
-            <TagIcon className="h-3 w-3" /> 标签（逗号分隔）
+            <TagIcon className="h-3 w-3" /> {uiText('auto.pages.813')}
           </span>
           <input
             value={tags}
             onChange={(e) => setTags(e.target.value)}
-            placeholder="观察仓, 重点跟踪"
+            placeholder={uiText('auto.pages.814')}
             className="w-full rounded-lg border border-border/60 bg-background px-3 py-2 text-sm text-foreground focus:border-primary/50 focus:outline-none"
           />
         </label>
         <label className="block text-xs">
-          <span className="mb-1 block font-medium text-muted-text">笔记（可选）</span>
+          <span className="mb-1 block font-medium text-muted-text">{uiText('auto.pages.815')}</span>
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="买入逻辑 / 风险点…"
+            placeholder={uiText('auto.pages.816')}
             rows={2}
             className="w-full rounded-lg border border-border/60 bg-background p-2 text-sm text-foreground focus:border-primary/50 focus:outline-none"
           />
@@ -823,19 +823,19 @@ const NewNoteModal: React.FC<NewNoteModalProps> = ({ initial, onCancel, onSubmit
   return (
     <Modal
       open
-      title={initial.code ? '编辑笔记' : '新建笔记'}
+      title={initial.code ? uiText('auto.pages.803') : uiText('auto.pages.800')}
       width={520}
       onOk={submit}
       onCancel={onCancel}
       confirmLoading={submitting}
       okText="保存"
-      cancelText="取消"
+      cancelText={uiText('auto.components.295')}
     >
       <div className="space-y-3 py-1">
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="block text-xs">
             <span className="mb-1 flex items-center gap-1 font-medium text-muted-text">
-              <Code2 className="h-3 w-3" /> 代码 <span className="text-red-500">*</span>
+              <Code2 className="h-3 w-3" /> {uiText('auto.components.1845')} <span className="text-red-500">*</span>
             </span>
             <input
               value={code}
@@ -850,7 +850,7 @@ const NewNoteModal: React.FC<NewNoteModalProps> = ({ initial, onCancel, onSubmit
           </label>
           <label className="block text-xs">
             <span className="mb-1 flex items-center gap-1 font-medium text-muted-text">
-              <Hash className="h-3 w-3" /> 分类
+              <Hash className="h-3 w-3" /> {uiText('auto.pages.817')}
             </span>
             <select
               value={category}
@@ -863,7 +863,7 @@ const NewNoteModal: React.FC<NewNoteModalProps> = ({ initial, onCancel, onSubmit
             </select>
           </label>
           <label className="block text-xs">
-            <span className="mb-1 block font-medium text-muted-text">名称（可选）</span>
+            <span className="mb-1 block font-medium text-muted-text">{uiText('auto.pages.811')}</span>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -872,20 +872,20 @@ const NewNoteModal: React.FC<NewNoteModalProps> = ({ initial, onCancel, onSubmit
           </label>
         </div>
         <label className="block text-xs">
-          <span className="mb-1 block font-medium text-muted-text">标题 <span className="text-red-500">*</span></span>
+          <span className="mb-1 block font-medium text-muted-text">{uiText('auto.pages.818')} <span className="text-red-500">*</span></span>
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="例如：茅台 Q3 财报关键摘要"
+            placeholder={uiText('auto.pages.819')}
             className="w-full rounded-lg border border-border/60 bg-background px-3 py-2 text-sm text-foreground focus:border-primary/50 focus:outline-none"
           />
         </label>
         <label className="block text-xs">
-          <span className="mb-1 block font-medium text-muted-text">笔记内容</span>
+          <span className="mb-1 block font-medium text-muted-text">{uiText('auto.pages.820')}</span>
           <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="粘贴财报摘要、记录 K 线推演要点…"
+            placeholder={uiText('auto.pages.821')}
             rows={6}
             className="w-full rounded-lg border border-border/60 bg-background p-2 text-sm leading-relaxed text-foreground focus:border-primary/50 focus:outline-none"
           />

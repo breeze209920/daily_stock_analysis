@@ -255,7 +255,7 @@ export const GlobalAlertModal: React.FC = () => {
           {isNetworkError && retrying ? (
             <span className="inline-flex items-center justify-center gap-2">
               <Loader2 className="h-4 w-4 animate-spin" />
-              正在重试…
+              {uiText('auto.components.2622')}
             </span>
           ) : actionText}
         </button>

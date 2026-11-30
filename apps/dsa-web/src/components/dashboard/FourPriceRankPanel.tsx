@@ -433,12 +433,12 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           <span className="hidden md:inline">{expanded ? uiText('auto.components.649') : uiText('auto.components.650')}</span>
         </button>
       </Tooltip>
-      <Tooltip content="只显示当前持仓个股（保留后端名次顺序，不改变排序口径）">
+      <Tooltip content={uiText('auto.components.2641')}>
         <button
           type="button"
           role="switch"
           aria-checked={holdingOnly}
-          aria-label="只看持仓"
+          aria-label={uiText('auto.components.2642')}
           data-testid="four-price-holding-only"
           disabled={holdingCount === 0}
           onClick={() => setHoldingOnly((value) => !value)}
@@ -449,8 +449,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               : 'border-border/50 text-muted-text hover:text-foreground',
           )}
         >
-          💼<span className="md:hidden">持仓</span>
-          <span className="hidden md:inline">只看持仓{holdingCount > 0 ? `（${holdingCount}）` : ''}</span>
+          💼<span className="md:hidden">{uiText('auto.components.1197')}</span>
+          <span className="hidden md:inline">{uiText('auto.components.2642')}{holdingCount > 0 ? `（${holdingCount}）` : ''}</span>
         </button>
       </Tooltip>
       <Tooltip
@@ -464,7 +464,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           type="button"
           role="switch"
           aria-checked={accuracyFilter === 'high'}
-          aria-label="只看高精度"
+          aria-label={uiText('auto.components.2643')}
           data-testid="four-price-accuracy-high"
           onClick={toggleAccuracyFilter}
           className={cn(
@@ -474,9 +474,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               : 'border-border/50 text-muted-text hover:text-foreground',
           )}
         >
-          🎯<span className="md:hidden">精准</span>
+          🎯<span className="md:hidden">{uiText('auto.components.2644')}</span>
           <span className="hidden md:inline">
-            只看高精度
+            {uiText('auto.components.2643')}
             {accuracyFilter === 'high' && data?.accuracyFilteredSize != null
               ? `（${data.accuracyFilteredSize}）`
               : ''}
@@ -599,13 +599,13 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         <div className="font-bold">
           {item.compositeScore != null
             ? `综合分 ${item.compositeScore.toFixed(1)} / 100（三口径百分位等权平均）`
-            : '综合分不可用（该行缺少可归一的口径）'}
+            : uiText('auto.components.2645')}
         </div>
         <div>{`前收→收 ${item.pctPrevClose?.toFixed(1) ?? '--'} · 开→收 ${item.pctOpenToClose?.toFixed(1) ?? '--'} · 低→收 ${item.pctLowToClose?.toFixed(1) ?? '--'}`}</div>
         {item.compositeRank != null ? (
           <div>{`综合名次 第 ${item.compositeRank}${typeof data?.rankedSize === 'number' ? ` / ${data.rankedSize}` : ''} 名（全量样本内）`}</div>
         ) : null}
-        <div className="text-muted-text">分位越高越强；不同口径有效样本量可能不同，比较的是名次位置而非原始涨幅。</div>
+        <div className="text-muted-text">{uiText('auto.components.2646')}</div>
       </div>
     );
     // 名次按原始 LC；不再随行展示加权值（历史字段 low_to_close_adj_pct 已废弃）。
@@ -702,14 +702,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                   看不出买点路径的原始幅度；这里补一条与 T+0 预LC 直接对照的口径，
                   只随行展示、不参与综合排序（名次仍按 composite_score）。 */}
               <Tooltip
-                content="日内低→收（预LC）：(预测收盘 − 预测最低) / 预测最低；行内随综合展示，不参与综合排序"
+                content={uiText('auto.components.2647')}
                 className="shrink-0"
               >
                 <span
                   data-testid={`four-price-composite-low-${item.stockCode}`}
                   className="hidden shrink-0 flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-[9px] tabular-nums sm:inline-flex"
                 >
-                  <span className="text-muted-text">低→收</span>
+                  <span className="text-muted-text">{uiText('auto.components.2077')}</span>
                   <span
                     className={cn(
                       'font-bold',
@@ -730,7 +730,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                   data-testid={`four-price-composite-score-${item.stockCode}`}
                   className="flex shrink-0 flex-nowrap items-center gap-x-1 whitespace-nowrap font-mono text-[9px] tabular-nums"
                 >
-                  <span className="text-muted-text">综合</span>
+                  <span className="text-muted-text">{uiText('auto.components.363')}</span>
                   <span className={cn('font-bold', tone === 'up' ? 'text-danger' : 'text-success')}>
                     {item.compositeScore != null ? item.compositeScore.toFixed(1) : '--'}
                   </span>
@@ -745,8 +745,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             <Tooltip
               content={
                 gainMode === 'day-ohlc'
-                  ? '日内开→收：(预测收盘 − 预测开盘) / 预测开盘'
-                  : '日内低→收（预LC）：(预测收盘 − 预测最低) / 预测最低'
+                  ? uiText('auto.components.2648')
+                  : uiText('auto.components.2649')
               }
               className="shrink-0"
             >
@@ -1046,13 +1046,13 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 {`榜单聚合（TOP${stats.topN}）：涨榜中位 ${formatPct(stats.gainersMedianPct)}（均值 ${formatPct(stats.gainersMeanPct)}）· 跌榜中位 ${formatPct(stats.losersMedianPct)}（均值 ${formatPct(stats.losersMeanPct)}）`}
               </div>
               <div>
-                {`涨榜相对全市场中位 ${stats.gainersExcessPct != null ? `${stats.gainersExcessPct > 0 ? '+' : ''}${stats.gainersExcessPct.toFixed(2)}${statsIsComposite ? '分' : 'pp'}` : '--'}${
+                {`涨榜相对全市场中位 ${stats.gainersExcessPct != null ? `${stats.gainersExcessPct > 0 ? '+' : ''}${stats.gainersExcessPct.toFixed(2)}${statsIsComposite ? uiText('auto.components.35') : 'pp'}` : '--'}${
                   stats.gainersMultiple != null ? `（${stats.gainersMultiple}×）` : ''
                 }`}
               </div>
               <div className="pt-0.5 text-muted-text">
-                涨/跌/平 固定按前收→收；中位、分位按当前排序口径；振幅是口径无关的旁路读数。
-                {statsIsComposite ? ' 综合口径的分值是三口径百分位均值（0~100），不是涨跌幅。' : ''}
+                {uiText('auto.components.2650')}
+                {statsIsComposite ? ' ' + uiText('auto.components.2651') : ''}
               </div>
             </div>
           }
@@ -1085,9 +1085,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">{uiText('auto.components.666')}</div>
       ) : accuracyFilter === 'high' && !hasRows && (data?.cohortSize ?? 0) > 0 ? (
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">
-          当前「{gainModeLabel}」口径下没有通过精度门槛的标的
+          {uiText('auto.components.2652')}{gainModeLabel}{uiText('auto.components.2653')}
           <span className="mt-0.5 block text-[9px] text-muted-text/80">
-            门槛：{accuracyRule}。门槛在近 3 期可核对的样本上判，样本不足的新票也会被剔除。
+            {uiText('auto.components.2654')}{accuracyRule}{uiText('auto.components.2655')}
           </span>
         </div>
       ) : !hasRows ? (
@@ -1096,7 +1096,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         </div>
       ) : holdingOnly && gainers.length === 0 && losers.length === 0 ? (
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">
-          当前「{gainModeLabel}」TOP{visibleCount} 内没有你的持仓标的（持仓只做叠加标识，不参与排名计算）
+          {uiText('auto.components.2652')}{gainModeLabel}」TOP{visibleCount} {uiText('auto.components.2656')}
         </div>
       ) : (
         <div className="mt-2 flex flex-col gap-2 lg:flex-row lg:items-start lg:gap-3">
@@ -1104,15 +1104,15 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-danger">
               <TrendingUp className="h-3 w-3" />
               {gainMode === 'composite'
-                ? `${accuracyFilter === 'high' ? '高精度 · ' : ''}综合强度前 ${visibleCount}（全量百分位均值）`
-                : `${accuracyFilter === 'high' ? '高精度 · ' : ''}${gainModeLabel}预期涨幅前 ${visibleCount}`}
+                ? `${accuracyFilter === 'high' ? uiText('auto.components.2657') + ' ' : ''}综合强度前 ${visibleCount}（全量百分位均值）`
+                : `${accuracyFilter === 'high' ? uiText('auto.components.2657') + ' ' : ''}${gainModeLabel}预期涨幅前 ${visibleCount}`}
             </div>
             <div className="space-y-1" data-testid="four-price-rank-gainers">
               {gainers.length > 0 ? gainers.map((item) => renderRow(item, 'up')) : (
                 <div className="px-2 py-2 text-center text-[10px] text-muted-text">
                   {holdingOnly
                     ? `TOP${visibleCount} 内无持仓`
-                    : accuracyFilter === 'high' ? '高精度样本内暂无' : uiText('auto.components.668')}
+                    : accuracyFilter === 'high' ? uiText('auto.components.2658') : uiText('auto.components.668')}
                 </div>
               )}
             </div>
@@ -1121,15 +1121,15 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-success">
               <TrendingDown className="h-3 w-3" />
               {gainMode === 'composite'
-                ? `${accuracyFilter === 'high' ? '高精度 · ' : ''}综合强度后 ${visibleCount}（全量百分位均值）`
-                : `${accuracyFilter === 'high' ? '高精度 · ' : ''}${gainModeLabel}预期跌幅前 ${visibleCount}`}
+                ? `${accuracyFilter === 'high' ? uiText('auto.components.2657') + ' ' : ''}综合强度后 ${visibleCount}（全量百分位均值）`
+                : `${accuracyFilter === 'high' ? uiText('auto.components.2657') + ' ' : ''}${gainModeLabel}预期跌幅前 ${visibleCount}`}
             </div>
             <div className="space-y-1" data-testid="four-price-rank-losers">
               {losers.length > 0 ? losers.map((item) => renderRow(item, 'down')) : (
                 <div className="px-2 py-2 text-center text-[10px] text-muted-text">
                   {holdingOnly
                     ? `TOP${visibleCount} 内无持仓`
-                    : accuracyFilter === 'high' ? '高精度样本内暂无' : uiText('auto.components.668')}
+                    : accuracyFilter === 'high' ? uiText('auto.components.2658') : uiText('auto.components.668')}
                 </div>
               )}
             </div>

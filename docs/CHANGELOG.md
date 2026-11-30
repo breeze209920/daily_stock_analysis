@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **M4/L19：硬编码界面文案批量抽取进 i18n 体系**：执行项目自带的 `scripts/extract-ui-text.mjs --apply`（只改写 JSX 展示位置与白名单展示属性，跳过逻辑位置/测试/i18n 目录，键值幂等），改写 26 个文件、301 处文案，新增 193 个 `auto.*` 键（`uiTextAuto.ts` 总量 3466）。英文回落中文原文为该体系既有设计，翻译可在「设置 → 文案配置」逐条补充。验证：eslint 0 error、vite build 通过、相关测试（lockedStocks/ui_governance/SpiderCrawlSummary/ReportMarkdown）4 个文件全绿。
+- [修复] **两个存量测试失败**（stash 基线证实与抽取无关，HEAD 上即失败）：
+  - `tests/ui_governance.test.ts`：`WebBrowserDeviceNotice.tsx` 的 span 原生 `title` 移除（值已 break-all 全文展示）；`RobotDashboardPage.tsx` 扫描按钮的原生 `title` 改为项目标准 `Tooltip` 组件。
+  - `src/api/__tests__/lockedStocks.test.ts`：`getLockedStocks` 期望更新为现行契约（新增 `value_level`/`is_today` 参数与 `timeout: 8000`）。
+- [记录] 本地全量 vitest 存在挂起/超慢用例（依赖本地后端服务的轮询类测试），HEAD 基线同样如此，属环境限制；全量回归以 CI 为准。
 - [改进] **审计低危项批量清理（L4/L5/L6/L13/L14/L17）**：`requirements.txt` 移除重复的 `redis` 声明（保留 `>=5.0.1`，alphasift 的 git+commit 钉版为有意保留）；`pyproject.toml` ruff exclude 移除无意义的 `apps` 项（仅含 TS 代码）；`agent_config` 管理器 docstring 旧路径 `config/` 修正为实际的 `agent_config/`；势力图模板覆盖样式两处重复 `.ifx-template` 声明合并（属性无冲突，计算值不变）；`data_provider/__init__.py` 数据源优先级 docstring 与实际实现对齐（补充 WarehouseFetcher -10、TushareFetcher 有 token 时 -1、TencentFetcher 0、Finnhub 2、AlphaVantage 3 等此前缺失/错误的记录）；`data_provider/akshare_fetcher.py` 跨线程回抛的 `except BaseException` 改为 `Exception` 并补线程异常退出兜底（消除极端情况下 KeyError）。前端 lint 0 error、build 通过。
 - [docs] **新增第二批后端收敛方案文档** `.claude/reviews/backend-convergence-plan-m9-m14.md`：M14/M10/M11/M12/M9 五项的证据（行号已当日核实）、分步方案、风险与验证清单，供 Python 环境就绪后执行。文档性质为方案，未改动任何生产代码。
 - [docs] **重写根目录 `SKILL.md`**：其描述的 API 面（`src/services/analyzer_service.py` 模块级 `analyze_stock` / `analyze_stocks` / `perform_market_review`）在全仓已不存在，外部集成按文档调用必然失败。现改为指向真实入口：`AnalysisService.analyze_stock`（`src/services/analysis_service.py:51`）、`run_market_review`（`src/core/market_review.py:308`）、完整编排 `run_full_analysis`（`main.py:502`）、配置 `src/config.py::get_config`，并保留 `src/analyzer.py::AnalysisResult` 的输出结构参考。回滚：从 git 历史恢复原文件。

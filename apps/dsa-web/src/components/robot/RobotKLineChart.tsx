@@ -3,6 +3,7 @@ import { createChart, ColorType, CrosshairMode, CandlestickSeries } from 'lightw
 import type { IChartApi } from 'lightweight-charts';
 import { useTheme } from 'next-themes';
 import { klineApi } from '../../api/kline';
+import { uiText } from '../../i18n/translate';
 
 /**
  * 真实日 K 线组件：数据来自 GET /api/v1/kline/{stock_code}。
@@ -116,7 +117,7 @@ export const RobotKLineChart: React.FC<RobotKLineChartProps> = ({ stockCode }) =
   }, [bars, resolvedTheme]);
 
   if (loading) {
-    return <div className="h-[250px] flex items-center justify-center text-xs text-slate-500">K 线加载中...</div>;
+    return <div className="h-[250px] flex items-center justify-center text-xs text-slate-500">{uiText('auto.components.2734')}</div>;
   }
 
   if (error) {

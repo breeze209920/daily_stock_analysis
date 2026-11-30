@@ -28,6 +28,7 @@ import {
 } from '../../api/intraday';
 import { DashboardPanelHeader, DashboardStateBlock } from '../dashboard';
 import { normalizeT0Code, useT0Store } from '../../stores/t0Store';
+import { uiText } from '../../i18n/translate';
 
 interface PredictionDeviationGuardPanelProps {
   onSelectStock?: (code: string, name?: string) => void;
@@ -104,24 +105,24 @@ const SecondaryBlock: React.FC<{ secondary: SecondaryForecast }> = ({ secondary 
       className="mt-2 rounded-lg border border-border/40 bg-background/40 p-2"
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
-        <span className="font-semibold text-foreground">二次推演</span>
-        <span className="font-mono text-foreground">收盘 {price(secondary.close)}</span>
+        <span className="font-semibold text-foreground">{uiText('auto.components.2660')}</span>
+        <span className="font-mono text-foreground">{uiText('auto.components.284')} {price(secondary.close)}</span>
         <span className="text-muted-text">
-          区间 {price(secondary.low)} ~ {price(secondary.high)}
+          {uiText('auto.components.452')} {price(secondary.low)} ~ {price(secondary.high)}
         </span>
         {isUsableNumber(dimensions.volumeRatio) ? (
-          <span className="text-muted-text">量比 {num(dimensions.volumeRatio)}</span>
+          <span className="text-muted-text">{uiText('auto.components.136')} {num(dimensions.volumeRatio)}</span>
         ) : null}
         {isUsableNumber(flowRatio) ? (
           <span className={devTone(flowRatio)}>
-            主力 {signedPct(flowRatio)}{flowAvailable ? '' : '（数据不可用）'}
+            {uiText('auto.components.933')} {signedPct(flowRatio)}{flowAvailable ? '' : uiText('auto.components.2661')}
           </span>
         ) : null}
         {isUsableNumber(dimensions.priceVolatilityPct) ? (
-          <span className="text-muted-text">振幅 {num(dimensions.priceVolatilityPct)}%</span>
+          <span className="text-muted-text">{uiText('auto.components.591')} {num(dimensions.priceVolatilityPct)}%</span>
         ) : null}
         {isUsableNumber(secondary.progress) ? (
-          <span className="text-muted-text">进度 {(secondary.progress * 100).toFixed(1)}%</span>
+          <span className="text-muted-text">{uiText('auto.pages.224')} {(secondary.progress * 100).toFixed(1)}%</span>
         ) : null}
       </div>
 
@@ -130,11 +131,11 @@ const SecondaryBlock: React.FC<{ secondary: SecondaryForecast }> = ({ secondary 
           <table className="min-w-full text-[10px] tabular-nums">
             <thead className="text-muted-text">
               <tr className="border-b border-border/30">
-                <th className="py-0.5 pr-3 text-left font-medium">时间</th>
-                <th className="py-0.5 pr-3 text-right font-medium">开</th>
-                <th className="py-0.5 pr-3 text-right font-medium">高</th>
-                <th className="py-0.5 pr-3 text-right font-medium">低</th>
-                <th className="py-0.5 text-right font-medium">收</th>
+                <th className="py-0.5 pr-3 text-left font-medium">{uiText('auto.components.766')}</th>
+                <th className="py-0.5 pr-3 text-right font-medium">{uiText('auto.components.111')}</th>
+                <th className="py-0.5 pr-3 text-right font-medium">{uiText('auto.components.112')}</th>
+                <th className="py-0.5 pr-3 text-right font-medium">{uiText('auto.components.113')}</th>
+                <th className="py-0.5 text-right font-medium">{uiText('auto.components.114')}</th>
               </tr>
             </thead>
             <tbody>
@@ -195,33 +196,33 @@ const AlertCard: React.FC<{
           ) : null}
         </button>
         <span className="font-mono text-[10px] text-muted-text">{timeOf(alert.checkedAt)}</span>
-        <span className="text-[10px] text-muted-text">{alert.notified ? '已推送' : '未推送'}</span>
+        <span className="text-[10px] text-muted-text">{alert.notified ? uiText('auto.components.2662') : uiText('auto.components.2663')}</span>
         {flags.limitDownHit ? (
           <span className="rounded border border-danger/40 bg-danger/10 px-1 py-0.5 text-[10px] text-danger">
-            触及跌停
+            {uiText('auto.components.2664')}
           </span>
         ) : null}
         {flags.directionReversed ? (
           <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 text-[10px] text-amber-500">
-            方向反向
+            {uiText('auto.components.2665')}
           </span>
         ) : null}
         {isUsableNumber(flags.priorLimitDownDays) && flags.priorLimitDownDays > 0 ? (
           <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 text-[10px] text-amber-500">
-            前序跌停 {flags.priorLimitDownDays} 日
+            {uiText('auto.components.2666')} {flags.priorLimitDownDays} {uiText('auto.components.429')}
           </span>
         ) : null}
       </div>
 
       <div className="mt-1.5 grid gap-1 text-[10px] sm:grid-cols-2">
         <div className="rounded-md border border-border/40 bg-background/40 px-2 py-1">
-          <div className="text-muted-text">固定预测 开/高/低/收</div>
+          <div className="text-muted-text">{uiText('auto.components.2667')}</div>
           <div className="mt-0.5 font-mono text-foreground">
             {price(predicted.open)} / {price(predicted.high)} / {price(predicted.low)} / {price(predicted.close)}
           </div>
         </div>
         <div className="rounded-md border border-border/40 bg-background/40 px-2 py-1">
-          <div className="text-muted-text">实际盘口 开/高/低/现</div>
+          <div className="text-muted-text">{uiText('auto.components.2668')}</div>
           <div className="mt-0.5 font-mono text-foreground">
             {price(actual.open)} / {price(actual.high)} / {price(actual.low)} / {price(actual.price)}
           </div>
@@ -229,10 +230,10 @@ const AlertCard: React.FC<{
       </div>
 
       <div className="mt-1.5 flex flex-wrap gap-1">
-        <DeviationChip label="开" value={deviations.open} />
-        <DeviationChip label="高" value={deviations.high} />
-        <DeviationChip label="低" value={deviations.low} />
-        <DeviationChip label="收" value={deviations.close} />
+        <DeviationChip label={uiText('auto.components.111')} value={deviations.open} />
+        <DeviationChip label={uiText('auto.components.112')} value={deviations.high} />
+        <DeviationChip label={uiText('auto.components.113')} value={deviations.low} />
+        <DeviationChip label={uiText('auto.components.114')} value={deviations.close} />
       </div>
 
       {alert.reasons?.length ? (
@@ -246,7 +247,7 @@ const AlertCard: React.FC<{
       {alert.secondary ? (
         <SecondaryBlock secondary={alert.secondary} />
       ) : (
-        <div className="mt-2 text-[10px] text-muted-text">二次推演未生成（缺少盘中数据）</div>
+        <div className="mt-2 text-[10px] text-muted-text">{uiText('auto.components.2669')}</div>
       )}
     </article>
   );
@@ -345,7 +346,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
     >
       <DashboardPanelHeader
         eyebrow="预测校验"
-        title="开盘后预测偏差校验"
+        title={uiText('auto.components.2670')}
         leading={<ShieldAlert className="h-4 w-4 text-primary" />}
         actions={(
           <>
@@ -394,17 +395,16 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
           data-testid="deviation-guard-disabled"
           className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-500"
         >
-          偏差校验已停用；设置 <span className="font-mono">PREDICTION_DEVIATION_GUARD_ENABLED=true</span> 后，
-          交易日 09:55 会自动比对固定预测与真实盘口。
+          {uiText('auto.components.2671')} <span className="font-mono">PREDICTION_DEVIATION_GUARD_ENABLED=true</span> {uiText('auto.components.2672')}
         </div>
       ) : null}
 
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-text">
         <span>
-          阈值：开 {num(state?.thresholds?.openPct)}% · 收 {num(state?.thresholds?.closePct)}%
-          {' '}· 区间 {num(state?.thresholds?.rangePct)}% · 反向 {num(state?.thresholds?.reversalPct)}%
+          {uiText('auto.components.2673')} {num(state?.thresholds?.openPct)}{uiText('auto.components.2674')} {num(state?.thresholds?.closePct)}%
+          {' '}{uiText('auto.components.2675')} {num(state?.thresholds?.rangePct)}{uiText('auto.components.2676')} {num(state?.thresholds?.reversalPct)}%
         </span>
-        <span>上次运行 {state?.lastRunDate ?? '--'}</span>
+        <span>{uiText('auto.components.2677')} {state?.lastRunDate ?? '--'}</span>
       </div>
 
       <div
@@ -412,7 +412,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
         className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-[10px] text-muted-text"
       >
         <span className="font-medium text-foreground">
-          固定任务 {state?.triggerTime ?? '09:55'}
+          {uiText('auto.components.2678')} {state?.triggerTime ?? '09:55'}
         </span>
         <span
           data-testid="deviation-guard-today-state"
@@ -432,10 +432,10 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
           data-testid="deviation-guard-scope"
           className={monitorCodes.length > 0 ? 'text-foreground' : 'text-muted-text'}
         >
-          核检范围：{monitorCodes.length > 0 ? `我的 T+0 监控 ${monitorCodes.length} 只` : '默认盯盘池'}
+          {uiText('auto.components.2679')}{monitorCodes.length > 0 ? `我的 T+0 监控 ${monitorCodes.length} 只` : uiText('auto.components.2680')}
         </span>
-        <span>窗口 {state?.window ?? '09:55-14:50'}</span>
-        <span>错过由 60s 轮询补跑至 14:50</span>
+        <span>{uiText('auto.components.2681')} {state?.window ?? '09:55-14:50'}</span>
+        <span>{uiText('auto.components.2682')}</span>
       </div>
 
       {runResult ? (
@@ -443,8 +443,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
           data-testid="deviation-guard-run-result"
           className="mb-2 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-[11px] text-muted-text"
         >
-          本轮校验 {runResult.codesChecked} 只 · 告警 {runResult.alerts} 条
-          （严重 {runResult.critical} / 预警 {runResult.warn}）
+          {uiText('auto.components.2683')} {runResult.codesChecked} {uiText('auto.components.2684')} {runResult.alerts} {uiText('auto.components.2685')} {runResult.critical} {uiText('auto.components.2686')} {runResult.warn}）
           {runResult.skippedReason
             ? ` · 跳过：${SKIPPED_REASON[runResult.skippedReason] ?? runResult.skippedReason}`
             : ''}
@@ -462,8 +461,8 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
         <DashboardStateBlock
           compact
           icon={<ShieldAlert className="h-5 w-5 text-amber-500" />}
-          title="预测偏差数据读取失败"
-          description="请确认后端服务与 /api/v1/intraday/deviation-guard 接口可用。"
+          title={uiText('auto.components.2687')}
+          description={uiText('auto.components.2688')}
           action={(
             <button
               type="button"
@@ -475,14 +474,14 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
           )}
         />
       ) : !data && isLoading ? (
-        <DashboardStateBlock compact loading title="正在读取预测偏差台账" />
+        <DashboardStateBlock compact loading title={uiText('auto.components.2689')} />
       ) : alerts.length === 0 ? (
         <div data-testid="deviation-guard-empty">
           <DashboardStateBlock
             compact
             icon={<ShieldCheck className="h-5 w-5 text-success" />}
-            title="今日暂无预测偏差预警"
-            description="交易日 09:55 会自动核检你的 T+0 实时监控矩阵：比对固定预测四价与真实开盘/高低/现价，超过阈值才生成告警并触发二次推演。"
+            title={uiText('auto.components.2690')}
+            description={uiText('auto.components.2691')}
           />
         </div>
       ) : (
@@ -499,7 +498,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
 
       <div className="mt-2 flex items-center gap-1 text-[10px] text-muted-text">
         <Activity className="h-3 w-3" />
-        <span>critical 告警会向盘中交易模块下发「当日禁止新开仓」；warn 仅附注入场理由。</span>
+        <span>{uiText('auto.components.2692')}</span>
       </div>
     </section>
   );

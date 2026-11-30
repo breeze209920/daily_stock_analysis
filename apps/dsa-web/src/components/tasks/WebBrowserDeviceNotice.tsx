@@ -86,7 +86,6 @@ const NoticeInfoRow: React.FC<{ label: string; value: string; mono?: boolean }> 
     <span className="text-xs text-muted-text">{label}</span>
     <span
       className={`min-w-0 break-all text-right text-xs text-foreground ${mono ? 'font-mono' : ''}`}
-      title={value}
     >
       {value || '-'}
     </span>

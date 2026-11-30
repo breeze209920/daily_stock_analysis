@@ -66,8 +66,14 @@ describe('lockedStocksApi', () => {
     const active = await lockedStocksApi.getLockedStocks('active');
     const all = await lockedStocksApi.getLockedStocks();
 
-    expect(get).toHaveBeenNthCalledWith(1, '/api/v1/locked-stocks', { params: { status: 'active' } });
-    expect(get).toHaveBeenNthCalledWith(2, '/api/v1/locked-stocks', { params: { status: undefined } });
+    expect(get).toHaveBeenNthCalledWith(1, '/api/v1/locked-stocks', {
+      params: { status: 'active', value_level: undefined, is_today: undefined },
+      timeout: 8000,
+    });
+    expect(get).toHaveBeenNthCalledWith(2, '/api/v1/locked-stocks', {
+      params: { status: undefined, value_level: undefined, is_today: undefined },
+      timeout: 8000,
+    });
     expect(active.data?.[0].code).toBe('600519');
     expect(all.success).toBe(true);
   });

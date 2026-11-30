@@ -4,6 +4,7 @@ import type { SimPosition } from '../../types/sim';
 import type { HoldingView } from '../../hooks/useHoldingsOverview';
 import { TradeDialog, type TradeIntent } from './TradeDialog';
 import { StopLossTakeProfitDialog } from './StopLossTakeProfitDialog';
+import { uiText } from '../../i18n/translate';
 
 export interface PositionQuickActionsProps {
   holding: HoldingView;
@@ -46,7 +47,7 @@ export function PositionQuickActions({
         }}
         title={`加仓 ${holding.name}`}
       >
-        加仓
+        {uiText('auto.components.2717')}
       </Button>
       <Button
         variant="secondary"
@@ -57,7 +58,7 @@ export function PositionQuickActions({
         }}
         title={`减仓 ${holding.name}`}
       >
-        减仓
+        {uiText('auto.components.144')}
       </Button>
       <Button
         variant="ghost"
@@ -66,9 +67,9 @@ export function PositionQuickActions({
           event.stopPropagation();
           setThresholdOpen(true);
         }}
-        title="设置止盈止损（仅预警）"
+        title={uiText('auto.components.2718')}
       >
-        止盈止损
+        {uiText('auto.components.2719')}
       </Button>
       <Button
         variant="danger-subtle"
@@ -79,7 +80,7 @@ export function PositionQuickActions({
         }}
         title={`卖出 ${holding.name}`}
       >
-        卖出
+        {uiText('auto.components.722')}
       </Button>
 
       {tradeIntent ? (

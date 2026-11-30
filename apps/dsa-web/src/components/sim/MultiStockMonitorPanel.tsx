@@ -1484,8 +1484,8 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                                   : 'border-border/60 text-muted-text',
                             )}
                           >
-                            止损 {fmtHoldingPrice(holding.stopLoss)}
-                            {holding.stopState === 'breach' ? ' 已触发' : holding.stopState === 'near' ? ' 接近' : ''}
+                            {uiText('auto.components.832')} {fmtHoldingPrice(holding.stopLoss)}
+                            {holding.stopState === 'breach' ? ' ' + uiText('auto.components.2706') : holding.stopState === 'near' ? ' ' + uiText('auto.components.2707') : ''}
                           </span>
                           <span
                             className={cn(
@@ -1497,8 +1497,8 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                                   : 'border-border/60 text-muted-text',
                             )}
                           >
-                            止盈 {fmtHoldingPrice(holding.takeProfit)}
-                            {holding.takeState === 'breach' ? ' 已触发' : holding.takeState === 'near' ? ' 接近' : ''}
+                            {uiText('auto.components.155')} {fmtHoldingPrice(holding.takeProfit)}
+                            {holding.takeState === 'breach' ? ' ' + uiText('auto.components.2706') : holding.takeState === 'near' ? ' ' + uiText('auto.components.2707') : ''}
                           </span>
                           {accountId && holding.source === 'sim' ? (
                             <PositionQuickActions

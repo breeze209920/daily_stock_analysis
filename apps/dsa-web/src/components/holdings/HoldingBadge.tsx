@@ -2,6 +2,7 @@ import type { HoldingView } from '../../hooks/useHoldingsOverview';
 import { cn } from '../../utils/cn';
 import { Tooltip } from '../common';
 import { alertToneClass, fmtPct, fmtPrice, fmtQty } from './formatters';
+import { uiText } from '../../i18n/translate';
 
 interface HoldingBadgeProps {
   holding: HoldingView;
@@ -38,11 +39,11 @@ export function HoldingBadge({ holding, compact = false, className }: HoldingBad
           className,
         )}
       >
-        <span className="font-semibold">{isReal ? '真' : '模'}</span>
+        <span className="font-semibold">{isReal ? uiText('auto.components.2703') : uiText('auto.components.2704')}</span>
         <span>{fmtQty(holding.quantity)}</span>
         <span className="tabular-nums">{fmtPct(holding.pnlPct)}</span>
         {!compact && holding.dayChangePct != null ? (
-          <span className="tabular-nums opacity-80">今{fmtPct(holding.dayChangePct)}</span>
+          <span className="tabular-nums opacity-80">{uiText('auto.components.2705')}{fmtPct(holding.dayChangePct)}</span>
         ) : null}
       </span>
     </Tooltip>

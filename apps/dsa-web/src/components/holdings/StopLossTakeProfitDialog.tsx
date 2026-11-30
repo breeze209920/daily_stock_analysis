@@ -6,6 +6,7 @@ import type { AlertDirection, AlertRuleCreateRequest } from '../../types/alerts'
 import type { HoldingView } from '../../hooks/useHoldingsOverview';
 import { HOLDING_STOP_PREFIX, HOLDING_TAKE_PREFIX } from '../../hooks/useHoldingsOverview';
 import { fmtPrice, fmtPct } from './formatters';
+import { uiText } from '../../i18n/translate';
 
 export interface StopLossTakeProfitDialogProps {
   open: boolean;
@@ -118,22 +119,22 @@ export function StopLossTakeProfitDialog({
       <div className="space-y-3 text-xs text-secondary-text">
         <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-[11px]">
           <span>
-            现价 <span className="font-mono text-foreground">{fmtPrice(holding.price)}</span>
+            {uiText('auto.components.25')} <span className="font-mono text-foreground">{fmtPrice(holding.price)}</span>
           </span>
           <span>
-            成本 <span className="font-mono text-foreground">{fmtPrice(holding.avgCost)}</span>
+            {uiText('auto.components.706')} <span className="font-mono text-foreground">{fmtPrice(holding.avgCost)}</span>
           </span>
           <span>
-            浮盈 <span className="font-mono text-foreground">{fmtPct(holding.pnlPct)}</span>
+            {uiText('auto.components.2708')} <span className="font-mono text-foreground">{fmtPct(holding.pnlPct)}</span>
           </span>
           <span>
-            今日 <span className="font-mono text-foreground">{fmtPct(holding.dayChangePct)}</span>
+            {uiText('auto.components.1859')} <span className="font-mono text-foreground">{fmtPct(holding.dayChangePct)}</span>
           </span>
         </div>
 
         <div>
           <label htmlFor="holding-stop-price" className="mb-1 block text-[11px] font-medium text-foreground">
-            止损价（跌破提醒）
+            {uiText('auto.components.2720')}
           </label>
           <input
             id="holding-stop-price"
@@ -145,7 +146,7 @@ export function StopLossTakeProfitDialog({
               setStopInput(event.target.value);
               setError(null);
             }}
-            placeholder="留空表示不设置止损"
+            placeholder={uiText('auto.components.2721')}
             className="h-9 w-full rounded-lg border border-border/60 bg-background/45 px-2.5 font-mono text-sm text-foreground outline-none focus:border-primary/50"
           />
           <div className="mt-1.5 flex gap-1.5">
@@ -156,7 +157,7 @@ export function StopLossTakeProfitDialog({
                 onClick={() => setStopInput(ratioPrice(basis, ratio))}
                 className="h-7 rounded-md border border-border/50 bg-background/30 px-2 text-[10px] text-secondary-text hover:border-primary/30 hover:text-foreground"
               >
-                成本 {(ratio * 100).toFixed(0)}%
+                {uiText('auto.components.706')} {(ratio * 100).toFixed(0)}%
               </button>
             ))}
           </div>
@@ -164,7 +165,7 @@ export function StopLossTakeProfitDialog({
 
         <div>
           <label htmlFor="holding-take-price" className="mb-1 block text-[11px] font-medium text-foreground">
-            止盈价（突破提醒）
+            {uiText('auto.components.2722')}
           </label>
           <input
             id="holding-take-price"
@@ -176,7 +177,7 @@ export function StopLossTakeProfitDialog({
               setTakeInput(event.target.value);
               setError(null);
             }}
-            placeholder="留空表示不设置止盈"
+            placeholder={uiText('auto.components.2723')}
             className="h-9 w-full rounded-lg border border-border/60 bg-background/45 px-2.5 font-mono text-sm text-foreground outline-none focus:border-primary/50"
           />
           <div className="mt-1.5 flex gap-1.5">
@@ -187,20 +188,20 @@ export function StopLossTakeProfitDialog({
                 onClick={() => setTakeInput(ratioPrice(basis, ratio))}
                 className="h-7 rounded-md border border-border/50 bg-background/30 px-2 text-[10px] text-secondary-text hover:border-primary/30 hover:text-foreground"
               >
-                成本 +{(ratio * 100).toFixed(0)}%
+                {uiText('auto.components.2724')}{(ratio * 100).toFixed(0)}%
               </button>
             ))}
           </div>
         </div>
 
         <div className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-2 text-[11px] text-warning">
-          仅做站内提醒与通知推送，不会自动卖出；触发后请在此处或持仓快捷操作中手动卖出。
+          {uiText('auto.components.2725')}
         </div>
         {stopInvalid ? (
-          <div className="text-[11px] text-danger">止损价高于现价，保存后会立刻处于触发状态。</div>
+          <div className="text-[11px] text-danger">{uiText('auto.components.2726')}</div>
         ) : null}
         {takeInvalid ? (
-          <div className="text-[11px] text-danger">止盈价低于现价，保存后会立刻处于触发状态。</div>
+          <div className="text-[11px] text-danger">{uiText('auto.components.2727')}</div>
         ) : null}
         {error ? <div className="text-[11px] text-danger">{error}</div> : null}
       </div>

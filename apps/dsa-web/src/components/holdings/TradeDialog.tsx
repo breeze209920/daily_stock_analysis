@@ -7,6 +7,7 @@ import type { SimPosition } from '../../types/sim';
 import type { HoldingView } from '../../hooks/useHoldingsOverview';
 import { cn } from '../../utils/cn';
 import { fmtPrice, fmtQty } from './formatters';
+import { uiText } from '../../i18n/translate';
 
 const LOT_SIZE = 100;
 
@@ -170,10 +171,10 @@ export function TradeDialog({
                 : 'border-danger/30 bg-danger/10 text-danger',
             )}
           >
-            <div className="font-medium text-foreground">下单预览</div>
+            <div className="font-medium text-foreground">{uiText('auto.components.2728')}</div>
             <div>
-              参考价 {fmtPrice(advice.referencePrice)} · 预估金额{' '}
-              {advice.estimatedNotional ? advice.estimatedNotional.toFixed(2) : '--'} · 预估费用{' '}
+              {uiText('auto.components.2363')} {fmtPrice(advice.referencePrice)} {uiText('auto.components.2729')}{' '}
+              {advice.estimatedNotional ? advice.estimatedNotional.toFixed(2) : '--'} {uiText('auto.components.2730')}{' '}
               {advice.estimatedFee ? advice.estimatedFee.toFixed(2) : '--'}
             </div>
             {advice.errors?.length ? (
@@ -193,7 +194,7 @@ export function TradeDialog({
           </div>
         ) : (
           <div className="text-[11px] text-muted-text">
-            先在上方确认方向与数量，点击「{side === 'buy' ? '买入' : '卖出'}」生成预览，再确认下单。
+            {uiText('auto.components.2731')}{side === 'buy' ? uiText('auto.components.721') : uiText('auto.components.722')}{uiText('auto.components.2732')}
           </div>
         )}
         {error ? <div className="text-[11px] text-danger">{error}</div> : null}

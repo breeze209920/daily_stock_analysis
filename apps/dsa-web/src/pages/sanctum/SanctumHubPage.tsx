@@ -27,6 +27,7 @@ import {
   Tag,
 } from '../../components/common';
 import { cn } from '../../utils/cn';
+import { uiText } from '../../i18n/translate';
 
 // --------------------------------------------------------------------------- #
 // 常量                                                                          #
@@ -283,16 +284,16 @@ export const SanctumHubPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="禅静室 · 在线禅修"
+        title={uiText('auto.pages.742')}
         description={
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-text">
             <span className="flex items-center gap-1">
               <Radio className="h-3.5 w-3.5 text-emerald-500" />
-              <span className="font-medium text-foreground">{onlineUsers.length}</span> 人在线
+              <span className="font-medium text-foreground">{onlineUsers.length}</span> {uiText('auto.pages.743')}
             </span>
             <span className="flex items-center gap-1">
               <Bell className="h-3.5 w-3.5" />
-              未读 <span className="font-medium text-foreground">{unreadTotal}</span>
+              {uiText('auto.pages.744')} <span className="font-medium text-foreground">{unreadTotal}</span>
             </span>
             <label className="flex cursor-pointer items-center gap-1.5 select-none">
               <input
@@ -302,7 +303,7 @@ export const SanctumHubPage: React.FC = () => {
                 onChange={() => void toggleAllowContact()}
                 className="h-3.5 w-3.5 accent-primary"
               />
-              <span>{allowContact ? '允许他人联系我' : '暂不接受私信'}</span>
+              <span>{allowContact ? uiText('auto.pages.745') : uiText('auto.pages.746')}</span>
             </label>
           </div>
         }
@@ -317,7 +318,7 @@ export const SanctumHubPage: React.FC = () => {
       {/* 风控声明 Banner */}
       <div className="mt-3 rounded-lg border border-border/50 bg-muted/30 px-3 py-2 text-[11px] text-muted-text">
         <ShieldCheck className="mr-1 inline h-3 w-3 text-primary" />
-        站内消息由后端风控自动扫描；禁止荐股、喊单、预测涨跌、代客理财，违者直接冻结账号。
+        {uiText('auto.pages.747')}
       </div>
 
       {/* 主面板：左栏 + 右聊天 */}
@@ -339,7 +340,7 @@ export const SanctumHubPage: React.FC = () => {
               )}
             >
               <Users className="h-3.5 w-3.5" />
-              在线 <span className="rounded-full bg-muted px-1.5 text-[10px]">{onlineUsers.length}</span>
+              {uiText('auto.pages.748')} <span className="rounded-full bg-muted px-1.5 text-[10px]">{onlineUsers.length}</span>
             </button>
             <button
               type="button"
@@ -352,7 +353,7 @@ export const SanctumHubPage: React.FC = () => {
               )}
             >
               <MessageSquare className="h-3.5 w-3.5" />
-              会话 {unreadTotal > 0 ? <span className="rounded-full bg-red-500/15 px-1.5 text-[10px] text-red-500">{unreadTotal}</span> : null}
+              {uiText('auto.pages.749')} {unreadTotal > 0 ? <span className="rounded-full bg-red-500/15 px-1.5 text-[10px] text-red-500">{unreadTotal}</span> : null}
             </button>
           </div>
 
@@ -390,7 +391,7 @@ export const SanctumHubPage: React.FC = () => {
           <div className="flex-1 overflow-y-auto">
             {leftTab === 'presence' ? (
               presenceLoading ? (
-                <div className="py-10 text-center text-xs text-muted-text">加载中…</div>
+                <div className="py-10 text-center text-xs text-muted-text">{uiText('auto.components.333')}</div>
               ) : onlineUsers.length > 0 ? (
                 <div className="flex flex-col">
                   {onlineUsers.map((u) => (
@@ -405,7 +406,7 @@ export const SanctumHubPage: React.FC = () => {
                           ? 'hover:bg-hover'
                           : 'opacity-60 cursor-not-allowed',
                       )}
-                      title={u.allow_contact ? '点击发起私信' : '对方暂不接受消息'}
+                      title={u.allow_contact ? uiText('auto.pages.750') : uiText('auto.pages.751')}
                     >
                       <div className="relative shrink-0">
                         <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">
@@ -423,7 +424,7 @@ export const SanctumHubPage: React.FC = () => {
                         ) : null}
                       </div>
                       {!u.allow_contact ? (
-                        <UserX className="h-3.5 w-3.5 shrink-0 text-muted-text" aria-label="不接受私信" />
+                        <UserX className="h-3.5 w-3.5 shrink-0 text-muted-text" aria-label={uiText('auto.pages.752')} />
                       ) : null}
                     </button>
                   ))}
@@ -432,15 +433,15 @@ export const SanctumHubPage: React.FC = () => {
                 <div className="py-12 text-center">
                   <EmptyState
                     icon={<Users className="h-6 w-6" />}
-                    title="暂无其他在线用户"
-                    description={zoneFilter ? `${ZONE_LABELS[zoneFilter] ?? zoneFilter} 没人在` : '等大家上线吧'}
+                    title={uiText('auto.pages.753')}
+                    description={zoneFilter ? `${ZONE_LABELS[zoneFilter] ?? zoneFilter} 没人在` : uiText('auto.pages.754')}
                   />
                 </div>
               )
             ) : (
               // Conversations Tab
               convsLoading ? (
-                <div className="py-10 text-center text-xs text-muted-text">加载中…</div>
+                <div className="py-10 text-center text-xs text-muted-text">{uiText('auto.components.333')}</div>
               ) : conversations.length > 0 ? (
                 <div className="flex flex-col">
                   {conversations.map((c) => (
@@ -486,8 +487,8 @@ export const SanctumHubPage: React.FC = () => {
                 <div className="py-12 text-center">
                   <EmptyState
                     icon={<MessageSquare className="h-6 w-6" />}
-                    title="暂无会话"
-                    description="从「在线」Tab 点击某个用户即可发起私信。"
+                    title={uiText('auto.pages.755')}
+                    description={uiText('auto.pages.756')}
                   />
                 </div>
               )
@@ -505,13 +506,13 @@ export const SanctumHubPage: React.FC = () => {
               <div className="flex items-center gap-2 border-b border-border/50 px-4 py-2.5">
                 <User className="h-4 w-4 text-primary" />
                 <span className="font-medium text-foreground">
-                  {activeConversation?.peer_name ?? '会话'}
+                  {activeConversation?.peer_name ?? uiText('auto.pages.749')}
                 </span>
                 {activeConversation?.is_online ? (
-                  <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-600">在线</span>
+                  <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-600">{uiText('auto.pages.748')}</span>
                 ) : null}
                 {activeConversation?.peer_allow_contact === false ? (
-                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700">对方暂不接受私信</span>
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700">{uiText('auto.pages.757')}</span>
                 ) : null}
                 <span className="ml-auto font-mono text-[10px] text-muted-text">{activeSessionId?.slice(0, 32)}…</span>
               </div>
@@ -519,7 +520,7 @@ export const SanctumHubPage: React.FC = () => {
               {/* 消息气泡 */}
               <div className="flex-1 overflow-y-auto px-4 py-3">
                 {chatLoading ? (
-                  <div className="py-10 text-center text-xs text-muted-text">加载中…</div>
+                  <div className="py-10 text-center text-xs text-muted-text">{uiText('auto.components.333')}</div>
                 ) : chatMessages.length > 0 ? (
                   <div className="flex flex-col gap-2.5">
                     {chatMessages.map((m, idx) => {
@@ -558,7 +559,7 @@ export const SanctumHubPage: React.FC = () => {
                               {riskBlocked ? (
                                 <span className="flex items-center gap-1">
                                   <ShieldCheck className="h-3 w-3" />
-                                  消息被风控拦截
+                                  {uiText('auto.pages.758')}
                                 </span>
                               ) : (
                                 m.content
@@ -566,12 +567,12 @@ export const SanctumHubPage: React.FC = () => {
                             </div>
                             {riskWarn ? (
                               <div className={cn('mt-0.5 text-[9px] text-amber-600', isMine && 'text-right')}>
-                                ⚠️ 系统标记：该消息可能涉及敏感内容
+                                {uiText('auto.pages.759')}
                               </div>
                             ) : null}
                             {m.seat_booth_code ? (
                               <div className={cn('mt-0.5 text-[9px] text-muted-text', isMine && 'text-right')}>
-                                📍 研讨舱 {m.seat_booth_code}
+                                {uiText('auto.pages.760')} {m.seat_booth_code}
                               </div>
                             ) : null}
                           </div>
@@ -584,8 +585,8 @@ export const SanctumHubPage: React.FC = () => {
                   <div className="py-12 text-center">
                     <EmptyState
                       icon={<MessageCircle className="h-6 w-6" />}
-                      title="还没有消息"
-                      description="在下方输入框里打个招呼吧（Enter 发送 / Shift+Enter 换行）"
+                      title={uiText('auto.pages.761')}
+                      description={uiText('auto.pages.762')}
                     />
                   </div>
                 )}
@@ -595,8 +596,8 @@ export const SanctumHubPage: React.FC = () => {
             // 未选会话：占位
             <div className="flex flex-1 flex-col items-center justify-center py-20">
               <Sparkles className="mb-3 h-8 w-8 text-primary opacity-50" aria-hidden="true" />
-              <div className="text-sm font-medium text-foreground">选择一个会话开始聊天</div>
-              <div className="mt-1 text-xs text-muted-text">左侧「在线」Tab 点击某个用户即可发起</div>
+              <div className="text-sm font-medium text-foreground">{uiText('auto.pages.763')}</div>
+              <div className="mt-1 text-xs text-muted-text">{uiText('auto.pages.764')}</div>
             </div>
           )}
 
@@ -608,7 +609,7 @@ export const SanctumHubPage: React.FC = () => {
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"
+                  placeholder={uiText('auto.pages.765')}
                   rows={2}
                   disabled={sending}
                   className="w-full resize-none rounded-xl border border-border/60 bg-background/60 p-3 pr-14 text-sm text-foreground placeholder:text-muted-text focus:border-primary/50 focus:outline-none disabled:opacity-60"
@@ -625,7 +626,7 @@ export const SanctumHubPage: React.FC = () => {
               </div>
               <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-text">
                 <AlertCircle className="h-3 w-3" />
-                禁止荐股、喊单、预测涨跌。合规交流让禅修室保持清净。
+                {uiText('auto.pages.766')}
               </div>
             </div>
           ) : null}

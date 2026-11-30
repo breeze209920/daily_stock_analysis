@@ -6,6 +6,7 @@ import { cn } from '../../utils/cn';
 import { SanctumHubPage } from './SanctumHubPage';
 import { SanctumSeatsPage } from './SanctumSeatsPage';
 import { SanctumWorkbenchPage } from './SanctumWorkbenchPage';
+import { uiText } from '../../i18n/translate';
 
 type SanctumTabKey = 'seats' | 'workbench' | 'hub';
 
@@ -37,7 +38,7 @@ export const SanctumPage: React.FC = () => {
     <AppPage>
       <div
         role="tablist"
-        aria-label="禅静室功能"
+        aria-label={uiText('auto.pages.767')}
         className="flex flex-wrap gap-2 rounded-2xl border border-border/50 bg-card/60 p-1.5"
       >
         {TABS.map(({ key, label, icon }) => {

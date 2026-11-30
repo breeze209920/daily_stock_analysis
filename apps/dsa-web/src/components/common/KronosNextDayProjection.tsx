@@ -491,12 +491,12 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               </span>
             ) : null}
             {normalizedOhlc.anomalous ? (
-              <Tooltip content={ohlcIssueText || '预测四价存在异常，已做最小一致性校验'}>
+              <Tooltip content={ohlcIssueText || uiText('auto.components.2638')}>
                 <span
                   data-testid="kronos-ohlc-warning"
                   className="cursor-help rounded border border-amber-500/30 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500"
                 >
-                  四价已校验
+                  {uiText('auto.components.2639')}
                 </span>
               </Tooltip>
             ) : null}

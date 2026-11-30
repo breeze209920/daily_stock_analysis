@@ -403,7 +403,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               data-testid="next-day-live-stale"
               className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-500"
             >
-              行情延迟 {Math.round(liveStaleSeconds ?? 0)}s
+              {uiText('auto.components.2640')} {Math.round(liveStaleSeconds ?? 0)}s
             </span>
           </Tooltip>
         )}
@@ -432,7 +432,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
             onClick={() => void mutate()}
             className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 text-[9px] font-medium text-foreground/80 transition-colors hover:bg-background"
           >
-            重试
+            {uiText('auto.components.206')}
           </button>
         </div>
       ) : !monitor || !monitor.liveAvailable ? (
@@ -445,7 +445,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               onClick={() => void mutate()}
               className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 text-[9px] font-medium text-foreground/80 transition-colors hover:bg-background"
             >
-              重试
+              {uiText('auto.components.206')}
             </button>
           ) : null}
         </div>
@@ -552,7 +552,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                     data-testid="next-day-live-four-warning"
                     className="cursor-help rounded border border-amber-500/30 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500"
                   >
-                    四价已校验
+                    {uiText('auto.components.2639')}
                   </span>
                 </Tooltip>
               ) : null}
@@ -570,7 +570,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                   />
                 </div>
                 <span className="font-mono text-[8px] tabular-nums text-muted-text">
-                  进度 {(dynProgress * 100).toFixed(0)}%
+                  {uiText('auto.pages.224')} {(dynProgress * 100).toFixed(0)}%
                 </span>
               </div>
             ) : null}

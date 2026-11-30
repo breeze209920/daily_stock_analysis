@@ -5,6 +5,7 @@ import { Bot, RefreshCw, ShieldCheck, ChevronRight, Terminal, Activity, Trending
 import clsx from 'clsx';
 import { motion, AnimatePresence } from 'framer-motion';
 import { RobotKLineChart } from '../components/robot/RobotKLineChart';
+import { Tooltip } from '../components/common';
 import { GfmMarkdown } from '../components/report/GfmMarkdown';
 import apiClient from '../api';
 import { uiText } from '../i18n/translate';
@@ -198,7 +199,7 @@ export const RobotDashboardPage: React.FC = () => {
           <span className="font-bold text-lg text-slate-900 dark:text-white group-hover:text-blue-600 transition-colors">{stock.name}</span>
           <span className="text-xs px-2 py-0.5 bg-slate-100 dark:bg-slate-700 text-slate-500 rounded-md font-mono">{stock.code}</span>
         </div>
-        <p className="text-sm text-slate-600 dark:text-slate-400 line-clamp-2">{stock.reason || '扫描未提供入选理由'}</p>
+        <p className="text-sm text-slate-600 dark:text-slate-400 line-clamp-2">{stock.reason || uiText('auto.pages.730')}</p>
         {stock.pick_labels.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1.5">
             {stock.pick_labels.map(label => (
@@ -210,15 +211,15 @@ export const RobotDashboardPage: React.FC = () => {
       
       <div className="flex items-center gap-5 shrink-0">
         <div className="text-center">
-          <div className="text-[11px] text-slate-500 mb-0.5">综合得分</div>
+          <div className="text-[11px] text-slate-500 mb-0.5">{uiText('auto.pages.731')}</div>
           <div className="font-bold text-slate-800 dark:text-slate-200">{formatNumber(stock.score, 1)}</div>
         </div>
         <div className="text-center">
-          <div className="text-[11px] text-slate-500 mb-0.5">量比</div>
+          <div className="text-[11px] text-slate-500 mb-0.5">{uiText('auto.components.136')}</div>
           <div className="font-bold text-slate-800 dark:text-slate-200">{formatNumber(stock.vol_ratio)}</div>
         </div>
         <div className="text-center px-3 py-1.5 bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-800/60 dark:to-slate-800/30 rounded-lg border border-slate-200/50 dark:border-slate-700/40">
-          <div className="text-[10px] text-slate-500 mb-0.5 flex items-center gap-1 justify-center"><ShieldCheck className="w-3 h-3"/> 20 日动量</div>
+          <div className="text-[10px] text-slate-500 mb-0.5 flex items-center gap-1 justify-center"><ShieldCheck className="w-3 h-3"/> {uiText('auto.pages.732')}</div>
           <div className={clsx("font-black", (stock.momentum20 ?? 0) >= 0 ? "text-red-500" : "text-emerald-600 dark:text-emerald-400")}>{formatPercent(stock.momentum20)}</div>
         </div>
         <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-blue-500 transition-colors" />
@@ -249,7 +250,7 @@ export const RobotDashboardPage: React.FC = () => {
           {robotStatus === 'scanning' && (
             <div className="flex items-center gap-2 mt-4 text-emerald-500">
               <Activity className="w-4 h-4 animate-spin" />
-              <span className="animate-pulse">请求中...</span>
+              <span className="animate-pulse">{uiText('auto.pages.733')}</span>
             </div>
           )}
           <div ref={thoughtsEndRef} />
@@ -270,16 +271,17 @@ export const RobotDashboardPage: React.FC = () => {
           </div>
           
           <div className="flex items-center gap-3">
-            <button 
-              type="button"
-              onClick={handleStartScan}
-              disabled={robotStatus === 'scanning'}
-              title="触发全市场量化扫描（约 3-5 分钟）"
-              className="flex items-center gap-2 px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-sm font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition-all disabled:opacity-50"
-            >
-              <Play className="w-4 h-4" />
-              全市场扫描
-            </button>
+            <Tooltip content={uiText('auto.pages.734')}>
+              <button
+                type="button"
+                onClick={handleStartScan}
+                disabled={robotStatus === 'scanning'}
+                className="flex items-center gap-2 px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-sm font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition-all disabled:opacity-50"
+              >
+                <Play className="w-4 h-4" />
+                {uiText('auto.pages.735')}
+              </button>
+            </Tooltip>
             <button 
               onClick={handleRefresh}
               disabled={robotStatus === 'scanning'}
@@ -303,7 +305,7 @@ export const RobotDashboardPage: React.FC = () => {
                   onClick={handleStartScan}
                   className="flex items-center gap-2 px-5 py-2 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-sm font-bold shadow-lg hover:shadow-xl transition-all"
                 >
-                  <Play className="w-4 h-4" /> 开始全市场扫描
+                  <Play className="w-4 h-4" /> {uiText('auto.pages.736')}
                 </button>
               </div>
             )
@@ -364,7 +366,7 @@ export const RobotDashboardPage: React.FC = () => {
                   {selectedStock.name} 
                   <span className="text-sm font-mono px-2 py-1 bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-lg">{selectedStock.code}</span>
                 </h2>
-                <div className="text-sm text-slate-500 mt-1 font-medium">{selectedStock.category_name} · 量化扫描</div>
+                <div className="text-sm text-slate-500 mt-1 font-medium">{selectedStock.category_name} {uiText('auto.pages.737')}</div>
               </div>
               
               <div className="flex items-center gap-3">
