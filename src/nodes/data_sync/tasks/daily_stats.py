@@ -133,7 +133,7 @@ class DailyStatsTask(BaseTask):
                 success_count += 1
                 if success_count % 10 == 0:
                     self.logger.info(f"Backfill progress: {success_count}/{len(missing_dates)}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.warning(f"Failed to compute {trade_date}: {e}")
 
         if success_count > 0:
@@ -164,7 +164,7 @@ class DailyStatsTask(BaseTask):
                 await self._compute_single_day(trade_date, force=True)
                 success_count += 1
                 self.logger.info(f"Computed {trade_date} ({success_count}/{len(trade_dates)})")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.warning(f"Failed to compute {trade_date}: {e}")
 
         return {"success": success_count, "total": len(trade_dates)}
@@ -448,7 +448,7 @@ class DailyStatsTask(BaseTask):
                     f"HSGT data: north_money={stats['north_money']}M, "
                     f"south_money={stats['south_money']}M"
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.warning(f"Failed to get HSGT data: {e}")
 
         # 4. 获取两市成交额
@@ -474,7 +474,7 @@ class DailyStatsTask(BaseTask):
                 self.logger.debug(
                     f"Market turnover: Total={stats['total_amount']/1e8:.2f}亿"
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.warning(f"Failed to get market turnover: {e}")
 
         # 5. 获取大盘指数涨跌幅 (沪深300)
@@ -486,7 +486,7 @@ class DailyStatsTask(BaseTask):
             )
             if hs300_index:
                 stats["index_pct_chg"] = hs300_index.get("pct_chg")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.warning(f"Failed to get index pct_chg: {e}")
 
         # 计算衍生指标

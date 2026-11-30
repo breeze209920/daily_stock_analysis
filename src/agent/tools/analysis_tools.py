@@ -118,7 +118,8 @@ def _handle_calculate_ma(stock_code: str, periods: Optional[str] = None, days: i
         try:
             requested = [int(p.strip()) for p in periods.split(",") if p.strip().isdigit()]
             period_list = sorted(set(requested)) if requested else default_periods
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("周期参数解析失败（使用默认）")
             period_list = default_periods
     else:
         period_list = default_periods
@@ -227,7 +228,8 @@ def _handle_get_volume_analysis(stock_code: str, days: int = 30) -> dict:
     try:
         vp_corr = float(pd.Series(volume.values, dtype=float).corr(pd.Series(close.values, dtype=float)))
         vp_corr = round(vp_corr, 3)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("量价相关性计算失败（置 None）")
         vp_corr = None
 
     # Detect shrinking volume on up days (bearish divergence) vs expanding on up days (healthy)

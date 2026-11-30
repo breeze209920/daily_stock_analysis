@@ -80,7 +80,7 @@ class XueqiuSource(BaseSource):
 
             self._session_initialized = True
             self.logger.debug("Xueqiu session initialized successfully")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.warning(f"Session init error: {e}")
 
     async def fetch_live_news(
@@ -126,7 +126,7 @@ class XueqiuSource(BaseSource):
                 )
                 items.append(news_item)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch live news error: {e}")
 
         return items
@@ -182,7 +182,7 @@ class XueqiuSource(BaseSource):
                 )
                 items.append(news_item)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch hot stocks error: {e}")
 
         return items

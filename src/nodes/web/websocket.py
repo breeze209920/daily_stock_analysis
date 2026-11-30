@@ -83,7 +83,8 @@ class ConnectionManager:
             for ws in list(self._connections[user_id]):
                 try:
                     await ws.send_json(message)
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                    logger.debug("连接清理失败（跳过）")
                     self._connections[user_id].discard(ws)
 
     def subscribe_task(self, user_id: str, task_id: str) -> None:
@@ -291,7 +292,8 @@ def _auth_user_id(websocket: WebSocket) -> str:
         ):
             try:
                 service.ensure_user_access(user)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("用户 ID 解析失败（返回空）")
                 return ""
             return f"platform_{user_id}"
 

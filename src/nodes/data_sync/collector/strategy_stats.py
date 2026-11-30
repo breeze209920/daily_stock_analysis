@@ -390,7 +390,7 @@ class StrategyStatsManager(StorageBackendMixin):
                 {"$set": doc},
                 upsert=True,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Save weekly stats error: {e}")
 
     async def get_recommendations(

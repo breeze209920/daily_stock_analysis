@@ -203,7 +203,7 @@ class TestStorage(unittest.TestCase):
             try:
                 barrier.wait(timeout=5)
                 db._ensure_schema_migration_record()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 with state_lock:
                     errors.append(exc)
 
@@ -625,7 +625,7 @@ class TestStorage(unittest.TestCase):
                 db = DatabaseManager.get_instance()
                 with state_lock:
                     instances.append(db)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 with state_lock:
                     init_errors.append(exc)
 
@@ -641,7 +641,7 @@ class TestStorage(unittest.TestCase):
                 with state_lock:
                     instances.append(db)
                     query_values.append(value)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 with state_lock:
                     competitor_errors.append(exc)
             finally:
@@ -717,7 +717,7 @@ class TestStorage(unittest.TestCase):
                 db = DatabaseManager(db_url=direct_db_url)
                 with state_lock:
                     instances.append(db)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 with state_lock:
                     errors.append(exc)
 
@@ -733,7 +733,7 @@ class TestStorage(unittest.TestCase):
                 with state_lock:
                     instances.append(db)
                     query_values.append(value)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 with state_lock:
                     errors.append(exc)
             finally:

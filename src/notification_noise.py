@@ -19,7 +19,7 @@ from typing import Dict, Optional, Tuple
 
 try:  # pragma: no cover - Python <3.9 fallback is not expected in CI.
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-except Exception:  # pragma: no cover
+except Exception:  # pragma: no cover  # noqa: BLE001 - 模块导入降级（ZoneInfo 可选依赖）（审计 H3 第九批）
     ZoneInfo = None  # type: ignore
     ZoneInfoNotFoundError = Exception  # type: ignore
 
@@ -232,7 +232,7 @@ def evaluate_notification_noise(
             cooldown_key=cooldown_key,
             now=now,
         )
-    except Exception as exc:  # pragma: no cover - defensive behavior is tested via monkeypatch.
+    except Exception as exc:  # pragma: no cover - defensive behavior is tested via monkeypatch.  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("通知降噪判断失败，将继续发送静态通知渠道: %s", exc)
         return NotificationNoiseDecision(
             should_send=True,
@@ -381,7 +381,7 @@ def release_notification_noise(decision: NotificationNoiseDecision) -> None:
     try:
         with _state_lock:
             _release_reserved_locked(decision)
-    except Exception as exc:  # pragma: no cover - defensive branch.
+    except Exception as exc:  # pragma: no cover - defensive branch.  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("通知降噪发送中状态释放失败，忽略该错误: %s", exc)
 
 
@@ -402,5 +402,5 @@ def record_notification_noise(decision: NotificationNoiseDecision, now: Optional
                 _dedup_expires_at[decision.dedup_key] = now_ts + decision.dedup_ttl_seconds
             if decision.cooldown_seconds > 0 and decision.cooldown_key:
                 _cooldown_expires_at[decision.cooldown_key] = now_ts + decision.cooldown_seconds
-    except Exception as exc:  # pragma: no cover - defensive branch.
+    except Exception as exc:  # pragma: no cover - defensive branch.  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("通知降噪状态记录失败，忽略该错误: %s", exc)

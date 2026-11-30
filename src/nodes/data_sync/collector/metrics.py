@@ -396,7 +396,7 @@ class MetricsCollector(StorageBackendMixin):
         try:
             await mongo.insert_one("collector_metrics", metrics)
             self.logger.debug(f"[{trace_id}] Metrics persisted")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Persist metrics error: {e}")
 
     def reset_metrics(self):

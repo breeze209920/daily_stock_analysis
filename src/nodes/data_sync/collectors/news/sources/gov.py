@@ -162,7 +162,7 @@ class GovSource(BaseSource):
                     )
                     items.append(news_item)
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.debug(f"[{trace_id}] Parse item error: {e}")
                     continue
 
@@ -207,7 +207,7 @@ class GovSource(BaseSource):
                     return content[:2000]
 
             return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.debug(f"[{trace_id}] Fetch detail error: {e}")
             return None
 

@@ -163,7 +163,7 @@ class MultiSourceCollector(BaseCollector):
             self.logger.info(
                 f"Loaded collect metadata: {list(self._last_collect_time.keys())}"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.warning(f"Failed to load metadata: {e}")
 
     async def _save_collect_time(self, group: str, collect_time: datetime) -> None:
@@ -177,7 +177,7 @@ class MultiSourceCollector(BaseCollector):
             )
             # 同步更新内存缓存
             self._last_collect_time[group] = collect_time
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.warning(f"Failed to save collect time for {group}: {e}")
 
     async def _should_collect_group(self, group: str) -> bool:
@@ -264,7 +264,7 @@ class MultiSourceCollector(BaseCollector):
                     f"fetched={result.total_fetched}, new={result.new_count}"
                 )
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"[{trace_id}] Group '{group}' failed: {e}")
                 total_result["errors"].append(f"{group}: {str(e)}")
 

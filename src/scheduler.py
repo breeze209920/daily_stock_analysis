@@ -251,7 +251,7 @@ class Scheduler:
                 latest_schedule_times = [(self._schedule_time_provider() or "").strip()]
             else:
                 return
-        except Exception as exc:  # pragma: no cover - defensive branch
+        except Exception as exc:  # pragma: no cover - defensive branch  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning(
                 "Failed to read latest schedule times; keeping %s: %s",
                 ",".join(self.schedule_times),
@@ -416,7 +416,8 @@ class Scheduler:
             if hasattr(self.schedule, "cancel_job"):
                 try:
                     self.schedule.cancel_job(job)
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                    logger.debug("附加任务加载失败（置空）")
                     pass
         self._additional_daily_jobs = []
 

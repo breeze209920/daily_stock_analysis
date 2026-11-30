@@ -97,7 +97,7 @@ class WallstreetcnSource(BaseSource):
                 )
                 items.append(news_item)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch lives error: {e}")
 
         return items
@@ -140,7 +140,7 @@ class WallstreetcnSource(BaseSource):
                 )
                 items.append(news_item)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch articles error: {e}")
 
         return items

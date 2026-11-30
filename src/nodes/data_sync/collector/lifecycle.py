@@ -336,7 +336,7 @@ class NewsLifecycleManager(StorageBackendMixin):
                         f"news in category '{category}'"
                     )
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"[{trace_id}] Compress error for {category}: {e}")
 
         return compressed_count
@@ -357,7 +357,7 @@ class NewsLifecycleManager(StorageBackendMixin):
                 collection="semantic_memory",
                 ids=ids,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Delete Milvus vectors error: {e}")
 
     async def _delete_old_events(
@@ -404,7 +404,7 @@ class NewsLifecycleManager(StorageBackendMixin):
                 self.logger.debug(f"[{trace_id}] Deleted {low_count} low-value events")
 
             return deleted_count
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Delete old events error: {e}")
             return 0
 
@@ -482,7 +482,7 @@ class NewsLifecycleManager(StorageBackendMixin):
                         f"[{trace_id}] Deleted {count} P{6-priority} news (>{days}d)"
                     )
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"[{trace_id}] Delete P{6-priority} news error: {e}")
 
         return deleted_count
@@ -544,7 +544,7 @@ class NewsLifecycleManager(StorageBackendMixin):
                         f"[{trace_id}] Deleted {count} '{category}' news (>{days}d)"
                     )
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"[{trace_id}] Delete '{category}' news error: {e}")
 
         return deleted_count
@@ -604,7 +604,7 @@ class NewsLifecycleManager(StorageBackendMixin):
                 tier = doc["_id"] or DataTier.HOT.value
                 stats["by_tier"][tier] = doc["count"]
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Get stats error: {e}")
 
         return stats

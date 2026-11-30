@@ -1761,7 +1761,7 @@ class TestPersistUsageHelper(unittest.TestCase):
         # Should silently swallow the error, not raise
         try:
             persist_llm_usage({"total_tokens": 5}, "m", call_type="analysis")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
             self.fail(f"persist_llm_usage raised unexpectedly: {exc}")
 
 

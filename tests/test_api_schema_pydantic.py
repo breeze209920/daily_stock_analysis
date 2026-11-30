@@ -134,7 +134,7 @@ def test_analyze_request_rejects_invalid_analysis_phase() -> None:
             "stock_code": "600519",
             "analysis_phase": "lunch_break",
         })
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         assert "analysis_phase" in str(exc)
     else:
         raise AssertionError("invalid analysis_phase should be rejected")

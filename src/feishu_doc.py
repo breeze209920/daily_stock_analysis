@@ -93,7 +93,7 @@ class FeishuDocManager:
             logger.info("文档内容写入完成")
             return doc_url
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"飞书文档操作异常: {e}")
             import traceback
             logger.error(traceback.format_exc())

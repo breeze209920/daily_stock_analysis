@@ -94,7 +94,7 @@ def _pick_codes():
     pool_path = _REPO_ROOT / "data" / "a_share_pool.json"
     try:
         pool = json.loads(pool_path.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception:  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
         return None, None
     covered = next((s["code"] for s in pool if s.get("code") in mapping), None)
     missing = next((s["code"] for s in pool if s.get("code") not in mapping), None)
@@ -121,7 +121,7 @@ def _probe_endpoint(stock_code: str):
         )
         payload = resp.json()
         return payload.get("data") if isinstance(payload, dict) else None
-    except Exception:
+    except Exception:  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
         return None
 
 

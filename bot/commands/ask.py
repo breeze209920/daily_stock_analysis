@@ -320,7 +320,7 @@ class AskCommand(BotCommand):
                 )
                 conversation_manager.add_message(session_id, "assistant", error_note)
                 return (stock_code, None, result.error or "未知错误")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 错误已随返回值传递（审计 H3 第九批）
                 return (stock_code, None, str(exc))
 
         # Warm up DB connections before parallel history writes.
@@ -335,7 +335,7 @@ class AskCommand(BotCommand):
                         results[code] = content
                     else:
                         errors[code] = error or "未知错误"
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     code = future_map[future]
                     errors[code] = f"执行异常: {exc}"
         except FutureTimeoutError:
@@ -350,7 +350,7 @@ class AskCommand(BotCommand):
                             results[code_done] = content
                         else:
                             errors[code] = error or "未知错误"
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - 错误已聚合（审计 H3 第九批）
                         errors[code] = f"执行异常: {exc}"
                 else:
                     errors[code] = "分析超时（未在 150 秒内完成）"
@@ -667,7 +667,7 @@ class AskCommand(BotCommand):
         if timeout_s is None:
             try:
                 return _render_overlay()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.warning("[AskCommand] Portfolio overlay failed: %s", exc)
                 return ""
 
@@ -681,7 +681,7 @@ class AskCommand(BotCommand):
         except FutureTimeoutError:
             logger.warning("[AskCommand] Portfolio overlay timed out after %.2fs", timeout_s)
             return ""
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[AskCommand] Portfolio overlay failed: %s", exc)
             return ""
         finally:

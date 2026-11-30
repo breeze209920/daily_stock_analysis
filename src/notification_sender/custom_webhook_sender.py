@@ -95,7 +95,7 @@ class CustomWebhookSender:
                 else:
                     logger.error(f"自定义 Webhook {i+1} 推送失败")
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"自定义 Webhook {i+1} 推送异常: {e}")
 
         logger.info(f"自定义 Webhook 推送完成：成功 {success_count}/{len(self._custom_webhook_urls)}")
@@ -151,7 +151,7 @@ class CustomWebhookSender:
                         logger.warning(
                             "自定义 Webhook %d 不支持图片，且无回退内容，跳过", i + 1
                         )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error("自定义 Webhook %d 图片推送异常: %s", i + 1, e)
         return success_count > 0
 
@@ -192,7 +192,7 @@ class CustomWebhookSender:
                         index=index,
                     )
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 attempts.append({
                     "channel": "custom",
                     "success": False,
@@ -231,7 +231,7 @@ class CustomWebhookSender:
                 timeout=timeout_seconds,
                 verify=self._webhook_verify_ssl,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已分类进响应（审计 H3 第九批）
             error_code, retryable = classify_http_exception(exc)
             return {
                 "channel": "custom",

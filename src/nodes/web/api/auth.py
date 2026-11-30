@@ -2,6 +2,7 @@
 认证 API
 """
 
+import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -13,6 +14,8 @@ from pydantic import BaseModel, EmailStr
 
 from src.agent_core.managers import mongo_manager
 from src.agent_core.settings import settings
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 router = APIRouter()
 
@@ -118,7 +121,8 @@ async def get_current_user_id(request: Request) -> str:
             user_id: Optional[str] = payload.get("sub")
             if user_id:
                 return user_id
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("票据解析失败（继续主系统认证）")
             pass
 
     # 检查主系统 Cookie 认证

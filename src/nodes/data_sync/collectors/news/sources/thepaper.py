@@ -7,12 +7,15 @@
 - 编辑推荐
 """
 
+import logging
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from src.nodes.data_sync.collector.sources.base import BaseSource
 from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource, SourcePriority
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 
 class ThePaperSource(BaseSource):
@@ -65,7 +68,8 @@ class ThePaperSource(BaseSource):
             content = ' '.join(paragraphs)
             return content[:3000] if content else ""
 
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("正文获取失败（返回空）")
             return ""
 
     async def fetch(
@@ -190,7 +194,7 @@ class ThePaperSource(BaseSource):
                         detail_content = await self._fetch_detail(cont_id, trace_id)
                         if detail_content:
                             summary = detail_content
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                         self.logger.debug(f"[{trace_id}] Fetch detail error for {cont_id}: {e}")
 
                 news_item = self.create_news_item(
@@ -204,7 +208,7 @@ class ThePaperSource(BaseSource):
                 )
                 items.append(news_item)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.debug(f"Parse item error: {e}")
                 continue
 

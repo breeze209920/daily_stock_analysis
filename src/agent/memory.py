@@ -84,7 +84,8 @@ class AgentMemory:
             config = get_config()
             enabled = getattr(config, "agent_memory_enabled", False)
             return cls(enabled=enabled)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("记忆系统初始化失败（禁用）")
             return cls(enabled=False)
 
     # -----------------------------------------------------------------
@@ -132,7 +133,7 @@ class AgentMemory:
                     was_correct=None,
                 ))
             return entries
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("[AgentMemory] get_stock_history failed: %s", exc)
             return []
 
@@ -181,7 +182,7 @@ class AgentMemory:
                 result.calibrated = False
                 result.calibration_factor = 1.0
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("[AgentMemory] calibration failed for %s: %s", agent_name, exc)
 
         return result
@@ -223,7 +224,8 @@ class AgentMemory:
                     "sufficient_samples": summary.get("total_evaluations", 0) >= self.min_samples,
                 }
             return {"available": False}
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("记忆查询失败（返回不可用）")
             return {"available": False}
 
     def get_strategy_performance(self, strategy_id: str) -> Dict[str, Any]:
@@ -305,6 +307,7 @@ class AgentMemory:
                     "direction_accuracy": summary.get("direction_accuracy", 0.5),
                     "avg_confidence": 0.6,  # approximate from historical data
                 }
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("策略绩效读取失败（返回默认值）")
             pass
         return {"total": 0, "accuracy": 0.5, "direction_accuracy": 0.5, "avg_confidence": 0.5}

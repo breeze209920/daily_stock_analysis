@@ -164,7 +164,7 @@ class ClickHouseManager:
             arrow_table = df.to_arrow()
             self.client.insert_arrow(table_name, arrow_table)
             logger.info(f"Inserted {df.height} rows into {table_name}")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             # pyarrow 未安装（或 Arrow 路径异常）时，降级为原生值插入，保证数据链路可用
             logger.warning(
                 "Arrow 写入 %s 失败(%s: %s)，降级为原生值插入",
@@ -189,7 +189,7 @@ class ClickHouseManager:
         try:
             result = self.client.query_arrow(query)
             return pl.from_arrow(result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             # pyarrow 未安装（或 Arrow 查询异常）时，降级为原生查询，保证数据读取可用
             logger.warning(
                 "Arrow 查询失败(%s: %s)，降级为原生查询",

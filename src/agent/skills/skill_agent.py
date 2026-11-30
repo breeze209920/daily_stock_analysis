@@ -48,7 +48,7 @@ class SkillAgent(BaseAgent):
 
             sm = get_skill_manager()
             return sm.get(skill_id)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[SkillAgent] failed to load skill '%s': %s", skill_id, exc)
         return None
 

@@ -316,6 +316,6 @@ class DingtalkPlatform(BotPlatform):
                 logger.error(f"[DingTalk] sessionWebhook 请求失败: {resp.status_code}")
                 return False
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"[DingTalk] sessionWebhook 发送异常: {e}")
             return False

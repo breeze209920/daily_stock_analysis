@@ -103,7 +103,7 @@ def run_level2_supplement(stock_code: str):
         if fetcher.name == "YfinanceFetcher":
             try:
                 yf_quote = fetcher.get_realtime_quote(stock_code)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
                 print(f"  [x] YFinance failed: {e}")
             break
 

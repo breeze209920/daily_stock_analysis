@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Set
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 SWITCH_CLEANUP_KEYS = {
     "stock_name",
@@ -74,7 +77,8 @@ def _normalize_stock_code(value: Any) -> str:
         from src.agent.runner import _normalize_tool_stock_code
 
         normalized = _normalize_tool_stock_code(text)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("代码规范化失败（返回 str）")
         normalized = text.strip().upper()
     return normalized if isinstance(normalized, str) else str(normalized)
 
@@ -89,7 +93,8 @@ def _is_denied_candidate(candidate: str, text: str = "") -> bool:
         from src.agent.orchestrator import _COMMON_WORDS
 
         return token in _COMMON_WORDS
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("范围判断失败（返回 False）")
         return False
 
 

@@ -288,7 +288,7 @@ class TestPrefetchStockNames(unittest.TestCase):
                 barrier.wait(timeout=1)
                 result = DataFetcherManager.batch_get_stock_names(manager, ["600519", "000001"])
                 results.append(result)
-            except Exception as exc:  # pragma: no cover - thread collection
+            except Exception as exc:  # pragma: no cover - thread collection  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 errors.append(exc)
 
         threads = [threading.Thread(target=worker) for _ in range(2)]

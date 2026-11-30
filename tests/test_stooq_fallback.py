@@ -9,7 +9,7 @@ try:
     import yfinance  # noqa: F401
 
     HAS_YFINANCE = True
-except Exception:
+except Exception:  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
     HAS_YFINANCE = False
 
 

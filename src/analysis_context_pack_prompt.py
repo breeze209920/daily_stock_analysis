@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any, Dict, Iterable, List, Optional
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 BLOCK_LABELS_ZH = {
     "quote": "行情",
@@ -154,7 +157,8 @@ def analysis_context_pack_to_dict(pack: Any) -> Dict[str, Any]:
             dumped = model_dump(mode="json")
         except TypeError:
             dumped = model_dump()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("上下文包解析失败（返回空）")
             return {}
         return dict(dumped) if isinstance(dumped, Mapping) else {}
     return {}

@@ -59,7 +59,7 @@ def _persist_news_response(
             dimension,
             saved_count,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning(
             "Agent news intel persistence failed for %s (dimension=%s): %s",
             code,

@@ -41,7 +41,7 @@ def fetch_quotes(codes):
             if r.status_code == 200:
                 r.encoding = "gbk"
                 results.update(parse_tencent_response(r.text))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
             print(f"[ERROR] fetch batch failed: {e}")
     return results
 

@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional
 from .backends import StorageBackendMixin
 from .types import CollectResult, NewsItem
 
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
+
 
 class NewsStorage(StorageBackendMixin):
     """
@@ -118,7 +120,8 @@ class NewsStorage(StorageBackendMixin):
 
             try:
                 await mongo.insert_one(self.mongo_collection, mongo_doc)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("文档已存在（转更新）")
                 # 可能已存在，尝试更新
                 await mongo.update_one(
                     self.mongo_collection,
@@ -150,7 +153,7 @@ class NewsStorage(StorageBackendMixin):
 
             return True
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Save news failed: {e}")
             return False
 
@@ -244,7 +247,7 @@ class NewsStorage(StorageBackendMixin):
                     )
                     result.new_count += 1
                     result.new_ids.append(doc["_id"])
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.warning(f"[{trace_id}] Insert doc failed: {e}")
                     result.failed_count += 1
 
@@ -271,7 +274,7 @@ class NewsStorage(StorageBackendMixin):
                         vectors=[item.vector],
                         metadata=[milvus_data],
                     )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.warning(f"[{trace_id}] Insert vector failed: {e}")
 
             self.logger.info(
@@ -281,7 +284,7 @@ class NewsStorage(StorageBackendMixin):
 
             return result
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Save batch failed: {e}")
             result.errors.append(str(e))
             return result
@@ -297,7 +300,8 @@ class NewsStorage(StorageBackendMixin):
         try:
             doc = await mongo.find_one(self.mongo_collection, {"_id": item_id})
             return doc is not None
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("批量保存失败（返回 False）")
             return False
 
     async def get(
@@ -313,7 +317,7 @@ class NewsStorage(StorageBackendMixin):
             if doc:
                 return self._doc_to_item(doc)
             return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Get news failed: {e}")
             return None
 
@@ -343,7 +347,7 @@ class NewsStorage(StorageBackendMixin):
 
             return [self._doc_to_item(doc) for doc in docs]
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Get recent failed: {e}")
             return []
 
@@ -364,7 +368,8 @@ class NewsStorage(StorageBackendMixin):
                 query["category"] = category
 
             return await mongo.count(self.mongo_collection, query)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("计数失败（返回 0）")
             return 0
 
     def _doc_to_item(self, doc: Dict[str, Any]) -> NewsItem:

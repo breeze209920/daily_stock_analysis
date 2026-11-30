@@ -178,7 +178,7 @@ class DingtalkStreamHandler:
                 raw_data=raw_data,
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"[DingTalk Stream] 解析消息失败: {e}")
             return None
 
@@ -300,7 +300,7 @@ class DingtalkStreamClient:
         while self._running:
             try:
                 self.start()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"[DingTalk Stream] 运行异常: {e}")
                 if self._running:
                     logger.info("[DingTalk Stream] 5 秒后重连...")

@@ -64,7 +64,7 @@ def load_from_index_files() -> List[Tuple[str, str]]:
             continue
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
             continue
         pairs = [(c, n) for c, n in _iter_pairs(payload) if c and c.strip()]
         if pairs:

@@ -73,7 +73,7 @@ class DingtalkSender:
                     ),
                     describe=f"DingTalk chunk {index + 1}",
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"发送钉钉消息异常 (Failed to send DingTalk notification chunk {index + 1}): {e}")
                 response = None
             if response is None:

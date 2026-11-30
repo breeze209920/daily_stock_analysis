@@ -103,7 +103,7 @@ class _SyncExecutor:
         future = Future()
         try:
             future.set_result(fn(*args, **kwargs))
-        except Exception as exc:  # pragma: no cover - exercised by queue behavior
+        except Exception as exc:  # pragma: no cover - exercised by queue behavior  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
             future.set_exception(exc)
         return future
 

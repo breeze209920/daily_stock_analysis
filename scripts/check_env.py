@@ -55,7 +55,7 @@ def _reconfigure_output_stream(stream):
         try:
             reconfigure(**kwargs)
             return
-        except Exception:
+        except Exception:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
             continue
 
 
@@ -234,7 +234,7 @@ def check_data_fetch(stock_code: str = "600519"):
         
         return True
         
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"  ✗ 获取失败: {e}")
         return False
 
@@ -261,7 +261,7 @@ def check_llm():
         socket.setdefaulttimeout(10)
         socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect(("generativelanguage.googleapis.com", 443))
         print("  ✓ 可以连接到 Google API 服务器")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"  ✗ 无法连接到 Google API 服务器: {e}")
         print("  提示: 请检查网络连接或配置代理")
         print("  提示: 可以设置环境变量 HTTPS_PROXY=http://your-proxy:port")
@@ -323,7 +323,7 @@ def check_llm():
         
         return result.success
         
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         elapsed = time.time() - start_time
         print(f"\n  ✗ API 调用失败 (耗时: {elapsed:.2f}秒)")
         print(f"  错误: {e}")
@@ -385,7 +385,7 @@ def check_notification():
         
         return success
         
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"  ✗ 发送异常: {e}")
         return False
 
@@ -402,14 +402,14 @@ def run_all_tests():
     # 1. 配置测试
     try:
         results['配置加载'] = check_config()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"  ✗ 配置测试失败: {e}")
         results['配置加载'] = False
     
     # 2. 数据库查看
     try:
         results['数据库'] = view_database()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"  ✗ 数据库测试失败: {e}")
         results['数据库'] = False
     

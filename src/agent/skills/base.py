@@ -301,7 +301,7 @@ def load_skills_from_directory(directory: Union[str, Path]) -> List[Skill]:
             skill = load_skill_from_yaml(filepath)
             skills.append(skill)
             logger.debug(f"Loaded skill from YAML: {skill.name} ({filepath.name})")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning(f"Failed to load skill from {filepath.name}: {e}")
 
     for filepath in markdown_files:
@@ -309,7 +309,7 @@ def load_skills_from_directory(directory: Union[str, Path]) -> List[Skill]:
             skill = load_skill_from_markdown(filepath)
             skills.append(skill)
             logger.debug(f"Loaded skill bundle: {skill.name} ({filepath})")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning(f"Failed to load skill bundle from {filepath}: {e}")
 
     return skills

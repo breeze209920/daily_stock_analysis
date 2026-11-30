@@ -133,7 +133,7 @@ class ReviewDataCollector(BaseCollector):
                 count = await self._collect_sub_data(trade_date, collection_name, api_method)
                 stats[name] = count
                 self.logger.debug(f"  {name}: {count} records")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"Failed to collect {name}: {e}")
                 errors.append(f"{name}: {str(e)}")
                 # 记录失败
@@ -176,7 +176,7 @@ class ReviewDataCollector(BaseCollector):
             for index_keys, index_opts in indexes:
                 try:
                     await collection.create_index(index_keys, **index_opts, background=True)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.warning(f"Failed to create index on {collection_name}: {e}")
 
         ReviewDataCollector._indexes_created = True
@@ -188,7 +188,7 @@ class ReviewDataCollector(BaseCollector):
             db = mongo_manager.db
             count = await db["sync_records"].count_documents({"sync_type": self.name})
             return count > 0
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"Failed to check sync records: {e}")
             return False
 

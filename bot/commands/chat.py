@@ -40,7 +40,7 @@ def _resolve_chat_session_id(message: BotMessage) -> str:
         current_exists = db.conversation_session_exists(session_id)
         if legacy_exists and not current_exists:
             return legacy_session_id
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.debug("Chat session compatibility check failed: %s", exc)
 
     return session_id

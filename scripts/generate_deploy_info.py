@@ -49,7 +49,7 @@ def _git_sha() -> str:
         )
         sha = result.stdout.strip()
         return sha if sha else "unknown"
-    except Exception:
+    except Exception:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         return "unknown"
 
 

@@ -30,7 +30,7 @@ def api_cache(expire: int = 60):
             if not getattr(redis_manager, "is_initialized", False):
                 try:
                     await redis_manager.initialize()
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     logger.warning(f"Redis not initialized and failed to init: {e}")
                     redis_unavailable = True
 
@@ -56,7 +56,7 @@ def api_cache(expire: int = 60):
                     cached = await redis_manager.redis.get(cache_key)
                     if cached:
                         return json.loads(cached)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.warning(f"Cache read failed for {cache_key}: {e}")
 
             # Execute function
@@ -68,7 +68,7 @@ def api_cache(expire: int = 60):
             try:
                 if hasattr(redis_manager, "redis") and redis_manager.redis:
                     await redis_manager.redis.setex(cache_key, expire, json.dumps(result))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.warning(f"Cache write failed for {cache_key}: {e}")
 
             return result

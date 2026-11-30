@@ -19,6 +19,8 @@ from ..types import (
     get_source_priority,
 )
 
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
+
 
 class BaseSource(ABC):
     """
@@ -148,7 +150,7 @@ class BaseSource(ABC):
             resp = await self.client.get(url, params=params, headers=headers)
             resp.raise_for_status()
             return resp
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"Fetch page error: {url} - {e}")
             return None
 
@@ -165,6 +167,7 @@ class BaseSource(ABC):
         if resp:
             try:
                 return resp.json()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("URL 解析失败（返回 None）")
                 pass
         return None

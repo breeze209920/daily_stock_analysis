@@ -11,9 +11,12 @@ This module centralises:
 
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 _BUILTIN_SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "strategies"
 
@@ -94,7 +97,8 @@ def _load_builtin_skill_catalog() -> tuple[object, ...]:
         from src.agent.skills.base import load_skills_from_directory
 
         return tuple(load_skills_from_directory(_BUILTIN_SKILLS_DIR))
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("技能默认配置加载失败（返回空）")
         return ()
 
 

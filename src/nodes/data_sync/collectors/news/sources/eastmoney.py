@@ -126,7 +126,7 @@ class EastMoneySource(BaseSource):
                 )
                 items.append(news_item)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch fast news error: {e}")
 
         return items
@@ -184,7 +184,7 @@ class EastMoneySource(BaseSource):
                 if items:
                     break
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch caifuhao error: {e}")
 
         return items

@@ -75,7 +75,7 @@ from src.services.kronos.service import (  # noqa: E402
 
 try:  # 质量校验为可选依赖，缺失时共识度退化为中性 50
     from src.services.kronos.quality import analyze_prediction_quality
-except Exception:  # pragma: no cover
+except Exception:  # pragma: no cover  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
     analyze_prediction_quality = None  # type: ignore[assignment]
 
 

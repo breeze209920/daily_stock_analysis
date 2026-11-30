@@ -205,14 +205,16 @@ def _object_to_dict(value: Any) -> Dict[str, Any]:
             dumped = value.model_dump()
             if isinstance(dumped, dict):
                 return dumped
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("消息体解析降级（跳过）")
             pass
     if hasattr(value, "dict"):
         try:
             dumped = value.dict()
             if isinstance(dumped, dict):
                 return dumped
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("消息字段提取降级（跳过）")
             pass
     result: Dict[str, Any] = {}
     for key in ("type", "text", "content", "thinking", "signature", "data"):
@@ -387,7 +389,7 @@ class LLMToolAdapter:
                     }
                 )
                 logger.debug(f"Registered custom pricing for {model_name}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.debug(f"Model {model_name} may already be registered or pricing error: {e}")
     def _has_channel_config(self) -> bool:
         """Check if multi-channel config (channels / YAML) is active."""
@@ -654,7 +656,7 @@ class LLMToolAdapter:
                     max_tokens=max_tokens,
                     timeout=remaining_timeout,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 if isinstance(e, _resolve_litellm_exception("RateLimitError")):
                     logger.warning("Agent LLM rate-limited on %s: %s", model, e)
                     last_error = e
@@ -989,7 +991,7 @@ def register_fallback_model_pricing(models: Iterable[str]) -> None:
             try:
                 register({wire_model: dict(custom_pricing)})
                 logger.debug("Registered custom pricing for %s", wire_model)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.debug(
                     "Custom pricing registration failed for %s, will try fallback pricing: %s",
                     wire_model,
@@ -1003,5 +1005,5 @@ def register_fallback_model_pricing(models: Iterable[str]) -> None:
             register({wire_model: dict(_FALLBACK_MODEL_PRICING)})
             _FALLBACK_MODEL_PRICING_REGISTERED.add(wire_model)
             logger.debug("Registered fallback pricing for %s", wire_model)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("Fallback pricing registration skipped for %s: %s", wire_model, exc)

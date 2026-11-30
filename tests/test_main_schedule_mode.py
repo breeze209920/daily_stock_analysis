@@ -85,7 +85,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
                 root_logger.removeHandler(handler)
                 try:
                     handler.close()
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     pass
         root_logger.setLevel(self._original_root_level)
         os.chdir(self.original_cwd)
@@ -2057,7 +2057,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
              patch("src.core.pipeline.StockAnalysisPipeline", create=True, new_callable=lambda: type("FakePipeline", (), {})):
             try:
                 _ = main.StockAnalysisPipeline
-            except Exception:
+            except Exception:  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
                 pass
             mock_boot.assert_called()
 

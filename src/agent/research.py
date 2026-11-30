@@ -331,7 +331,7 @@ Return a JSON object:
                 raw = re.sub(r'\s*```$', '', raw)
             parsed = json.loads(raw)
             return {"questions": parsed.get("questions", [query]), "tokens": tokens}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[ResearchAgent] decompose failed: %s", exc)
             if timeout_seconds is not None and self._looks_like_timeout_error(exc):
                 return {"questions": [query], "tokens": 0, "timed_out": True, "error": str(exc)}
@@ -396,7 +396,7 @@ Token budget remaining: ~{remaining_budget}
                 "tokens": result.total_tokens,
                 "success": result.success,
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[ResearchAgent] sub-question failed: %s", exc)
             if timeout_seconds is not None and self._looks_like_timeout_error(exc):
                 return {
@@ -453,7 +453,7 @@ Use Markdown formatting.  Be concise but thorough.
             content = completion["content"]
             tokens = completion["tokens"]
             return {"content": content, "tokens": tokens}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[ResearchAgent] synthesis failed: %s", exc)
             if timeout_seconds is not None and self._looks_like_timeout_error(exc):
                 return {"content": "", "tokens": 0, "timed_out": True, "error": str(exc)}

@@ -15,12 +15,15 @@
 """
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import Any, Dict, List
 
 from src.agent_core.base import BaseCollector
 from src.agent_core.managers import data_source_manager, mongo_manager
 from src.agent_core.settings import settings
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 
 class ThsSectorCollector(BaseCollector):
@@ -91,7 +94,8 @@ class ThsSectorCollector(BaseCollector):
                 self.logger.debug(f"Last sync was {days_since_sync} days ago, skipping")
                 return False
             return True
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("板块数据解析失败（跳过）")
             return True
 
     async def _collect_sectors(self) -> Dict[str, int]:

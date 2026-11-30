@@ -157,7 +157,7 @@ class FeishuReplyClient:
             logger.debug("[Feishu Stream] 发送交互卡片成功")
             return True
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"[Feishu Stream] 发送交互卡片异常: {e}")
             return False
 
@@ -483,7 +483,7 @@ class FeishuStreamHandler:
                 raw_data=raw_data,
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self._logger.error(f"[Feishu Stream] 解析消息失败: {e}")
             return None
 
@@ -661,7 +661,7 @@ class FeishuStreamClient:
         while self._running:
             try:
                 self.start()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"[Feishu Stream] 运行异常: {e}")
                 if self._running:
                     logger.info("[Feishu Stream] 5 秒后重连...")

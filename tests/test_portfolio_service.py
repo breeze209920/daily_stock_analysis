@@ -1159,7 +1159,7 @@ class PortfolioServiceTestCase(unittest.TestCase):
                     trade_uid=uid,
                 )
                 results.append(uid)
-            except Exception as exc:  # pragma: no cover - asserted below
+            except Exception as exc:  # pragma: no cover - asserted below  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 errors.append(exc)
 
         threads = [
@@ -1214,7 +1214,7 @@ class PortfolioServiceTestCase(unittest.TestCase):
                     trade_uid="dup-race-sell-1",
                 )
                 results.append("ok")
-            except Exception as exc:  # pragma: no cover - asserted below
+            except Exception as exc:  # pragma: no cover - asserted below  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 errors.append(exc)
 
         threads = [threading.Thread(target=_worker, daemon=True) for _ in range(2)]

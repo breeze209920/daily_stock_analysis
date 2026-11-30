@@ -19,7 +19,7 @@ class ConversationManagerThreadSafetyTestCase(unittest.TestCase):
             try:
                 for message_id in range(1000):
                     manager.add_message(f"session-{worker_id}-{message_id}", "user", "hello")
-            except Exception as exc:  # pragma: no cover - failures are asserted below
+            except Exception as exc:  # pragma: no cover - failures are asserted below  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 errors.append(exc)
 
         threads = [

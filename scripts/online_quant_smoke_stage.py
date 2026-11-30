@@ -63,7 +63,7 @@ def _git_state() -> Dict[str, Any]:
                 timeout=10,
             )
             return result.stdout.strip()
-        except Exception:
+        except Exception:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
             return ""
 
     return {

@@ -151,7 +151,7 @@ class LokiHandler(logging.Handler):
         if self._loki_handler:
             try:
                 self._loki_handler.emit(record)
-            except Exception:
+            except Exception:  # noqa: BLE001 - logging Handler 标准降级协议（审计 H3 第九批）
                 # 发送失败时降级到标准输出
                 self.handleError(record)
         else:
@@ -159,7 +159,7 @@ class LokiHandler(logging.Handler):
             try:
                 msg = self.format(record)
                 sys.stderr.write(msg + "\n")
-            except Exception:
+            except Exception:  # noqa: BLE001 - logging Handler 标准降级协议（审计 H3 第九批）
                 self.handleError(record)
 
 

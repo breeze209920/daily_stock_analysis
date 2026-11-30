@@ -731,7 +731,7 @@ def setup_env(override: bool = False):
     load_dotenv(dotenv_path=env_path, override=override)
     try:
         raw_env_values = dotenv_values(env_path, interpolate=False)
-    except Exception as exc:  # pragma: no cover - defensive branch
+    except Exception as exc:  # pragma: no cover - defensive branch  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("Failed to read raw .env values from %s: %s", env_path, exc)
         return
 
@@ -2313,7 +2313,7 @@ class Config:
         try:
             with open(path, encoding='utf-8') as f:
                 yaml_config = yaml.safe_load(f) or {}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             _logger.warning(f"Failed to parse LITELLM_CONFIG: {e}")
             return []
 
@@ -2642,7 +2642,7 @@ class Config:
 
         try:
             env_values = dotenv_values(env_path)
-        except Exception as exc:  # pragma: no cover - defensive branch
+        except Exception as exc:  # pragma: no cover - defensive branch  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logging.getLogger(__name__).warning(
                 "Failed to read %s while resolving %s: %s",
                 env_path,

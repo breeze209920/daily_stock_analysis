@@ -120,7 +120,7 @@ class PortfolioAgent(BaseAgent):
                 "momentum_score": min(max(momentum_score, 0), 1),
                 "quality_score": min(max(quality_score, 0), 1),
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning(f"Failed to compute factors for {code}: {exc}")
             return None
 

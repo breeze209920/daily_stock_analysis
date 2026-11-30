@@ -59,7 +59,7 @@ def get_pr_context():
             payload = json.load(f)
         pr = payload.get('pull_request', {})
         return (pr.get('title') or '').strip(), (pr.get('body') or '').strip()
-    except Exception:
+    except Exception:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         return '', ''
 
 
@@ -192,7 +192,7 @@ def review_with_gemini(prompt):
         print(f"❌ Gemini 依赖未安装: {e}")
         print("   请确保安装了 google-genai: pip install google-genai")
         return None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"❌ Gemini 审查失败: {e}")
         traceback.print_exc()
         return None
@@ -226,7 +226,7 @@ def review_with_openai(prompt):
         print(f"❌ OpenAI 依赖未安装: {e}")
         print("   请确保安装了 openai: pip install openai")
         return None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"❌ OpenAI 兼容接口审查失败: {e}")
         traceback.print_exc()
         return None

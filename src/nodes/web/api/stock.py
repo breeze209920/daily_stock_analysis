@@ -223,7 +223,7 @@ async def get_realtime_quotes(body: RealtimeQuoteRequest):
                     low=daily.get("low") if daily else None,
                     pre_close=daily.get("pre_close") if daily else None,
                 ))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logging.getLogger(__name__).error(f"Failed to fetch real-time quotes: {e}")
         # 如果底层引擎导入失败或抛错，则全局降级到数据库回源
         for ts_code in ts_codes:

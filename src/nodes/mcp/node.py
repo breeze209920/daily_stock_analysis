@@ -98,7 +98,7 @@ class MCPNode(BaseNode):
                         finally:
                             self.clear_trace_id()
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"Error processing request: {e}")
                 await asyncio.sleep(1)
 
@@ -148,7 +148,7 @@ class MCPNode(BaseNode):
                 execution_time_ms=result.execution_time_ms,
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
             return ToolResponse(
                 request_id=request.message_id,
                 success=False,

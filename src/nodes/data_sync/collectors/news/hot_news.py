@@ -26,6 +26,7 @@
 """
 
 import asyncio
+import logging
 import re
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
@@ -36,6 +37,8 @@ from src.agent_core.base import BaseCollector
 from src.agent_core.managers import redis_manager
 from src.agent_core.settings import settings
 from src.utils.data_processing import safe_json_loads
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 # ==================== 数据源基类 ====================
 
@@ -130,7 +133,7 @@ class CLSSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[CLSSource] Fetch error: {e}")
+            logger.warning(f"[CLSSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -189,7 +192,7 @@ class XueqiuSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[XueqiuSource] Fetch error: {e}")
+            logger.warning(f"[XueqiuSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -237,7 +240,7 @@ class WallstreetcnSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[WallstreetcnSource] Fetch error: {e}")
+            logger.warning(f"[WallstreetcnSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -339,7 +342,7 @@ class GelonghuiSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[GelonghuiSource] Fetch error: {e}")
+            logger.warning(f"[GelonghuiSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -406,7 +409,7 @@ class Jin10Source(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[Jin10Source] Fetch error: {e}")
+            logger.warning(f"[Jin10Source] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -460,7 +463,7 @@ class DouyinSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[DouyinSource] Fetch error: {e}")
+            logger.warning(f"[DouyinSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -510,7 +513,7 @@ class BilibiliSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[BilibiliSource] Fetch error: {e}")
+            logger.warning(f"[BilibiliSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -586,7 +589,7 @@ class GithubSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[GithubSource] Fetch error: {e}")
+            logger.warning(f"[GithubSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -635,7 +638,7 @@ class JuejinSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[JuejinSource] Fetch error: {e}")
+            logger.warning(f"[JuejinSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -689,7 +692,7 @@ class KaopuSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[KaopuSource] Fetch error: {e}")
+            logger.warning(f"[KaopuSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -737,7 +740,7 @@ class ThePaperSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[ThePaperSource] Fetch error: {e}")
+            logger.warning(f"[ThePaperSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -799,7 +802,7 @@ class ITHomeSource(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[ITHomeSource] Fetch error: {e}")
+            logger.warning(f"[ITHomeSource] Fetch error: {e}", exc_info=True)
             return []
 
 
@@ -853,7 +856,7 @@ class Kr36Source(HotNewsSource):
             return result
 
         except Exception as e:
-            print(f"[Kr36Source] Fetch error: {e}")
+            logger.warning(f"[Kr36Source] Fetch error: {e}", exc_info=True)
             return []
 
 

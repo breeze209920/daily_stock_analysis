@@ -224,7 +224,7 @@ class BaseNewsCollector:
 
             result.elapsed_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Collect {source_id} error: {e}")
             result.success = False
             result.errors.append(str(e))

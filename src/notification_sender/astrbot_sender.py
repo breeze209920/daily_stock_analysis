@@ -106,6 +106,6 @@ class AstrbotSender:
                 else:
                     logger.error(f"AstrBot 发送失败: {response.status_code} {response.text}")
                 return False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"AstrBot 发送异常: {e}")
             return False

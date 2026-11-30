@@ -62,7 +62,7 @@ class MarketCommand(BotCommand):
         )
         try:
             thread.start()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(
                 "[MarketCommand] 大盘复盘后台线程启动失败: %s",
                 exc,
@@ -99,7 +99,7 @@ class MarketCommand(BotCommand):
                 getattr(config, "market_review_region", "cn") or "cn",
                 open_markets,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("交易日过滤失败，按配置继续执行大盘复盘: %s", exc)
             return None
 

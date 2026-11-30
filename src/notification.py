@@ -323,7 +323,7 @@ class NotificationService(
                 limit=history_compare_n,
                 exclude_query_ids=exclude_ids,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("History comparison skipped: %s", e)
             history_by_code = {}
 
@@ -656,7 +656,7 @@ class NotificationService(
                     success = True
                 else:
                     logger.error("钉钉会话（Stream）推送失败")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"钉钉会话（Stream）推送异常: {e}")
 
         # 尝试飞书会话
@@ -668,7 +668,7 @@ class NotificationService(
                     success = True
                 else:
                     logger.error("飞书会话（Stream）推送失败")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"飞书会话（Stream）推送异常: {e}")
 
         # 尝试 Telegram 会话上下文（按来源 chat_id 回执）
@@ -680,7 +680,7 @@ class NotificationService(
                     success = True
                 else:
                     logger.error("Telegram 上下文会话推送失败")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"Telegram 上下文会话推送异常: {e}")
 
         return success
@@ -727,7 +727,7 @@ class NotificationService(
         except ImportError as e:
             logger.error(f"导入飞书 Stream 模块失败: {e}")
             return False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"飞书 Stream 回复异常: {e}")
             return False
 
@@ -2605,7 +2605,8 @@ class NotificationService(
                 try:
                     from src.config import get_config
                     engine = getattr(get_config(), "md2img_engine", "wkhtmltoimage")
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                    logger.debug("wkhtmltopdf 探测失败（回退 wkhtmltoimage）")
                     engine = "wkhtmltoimage"
                 hint = (
                     "npm i -g markdown-to-file" if engine == "markdown-to-file"
@@ -2650,7 +2651,7 @@ class NotificationService(
                     )
                 )
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"{channel_name} 发送失败: {e}")
                 fail_count += 1
                 channel_results.append(

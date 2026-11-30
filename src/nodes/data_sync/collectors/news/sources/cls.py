@@ -159,7 +159,7 @@ class CLSSource(BaseSource):
 
             self.logger.debug(f"[{trace_id}] CLS telegraph: {len(items)} items")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch telegraph error: {e}")
 
         return items
@@ -219,7 +219,7 @@ class CLSSource(BaseSource):
 
             self.logger.debug(f"[{trace_id}] CLS roll news: {len(items)} items")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch roll news error: {e}")
 
         return items
@@ -286,7 +286,7 @@ class CLSSource(BaseSource):
 
             self.logger.debug(f"[{trace_id}] CLS articles: {len(items)} items")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch articles error: {e}")
 
         return items
@@ -309,7 +309,7 @@ class CLSSource(BaseSource):
             if data:
                 return data.get("data", {})
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.debug(f"[{trace_id}] Fetch article detail error: {e}")
 
         return None

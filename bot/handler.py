@@ -115,7 +115,7 @@ def handle_webhook(
                 response = dispatcher.dispatch(message)
                 if response.text:
                     platform.send_followup(response, message)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error("[BotHandler] 延迟命令处理失败: %s", exc)
 
         threading.Thread(target=_deferred_dispatch, daemon=True).start()
@@ -187,7 +187,7 @@ async def handle_webhook_async(
                 response = await dispatcher.dispatch_async(message)
                 if response.text:
                     await asyncio.to_thread(platform.send_followup, response, message)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error("[BotHandler] 延迟命令处理失败: %s", exc)
 
         asyncio.ensure_future(_deferred_dispatch())

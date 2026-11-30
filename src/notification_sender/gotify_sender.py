@@ -122,7 +122,7 @@ class GotifySender:
             logger.error("发送 Gotify 消息失败: 网络请求异常")
             logger.debug("Gotify 请求异常类型: %s", type(exc).__name__)
             return False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error("发送 Gotify 消息失败: 未知异常")
             logger.debug("Gotify 未知异常类型: %s", type(exc).__name__)
             return False

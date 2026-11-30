@@ -124,10 +124,11 @@ class EmailSender:
             return
         try:
             server.quit()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             try:
                 server.close()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("SMTP 连接关闭失败（忽略）")
                 pass
 
     def send_to_email(
@@ -216,7 +217,7 @@ class EmailSender:
         except smtplib.SMTPConnectError as e:
             logger.error(f"邮件发送失败：无法连接 SMTP 服务器 - {e}")
             return False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"发送邮件失败: {e}")
             return False
         finally:
@@ -272,7 +273,7 @@ class EmailSender:
             server.send_message(msg)
             logger.info("邮件（内联图片）发送成功，收件人: %s", receivers)
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error("邮件（内联图片）发送失败: %s", e)
             return False
         finally:

@@ -90,7 +90,7 @@ def estimate_text_tokens(text: str, config: Any) -> int:
         model = get_effective_agent_primary_model(config)
         count = litellm.token_counter(model=model, text=normalized_text)
         return max(0, int(count or 0))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.debug("Token counter failed; using character heuristic: %s", exc)
         return int(math.ceil(len(normalized_text) / 3))
 
@@ -416,7 +416,7 @@ def _generate_summary(
             max_tokens=max_tokens,
             timeout=SUMMARY_LLM_TIMEOUT_SECONDS,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("Conversation summary LLM call raised: %s", exc)
         return None, None
 

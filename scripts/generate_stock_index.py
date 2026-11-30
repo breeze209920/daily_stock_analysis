@@ -62,7 +62,7 @@ def generate_stock_index_from_map() -> List[Dict[str, Any]]:
                 py = lazy_pinyin(normalized_name)
                 pinyin_full = ''.join(py)
                 pinyin_abbr = ''.join([p[0] for p in py])
-            except Exception:
+            except Exception:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
                 pass
 
         # Determine market and asset type.

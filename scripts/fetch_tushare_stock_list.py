@@ -77,7 +77,7 @@ def get_tushare_api() -> Optional[ts.pro_api]:
         api.trade_cal(exchange='SSE', start_date='20240101', end_date='20240101')
         print("✓ Tushare API 连接成功")
         return api
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"[错误] Tushare API 连接失败: {e}")
         print("请检查：")
         print("  1. TUSHARE_TOKEN 是否正确")
@@ -131,7 +131,7 @@ def fetch_a_stock_list(api: ts.pro_api) -> Optional[pd.DataFrame]:
             print("[错误] A股数据为空")
             return None
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"[错误] 获取 A股列表失败: {e}")
         return None
 
@@ -183,7 +183,7 @@ def fetch_rt_k_names(api: ts.pro_api, ts_codes: List[str]) -> Dict[str, str]:
 
         try:
             df = api.rt_k(ts_code=ts_code_param, fields=A_RK_FIELDS)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
             print(f"  [警告] rt_k 批次 {index} 获取失败: {e}")
             continue
 
@@ -286,7 +286,7 @@ def fetch_hk_stock_list(api: ts.pro_api) -> Optional[pd.DataFrame]:
             print("[错误] 港股数据为空")
             return None
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"[错误] 获取港股列表失败: {e}")
         return None
 
@@ -351,7 +351,7 @@ def fetch_us_stock_list(api: ts.pro_api) -> Optional[pd.DataFrame]:
             print("[错误] 美股数据为空")
             return None
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"[错误] 获取美股列表失败: {e}")
         return None
 
@@ -382,7 +382,7 @@ def save_to_csv(df: pd.DataFrame, filename: str, market_name: str) -> bool:
         print(f"✓ {market_name} 数据已保存：{output_path} ({file_size:.2f} KB)")
         return True
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"[错误] 保存 {market_name} 数据失败: {e}")
         return False
 
@@ -580,7 +580,7 @@ us_stocks = pd.read_csv('data/stock_list_us.csv')
         with open(doc_path, 'w', encoding='utf-8') as f:
             f.write(content)
         print(f"✓ 数据说明文档已生成：{doc_path}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"[错误] 生成说明文档失败: {e}")
 
 
@@ -675,7 +675,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n\n[中断] 用户取消操作")
         sys.exit(1)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"\n[错误] 未预期的异常: {e}")
         import traceback
         traceback.print_exc()

@@ -162,7 +162,7 @@ class ListenerNode(BaseNode):
                 "subscriptions_count": len(self._subscriptions),
                 "message": f"Refreshed {len(self._subscriptions)} subscriptions",
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Failed to refresh strategies: {e}")
             return {
                 "status": "error",
@@ -197,7 +197,7 @@ class ListenerNode(BaseNode):
                 try:
                     sub = StrategySubscription(**record)
                     self._subscriptions.append(sub)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.warning(f"Skip invalid subscription: {e}")
 
             self.logger.info(f"Loaded {len(self._subscriptions)} active subscriptions")
@@ -207,7 +207,7 @@ class ListenerNode(BaseNode):
                     f"watch_list={(sub.watch_list or [])[:3]}{'...' if len(sub.watch_list or []) > 3 else ''}"
                 )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"Failed to load subscriptions: {e}")
             self._subscriptions = []
 
@@ -346,7 +346,7 @@ class ListenerNode(BaseNode):
             else:
                 self.logger.warning(f"No limit price data returned (source={limit_source})")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"Failed to fetch limit prices: {e}")
 
     def _get_all_watch_codes(self) -> List[str]:
@@ -474,7 +474,7 @@ class ListenerNode(BaseNode):
                 )
                 all_alerts.extend(alerts)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(
                     f"Strategy evaluation error: {e}, "
                     f"strategy={subscription.strategy_type}"
@@ -544,7 +544,7 @@ class ListenerNode(BaseNode):
                 f"up={market_data['up_count']}, down={market_data['down_count']}, "
                 f"limit_up={limit_up_count}, limit_down={limit_down_count}"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"Failed to store realtime market data: {e}")
 
     # ==================== 工具方法 ====================
@@ -567,7 +567,7 @@ class ListenerNode(BaseNode):
                 for stock in stocks
                 if stock.get("ts_code")
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"Failed to get valid stocks from db: {e}")
             return {}
 

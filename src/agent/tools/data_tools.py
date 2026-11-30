@@ -310,7 +310,7 @@ def _handle_get_daily_history(stock_code: str, days: int = 60) -> dict:
                 source,
                 saved_count,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning(
                 "Agent daily history persistence failed for %s: %s",
                 normalized_code,
@@ -458,7 +458,7 @@ def _handle_get_stock_info(stock_code: str) -> dict:
     manager = _get_fetcher_manager()
     try:
         fundamental_context = manager.get_fundamental_context(stock_code)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning(f"get_stock_info via fundamental pipeline failed for {stock_code}: {e}")
         fundamental_context = manager.build_failed_fundamental_context(stock_code, str(e))
 
@@ -470,7 +470,8 @@ def _handle_get_stock_info(stock_code: str) -> dict:
     stock_name = stock_code.upper()
     try:
         stock_name = manager.get_stock_name(stock_code) or stock_name
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("处理失败（跳过）")
         pass
 
     return {
@@ -532,7 +533,7 @@ def _handle_get_portfolio_snapshot(
     try:
         from src.services.portfolio_risk_service import PortfolioRiskService
         from src.services.portfolio_service import PortfolioService
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("get_portfolio_snapshot unavailable: %s", exc)
         return {"status": "not_supported", "error": f"portfolio module unavailable: {exc}"}
 
@@ -556,11 +557,11 @@ def _handle_get_portfolio_snapshot(
                     cost_method=method,
                 )
                 result["risk"] = {"status": "ok", **_compact_portfolio_risk(risk)}
-            except Exception as risk_exc:
+            except Exception as risk_exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.warning("get_portfolio_snapshot risk block failed: %s", risk_exc)
                 result["risk"] = {"status": "failed", "error": str(risk_exc)}
         return result
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("get_portfolio_snapshot failed: %s", exc)
         return {"status": "failed", "error": f"failed to fetch portfolio snapshot: {exc}"}
 
@@ -636,7 +637,7 @@ def _handle_get_capital_flow(stock_code: str) -> dict:
     manager = _get_fetcher_manager()
     try:
         ctx = manager.get_capital_flow_context(stock_code)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("get_capital_flow failed for %s: %s", stock_code, exc)
         return {
             "stock_code": stock_code,

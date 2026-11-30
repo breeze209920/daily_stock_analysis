@@ -114,7 +114,7 @@ class DeduplicationEngine(StorageBackendMixin):
         try:
             doc = await mongo.find_one(collection, {"content_hash": content_hash})
             return doc is not None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Check hash error: {e}")
             return False
 
@@ -135,7 +135,7 @@ class DeduplicationEngine(StorageBackendMixin):
             )
             existing = {doc["content_hash"] for doc in docs}
             return {h: h in existing for h in content_hashes}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Check hash batch error: {e}")
             return {h: False for h in content_hashes}
 
@@ -205,7 +205,7 @@ class DeduplicationEngine(StorageBackendMixin):
             similar.sort(key=lambda x: x[2], reverse=True)
             return similar[:5]  # 返回最相似的5个
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Find similar error: {e}")
             return []
 
@@ -248,7 +248,7 @@ class DeduplicationEngine(StorageBackendMixin):
 
             return similar
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Find similar by vector error: {e}")
             return []
 
@@ -667,7 +667,7 @@ class QuickDeduplicator:
                     if exists:
                         result.skipped_by_redis += 1
                         continue
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.debug(f"[{trace_id}] Redis check error: {e}")
 
             # Layer 2: 内存 title_hash 去重
@@ -696,7 +696,7 @@ class QuickDeduplicator:
                                 f"[{trace_id}] Fingerprint dup: {item.title[:30]} -> {fingerprint.fingerprint}"
                             )
                             continue
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                         self.logger.debug(f"[{trace_id}] Redis fingerprint check error: {e}")
 
                     # 检查内存指纹缓存
@@ -766,7 +766,7 @@ class QuickDeduplicator:
                 try:
                     await redis.setex(redis_key, ttl, "1")
                     marked += 1
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.debug(f"[{trace_id}] Redis set error: {e}")
 
             # 标记事件指纹（仅高优先级）
@@ -780,7 +780,7 @@ class QuickDeduplicator:
                     fp_redis_key = f"{self.REDIS_FINGERPRINT_PREFIX}{fingerprint.fingerprint_hash}"
                     try:
                         await redis.setex(fp_redis_key, ttl, fingerprint.fingerprint)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                         self.logger.debug(f"[{trace_id}] Redis fingerprint set error: {e}")
 
             # 同步更新内存缓存
@@ -847,7 +847,7 @@ class QuickDeduplicator:
             self.logger.debug(f"[{trace_id}] Batch marked {count} items as seen (TTL by priority)")
             return count
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Batch mark seen error: {e}")
             # 降级为单条标记
             return await self.mark_seen(items, trace_id)

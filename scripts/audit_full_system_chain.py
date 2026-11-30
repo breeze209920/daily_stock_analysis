@@ -145,7 +145,7 @@ def audit_data_provider_chain():
         tech_cnt = len(leaders.get("tech_leaders", []))
         weight_cnt = len(leaders.get("weight_leaders", []))
         results["leaders"] = {"ok": (tech_cnt > 0 and weight_cnt > 0), "tech_cnt": tech_cnt, "weight_cnt": weight_cnt}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         results["error"] = str(e)
         logger.error(f"[链路 1] 数据源异常: {e}")
 
@@ -204,7 +204,7 @@ def audit_core_quant_chain():
             "paths_handled": paths_short["base"].empty
         }
         
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         results["error"] = str(e)
         logger.error(f"[链路 2] 量化引擎异常: {e}")
         
@@ -256,7 +256,7 @@ def audit_services_chain():
             "note": "已迁移：src/services/screening_service.py::_run_sparrow_screening_async",
         }
         
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         results["error"] = str(e)
         logger.error(f"[链路 3] 业务服务层异常: {e}")
         
@@ -316,7 +316,7 @@ def audit_api_router_chain():
             entry["ok"] = all(v for k, v in entry.items() if k.endswith("_ok"))
             entry["unverified_body"] = entry["auth_gated"]  # 401 时未校验响应体
             results[group] = entry
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         results["error"] = str(e)
         logger.error(f"[链路 4] API 端点异常: {e}")
 

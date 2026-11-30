@@ -300,7 +300,7 @@ class FactorEngine:
 
                 result[ts_code] = float(value)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.debug(f"Failed to compute {factor_def.name} for {ts_code}: {e}")
                 continue
 

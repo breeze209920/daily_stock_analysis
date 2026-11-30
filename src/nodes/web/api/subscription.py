@@ -113,7 +113,7 @@ async def _notify_listeners_refresh(strategy_type: Optional[str] = None) -> None
         else:
             logger.debug(f"[{trace_id}] No Listener nodes to notify")
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         # 不阻塞主流程，仅记录日志
         logger.warning(f"Failed to notify Listener nodes: {e}")
 

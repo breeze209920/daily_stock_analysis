@@ -20,7 +20,7 @@ import src.auth as auth
 
 try:
     from api.app import create_app
-except Exception:  # pragma: no cover
+except Exception:  # pragma: no cover  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
     create_app = None
 
 from fastapi.testclient import TestClient

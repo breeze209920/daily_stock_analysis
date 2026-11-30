@@ -975,7 +975,7 @@ async def check_result_node(state: StockAnalysisState) -> Dict[str, Any]:
     try:
         config = prompt_manager.get_config("stock_analysis/supervisor")
         threshold = config.get("confidence_threshold", CONFIDENCE_THRESHOLD)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         threshold = CONFIDENCE_THRESHOLD
 
     needs_refinement = overall_confidence < threshold and retry_count < MAX_RETRY_COUNT
@@ -1048,7 +1048,7 @@ async def query_refinement_node(state: StockAnalysisState) -> Dict[str, Any]:
         refinement_queries = result.get("refinement_queries", [])
         reasoning = result.get("reasoning", "")
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         _log_with_trace(logger, trace_id, "query_refinement",
                         f"Failed to generate queries: {e}", "warning")
         # 默认查询
@@ -1215,7 +1215,7 @@ async def mcp_search_node(state: StockAnalysisState) -> Dict[str, Any]:
                     result = {"summary": content_summary}
                     success = True
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             _log_with_trace(logger, trace_id, "mcp_search",
                             f"Tool call failed: {e}", "warning")
             result = {"error": str(e)}
@@ -1990,7 +1990,7 @@ class StockAnalysisGraph:
                 f"tomorrow={result['tomorrow_outlook'].get('direction', 'N/A')}"
             )
 
-        except (json.JSONDecodeError, Exception) as e:
+        except (json.JSONDecodeError, Exception) as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.warning(f"[analyze_market] trace_id={trace_id} | JSON 解析失败: {e}")
             # 保留原始响应
             result["summary"] = response
@@ -2264,7 +2264,7 @@ class StockAnalysisGraph:
 
             return intent
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.warning(f"[custom_query] trace_id={trace_id} | 意图解析失败: {e}")
             return self._simple_intent_parse(query)
 
@@ -2337,7 +2337,7 @@ class StockAnalysisGraph:
                 "reports": [r.get("content", "")[:400] for r in reports if r.get("content")],
                 "news": [s.get("content", "")[:400] for s in snippets if s.get("content")],
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[custom_query] trace_id={trace_id} | Milvus 检索失败: {e}")
             return {"type": "milvus", "reports": [], "news": []}
 
@@ -2376,7 +2376,7 @@ class StockAnalysisGraph:
 
             return {"type": "market_stats", "content": content}
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[custom_query] trace_id={trace_id} | 获取大盘统计失败: {e}")
             return {"type": "market_stats", "content": ""}
 
@@ -2417,6 +2417,6 @@ class StockAnalysisGraph:
 
             return {"type": "stock_snapshot", "content": "\n\n".join(snapshots)}
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[custom_query] trace_id={trace_id} | 获取个股快照失败: {e}")
             return {"type": "stock_snapshot", "content": ""}

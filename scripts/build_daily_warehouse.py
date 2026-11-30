@@ -619,7 +619,7 @@ def _upsert_batch(con, df: pd.DataFrame, code: str) -> int:
                         close = close * {ratio}
                     WHERE code = '{code}' AND trade_date < '{oldest_new_date}'
                 """)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.debug(f"[{code}] 复权偏移检查失败: {e}")
 
     for col in ("open", "high", "low", "close", "volume", "amount", "pct_chg", "turnover_rate"):

@@ -657,7 +657,7 @@ class AgentOrchestrator:
                 ))
                 agents.append(agent)
             return agents
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[Orchestrator] failed to build skill agents: %s", exc)
             return []
 
@@ -688,7 +688,7 @@ class AgentOrchestrator:
                 )
             else:
                 logger.info("[Orchestrator] no skill opinions to aggregate")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[Orchestrator] skill aggregation failed: %s", exc)
 
     # -----------------------------------------------------------------

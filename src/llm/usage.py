@@ -814,7 +814,8 @@ def _to_plain(value: Any) -> Dict[str, Any]:
                 dumped = method()
                 if isinstance(dumped, Mapping):
                     return {str(k): _plain_value(v) for k, v in dumped.items()}
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("用量字段解析降级（跳过）")
                 pass
     result: Dict[str, Any] = {}
     for key in (
@@ -853,7 +854,8 @@ def _plain_value(value: Any) -> Any:
                 dumped = method()
                 if isinstance(dumped, Mapping):
                     return _plain_value(dumped)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("值格式化失败（转 str）")
                 pass
     return str(value)
 
@@ -941,7 +943,8 @@ def _infer_provider(model: str, provider: Optional[str]) -> str:
         inferred = infer_provider_family(model=normalized_model, provider=normalized_provider)
         if inferred:
             return inferred
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("路由信息解析失败（置空）")
         pass
     route_text = f"{normalized_provider} {normalized_model}"
 

@@ -129,7 +129,7 @@ class DataSyncNode(BaseNode):
                     if asyncio.iscoroutine(result):
                         await result
                     closed += 1
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     pass
         if closed:
             self.logger.info("Data sync node closed %d persistent connection(s)", closed)

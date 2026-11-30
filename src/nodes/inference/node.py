@@ -112,7 +112,7 @@ class InferenceNode(BaseNode):
                     # 异步处理任务
                     asyncio.create_task(self._process_task(task))
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"Error in main loop: {e}")
                 await asyncio.sleep(1)
 

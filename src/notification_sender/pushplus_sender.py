@@ -89,7 +89,7 @@ class PushplusSender:
                 )
 
             return self._send_pushplus_message(api_url, content, title, timeout_seconds=timeout_seconds)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"发送 PushPlus 消息失败: {e}")
             return False
 

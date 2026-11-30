@@ -131,7 +131,8 @@ def _normalize_tool_stock_code(value: Any) -> Any:
         from data_provider.base import canonical_stock_code, normalize_stock_code
 
         return canonical_stock_code(normalize_stock_code(text))
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("文本清理失败（返回原文）")
         return text
 
 
@@ -319,7 +320,8 @@ def try_parse_json(text: str) -> Optional[Dict[str, Any]]:
 
     try:
         from json_repair import repair_json
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("JSON 修复器加载失败（跳过修复）")
         repair_json = None
 
     if repair_json is not None:
@@ -338,7 +340,8 @@ _try_parse_json = try_parse_json
 def _try_repair_json(text: str, repair_fn: Callable) -> Optional[Dict[str, Any]]:
     try:
         repaired = repair_fn(text)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("JSON 解析失败（返回 None）")
         return None
     obj = safe_json_loads(repaired, None)
     return obj if isinstance(obj, dict) else None
@@ -738,7 +741,7 @@ def _execute_tools(
             ok = True
             if cache_key and non_retriable_tool_results is not None and _is_non_retriable_tool_result(res):
                 non_retriable_tool_results[cache_key] = res_str
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             res_str = json.dumps({"error": str(e)})
             ok = False
             logger.warning("Tool '%s' failed: %s", tc_item.name, e)

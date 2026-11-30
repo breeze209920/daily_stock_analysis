@@ -252,7 +252,7 @@ class EventClusterEngine(StorageBackendMixin):
                 keywords=result.get("keywords", []),
             ), result
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Extract fingerprint error: {e}")
             return None, None
 
@@ -303,7 +303,7 @@ class EventClusterEngine(StorageBackendMixin):
 
             return None
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Find similar event error: {e}")
             return None
 
@@ -517,7 +517,7 @@ class EventClusterEngine(StorageBackendMixin):
             else:
                 self.logger.warning(f"[{trace_id}] Failed to store vector for {news_id}")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Generate vector error: {e}")
 
     async def process_pending_news(
@@ -691,7 +691,7 @@ class EventClusterEngine(StorageBackendMixin):
                     f"partial={enrich_result.get('partial', 0)}, "
                     f"rule={enrich_result.get('rule', 0)}"
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.warning(f"[{trace_id}] Step 4 - Enrichment failed: {e}")
 
         t5 = time.time()
@@ -1096,7 +1096,7 @@ class EventClusterEngine(StorageBackendMixin):
 
                     return "skip"
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.warning(f"[{trace_id}] Enrich event {event_id} failed: {e}")
                     return "skip"
 

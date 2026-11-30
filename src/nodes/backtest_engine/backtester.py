@@ -238,7 +238,7 @@ class VectorizedBacktester:
             # 5. 计算基准收益 (买入持有)
             result.benchmark_nav = self._compute_benchmark(factor_data.price_data)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
             result.success = False
             result.error_message = str(e)
 

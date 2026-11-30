@@ -93,7 +93,7 @@ class WechatSender:
 
         try:
             return self._send_wechat_message(content, timeout_seconds=timeout_seconds)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"发送企业微信消息失败: {e}")
             return False
 
@@ -131,7 +131,7 @@ class WechatSender:
             else:
                 logger.error("企业微信请求失败: HTTP %s", response.status_code)
             return False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error("企业微信图片发送异常: %s", e)
             return False
 

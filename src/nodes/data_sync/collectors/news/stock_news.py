@@ -11,6 +11,7 @@
 """
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import Any, Dict, List
 
@@ -18,6 +19,8 @@ from src.agent_core.base import BaseCollector
 from src.agent_core.managers import data_source_manager, mongo_manager
 from src.agent_core.managers.milvus_manager import milvus_manager
 from src.agent_core.settings import settings
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 
 class StockNewsCollector(BaseCollector):
@@ -150,7 +153,7 @@ class StockNewsCollector(BaseCollector):
                     news_list.extend(news)
                     success_count += 1
                 await asyncio.sleep(0.3)  # 避免请求过快
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.warning(f"Failed to get news for {symbol}: {e}")
                 error_count += 1
 
@@ -208,7 +211,8 @@ class StockNewsCollector(BaseCollector):
                 return []
             data = json.loads(text[start + 1:end])
             rows = ((data.get("result") or {}).get("cmsArticleWebOld")) or []
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("个股新闻获取失败（返回空）")
             return []
 
         news: List[Dict[str, Any]] = []
@@ -320,7 +324,7 @@ class StockNewsCollector(BaseCollector):
         if not milvus_manager.is_initialized:
             try:
                 await milvus_manager.initialize()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.warning(f"Failed to initialize Milvus: {e}")
                 return
 

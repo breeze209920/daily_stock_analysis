@@ -106,7 +106,7 @@ class AnalyzeCommand(BotCommand):
                     backend_copy("backend.bot.analyze.submitFailed", error=error)
                 )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"[AnalyzeCommand] 执行失败: {e}")
             return BotResponse.error_response(
                 backend_copy("backend.bot.analyze.failed", error=str(e)[:100])

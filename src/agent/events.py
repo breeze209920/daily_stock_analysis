@@ -85,7 +85,8 @@ def _read_quote_float(quote: Any, *field_names: str) -> Optional[float]:
         if raw_value is None and hasattr(quote, "to_dict"):
             try:
                 raw_value = quote.to_dict().get(field_name)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("事件字段解析失败（置 None）")
                 raw_value = None
 
         if raw_value is None:
@@ -241,9 +242,9 @@ class EventMonitor:
                                 await cb(result)
                             else:
                                 await asyncio.to_thread(cb, result)
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                             logger.warning("[EventMonitor] Callback error: %s", exc)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.debug("[EventMonitor] Check failed for %s: %s", rule.description, exc)
 
         return triggered
@@ -292,7 +293,7 @@ class EventMonitor:
                     message=f"🔔 {rule.stock_code} price {rule.direction} {rule.price}: "
                             f"current = {current_price}",
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("[EventMonitor] _check_price error: %s", exc)
         return None
 
@@ -328,7 +329,7 @@ class EventMonitor:
                     message=f"🔔 {rule.stock_code} change {direction} {threshold:.2f}%: "
                             f"current = {current_change_pct:+.2f}%",
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("[EventMonitor] _check_price_change error: %s", exc)
         return None
 
@@ -359,7 +360,7 @@ class EventMonitor:
                     message=f"📊 {rule.stock_code} volume spike: "
                             f"{latest_vol:,.0f} ({latest_vol / avg_vol:.1f}× avg)",
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("[EventMonitor] _check_volume error: %s", exc)
         return None
 
@@ -427,7 +428,7 @@ class EventMonitor:
                     rule.created_at = time.time()
                 rule.ttl_hours = float(entry.get("ttl_hours", 24.0))
                 monitor.add_alert(rule)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.warning("[EventMonitor] Skip invalid rule #%d: %s", index, exc)
         return monitor
 
@@ -532,7 +533,7 @@ def build_event_monitor_from_config(config=None, notifier=None) -> Optional[Even
     raw_rules = getattr(config, "agent_event_alert_rules_json", "")
     try:
         rules = parse_event_alert_rules(raw_rules)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("[EventMonitor] Failed to parse configured alert rules: %s", exc)
         return None
 

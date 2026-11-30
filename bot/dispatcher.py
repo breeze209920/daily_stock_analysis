@@ -246,7 +246,7 @@ class CommandDispatcher:
         def _runner() -> None:
             try:
                 result_holder["response"] = self._dispatch_sync(message)
-            except BaseException as exc:  # pragma: no cover
+            except BaseException as exc:  # pragma: no cover  # noqa: BLE001 - 错误已存入 error_holder（审计 H3 第九批）
                 error_holder["error"] = exc
 
         worker = threading.Thread(target=_runner, daemon=True)
@@ -620,7 +620,7 @@ User: "analyze TSLA and NVDA using trend strategy"
                 timeout=10,
             )
             return CommandDispatcher._parse_intent_payload(resp.content or "")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("[Dispatcher] NL parse LLM call failed: %s", exc)
             return None
 
@@ -642,7 +642,7 @@ User: "analyze TSLA and NVDA using trend strategy"
                 timeout=10,
             )
             return CommandDispatcher._parse_intent_payload(resp.content or "")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.debug("[Dispatcher] NL parse LLM call failed: %s", exc)
             return None
 

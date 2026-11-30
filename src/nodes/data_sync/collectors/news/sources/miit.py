@@ -89,7 +89,7 @@ class MIITSource(BaseSource):
                 trace_id=trace_id,
             )
             items.extend(cat_items)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch zcjd error: {e}")
 
         # 注意: 政策类新闻不使用 since 过滤
@@ -226,7 +226,7 @@ class MIITSource(BaseSource):
                 if len(items) >= limit:
                     break
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.debug(f"MIIT parse item error: {e}")
                 continue
 
@@ -262,7 +262,7 @@ class MIITSource(BaseSource):
 
             return content
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.debug(f"[{trace_id}] Fetch detail error: {e}")
             return None
 

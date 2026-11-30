@@ -46,7 +46,7 @@ class TestAgentSSECleanup(unittest.IsolatedAsyncioTestCase):
             agent_mod.logger.debug(
                 "agent executor cleanup timed out after 5s for session %s", "test-session"
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             agent_mod.logger.warning(
                 "agent executor cleanup error (ignored): %s", exc, exc_info=True
             )

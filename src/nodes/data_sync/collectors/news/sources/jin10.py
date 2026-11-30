@@ -97,7 +97,7 @@ class Jin10Source(BaseSource):
 
             self.logger.info(f"[{trace_id}] Jin10 fetched {len(items)} items")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch error: {e}")
 
         return items[:limit]

@@ -91,7 +91,7 @@ class TelegramSender:
                 # 分段发送长消息
                 return self._send_telegram_chunked(api_url, chat_id, content, max_length, message_thread_id, timeout_seconds=timeout_seconds)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"发送 Telegram 消息失败: {e}")
             import traceback
             logger.debug(traceback.format_exc())
@@ -271,6 +271,6 @@ class TelegramSender:
                 return True
             logger.error("Telegram 图片发送失败: %s", response.text[:200])
             return False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error("Telegram 图片发送异常: %s", e)
             return False

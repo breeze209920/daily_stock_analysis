@@ -845,7 +845,7 @@ async def app_lifespan(app: FastAPI):
                 PredictionDriftAlertService().start_scheduler()
             )
             logger.info("[DriftAlert] 预测漂移告警调度已启动")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("[DriftAlert] 预测漂移告警调度启动失败: %s", exc)
 
     # --- 开盘后 25 分钟预测偏差校验 + 二次推演（交易日 09:55-14:50）---
@@ -900,7 +900,7 @@ async def app_lifespan(app: FastAPI):
     try:
         await redis_manager.initialize()
         app.state.redis_available = True
-    except Exception as redis_error:
+    except Exception as redis_error:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         app.state.redis_available = False
         logger.warning(
             "Redis is unavailable; starting API with degraded cache/task coordination: %s",
@@ -945,7 +945,7 @@ async def app_lifespan(app: FastAPI):
             try:
                 node_cls = getattr(importlib.import_module(module_path), class_name)
                 app.state.agent_nodes.append(node_cls())
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.warning(f"Failed to import Agent Node {class_name}: {e}")
 
         for node in app.state.agent_nodes:
@@ -956,7 +956,7 @@ async def app_lifespan(app: FastAPI):
                 app.state.agent_tasks.append(hb_task)
                 app.state.agent_tasks.append(run_task)
                 logger.info(f"Agent Node {node.__class__.__name__} started successfully.")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 # 可选节点（如依赖 Milvus 的 Inference/MCP）未配置时失败属预期降级，不视为错误
                 logger.warning(f"Failed to start Agent Node {node.__class__.__name__}: {e}")
         app.state.agent_nodes_ready = True
@@ -1075,7 +1075,7 @@ async def app_lifespan(app: FastAPI):
             try:
                 await node.stop()
                 logger.info(f"Agent Node {node.__class__.__name__} stopped.")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"Error stopping Agent Node {node.__class__.__name__}: {e}")
 
         await mongo_manager.shutdown()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Optional
 
 from fastapi import Request
@@ -12,6 +13,8 @@ from src.stock_platform.security import SESSION_COOKIE_NAME, verify_session_toke
 from src.stock_platform.sessions import PlatformSessionService
 from src.stock_platform.users import PlatformUserService
 from src.utils.simple_ttl_cache import TTLCache
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 _UNRESOLVED = object()
 _NEGATIVE = object()
@@ -135,7 +138,8 @@ def resolve_platform_user(request: Request) -> Optional[PlatformUser]:
             payload.get("machine", ""),
         )
         PlatformLicenseGuard().verify(user, machine_code=machine_code)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("会话缓存键解析失败（按未登录处理）")
         if cache_key:
             _SESSION_USER_CACHE.set(cache_key, _NEGATIVE)
         _cache_resolution(request, None)

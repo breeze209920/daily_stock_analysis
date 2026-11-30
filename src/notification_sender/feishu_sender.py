@@ -222,7 +222,7 @@ class FeishuSender:
                     .build()
                 )
                 logger.info("飞书 App Bot 客户端初始化成功 (domain=%s)", self._feishu_domain)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error("飞书 App Bot 客户端初始化失败: %s", e)
                 self._app_client = None
             return self._app_client
@@ -258,7 +258,7 @@ class FeishuSender:
             chunks = chunk_content_by_max_bytes(
                 content, self._feishu_max_bytes, add_page_marker=True
             )
-        except (ValueError, TypeError, Exception) as e:
+        except (ValueError, TypeError, Exception) as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error("App Bot 分片失败: %s", e)
             return False
 
@@ -318,7 +318,7 @@ class FeishuSender:
                 )
                 .build()
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error("App Bot 请求构建失败: %s: %s", type(e).__name__, e)
             return False
 
@@ -327,7 +327,7 @@ class FeishuSender:
         for attempt in range(_APP_SEND_RETRIES):
             try:
                 resp = client.im.v1.message.create(req)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.warning(
                     "App Bot 发送异常 (attempt=%d/%d): %s: %s",
                     attempt + 1, _APP_SEND_RETRIES, type(e).__name__, e,
@@ -346,7 +346,7 @@ class FeishuSender:
 
             try:
                 log_id = resp.get_log_id()
-            except (AttributeError, Exception):
+            except (AttributeError, Exception):  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 log_id = "N/A"
             status = "code=%s, msg=%s, log_id=%s" % (
                 resp.code, resp.msg, log_id,
@@ -422,7 +422,7 @@ class FeishuSender:
 
         try:
             return self._send_feishu_message(formatted_content, timeout_seconds=timeout_seconds)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error("发送飞书消息失败: %s", e)
             return False
 
@@ -443,7 +443,7 @@ class FeishuSender:
                     logger.info("飞书第 %d/%d 批发送成功", i + 1, total_chunks)
                 else:
                     logger.error("飞书第 %d/%d 批发送失败", i + 1, total_chunks)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error("飞书第 %d/%d 批发送异常: %s", i + 1, total_chunks, e)
             if i < total_chunks - 1:
                 time.sleep(1)

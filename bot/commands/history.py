@@ -70,7 +70,7 @@ class HistoryCommand(BotCommand):
         try:
             from src.storage import get_db
             db = get_db()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"History: storage unavailable: {e}")
             return BotResponse.text_response(backend_copy("backend.bot.history.storageUnavailable"))
 
@@ -87,7 +87,7 @@ class HistoryCommand(BotCommand):
                 return BotResponse.text_response(
                     backend_copy("backend.bot.history.cleared", count=deleted)
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"History clear failed: {e}")
                 return BotResponse.text_response(f"⚠️ 清除失败: {str(e)}")
 
@@ -114,7 +114,7 @@ class HistoryCommand(BotCommand):
                     lines.append("")
 
                 return BotResponse.markdown_response("\n".join(lines))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 logger.error(f"History detail failed: {e}")
                 return BotResponse.text_response(f"⚠️ 获取会话详情失败: {str(e)}")
 
@@ -146,6 +146,6 @@ class HistoryCommand(BotCommand):
             lines.append(backend_copy("backend.bot.history.listHint"))
             return BotResponse.markdown_response("\n".join(lines))
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"History list failed: {e}")
             return BotResponse.text_response(f"⚠️ 获取会话列表失败: {str(e)}")

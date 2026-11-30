@@ -434,7 +434,7 @@ async def cancel_backtest(
         if results and results[0].get("success"):
             return {"task_id": task_id, "status": "cancelled", "message": "任务已取消"}
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning(f"Failed to cancel task via RPC: {e}")
 
     # 直接更新数据库

@@ -156,7 +156,7 @@ def run_full_chain_benchmark():
             })
             logger.info(f"[{code} {name}] 实盘:{real_chg_pct:+.2f}% | 评分:{score_kline} | 动作:{action_kline} | 3D预测:{pred_3d_pct:+.2f}% | 吻合:{is_direction_matched}")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.error(f"处理 {code} 出错: {e}")
 
     # 统计全样本吻合率

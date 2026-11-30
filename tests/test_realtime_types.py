@@ -61,7 +61,7 @@ class CircuitBreakerConcurrencyTestCase(unittest.TestCase):
             try:
                 barrier.wait(timeout=1)
                 allowed.append(breaker.is_available("akshare_em"))
-            except Exception as exc:  # pragma: no cover - thread collection
+            except Exception as exc:  # pragma: no cover - thread collection  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 errors.append(exc)
 
         threads = [threading.Thread(target=worker) for _ in range(2)]
@@ -88,7 +88,7 @@ class CircuitBreakerConcurrencyTestCase(unittest.TestCase):
                 barrier.wait(timeout=1)
                 for _ in range(100):
                     breaker.record_success("tushare")
-            except Exception as exc:  # pragma: no cover - thread collection
+            except Exception as exc:  # pragma: no cover - thread collection  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 errors.append(exc)
 
         def record_failure():
@@ -96,7 +96,7 @@ class CircuitBreakerConcurrencyTestCase(unittest.TestCase):
                 barrier.wait(timeout=1)
                 for _ in range(100):
                     breaker.record_failure("tushare", "network")
-            except Exception as exc:  # pragma: no cover - thread collection
+            except Exception as exc:  # pragma: no cover - thread collection  # noqa: BLE001 - 错误已记录/聚合（审计 H3 第九批）
                 errors.append(exc)
 
         threads = [

@@ -57,7 +57,7 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
             return response
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             # 记录错误日志
             logger.error(
                 f"未处理的异常: {e}\n"

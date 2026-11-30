@@ -157,7 +157,7 @@ def load_tushare_data(data_dir: Path) -> List[Dict[str, Any]]:
 
             print(f"    ✓ {market_name} 市场读取完成：{len(file_stocks)} 只股票")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
             print(f"    [Error] 读取 {csv_file.name} 失败：{e}")
 
     return all_stocks
@@ -267,7 +267,7 @@ def generate_pinyin(name: str) -> tuple:
         pinyin_abbr = ''.join(py_abbr)
 
         return (pinyin_full, pinyin_abbr)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI/CI 脚本有意 print 或探测降级（审计 H3 第九批）
         print(f"[Warning] Failed to generate pinyin for {name}: {e}")
         return (None, None)
 

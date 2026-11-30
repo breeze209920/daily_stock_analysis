@@ -61,7 +61,7 @@ def _markdown_to_image_m2f(markdown_text: str) -> Optional[bytes]:
     except subprocess.TimeoutExpired:
         logger.warning("m2f conversion timed out (60s)")
         return None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("markdown_to_image (m2f) failed: %s", e)
         return None
     finally:
@@ -98,7 +98,7 @@ def _markdown_to_image_wkhtml(markdown_text: str) -> Optional[bytes]:
         else:
             logger.warning("imgkit/wkhtmltoimage error: %s", e)
         return None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
         logger.warning("markdown_to_image conversion failed: %s", e)
         return None
 
@@ -133,7 +133,8 @@ def markdown_to_image(markdown_text: str, max_chars: int = 15000) -> Optional[by
         from src.config import get_config
 
         engine = getattr(get_config(), "md2img_engine", "wkhtmltoimage")
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+        logger.debug("wkhtmltopdf 探测失败（回退 wkhtmltoimage）")
         engine = "wkhtmltoimage"
 
     if engine == "markdown-to-file":

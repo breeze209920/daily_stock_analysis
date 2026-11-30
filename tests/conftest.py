@@ -227,7 +227,7 @@ async def _run_sync_via_asyncio_to_thread(
     def runner() -> None:
         try:
             future.set_result(context.run(func, *args))
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
             future.set_exception(exc)
 
     threading.Thread(target=runner, name="pytest-anyio-worker", daemon=True).start()

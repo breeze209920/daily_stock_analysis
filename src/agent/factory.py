@@ -238,7 +238,7 @@ def get_skill_manager(config=None):
     if current_custom_dir:
         try:
             skill_manager.load_custom_skills(current_custom_dir)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[AgentFactory] Failed to load custom skills from %s: %s", current_custom_dir, exc)
 
     _SKILL_MANAGER_PROTOTYPE = skill_manager

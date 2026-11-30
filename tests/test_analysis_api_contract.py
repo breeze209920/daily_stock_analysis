@@ -34,7 +34,7 @@ try:
         trigger_analysis,
         trigger_market_review,
     )
-except Exception:  # pragma: no cover - optional dependency environments
+except Exception:  # pragma: no cover - optional dependency environments  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
     create_app = None
     analysis_endpoint_module = None
     trigger_analysis = None
@@ -854,7 +854,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
                 future = Future()
                 try:
                     future.set_result(fn(*args, **kwargs))
-                except Exception as exc:  # pragma: no cover - exercised via assert below
+                except Exception as exc:  # pragma: no cover - exercised via assert below  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
                     future.set_exception(exc)
                 return future
 
@@ -3033,7 +3033,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
         """CancelledError must propagate (not be swallowed) from the SSE event generator."""
         try:
             from api.v1.endpoints.analysis import task_stream
-        except Exception:  # pragma: no cover - optional dependency environments
+        except Exception:  # pragma: no cover - optional dependency environments  # noqa: BLE001 - 测试容错/探测（审计 H3 第九批）
             self.skipTest("api.v1.endpoints.analysis not importable")
 
         class _NeverQueue:

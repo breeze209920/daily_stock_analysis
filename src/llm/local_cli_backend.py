@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -37,6 +38,8 @@ from src.llm.generation_backend import (
     GenerationErrorCode,
     GenerationResult,
 )
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 DEFAULT_LOCAL_CLI_TIMEOUT_SECONDS = 300
 DEFAULT_LOCAL_CLI_MAX_OUTPUT_BYTES = 1024 * 1024
@@ -1416,7 +1419,8 @@ class LocalCliGenerationBackend(GenerationBackend):
             return
         try:
             callback(value)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("进程清理失败（跳过）")
             return
 
     @staticmethod
@@ -1433,7 +1437,8 @@ class LocalCliGenerationBackend(GenerationBackend):
                         timeout=3,
                         check=False,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                    logger.debug("进程终止降级（信号不可用）")
                     pass
             ctrl_break = getattr(signal, "CTRL_BREAK_EVENT", None)
             if ctrl_break is not None:
@@ -1441,18 +1446,21 @@ class LocalCliGenerationBackend(GenerationBackend):
                     process.send_signal(ctrl_break)
                     process.wait(timeout=2)
                     return
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                    logger.debug("进程等待降级（跳过）")
                     pass
             try:
                 process.terminate()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("进程终止降级（跳过）")
                 return
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 try:
                     process.kill()
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                    logger.debug("进程终止降级（跳过）")
                     return
                 try:
                     process.wait(timeout=2)
@@ -1461,14 +1469,16 @@ class LocalCliGenerationBackend(GenerationBackend):
             return
         try:
             os.killpg(process.pid, signal.SIGTERM)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("进程终止降级（跳过）")
             process.terminate()
         try:
             process.wait(timeout=2)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+                logger.debug("进程强杀降级（跳过）")
                 process.kill()
             try:
                 process.wait(timeout=2)

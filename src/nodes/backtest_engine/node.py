@@ -131,7 +131,7 @@ class BacktestNode(BaseNode):
                     # 更新任务状态
                     await self._update_task_result(task_id, "completed", result)
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                     self.logger.error(f"[Worker-{worker_id}] Task {task_id} failed: {e}")
                     traceback.print_exc()
                     await self._update_task_result(task_id, "failed", error=str(e))

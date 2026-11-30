@@ -9,12 +9,15 @@
 2. 定义分析报告完整模型
 """
 
+import logging
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.v1.schemas.market_phase import MarketPhaseSummary
 from src.schemas.decision_action import DecisionAction
+
+logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
 
 
 class HistoryItem(BaseModel):
@@ -283,7 +286,8 @@ class ReportDetails(BaseModel):
 
             extracted = extract_board_detail_fields(self.context_snapshot)
             self.concept_rankings = extracted.get("concept_rankings")
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
+            logger.debug("概念排行解析失败（置 None）")
             self.concept_rankings = None
         return self
 

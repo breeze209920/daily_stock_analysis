@@ -63,7 +63,7 @@ class JuejinSource(BaseSource):
 
             self.logger.info(f"[{trace_id}] Juejin fetched {len(items)} items")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch error: {e}")
 
         return items[:limit]
@@ -148,7 +148,7 @@ class JuejinSource(BaseSource):
                 )
                 items.append(news_item)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Fetch category {cat_name} error: {e}")
 
         return items
