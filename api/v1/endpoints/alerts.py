@@ -67,7 +67,7 @@ def create_rule(request: AlertRuleCreateRequest) -> AlertRuleItem:
         raise _bad_request(exc, error=exc.error_code)
     except AlertServiceError as exc:
         raise _bad_request(exc, error=exc.error_code)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Create alert rule failed", exc)
 
 
@@ -99,7 +99,7 @@ def list_rules(
                 page_size=page_size,
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("List alert rules failed", exc)
 
 
@@ -115,7 +115,7 @@ def get_rule(rule_id: int) -> AlertRuleItem:
         return AlertRuleItem(**service.get_rule(rule_id))
     except AlertNotFoundError as exc:
         raise _not_found(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Get alert rule failed", exc)
 
 
@@ -136,7 +136,7 @@ def update_rule(rule_id: int, request: AlertRuleUpdateRequest) -> AlertRuleItem:
         raise _bad_request(exc, error=exc.error_code)
     except AlertServiceError as exc:
         raise _bad_request(exc, error=exc.error_code)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Update alert rule failed", exc)
 
 
@@ -153,7 +153,7 @@ def delete_rule(rule_id: int) -> AlertDeleteResponse:
         return AlertDeleteResponse(deleted=1 if deleted else 0)
     except AlertNotFoundError:
         return AlertDeleteResponse(deleted=0)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Delete alert rule failed", exc)
 
 
@@ -169,7 +169,7 @@ def enable_rule(rule_id: int) -> AlertRuleItem:
         return AlertRuleItem(**service.enable_rule(rule_id, True))
     except AlertNotFoundError as exc:
         raise _not_found(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Enable alert rule failed", exc)
 
 
@@ -185,7 +185,7 @@ def disable_rule(rule_id: int) -> AlertRuleItem:
         return AlertRuleItem(**service.enable_rule(rule_id, False))
     except AlertNotFoundError as exc:
         raise _not_found(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Disable alert rule failed", exc)
 
 
@@ -201,7 +201,7 @@ def test_rule(rule_id: int) -> AlertRuleTestResponse:
         return AlertRuleTestResponse(**service.test_rule(rule_id))
     except AlertNotFoundError as exc:
         raise _not_found(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Test alert rule failed", exc)
 
 
@@ -229,7 +229,7 @@ def list_triggers(
                 page_size=page_size,
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("List alert triggers failed", exc)
 
 
@@ -257,5 +257,5 @@ def list_notifications(
                 page_size=page_size,
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("List alert notifications failed", exc)

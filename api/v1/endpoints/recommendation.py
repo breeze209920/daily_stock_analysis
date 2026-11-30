@@ -83,8 +83,8 @@ def _run_scan_background() -> None:
     try:
         from src.services.market_scan_service import run_market_scan
         run_market_scan(force=True)
-    except Exception as e:
-        logger.error(f"[recommendation] 后台扫描失败: {e}")
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.error(f"[recommendation] 后台扫描失败: {e}", exc_info=True)
 
 
 @router.get("/daily-picks", response_model=DailyPicksResponse)
@@ -131,8 +131,8 @@ async def get_daily_picks(force: bool = Query(False, description="强制重新�
             dividend=[],
             is_cached=False,
         )
-    except Exception as e:
-        logger.error(f"[recommendation] get_daily_picks 失败: {e}")
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.error(f"[recommendation] get_daily_picks 失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"推荐服务异常: {e}")
 
 
@@ -150,8 +150,8 @@ async def refresh_daily_picks():
         t = threading.Thread(target=_run_scan_background, daemon=True)
         t.start()
         return {"status": "started", "message": "全量扫描已启动（约3-5分钟），完成后自动更新今日精选"}
-    except Exception as e:
-        logger.error(f"[recommendation] refresh 失败: {e}")
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.error(f"[recommendation] refresh 失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -241,6 +241,6 @@ async def get_daily_recommendation(use_cache: bool = Query(True)):
         _cached_legacy_date = today_str
         return resp
 
-    except Exception as e:
-        logger.error(f"[recommendation] get_daily_recommendation 失败: {e}")
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.error(f"[recommendation] get_daily_recommendation 失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="推荐服务内部错误")

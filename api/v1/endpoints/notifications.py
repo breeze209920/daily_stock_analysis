@@ -31,7 +31,7 @@ def mark_read(notification_id: int):
                 notif.success = True # Reusing success field as is_read for web channel
                 session.commit()
         return {"success": True}
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Mark read failed", exc)
 
 @router.post("/notifications/read_all", summary="Mark all web notifications as read")
@@ -47,5 +47,5 @@ def mark_all_read():
             )
             session.commit()
         return {"success": True}
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Mark all read failed", exc)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -23,6 +24,7 @@ from src.stock_platform.users import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)  # 审计 H3 第三批：授权探测降级留痕
 
 BRIDGE_TOKEN_ENV = "STOCK_PLATFORM_ADMIN_BRIDGE_TOKEN"
 BRIDGE_TOKEN_HEADER = "X-Internal-Bridge-Token"
@@ -118,8 +120,8 @@ def _authorized_sessions(user, machine_code: str, override: int | None = None) -
         )
         if resolution.valid:
             return _license_max_sessions(resolution.payload)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - 授权探测降级留痕（审计 H3 第三批）
+        logger.debug("会话上限许可证解析失败（按默认 1 处理）: %s", exc)
     return 1
 
 

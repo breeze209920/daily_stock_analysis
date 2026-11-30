@@ -32,6 +32,6 @@ async def get_aggregated_news() -> Dict[str, List[Dict[str, Any]]]:
         _news_cache = news
         _last_fetch_time = now
         return news
-    except Exception as e:
-        logger.error(f"Failed to fetch aggregated news: {e}")
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.error(f"Failed to fetch aggregated news: {e}", exc_info=True)
         return _news_cache if _news_cache else {"error": "Failed to fetch news"}

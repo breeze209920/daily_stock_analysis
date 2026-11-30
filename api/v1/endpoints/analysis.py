@@ -189,8 +189,8 @@ def _run_market_review_background(
         if query_id:
             try:
                 tq.update_task_progress(query_id, progress, message)
-            except Exception:
-                pass  # 进度更新是尽力而为，不影响主流程
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+                logger.debug("任务进度更新失败（尽力而为，不影响主流程）: %s", exc)
 
     try:
         _update_progress(20, "正在初始化大盘复盘运行时...")
@@ -694,8 +694,8 @@ def force_release_market_review_lock(
                 _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
             finally:
                 handle.close()
-    except Exception as _flock_err:
-        logger.warning("[MarketReview] force-release flock error: %s", _flock_err)
+    except Exception as _flock_err:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.warning("[MarketReview] force-release flock error: %s", _flock_err, exc_info=True)
 
     # 清理锁文件
     if lock_path.exists():
@@ -889,7 +889,7 @@ async def task_stream(actor=Depends(get_platform_actor_optional)):
             logger.exception("SSE 任务流异常，主动结束该连接")
             try:
                 yield _format_sse_event("error", {"message": "任务流异常，请刷新重试"})
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
                 logger.debug("SSE 任务流异常收尾时无法下发 error 帧（客户端可能已断开）")
         finally:
             if subscribed:
@@ -1172,7 +1172,7 @@ def _build_task_analysis_result(task: Any) -> AnalysisResultResponse:
                 )
                 payload["report"] = report.model_dump()
                 report_enriched = True
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
                 logger.debug(
                     "enrich in-memory task report failed (fail-open): task_id=%s err=%s",
                     getattr(task, "task_id", None),
@@ -1248,7 +1248,7 @@ def get_analysis_status(
             else:
                 try:
                     result = _build_task_analysis_result(task)
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
                     logger.warning(
                         "解析任务结果失败，回退为空返回: task_id=%s",
                         task.task_id,
@@ -1534,7 +1534,7 @@ def _load_sync_fundamental_sources(
             code=stock_code,
         )
         return context_snapshot, fallback_fundamental
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
         logger.debug(
             "load sync fundamental sources failed (fail-open): query_id=%s stock_code=%s err=%s",
             query_id,
@@ -2083,7 +2083,7 @@ def _generate_ai_judgment(
                 f"特别注意：如果该个股存在多连跌风险，且当前市场多空分歧、暂无明确方向（震荡观望），"
                 f"必须结合对齐此作战指引的基调来对多连跌加以分析预测。\n\n"
             )
-    except Exception as exc:  # 审计 H3：提示词增强降级留痕
+    except Exception as exc:  # 审计 H3：提示词增强降级留痕  # noqa: BLE001
         logger.debug("[forecast] 盘前作战指引段落构建失败（跳过该段）: %s", exc)
 
     prompt = (
@@ -2285,8 +2285,8 @@ async def forecast_klines(
                 logger.warning(
                     "[forecast] AI 综合趋势判定超时（>%ds），保留引擎/降级文案", _AI_JUDGMENT_TIMEOUT_S,
                 )
-            except Exception as e:
-                logger.error("[forecast] AI 判定生成失败: stock=%s, %s", request.stock_code, e)
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+                logger.error("[forecast] AI 判定生成失败: stock=%s, %s", request.stock_code, e, exc_info=True)
 
         # 附加该股票最近一次自评估指标（内存缓存，命中则无需额外推理）
         evaluation = None
@@ -2302,7 +2302,7 @@ async def forecast_klines(
                     sample_count=request.sample_count,
                     temperature=request.temperature,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
                 logger.debug("[forecast] 附加自评估缓存失败: %s", e)
 
         # 预测来源分层：Kronos 成功即 AI 大模型；降级路径自带 engine/fallback 标注
@@ -2345,8 +2345,8 @@ async def forecast_klines(
                 apply_price_limit=request.apply_price_limit,
             )
             return ForecastResponse(**result, summary=None)
-        except Exception as exc:
-            logger.error("[forecast] 确定性降级也失败: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.error("[forecast] 确定性降级也失败: %s", exc, exc_info=True)
             return ForecastResponse(
                 success=False,
                 stock_code=request.stock_code,
@@ -2371,7 +2371,7 @@ async def forecast_status():
     try:
         from src.services.kronos.service import forecast_service
         return forecast_service.get_status()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 错误已随响应体返回（审计 H3 第三批）
         return {"loaded": False, "error": str(e)}
 
 

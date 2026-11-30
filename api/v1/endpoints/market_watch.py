@@ -29,8 +29,8 @@ async def generate_t0_signals(background_tasks: BackgroundTasks):
         try:
             count = await engine.generate_signals_for_locked_stocks()
             logger.info(f"Generated {count} T0 signals.")
-        except Exception as e:
-            logger.error(f"Error generating T0 signals: {e}")
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.error(f"Error generating T0 signals: {e}", exc_info=True)
 
     background_tasks.add_task(_run)
     return {"message": "T0 signal generation started in background"}

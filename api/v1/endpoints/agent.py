@@ -457,8 +457,8 @@ async def agent_chat_stream(request: ChatRequest):
                 }),
                 loop,
             )
-        except Exception as exc:
-            logger.error(f"Agent stream error: {exc}")
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.error(f"Agent stream error: {exc}", exc_info=True)
             asyncio.run_coroutine_threadsafe(
                 queue.put({"type": "error", "message": str(exc)}),
                 loop,
@@ -579,8 +579,8 @@ async def agent_workflow_stream(request: WorkflowRequest):
                 "session_id": session_id,
             })
 
-        except Exception as exc:
-            logger.error(f"Workflow stream error: {exc}")
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.error(f"Workflow stream error: {exc}", exc_info=True)
             await queue.put({"type": "error", "message": str(exc)})
 
     fut = loop.create_task(worker_task())
@@ -607,8 +607,8 @@ async def agent_workflow_stream(request: WorkflowRequest):
                 await asyncio.wait_for(fut, timeout=5.0)
             except (asyncio.CancelledError, asyncio.TimeoutError):
                 pass
-            except Exception as exc:
-                logger.warning("workflow stream task cleanup error: %s", exc)
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+                logger.warning("workflow stream task cleanup error: %s", exc, exc_info=True)
 
     return StreamingResponse(
         event_generator(),

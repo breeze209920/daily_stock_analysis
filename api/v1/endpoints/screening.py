@@ -60,7 +60,7 @@ def _screening_task_age_days(created_at: Any, now_utc: Optional[datetime] = None
         if created_dt.tzinfo is not None:
             created_dt = created_dt.replace(tzinfo=None)
         return max((now_utc - created_dt).total_seconds() / 86400.0, 0.0)
-    except Exception as exc:  # 审计 H3：解析降级留痕
+    except Exception as exc:  # 审计 H3：解析降级留痕  # noqa: BLE001
         logger.debug("created_at 解析失败（按 None 处理）: %s", exc)
         return None
 
@@ -305,7 +305,7 @@ async def execute_screening(request: ScreeningExecutionRequest):
             direction=request.direction,
         )
         return {"status": "accepted", "task_id": task_id, "message": "筛选任务已提交，请通过 task_id 查询进度"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/tasks/latest")
@@ -322,8 +322,8 @@ async def get_latest_screening_task():
         task = await db.screening_tasks.find_one(
             {}, sort=[("created_at", -1), ("updated_at", -1)]
         )
-    except Exception as exc:
-        logger.warning("Screening latest task unavailable: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.warning("Screening latest task unavailable: %s", exc, exc_info=True)
         return None
     if not task:
         return None
@@ -591,7 +591,7 @@ async def evaluate_screening_task(task_id: str):
             df_corr = pd.DataFrame({"score": scores, "ret": returns})
             correlation = df_corr["score"].corr(df_corr["ret"])
             summary["score_return_correlation"] = round(correlation, 2) if not pd.isna(correlation) else 0.0
-        except Exception as exc:  # 审计 H3：相关性降级留痕
+        except Exception as exc:  # 审计 H3：相关性降级留痕  # noqa: BLE001
             logger.debug("score-return 相关性计算失败（按 0.0 处理）: %s", exc)
             summary["score_return_correlation"] = 0.0
     else:
@@ -775,7 +775,8 @@ async def trigger_custom_screen(req: CustomScreenRequest = None):
             cmd.append(req.query)
         subprocess.run(cmd, check=True)
         return {"status": "success"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.warning("自定义筛选执行失败: %s", e, exc_info=True)
         return {"status": "error", "message": str(e)}
 
 @router.get("/custom_screen")

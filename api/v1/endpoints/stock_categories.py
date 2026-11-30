@@ -364,7 +364,7 @@ def get_category_insights() -> CategoryInsightsResponse:
             codes = [m.stock_code for m in mappings]
             if codes:
                 quotes = manager.get_batch_stock_realtime_quotes(codes[:100]) or {}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
         logger.debug(f"获取实时行情用于分类概览失败: {e}")
 
     insights = service.get_category_market_insights(quotes)

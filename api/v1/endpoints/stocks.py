@@ -240,8 +240,8 @@ def extract_from_image(
             )
     except HTTPException:
         raise
-    except Exception as e:
-        logger.warning(f"读取上传文件失败: {e}")
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.warning(f"读取上传文件失败: {e}", exc_info=True)
         raise HTTPException(
             status_code=400,
             detail={"error": "read_failed", "message": "读取上传文件失败"},
@@ -292,8 +292,8 @@ async def parse_import(request: Request) -> ExtractFromImageResponse:
     if "application/json" in content_type:
         try:
             body = await request.json()
-        except Exception as e:
-            logger.warning("[parse_import] JSON parse failed: %s", e)
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.warning("[parse_import] JSON parse failed: %s", e, exc_info=True)
             raise HTTPException(
                 status_code=400,
                 detail={"error": "invalid_json", "message": f"JSON 解析失败: {e}"},
@@ -343,7 +343,7 @@ async def parse_import(request: Request) -> ExtractFromImageResponse:
                 )
         except HTTPException:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
             filename = getattr(file, "filename", None) or ""
             size = getattr(file, "size", None)
             logger.warning(

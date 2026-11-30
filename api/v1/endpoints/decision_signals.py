@@ -108,7 +108,7 @@ def create_signal(request: DecisionSignalCreateRequest) -> DecisionSignalMutatio
         raise _internal_error("Create decision signal failed", exc)
     except ValueError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Create decision signal failed", exc)
 
 
@@ -180,7 +180,7 @@ def list_signals(
         raise _internal_error("List decision signals failed", exc)
     except ValueError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("List decision signals failed", exc)
 
 
@@ -222,7 +222,7 @@ def run_outcomes(request: DecisionSignalOutcomeRunRequest) -> DecisionSignalOutc
         raise _not_found(exc)
     except ValueError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Run decision signal outcomes failed", exc)
 
 
@@ -263,7 +263,7 @@ def list_outcomes(
         )
     except ValueError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("List decision signal outcomes failed", exc)
 
 
@@ -296,7 +296,7 @@ def get_outcome_stats(
         )
     except ValueError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Get decision signal outcome stats failed", exc)
 
 
@@ -345,7 +345,7 @@ def reassess_signal(request: DecisionSignalReassessRequest) -> DecisionSignalRea
         raise _error(400, exc, error="unsupported_report_snapshot")
     except DecisionSignalReassessUnsupportedOperationError as exc:
         raise _error(400, exc, error="unsupported_operation")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Reassess decision signal preview failed", exc)
 
 
@@ -380,7 +380,7 @@ def get_latest_active(
         raise _internal_error("Get latest decision signals failed", exc)
     except ValueError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Get latest decision signals failed", exc)
 
 
@@ -405,7 +405,7 @@ def get_signal(signal_id: int) -> DecisionSignalItem:
         raise _not_found(exc)
     except DecisionSignalStorageError as exc:
         raise _internal_error("Get decision signal failed", exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Get decision signal failed", exc)
 
 
@@ -428,7 +428,7 @@ def list_signal_outcomes(signal_id: int) -> DecisionSignalOutcomeListResponse:
         return DecisionSignalOutcomeListResponse(**service.list_signal_outcomes(signal_id))
     except DecisionSignalNotFoundError as exc:
         raise _not_found(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("List decision signal outcomes failed", exc)
 
 
@@ -451,7 +451,7 @@ def get_feedback(signal_id: int) -> DecisionSignalFeedbackItem:
         return DecisionSignalFeedbackItem(**service.get_feedback(signal_id))
     except DecisionSignalNotFoundError as exc:
         raise _not_found(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Get decision signal feedback failed", exc)
 
 
@@ -485,7 +485,7 @@ def put_feedback(signal_id: int, request: DecisionSignalFeedbackRequest) -> Deci
         raise _not_found(exc)
     except ValueError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Put decision signal feedback failed", exc)
 
 
@@ -523,5 +523,5 @@ def update_status(signal_id: int, request: DecisionSignalStatusUpdateRequest) ->
         raise _internal_error("Update decision signal status failed", exc)
     except ValueError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Update decision signal status failed", exc)

@@ -20,6 +20,7 @@ flake8_checks() {
 blind_except_gate() {
   echo "==> backend-gate: blind-except (BLE001) scoped gate"
   python3 -m ruff check --select BLE001 --no-cache src/repositories/
+  python3 -m ruff check --select BLE001 --no-cache api/v1/endpoints/
 }
 
 deterministic_checks() {

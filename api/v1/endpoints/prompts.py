@@ -73,7 +73,7 @@ def get_prompt_catalog() -> PromptCatalogResponse:
     """Return the prompt catalog."""
     try:
         items = prompt_registry.get_catalog()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("load", exc)
     return PromptCatalogResponse.model_validate({"items": items})
 
@@ -95,7 +95,7 @@ def get_prompt(prompt_id: str) -> PromptCatalogItem:
         item = prompt_registry.get_prompt(prompt_id)
     except KeyError:
         _raise_not_found(prompt_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("load", exc)
     return PromptCatalogItem.model_validate(item)
 
@@ -137,7 +137,7 @@ def save_prompt(
                 "warnings": exc.warnings,
             },
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("save", exc)
     return PromptWriteResponse.model_validate(payload)
 
@@ -163,7 +163,7 @@ def reset_prompt(prompt_id: str, http_request: Request) -> PromptResetResponse:
         )
     except KeyError:
         _raise_not_found(prompt_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("reset", exc)
     return PromptResetResponse.model_validate(payload)
 
@@ -186,7 +186,7 @@ def preview_prompt(prompt_id: str, request: PromptPreviewRequest) -> PromptPrevi
         payload = prompt_registry.preview(prompt_id, request.content)
     except KeyError:
         _raise_not_found(prompt_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("preview", exc)
     return PromptPreviewResponse.model_validate(payload)
 
@@ -209,7 +209,7 @@ def list_prompt_versions(prompt_id: str) -> PromptVersionListResponse:
         items = prompt_registry.list_versions(prompt_id)
     except KeyError:
         _raise_not_found(prompt_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("list", exc)
     return PromptVersionListResponse.model_validate({"items": items})
 
@@ -241,6 +241,6 @@ def restore_prompt_version(prompt_id: str, version_id: int, http_request: Reques
             status_code=404,
             detail={"error": "not_found", "message": "Prompt version not found"},
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("restore", exc)
     return PromptRestoreResponse.model_validate(payload)

@@ -1,4 +1,5 @@
 import concurrent.futures
+import logging
 import random
 from typing import Any, Callable, Dict, List
 
@@ -10,6 +11,7 @@ from src.services.stock_service import StockService
 from src.services.system_config_service import SystemConfigService
 
 router = APIRouter()
+logger = logging.getLogger(__name__)  # 审计 H3 第三批：降级留痕
 
 
 def _get_stock_service() -> StockService:
@@ -79,7 +81,8 @@ def _compute_market_weather() -> Dict[str, Any]:
         db = get_db()
         predictions = db.get_tracked_predictions(limit=3)
         top_stocks = [p["code"] for p in predictions]
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.debug("追踪预测 Top3 获取失败（按空列表处理）: %s", exc)
         top_stocks = []
 
     if not top_stocks:
@@ -154,7 +157,8 @@ def _compute_market_weather() -> Dict[str, Any]:
                 "drivers": drivers[:6],
                 "transmission_summary": trans_summary,
             }
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.debug("全球市场上下文构建失败（按 None 处理）: %s", exc)
         global_context = None
         global_score = 0.0
 

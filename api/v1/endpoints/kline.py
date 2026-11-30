@@ -307,7 +307,7 @@ def _safe_float(val: Any) -> Optional[float]:
     try:
         v = float(val)
         return None if math.isnan(v) or math.isinf(v) else v
-    except Exception:
+    except (ValueError, TypeError):  # 审计 H3 第三批：float() 仅抛这两类，收窄异常类型
         return None
 
 
@@ -574,7 +574,7 @@ def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame
                 df = result
                 source = getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
             return df, source
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
             if attempt < 2:
                 time.sleep(0.5)
                 continue
@@ -594,7 +594,7 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
             df, tsrc = _fetch_tencent_minute_bars(clean_code, period)
             if df is not None and not df.empty:
                 return df, tsrc
-        except Exception as ten_err:
+        except Exception as ten_err:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
             logger.debug("[KLine] 腾讯 1min 分时极速通道未命中 %s: %s", clean_code, ten_err)
 
     # 1. 尝试使用 efinance 获取分钟 K 线
@@ -615,7 +615,7 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
         )
         if df is not None and not df.empty:
             return _normalize_minute_df(df, days), "efinance"
-    except Exception as ef_err:
+    except Exception as ef_err:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
         logger.debug("[KLine] efinance 获取分钟线失败 %s %s, 尝试 akshare: %s", clean_code, period, ef_err)
 
     # 2. 失败后 fallback 备用通道 akshare
@@ -631,8 +631,8 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
         )
         if df is not None and not df.empty:
             return _normalize_minute_df(df, days), "akshare"
-    except Exception as ak_err:
-        logger.warning("[KLine] akshare 获取分钟线失败 %s %s: %s", clean_code, period, ak_err)
+    except Exception as ak_err:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.warning("[KLine] akshare 获取分钟线失败 %s %s: %s", clean_code, period, ak_err, exc_info=True)
 
     return None, "error"
 
@@ -769,8 +769,8 @@ def _fetch_week_month_bars(stock_code: str, period: str, days: int) -> Tuple[Opt
 
         ohlcv = ohlcv.reset_index()
         return ohlcv, source
-    except Exception as exc:
-        logger.warning("[KLine] 周月线 resample 失败 %s %s: %s", stock_code, period, exc)
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+        logger.warning("[KLine] 周月线 resample 失败 %s %s: %s", stock_code, period, exc, exc_info=True)
         return None, source
 
 
@@ -793,7 +793,7 @@ def _load_report_annotations(stock_code: str) -> Dict[str, Dict]:
                     "action": getattr(item, "action", None),
                 }
         return result
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
         logger.debug("[KLine] 加载历史分析注释失败 %s: %s", stock_code, exc)
         return {}
 
@@ -803,7 +803,7 @@ def _get_stock_name(stock_code: str) -> Optional[str]:
         from data_provider.base import DataFetcherManager
         mgr = DataFetcherManager()
         return mgr.get_stock_name(stock_code)
-    except Exception as exc:  # 审计 H3：补降级留痕
+    except Exception as exc:  # 审计 H3：补降级留痕  # noqa: BLE001
         logger.debug("[KLine] 获取股票名称失败 %s: %s", stock_code, exc)
         return None
 
@@ -827,7 +827,7 @@ def _estimate_chip_distribution(df: pd.DataFrame, bins: int = 60) -> Optional[Li
             df["low"].astype(float).tolist(),
             df["volume"].astype(float).tolist(),
         )
-    except Exception as exc:  # 审计 H3：补降级留痕
+    except Exception as exc:  # 审计 H3：补降级留痕  # noqa: BLE001
         logger.debug("[KLine] 筹码分布估算失败: %s", exc)
         return None
     if res is None:
@@ -878,7 +878,7 @@ def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
                 main_force_desc=chip.main_force_desc or None,
                 main_force_score=chip.main_force_score,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
             logger.debug("[KLine] 筹码数据获取失败 %s: %s", stock_code, exc)
             return None
 
@@ -1002,7 +1002,7 @@ def get_multi_period_kline(
         from src.services.kline_service import fetch_realtime_quote
         try:
             rt_quote = fetch_realtime_quote(code)
-        except Exception as exc:  # 审计 H3：补降级留痕
+        except Exception as exc:  # 审计 H3：补降级留痕  # noqa: BLE001
             logger.debug("[KLine] 盘中实时行情获取失败 %s: %s", code, exc)
             rt_quote = None
 
@@ -1099,7 +1099,7 @@ def get_multi_period_kline(
                     recommended_entry_price = round(float(ma10) * 0.99, 2)
                 if not pd.isna(ma20):
                     best_target_price = round(float(ma20) * 1.01, 2)
-            except Exception as exc:  # 审计 H3：补降级留痕
+            except Exception as exc:  # 审计 H3：补降级留痕  # noqa: BLE001
                 logger.debug("[KLine] 建议入场点/目标价计算失败 %s: %s", code, exc)
 
         period_results.append(KLinePeriodData(
@@ -1141,7 +1141,7 @@ def get_multi_period_kline(
                 dist = _estimate_chip_distribution(day_df)
                 if dist:
                     chip_info.distribution = [ChipPricePoint(**p) for p in dist]
-            except Exception as exc:  # 审计 H3：补降级留痕
+            except Exception as exc:  # 审计 H3：补降级留痕  # noqa: BLE001
                 logger.debug("[KLine] 筹码直方图叠加失败 %s: %s", code, exc)
 
     return MultiPeriodKLineResponse(
@@ -1238,6 +1238,6 @@ def _detect_market(code: str) -> str:
     from data_provider.base import _market_tag
     try:
         return _market_tag(code)
-    except Exception as exc:  # 审计 H3：补降级留痕
+    except Exception as exc:  # 审计 H3：补降级留痕  # noqa: BLE001
         logger.debug("[KLine] 市场识别失败 %s，默认 cn: %s", code, exc)
         return "cn"

@@ -48,8 +48,8 @@ def _history_for_codes(codes: List[str]) -> Dict[str, List[Dict[str, Any]]]:
             rows = list(history.get("data") or [])
             rows.sort(key=lambda item: str(item.get("date") or ""))
             return code, rows
-        except Exception as exc:
-            logger.warning("Failed to fetch horizon history for %s: %s", code, exc)
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.warning("Failed to fetch horizon history for %s: %s", code, exc, exc_info=True)
             return code, []
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
@@ -182,16 +182,16 @@ def _verify_price_for_codes(codes: List[str]) -> Dict[str, float]:
                 last_close = float(bars[-1].get("close") or 0)
                 if last_close > 0:
                     return code, last_close
-        except Exception as e:
-            logger.warning("Failed to fetch history for %s: %s", code, e)
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.warning("Failed to fetch history for %s: %s", code, e, exc_info=True)
 
         try:
             quote = stock_service.get_realtime_quote(code)
             price = float(quote.get("current_price", 0.0)) if quote else 0.0
             if price > 0:
                 return code, price
-        except Exception as e:
-            logger.warning("Failed to fetch quote for %s: %s", code, e)
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.warning("Failed to fetch quote for %s: %s", code, e, exc_info=True)
             
         return code, 0.0
 

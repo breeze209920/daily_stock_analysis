@@ -73,7 +73,7 @@ def list_new_stocks(
         return NewStockListResponse(data=NewStockListData(**data))
     except NewStockValidationError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("List new stocks failed", exc)
 
 
@@ -88,7 +88,7 @@ def get_today_alerts() -> NewStockTodayAlertsResponse:
     try:
         data = service.detect_today_notices()
         return NewStockTodayAlertsResponse(data=NewStockTodayAlertsData(**data))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Get new stock notices failed", exc)
 
 
@@ -102,7 +102,7 @@ def get_stats() -> NewStockStatsResponse:
     service = NewStockService()
     try:
         return NewStockStatsResponse(data=NewStockStatsData(**service.stats()))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Get new stock stats failed", exc)
 
 
@@ -121,7 +121,7 @@ def refresh_new_stocks(request: Optional[NewStockRefreshRequest] = None) -> NewS
         return NewStockRefreshResponse(data=NewStockRefreshData(**service.refresh(lookback)))
     except NewStockValidationError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Refresh new stocks failed", exc)
 
 
@@ -137,7 +137,7 @@ def get_new_stock(code: str) -> NewStockDetailResponse:
         return NewStockDetailResponse(data=service.get_item(code))
     except NewStockNotFoundError as exc:
         raise _not_found(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Get new stock failed", exc)
 
 
@@ -165,5 +165,5 @@ def review_new_stock(code: str, request: NewStockReviewRequest) -> NewStockRevie
         raise _not_found(exc)
     except NewStockValidationError as exc:
         raise _bad_request(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Review new stock failed", exc)

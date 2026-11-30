@@ -73,7 +73,7 @@ def get_ui_text_bundle() -> UITextBundleResponse:
     """Return the current override bundle."""
     try:
         payload = _get_store().get_bundle()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("load", exc)
     return UITextBundleResponse.model_validate(payload)
 
@@ -109,7 +109,7 @@ def list_ui_text_versions(
     """Return recent version records."""
     try:
         payload = _get_store().list_versions(limit=limit)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("list", exc)
     return UITextVersionListResponse.model_validate(payload)
 
@@ -128,7 +128,7 @@ def get_ui_text_version(version_id: int) -> UITextVersionDetailResponse:
     """Return one version snapshot."""
     try:
         item = _get_store().get_version(version_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("load", exc)
     if item is None:
         raise HTTPException(
@@ -169,7 +169,7 @@ def save_ui_text_entries(
             status_code=400,
             detail={"error": "validation_error", "message": str(exc)},
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("save", exc)
     return UITextWriteResponse.model_validate(payload)
 
@@ -196,7 +196,7 @@ def reset_ui_text_entries(
             operator=_resolve_operator(http_request),
             summary=request.summary,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("reset", exc)
     return UITextWriteResponse.model_validate(payload)
 
@@ -220,7 +220,7 @@ def restore_ui_text_version(version_id: int, http_request: Request) -> UITextRes
             version_id,
             operator=_resolve_operator(http_request),
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         _raise_internal_error("restore", exc)
     if payload is None:
         raise HTTPException(

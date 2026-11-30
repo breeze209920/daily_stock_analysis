@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import threading
 import time
@@ -65,6 +66,7 @@ from src.stock_platform.users import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)  # 审计 H3 第三批：授权链路降级留痕
 _attempt_lock = threading.Lock()
 _attempts: dict[str, deque[float]] = {}
 
@@ -224,7 +226,8 @@ def _account_max_sessions(user) -> int:
                 current_machine_code=machine_code,
                 allow_account_primary=False,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 授权探测降级留痕（审计 H3 第三批）
+            logger.debug("许可证解析失败（跳过该候选）: %s", exc)
             continue
         if resolution.valid:
             best = max(best, _max_sessions_from_license_payload(resolution.payload))
@@ -278,7 +281,8 @@ def _current_user(request: Request, *, force_guard: bool = False):
         )
     except PlatformUserError:
         return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - 会话解析降级留痕（审计 H3 第三批）
+        logger.debug("平台会话解析失败（按未登录处理）: %s", exc)
         return None
     if int(payload.get("ver") or 0) != int(user.token_version or 1):
         return None
@@ -335,7 +339,8 @@ async def platform_auth_status(request: Request) -> PlatformAuthStatusResponse:
                         primary_valid = PlatformLicenseGuard()._evaluate(
                             primary_payload
                         )[0]
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - 授权探测降级留痕（审计 H3 第三批）
+                        logger.debug("主设备授权复核失败（按无效处理）: %s", exc)
                         primary_valid = False
                 if not primary_machine_code or not primary_valid:
                     account_machine_code = resolution.machine_code
@@ -346,8 +351,8 @@ async def platform_auth_status(request: Request) -> PlatformAuthStatusResponse:
                         request_id=_request_id(request),
                         client_ip=_client_ip(request),
                     )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - 设备绑定降级留痕（审计 H3 第三批）
+            logger.debug("主设备绑定失败（引导流程继续）: %s", exc)
     return PlatformAuthStatusResponse(
         bootstrap_required=service.bootstrap_required(),
         authenticated=user is not None,
@@ -443,7 +448,8 @@ def _remote_aware_access_info(
         if resolution.error:
             raise LicenseActivationError(resolution.error)
         remote = resolution.payload
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - 授权中心不可达留痕（审计 H3 第三批）
+        logger.warning("授权中心访问失败（返回 unknown 授权状态）: %s", exc, exc_info=True)
         return PlatformAccessInfo(
             access_type="unknown",
             label="授权中心暂不可用",
@@ -753,7 +759,7 @@ async def platform_authorization_detail(
                 resolution.machine_code or entitlement_machine_code
             )
             remote_error = resolution.error
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已随响应返回（审计 H3 第三批）
             remote_error = str(exc)
 
     access = service.access_info(user)
