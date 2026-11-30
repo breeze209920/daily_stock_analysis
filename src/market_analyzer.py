@@ -467,7 +467,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                             overview.indices = fut.result() or []
                         else:
                             fut.result()  # _fetch_stats / _fetch_sectors 直接写 overview
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                         logger.warning(
                             "[大盘] %s action=get_market_overview subtask=%s error=%s",
                             self._log_context(), label, exc,
@@ -526,7 +526,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                     len(indices),
                 )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.error("[大盘] %s action=get_main_indices status=failed error=%s", self._log_context(), e)
 
         return indices
@@ -577,7 +577,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             else:
                 logger.warning("[大盘] %s action=get_market_stats status=empty", self._log_context())
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.error("[大盘] %s action=get_market_stats status=failed error=%s", self._log_context(), e)
 
     def _get_sector_rankings(self, overview: MarketOverview):
@@ -600,7 +600,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             else:
                 logger.warning("[大盘] %s action=get_sector_rankings status=empty", self._log_context())
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.error("[大盘] %s action=get_sector_rankings status=failed error=%s", self._log_context(), e)
 
     def _get_concept_rankings(self, overview: MarketOverview):
@@ -623,7 +623,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             else:
                 logger.warning("[大盘] %s action=get_concept_rankings status=empty", self._log_context())
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning("[大盘] %s action=get_concept_rankings status=failed error=%s", self._log_context(), e)
 
     # def _get_north_flow(self, overview: MarketOverview):
@@ -695,7 +695,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                     focus_keywords=query.split()
                 )
                 return response.results if response and response.results else []
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.warning(
                     "[大盘] %s action=search_market_news query=%r error=%s",
                     self._log_context(), query, exc,
@@ -721,7 +721,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                                 "query=%r count=%d",
                                 self._log_context(), query, len(results),
                             )
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                         logger.warning(
                             "[大盘] %s action=search_market_news query=%r result_error=%s",
                             self._log_context(), query, exc,
@@ -732,7 +732,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 "collected=%d queries_total=%d",
                 self._log_context(), len(all_news), len(search_queries),
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.error(
                 "[大盘] %s action=search_market_news status=failed error=%s",
                 self._log_context(), e,
@@ -1545,7 +1545,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 - 强势新高：{nh_str}
 """
             return block.strip()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning("market_analyzer: 七步情绪数据注入失败（不影响报告生成）: %s", exc)
             return ""
 
@@ -2125,7 +2125,7 @@ Market conditions can change quickly. The data above is for reference only and d
                     "published_date": item.get("published_at") or "",
                     "url": "" if url.startswith("no-url:intel:") else url,
                 })
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.debug("[大盘] %s action=load_local_intelligence status=failed error=%s", self._log_context(), exc)
         merged_news = []
         merged_local_index = 0

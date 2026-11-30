@@ -27,6 +27,10 @@ blind_except_gate() {
   python3 -m ruff check --select BLE001 --no-cache src/analyzer.py
   python3 -m ruff check --select BLE001 --no-cache src/search_service.py
   python3 -m ruff check --select BLE001 --no-cache src/agent_core/
+  python3 -m ruff check --select BLE001 --no-cache main.py
+  python3 -m ruff check --select BLE001 --no-cache src/storage.py
+  python3 -m ruff check --select BLE001 --no-cache api/locked_stocks.py
+  python3 -m ruff check --select BLE001 --no-cache src/market_analyzer.py
 }
 
 deterministic_checks() {

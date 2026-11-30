@@ -105,7 +105,7 @@ async def lock_stock(
                     asyncio.to_thread(_fetch_stock_industry, req.code),
                     timeout=INDUSTRY_FETCH_TIMEOUT_SECONDS,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.warning(f"Failed to auto-fetch industry for {req.code}: {e}")
 
         row = ls_repo.lock_stock(
@@ -126,13 +126,13 @@ async def lock_stock(
                 # Just trigger the engine to run on all active stocks, which will now include this one
                 await engine.generate_signals_for_locked_stocks()
                 logger.info(f"Triggered initial T0 signals after locking {req.code}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.error(f"Failed to generate initial T0 signal for {req.code}: {e}")
 
         background_tasks.add_task(_run_initial_t0)
 
         return {"success": True, "data": row.to_dict()}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/{stock_id}/unlock")
@@ -146,7 +146,7 @@ async def unlock_stock(
         if not row:
             raise HTTPException(status_code=404, detail="Locked stock not found")
         return {"success": True, "data": row.to_dict()}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.put("/{stock_id}/priority")
@@ -160,7 +160,7 @@ async def update_priority(
         if not row:
             raise HTTPException(status_code=404, detail="Stock not found")
         return {"success": True, "data": row.to_dict()}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.put("/{stock_id}")
@@ -181,7 +181,7 @@ async def update_stock(
         if not row:
             raise HTTPException(status_code=404, detail="Stock not found")
         return {"success": True, "data": row.to_dict()}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.delete("/{stock_id}")
@@ -194,7 +194,7 @@ async def delete_stock(
         if not success:
             raise HTTPException(status_code=404, detail="Stock not found")
         return {"success": True}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("")
@@ -207,7 +207,7 @@ async def get_locked_stocks(
     try:
         rows = ls_repo.list_locked_stocks(status=status, value_level=value_level, is_today=is_today)
         return {"success": True, "data": [r.to_dict() for r in rows]}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/{stock_id}/reconciliations")
@@ -218,7 +218,7 @@ async def get_reconciliations(
     try:
         rows = ls_repo.get_reconciliations(stock_id)
         return {"success": True, "data": [r.to_dict() for r in rows]}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/{stock_id}/transactions")
@@ -239,7 +239,7 @@ async def add_transaction(
             notes=req.notes
         )
         return {"success": True, "data": tx.to_dict()}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/{stock_id}/transactions")
@@ -250,7 +250,7 @@ async def get_transactions(
     try:
         rows = svc.get_transactions(stock_id)
         return {"success": True, "data": [r.to_dict() for r in rows]}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/reconcile-all")
@@ -260,7 +260,7 @@ async def run_reconciliation(
     try:
         count = await svc.run_daily_reconciliation()
         return {"success": True, "reconciled_count": count}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/{stock_id}/logs")
@@ -271,7 +271,7 @@ async def get_logs(
     try:
         rows = ls_repo.get_logs(stock_id)
         return {"success": True, "data": [r.to_dict() for r in rows]}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/export")
@@ -312,7 +312,7 @@ async def export_reconciliations(
             media_type="text/csv",
             headers={"Content-Disposition": f"attachment; filename=locked_stocks_{date.today().isoformat()}.csv"}
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API 边界转 HTTP 4xx/5xx（审计 H3 第八批）
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.patch("/{code}/thresholds")
@@ -332,6 +332,6 @@ async def update_stock_thresholds(
         return {"success": True, "data": updated.to_dict()}
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
         logger.error(f"Failed to update thresholds for {code}: {e}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -1446,7 +1446,7 @@ class TrackedPrediction(Base):
     def to_dict(self) -> Dict[str, Any]:
         try:
             payload = json.loads(self.payload or "{}")
-        except Exception as exc:  # 审计 H3：脏行降级留痕
+        except Exception as exc:  # 审计 H3：脏行降级留痕  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.debug("payload JSON 解析失败（降级为空对象）id=%s: %s", self.id, exc)
             payload = {}
         return {
@@ -1878,7 +1878,7 @@ class StockCategory(Base):
         if self.keywords:
             try:
                 kw_list = json.loads(self.keywords) if isinstance(self.keywords, str) else self.keywords
-            except Exception as exc:  # 审计 H3：脏行降级留痕
+            except Exception as exc:  # 审计 H3：脏行降级留痕  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.debug("keywords JSON 解析失败（降级为逗号切分）id=%s: %s", self.id, exc)
                 kw_list = [k.strip() for k in str(self.keywords).split(",") if k.strip()]
         return {
@@ -1926,7 +1926,7 @@ class StockCategoryMapping(Base):
                 return []
             try:
                 return json.loads(val) if isinstance(val, str) else list(val)
-            except Exception as exc:  # 审计 H3：脏行降级留痕
+            except Exception as exc:  # 审计 H3：脏行降级留痕  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.debug("JSON 列表解析失败（降级为逗号切分）: %s", exc)
                 return [x.strip() for x in str(val).split(",") if x.strip()]
 
@@ -2404,7 +2404,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             try:
                 if created_engine is not None:
                     created_engine.dispose()
-            except Exception as cleanup_exc:
+            except Exception as cleanup_exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.warning("数据库初始化失败后的引擎清理也失败: %s", cleanup_exc)
             self._engine = None
             self._SessionLocal = None
@@ -2447,7 +2447,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
 
         try:
             unique_indexes = self._list_sqlite_unique_indexes("intelligence_items")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[Intelligence items] failed to inspect unique indexes; "
                 "skip migration/repair: %s",
@@ -2552,7 +2552,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 column["name"]
                 for column in inspect(self._engine).get_columns(LLMUsage.__tablename__)
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[LLM usage] failed to inspect telemetry columns; "
                 "skipping best-effort SQLite telemetry column backfill: %s",
@@ -2601,7 +2601,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 column["name"]
                 for column in inspect(self._engine).get_columns(TrackedPrediction.__tablename__)
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[Tracked predictions] failed to inspect columns; skipping columns backfill: %s",
                 exc,
@@ -2644,7 +2644,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 column["name"]
                 for column in inspect(self._engine).get_columns(LockedStock.__tablename__)
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[Locked stocks] failed to inspect columns; skipping buy_fee backfill: %s",
                 exc,
@@ -2673,7 +2673,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 column["name"]
                 for column in inspect(self._engine).get_columns(LockedStock.__tablename__)
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[Locked stocks] failed to inspect columns; skipping extra columns backfill: %s",
                 exc,
@@ -2713,7 +2713,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 column["name"]
                 for column in inspect(self._engine).get_columns(IntradayExecutionSignalRecord.__tablename__)
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[Intraday execution signals] failed to inspect columns; "
                 "skipping best-effort SQLite columns backfill: %s",
@@ -2755,7 +2755,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     BacktestExperiment.__tablename__
                 )
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[Backtest experiments] failed to inspect columns; skipping backfill: %s", exc
             )
@@ -2786,7 +2786,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     StockCategoryMapping.__tablename__
                 )
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[Stock categories] failed to inspect mapping columns; skipping backfill: %s",
                 exc,
@@ -2817,7 +2817,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 column["name"]
                 for column in inspect(self._engine).get_columns(IntelligenceItem.__tablename__)
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning("资讯池 scope_value 回填检查失败，已跳过: %s", exc)
             return
         if "scope_value" not in existing:
@@ -2830,7 +2830,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     "WHERE scope_value IS NULL OR scope_value = ''",
                     (INTELLIGENCE_ITEM_NULL_SCOPE_VALUE,),
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning("资讯池 scope_value 回填失败，已跳过: %s", exc)
 
     def _ensure_default_stock_categories(self) -> None:
@@ -2994,7 +2994,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     session.add_all(to_add)
                     session.commit()
                     logger.info(f"初始化股票分类完成，新增 {len(to_add)} 个默认分类")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning("初始化默认股票分类失败，已跳过: %s", exc)
 
     def _ensure_new_stock_columns(self) -> None:
@@ -3012,7 +3012,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     NewStockRegistry.__tablename__
                 )
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "[New stock] failed to inspect columns; skipping backfill: %s", exc
             )
@@ -3063,7 +3063,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 rows = connection.execute(
                     text("PRAGMA foreign_key_list(backtest_results)")
                 ).fetchall()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning("[BacktestResult] failed to inspect FKs; skip migration: %s", exc)
             return
 
@@ -3155,7 +3155,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 if not inspector.has_table(table_name):
                     continue
                 db_fk_rows = inspector.get_foreign_keys(table_name)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.warning(
                     "[FK migration] introspect FK for %s failed, skip: %s",
                     table_name, exc,
@@ -3530,7 +3530,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             if engine is not None:
                 engine.dispose()
                 logger.debug("数据库引擎已清理")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(f"清理数据库引擎时出错: {e}")
 
     def _install_sqlite_pragma_handler(self) -> None:
@@ -3549,7 +3549,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 cursor.execute("PRAGMA foreign_keys=ON")  # 强制开启外键约束，保证级联删除
                 if self._sqlite_file_db and self._sqlite_wal_enabled:
                     cursor.execute("PRAGMA journal_mode=WAL")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.warning("初始化 SQLite PRAGMA 失败: %s", exc)
             finally:
                 cursor.close()
@@ -3662,7 +3662,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 with self.session_scope() as session:
                     session.execute(text(child_cutoff_sql))
                 logger.info("过期清理：已从 backtest_results 删除孤立子行（如有）")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 # 子表不存在 / 外键检查异常时只记录日志，不阻断三张主表清理
                 logger.warning("清理 backtest_results 子行失败（跳过，继续主表清理）: %s", exc)
 
@@ -3683,7 +3683,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                             f"WHERE {time_col} < datetime('now', 'localtime', '-90 days')"
                         ))
                     cleaned.append(table)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第八批）
                     failed.append(table)
                     logger.warning("清理 %s 过期数据失败（跳过）: %s", table, exc)
 
@@ -3693,7 +3693,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 ",".join(failed) or "无",
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(f"清理过期数据失败: {e}")
 
     def get_session(self) -> Session:
@@ -3947,7 +3947,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 f"save_fundamental_snapshot[{query_id}:{code}]",
                 _write,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.debug(
                 "基本面快照写入失败（fail-open）: query_id=%s code=%s err=%s",
                 query_id,
@@ -3983,7 +3983,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 f"save_chip_distribution[{code}]",
                 _write,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.debug(f"保存筹码分布失败 [{code}]: {e}")
             return 0
 
@@ -4010,7 +4010,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     "concentration_90": record.concentration_90,
                     "concentration_70": record.concentration_70,
                 }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.debug(f"获取最新筹码分布失败 [{code}]: {e}")
             return None
 
@@ -4041,7 +4041,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     .order_by(desc(FundamentalSnapshot.created_at))
                     .limit(1)
                 ).scalar_one_or_none()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.debug(
                     "基本面快照读取失败（fail-open）: query_id=%s code=%s err=%s",
                     query_id,
@@ -4463,7 +4463,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 f"save_analysis_history[{result.code}]",
                 _write,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.error(f"保存分析历史失败: {e}")
             return 0
 
@@ -4639,7 +4639,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 f"update_analysis_history_diagnostics[{query_id}:{code or '*'}]",
                 _write,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.warning(
                 "更新分析历史诊断快照失败（fail-open）: query_id=%s code=%s err=%s",
                 query_id,
@@ -5522,7 +5522,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         """
         try:
             return json.dumps(data, ensure_ascii=False, default=str)
-        except Exception as exc:  # 审计 H3：序列化降级留痕
+        except Exception as exc:  # 审计 H3：序列化降级留痕  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
             logger.debug("JSON 序列化失败（降级为 str）: %s", exc)
             return json.dumps(str(data), ensure_ascii=False)
 
@@ -6187,7 +6187,7 @@ def persist_llm_usage(
             stock_code=stock_code,
             **telemetry,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
         logging.getLogger(__name__).warning("[LLM usage] failed to persist usage record: %s", exc)
 
 

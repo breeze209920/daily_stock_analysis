@@ -65,7 +65,7 @@ if os.getenv("DSA_PACKAGED_ALPHASIFT_IMPORT_PROBE") == "1":
 
     try:
         importlib.import_module("alphasift.dsa_adapter")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 启动早期 logger 未就绪，错误输出到 stderr（审计 H3 第八批）
         print(f"ERROR: packaged AlphaSift adapter import failed: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -124,7 +124,7 @@ def _read_active_env_values() -> Optional[Dict[str, str]]:
 
     try:
         values = dotenv_values(env_path)
-    except Exception as exc:  # pragma: no cover - defensive branch
+    except Exception as exc:  # pragma: no cover - defensive branch  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
         logger.warning("读取配置文件 %s 失败，继续沿用当前环境变量: %s", env_path, exc)
         return None
 
@@ -495,7 +495,7 @@ def _save_reused_market_review_report(
             region,
             filepath,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
         logger.warning("复用大盘上下文保存大盘复盘报告失败: %s", exc)
 
 
@@ -849,8 +849,8 @@ def run_full_analysis(
                     try:
                         pred_res = verify_tracked_predictions()
                         logger.info(f"预测榜单自动验证完成: 结算了 {pred_res.get('verified_count', 0)} 条记录")
-                    except Exception as e:
-                        logger.warning(f"预测榜单自动验证异常: {e}")
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
+                        logger.warning(f"预测榜单自动验证异常: {e}", exc_info=True)
 
                     # 2. 验证锁定对账 (Locked Stocks)
                     try:
@@ -859,8 +859,8 @@ def run_full_analysis(
                         svc = LockedStockService(locked_stock_repo=ls_repo, stock_repo=stock_repo)
                         count = await svc.run_daily_reconciliation()
                         logger.info(f"锁定对账自动验证完成: 结算了 {count} 条记录")
-                    except Exception as e:
-                        logger.warning(f"锁定对账自动验证异常: {e}")
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
+                        logger.warning(f"锁定对账自动验证异常: {e}", exc_info=True)
 
                 asyncio.run(run_verifications())
 
@@ -1123,8 +1123,8 @@ def start_bot_stream_clients(config: Config) -> None:
             else:
                 logger.warning("[Main] Dingtalk Stream enabled but SDK is missing.")
                 logger.warning("[Main] Run: pip install dingtalk-stream")
-        except Exception as exc:
-            logger.error(f"[Main] Failed to start Dingtalk Stream client: {exc}")
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
+            logger.error(f"[Main] Failed to start Dingtalk Stream client: {exc}", exc_info=True)
 
     # 启动飞书 Stream 客户端
     if getattr(config, 'feishu_stream_enabled', False):
@@ -1138,8 +1138,8 @@ def start_bot_stream_clients(config: Config) -> None:
             else:
                 logger.warning("[Main] Feishu Stream enabled but SDK is missing.")
                 logger.warning("[Main] Run: pip install lark-oapi")
-        except Exception as exc:
-            logger.error(f"[Main] Failed to start Feishu Stream client: {exc}")
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
+            logger.error(f"[Main] Failed to start Feishu Stream client: {exc}", exc_info=True)
 
 
 def _resolve_scheduled_stock_codes(stock_codes: Optional[List[str]]) -> Optional[List[str]]:
@@ -1228,7 +1228,7 @@ def main() -> int:
     # 在配置加载前先初始化 bootstrap 日志，确保早期失败也能落盘
     try:
         _setup_bootstrap_logging(debug=args.debug)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 日志初始化降级（回退 basicConfig）（审计 H3 第八批）
         logging.basicConfig(
             level=logging.DEBUG if getattr(args, "debug", False) else logging.INFO,
             format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -1462,7 +1462,7 @@ def main() -> int:
                 ns = NotificationService(config)
                 ns.send_text(f"📊 {trade_date} 价值评估日报\n\n" + md[:2000])
                 logger.info("[价值评估] 日报已推送至通知渠道")
-            except Exception as _e:
+            except Exception as _e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.debug("[价值评估] 通知推送跳过：%s", _e)
             return 0
 
