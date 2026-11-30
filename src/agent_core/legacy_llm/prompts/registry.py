@@ -91,7 +91,7 @@ class PromptRegistry:
                 self.register(template)
                 count += 1
                 logger.debug(f"Loaded template: {template.name} v{template.version} from {yaml_file}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 logger.error(f"Failed to load template {yaml_file}: {e}")
 
         if count > 0:

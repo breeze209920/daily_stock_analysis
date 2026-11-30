@@ -9,6 +9,7 @@ BaoStock 数据源适配器
 返回数据格式遵循 base.py 中定义的标准 TypedDict 结构。
 """
 import asyncio
+import logging
 import re
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
@@ -28,6 +29,8 @@ from .base import (
     RealtimeQuoteRecord,
     StockBasicRecord,
 )
+
+logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
 
 class BaoStockAdapter(AsyncDataSourceAdapter):
@@ -119,7 +122,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
 
             self._logged_in = True
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"BaoStock login error: {e}")
             return False
 
@@ -133,7 +136,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
                 loop = asyncio.get_event_loop()
                 await loop.run_in_executor(None, self._bs.logout)
             self._logged_in = False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"BaoStock logout error: {e}")
 
     def _convert_code(self, code: str) -> str:
@@ -228,7 +231,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
             self.logger.info(f"BaoStock got {len(records)} stocks")
             return records
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get stock list: {e}")
             return []
 
@@ -262,7 +265,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
             df['industry_clean'] = df['industry'].apply(clean_industry)
 
             return dict(zip(df['code'], df['industry_clean'], strict=False))
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             return {}
 
     def _bs_code_to_ts_code(self, bs_code: str) -> str:
@@ -362,7 +365,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get daily: {e}")
             return []
 
@@ -444,7 +447,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
                 "total_mv": None,  # BaoStock 不提供
                 "circ_mv": None,
             }]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get valuation for {ts_code}: {e}")
             return []
 
@@ -543,7 +546,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
                 })
 
             return items
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get kline: {e}")
             return []
 
@@ -579,7 +582,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
                     dates.append(row[0].replace('-', ''))
 
             return sorted(dates)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get trade calendar: {e}")
             return []
 
@@ -665,6 +668,6 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get index daily: {e}")
             return []

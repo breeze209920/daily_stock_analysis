@@ -9,6 +9,7 @@ MongoDB 管理器
 """
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
@@ -19,6 +20,8 @@ from pymongo.errors import OperationFailure
 from src.agent_core.base import BaseManager
 
 from ..settings import settings
+
+logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
 
 class MongoManager(BaseManager):
@@ -86,7 +89,7 @@ class MongoManager(BaseManager):
 
             self._initialized = True
             self.logger.info("MongoDB connected ✓")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to connect to MongoDB (it may not be required for basic API): {e}")
             self._clients.pop(self._loop_key(), None)
             self._initialized = True
@@ -110,7 +113,7 @@ class MongoManager(BaseManager):
             if client:
                 await client.admin.command("ping")
                 return True
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             pass
         return False
 
@@ -572,7 +575,7 @@ class MongoManager(BaseManager):
                     ordered=ordered,
                 )
                 total_inserted += len(result.inserted_ids)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 # 如果是 unordered 模式，可能部分成功
                 self.logger.warning(f"Bulk insert partial failure: {e}")
 

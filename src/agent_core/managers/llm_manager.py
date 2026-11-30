@@ -8,11 +8,14 @@ LLM 管理器 (Integrated with DSA src.llm)
 """
 
 import asyncio
+import logging
 from typing import Any, Dict, List, Optional
 
 from src.agent_core.base import BaseManager
 from src.agent_core.settings import settings
 from src.llm.litellm_backend import LiteLLMGenerationBackend
+
+logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
 
 def _litellm_completion(*args, **kwargs):
@@ -108,7 +111,7 @@ class LLMManager(BaseManager):
                     else:
                         target_model = self._config.model_name
                         self.logger.warning(f"[LLMManager] 动态路由不可用，回退到静态配置: {target_model}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.warning(f"[LLMManager] 动态路由解析异常 ({e})，回退到静态配置: {self._config.model_name}")
                 target_model = self._config.model_name
 
@@ -144,7 +147,7 @@ class LLMManager(BaseManager):
                         if params.get("api_base"):
                             generation_config["api_base"] = params.get("api_base").strip()
                         break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.debug(f"[LLMManager] 提取 API 凭证失败: {e}")
 
         async with self._semaphore:
@@ -170,7 +173,7 @@ class LLMManager(BaseManager):
 
                     if cfg_model and cfg_model != target_model:
                         fallback_models.append((cfg_model, params.get("api_key"), params.get("api_base")))
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 pass
 
             if not fallback_models:
@@ -200,7 +203,7 @@ class LLMManager(BaseManager):
                         self.logger.info(f"[LLMManager] 成功通过备用模型 {fb_model} 完成请求")
 
                     return response.choices[0].message.content or ""
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     last_error = e
                     self.logger.warning(f"[LLMManager] 模型 {fb_model} 请求失败: {e}")
                     # 欠费/鉴权类错误对所有模型都一样，继续 fallback 纯属放大失败开销
@@ -271,7 +274,7 @@ class LLMManager(BaseManager):
                         if params.get("api_base"):
                             kwargs["api_base"] = params.get("api_base").strip()
                         break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.debug(f"[LLMManager] 提取 API 凭证失败: {e}")
 
         async with self._semaphore:

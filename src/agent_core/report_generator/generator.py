@@ -350,7 +350,7 @@ class ReportGenerator:
             self.logger.info(f"[{trace_id}] Report pushed to WeChat: {report.id}")
             return True
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"[{trace_id}] Push to WeChat failed: {e}")
             return False
 
@@ -388,7 +388,7 @@ class ReportGenerator:
             self.logger.info(f"[{trace_id}] Report pushed to WebSocket: {report.id}")
             return True
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"[{trace_id}] Push to WebSocket failed: {e}")
             return False
 

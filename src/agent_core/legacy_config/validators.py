@@ -83,7 +83,7 @@ class ConfigValidator:
             else:
                 self.logger.warning(f"Config {key} is not a dict, using defaults")
                 return schema()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             if strict:
                 raise ValueError(f"Config validation failed for {key}: {e}")
             self.logger.warning(f"Config validation failed for {key}: {e}, using defaults")

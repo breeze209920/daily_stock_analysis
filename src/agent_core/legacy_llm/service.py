@@ -303,7 +303,7 @@ class LLMService:
         for attempt in range(self._max_retries):
             try:
                 return await func(**kwargs)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 last_error = e
 
                 # 欠费/鉴权类错误重试必然同样失败，直接抛出交给上层熔断

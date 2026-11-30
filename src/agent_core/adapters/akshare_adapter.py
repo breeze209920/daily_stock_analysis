@@ -152,7 +152,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get stock list: {e}")
             return []
 
@@ -240,7 +240,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get daily: {e}")
             return []
 
@@ -321,7 +321,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                 "total_mv": total_mv_yi,
                 "circ_mv": circ_mv_yi,
             }]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get stock basic for {ts_code}: {e}")
             return []
 
@@ -406,7 +406,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
 
             self.logger.info(f"Got {len(result)} realtime quotes from {source}")
             return result
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get realtime quotes: {e}")
             return {}
 
@@ -453,7 +453,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                 })
 
             return news_list
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get news for {symbol}: {e}")
             return []
 
@@ -571,7 +571,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                     })
 
             return items
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get kline: {e}")
             return []
 
@@ -606,7 +606,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                         dates.append(d_str)
 
             return sorted(dates)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get trade calendar: {e}")
             return []
 
@@ -676,7 +676,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                     }
 
             return result
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get index quotes: {e}")
             return {}
 
@@ -730,7 +730,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get moneyflow industry: {e}")
             return []
 
@@ -826,6 +826,6 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                     })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get limit list: {e}")
             return []

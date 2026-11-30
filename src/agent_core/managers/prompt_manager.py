@@ -92,7 +92,7 @@ class PromptManager(BaseManager):
         for yaml_file in yaml_files:
             try:
                 self._load_yaml_file_sync(yaml_file)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.error(f"Failed to load {yaml_file}: {e}")
 
         # 预编译所有模板
@@ -142,7 +142,7 @@ class PromptManager(BaseManager):
                     compiled = self._env.from_string(template_str)
                     self._templates[name] = compiled
                     self.logger.debug(f"Compiled template: {name}")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     self.logger.error(f"Failed to compile template {name}: {e}")
 
             # 编译 system_prompt (V3.2 支持)
@@ -152,7 +152,7 @@ class PromptManager(BaseManager):
                     compiled = self._env.from_string(system_prompt_str)
                     self._templates[f"{name}:system"] = compiled
                     self.logger.debug(f"Compiled system_prompt template: {name}")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     self.logger.error(f"Failed to compile system_prompt {name}: {e}")
 
     async def shutdown(self) -> None:
@@ -329,7 +329,7 @@ class PromptManager(BaseManager):
         for yaml_file in yaml_files:
             try:
                 self._load_yaml_file_sync(yaml_file)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.error(f"Failed to reload {yaml_file}: {e}")
 
         self._precompile_templates()

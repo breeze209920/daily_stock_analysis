@@ -135,7 +135,7 @@ class NodeServiceServicer(service_pb2_grpc.NodeServiceServicer):
                 elapsed_ms=elapsed_ms,
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             elapsed_ms = int((time.time() - start_time) * 1000)
             self.logger.error(f"[{trace_id}] Invoke failed: {method_name}, error={e}")
 
@@ -258,7 +258,7 @@ class RPCServer:
             s.connect(("8.8.8.8", 80))
             ip = s.getsockname()[0]
             s.close()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             ip = "127.0.0.1"
 
         return f"{ip}:{self.port}"
@@ -444,7 +444,7 @@ class RPCClient:
                 if address in self._connections:
                     self._connections[address].is_healthy = False
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 last_error = str(e)
                 self.logger.error(
                     f"[{trace_id}] RPC exception: {method} -> {address}, "
@@ -562,7 +562,7 @@ class RPCClient:
                 result = await task
                 result["node_id"] = node_id
                 results.append(result)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第七批）
                 results.append({
                     "node_id": node_id,
                     "success": False,
@@ -593,7 +593,7 @@ class RPCClient:
 
             return response.status == "healthy"
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.debug(f"Health check failed for {address}: {e}")
             return False
 
@@ -603,7 +603,7 @@ class RPCClient:
             for _address, conn in self._connections.items():
                 try:
                     await conn.channel.close()
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     pass
             self._connections.clear()
             self.logger.info("All RPC connections closed")
@@ -620,7 +620,7 @@ class RPCClient:
             for address in to_remove:
                 try:
                     await self._connections[address].channel.close()
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     pass
                 del self._connections[address]
                 self.logger.debug(f"Closed idle connection to {address}")

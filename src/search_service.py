@@ -101,7 +101,7 @@ def fetch_url_content(url: str, timeout: int = 5) -> str:
         text = '\n'.join(lines)
 
         return text[:1500]  # 限制返回长度（比 bs4 稍微多一点，因为 newspaper 解析更干净）
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
         logger.debug(f"Fetch content failed for {url}: {e}")
 
     return ""
@@ -227,7 +227,8 @@ class BaseSearchProvider(ABC):
         try:
             domain = urlparse(url).netloc.replace("www.", "")
             return domain or "未知来源"
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+            logger.debug("降级处理（跳过）")
             return "未知来源"
 
     @abstractmethod
@@ -267,7 +268,7 @@ class BaseSearchProvider(ABC):
 
             return response
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self._record_error(api_key)
             elapsed = time.time() - start_time
             logger.error(f"[{self._name}] 搜索 '{query}' 失败: {e}")
@@ -374,7 +375,7 @@ class TavilySearchProvider(BaseSearchProvider):
                 success=True,
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已随响应返回（审计 H3 第七批）
             error_msg = str(e)
             # 检查是否是配额问题
             if 'rate limit' in error_msg.lower() or 'quota' in error_msg.lower():
@@ -395,7 +396,8 @@ class TavilySearchProvider(BaseSearchProvider):
                     close_attempt = getattr(client, "close", None)
                     if callable(close_attempt):
                         close_attempt()
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+                    logger.debug("降级处理（跳过）")
                     pass
 
     def search(
@@ -432,7 +434,7 @@ class TavilySearchProvider(BaseSearchProvider):
 
             return response
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self._record_error(api_key)
             elapsed = time.time() - start_time
             logger.error(f"[{self._name}] 搜索 '{query}' 失败: {e}")
@@ -655,7 +657,7 @@ class SerpAPISearchProvider(BaseSearchProvider):
                                 snippet,
                                 fetched_content,
                             )
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                         logger.debug(f"[SerpAPI] Fetch content failed: {e}")
 
                 results.append(SearchResult(
@@ -673,7 +675,7 @@ class SerpAPISearchProvider(BaseSearchProvider):
                 success=True,
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已随响应返回（审计 H3 第七批）
             error_msg = str(e)
             return SearchResponse(
                 query=query,
@@ -946,7 +948,7 @@ class BochaSearchProvider(BaseSearchProvider):
                         error_message = error_data.get('message', response.text)
                     else:
                         error_message = response.text
-                except Exception:
+                except Exception:  # noqa: BLE001 - 错误已随响应体返回（审计 H3 第七批）
                     error_message = response.text
 
                 # 根据错误码处理
@@ -1050,7 +1052,7 @@ class BochaSearchProvider(BaseSearchProvider):
                 success=False,
                 error_message=error_msg
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             error_msg = f"未知错误: {str(e)}"
             logger.error(f"[Bocha] {error_msg}")
             return SearchResponse(
@@ -1118,7 +1120,7 @@ class AnspireSearchProvider(BaseSearchProvider):
                         error_message = error_data.get('message', response.text)
                     else:
                         error_message = response.text
-                except Exception:
+                except Exception:  # noqa: BLE001 - 错误已随响应体返回（审计 H3 第七批）
                     error_message = response.text
 
                 # 根据错误码处理
@@ -1226,7 +1228,7 @@ class AnspireSearchProvider(BaseSearchProvider):
                 success=False,
                 error_message=error_msg
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             error_msg = f"未知错误：{str(e)}"
             logger.error(f"[Anspire] {error_msg}")
             return SearchResponse(
@@ -1339,7 +1341,8 @@ class MiniMaxSearchProvider(BaseSearchProvider):
             from datetime import timedelta, timezone
             now = datetime.now(timezone.utc) if dt.tzinfo else datetime.now()
             return (now - dt) <= timedelta(days=days + 1)  # +1 buffer
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+            logger.debug("降级处理（跳过）")
             return True  # Keep result when date is unparseable
 
     # ------------------------------------------------------------------
@@ -1435,7 +1438,7 @@ class MiniMaxSearchProvider(BaseSearchProvider):
                 query=query, results=[], provider=self.name,
                 success=False, error_message=error_msg,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             error_msg = f"Unexpected error: {e}"
             logger.error(f"[MiniMax] {error_msg}")
             return SearchResponse(
@@ -1454,7 +1457,7 @@ class MiniMaxSearchProvider(BaseSearchProvider):
                 msg = base_resp.get('status_msg') or err.get('message') or str(err)
                 return msg
             return response.text[:200]
-        except Exception:
+        except Exception:  # noqa: BLE001 - 错误已随响应体返回（审计 H3 第七批）
             return f"HTTP {response.status_code}: {response.text[:200]}"
 
 class BraveSearchProvider(BaseSearchProvider):
@@ -1605,7 +1608,7 @@ class BraveSearchProvider(BaseSearchProvider):
                 success=False,
                 error_message=error_msg
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             error_msg = f"未知错误: {str(e)}"
             logger.error(f"[Brave] {error_msg}")
             return SearchResponse(
@@ -1628,7 +1631,7 @@ class BraveSearchProvider(BaseSearchProvider):
                     return error_data['error']
                 return str(error_data)
             return response.text[:200]
-        except Exception:
+        except Exception:  # noqa: BLE001 - 错误已随响应体返回（审计 H3 第七批）
             return f"HTTP {response.status_code}: {response.text[:200]}"
 
     def search(
@@ -1714,7 +1717,7 @@ class SearXNGSearchProvider(BaseSearchProvider):
             raw_text = getattr(response, "text", "")
             body = raw_text.strip() if isinstance(raw_text, str) else ""
             return body[:200] if body else f"HTTP {response.status_code}"
-        except Exception:
+        except Exception:  # noqa: BLE001 - 错误已随响应体返回（审计 H3 第七批）
             raw_text = getattr(response, "text", "")
             body = raw_text if isinstance(raw_text, str) else ""
             return f"HTTP {response.status_code}: {body[:200]}"
@@ -1815,7 +1818,7 @@ class SearXNGSearchProvider(BaseSearchProvider):
                         logger.info("[SearXNG] 已刷新公共实例池，共 %s 个候选实例", len(urls))
                         return list(urls)
                     logger.warning("[SearXNG] searx.space 未返回可用公共实例，保留已有缓存")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 logger.warning("[SearXNG] 拉取公共实例列表失败: %s", exc)
 
             if stale_urls:
@@ -1913,7 +1916,7 @@ class SearXNGSearchProvider(BaseSearchProvider):
 
             try:
                 data = response.json()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 错误已随响应体返回（审计 H3 第七批）
                 return SearchResponse(
                     query=query,
                     results=[],
@@ -1983,7 +1986,7 @@ class SearXNGSearchProvider(BaseSearchProvider):
                 success=False,
                 error_message=f"网络请求失败: {e}",
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已随响应体返回（审计 H3 第七批）
             return SearchResponse(
                 query=query,
                 results=[],
@@ -3671,7 +3674,7 @@ class SearchService:
                         operation="search_stock_news",
                     )
                     response = provider.search(query, provider_max_results, days=search_days, **search_kwargs)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 错误已记录到检索运行（审计 H3 第七批）
                     self._record_news_search_run(
                         provider=provider.name,
                         operation="search_stock_news",
@@ -4295,7 +4298,7 @@ class SearchService:
                     else:
                         logger.debug(f"[增强搜索] {provider.name} 无结果或失败")
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     logger.warning(f"[增强搜索] {provider.name} 搜索异常: {e}")
                     continue
 

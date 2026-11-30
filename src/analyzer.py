@@ -191,7 +191,8 @@ def _close_router_holder(holder: List[Any]) -> None:
         if callable(close):
             try:
                 close()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+                logger.debug("降级处理（跳过）")
                 pass
     if holder:
         holder[0] = None
@@ -1007,7 +1008,7 @@ def fill_chip_structure_if_needed(result: "AnalysisResult", chip_data: Any) -> N
         if merged != cs:
             dp["chip_structure"] = merged
             logger.info("[chip_structure] Filled placeholder chip fields from data source (Issue #589)")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
         logger.warning("[chip_structure] Fill failed, skipping: %s", e)
 
 
@@ -1061,7 +1062,7 @@ def fill_price_position_if_needed(
         if filled:
             dp["price_position"] = pp
             logger.info("[price_position] Filled placeholder fields from computed data")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
         logger.warning("[price_position] Fill failed, skipping: %s", e)
 
 
@@ -1239,7 +1240,7 @@ def stabilize_decision_with_structure(
                     flow_bias=flow_bias,
                 )
         _sync_stability_dashboard_fields(result)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
         logger.warning("[decision_stability] skipped: %s", exc)
 
 
@@ -1295,7 +1296,8 @@ def _as_dict_for_decision_guard(value: Any) -> Dict[str, Any]:
         try:
             converted = value.to_dict()
             return converted if isinstance(converted, dict) else {}
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+            logger.debug("降级处理（跳过）")
             return {}
     if hasattr(value, "__dict__"):
         return dict(value.__dict__)
@@ -1722,7 +1724,7 @@ def get_stock_name_multi_source(
         try:
             from data_provider.base import DataFetcherManager
             data_manager = DataFetcherManager()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             logger.debug(f"无法初始化 DataFetcherManager: {e}")
 
     if data_manager:
@@ -1732,7 +1734,7 @@ def get_stock_name_multi_source(
                 # 更新缓存
                 STOCK_NAME_MAP[stock_code] = name
                 return name
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             logger.debug(f"从数据源获取股票名称失败: {e}")
 
     # 4. 返回默认名称
@@ -2869,7 +2871,8 @@ class GeminiAnalyzer:
         redactions = self._hermes_redaction_values_for_model(config, model)
         try:
             redactions.update(build_hermes_redaction_values(*get_api_keys_for_model(model, config)))
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+            logger.debug("降级处理（跳过）")
             pass
         origins = route_deployment_origins(getattr(config, "llm_model_list", []) or [], model)
         for deployment in (*origins.hermes_deployments, *origins.non_hermes_deployments):
@@ -3404,7 +3407,7 @@ class GeminiAnalyzer:
                                 safe_error,
                             )
                         last_error = RuntimeError(f"{type(exc).__name__}: {safe_error}")
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                         safe_error = self._sanitize_litellm_exception_text(exc, config=config, model=model)
                         logger.warning(
                             "[LiteLLM] %s stream request failed before first chunk, falling back to non-stream: %s",
@@ -3465,7 +3468,7 @@ class GeminiAnalyzer:
                     return (content, model, usage)
                 raise ValueError("LLM returned empty response")
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 safe_error = self._sanitize_litellm_exception_text(e, config=config, model=model)
                 logger.warning("[LiteLLM] %s failed: %s", model, safe_error)
                 last_error = RuntimeError(f"{type(e).__name__}: {safe_error}")
@@ -3511,7 +3514,7 @@ class GeminiAnalyzer:
             return result
         except GenerationError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             logger.error("[generate_text] LLM call failed: %s", exc)
             return None
 
@@ -3667,7 +3670,7 @@ class GeminiAnalyzer:
                 return
             try:
                 progress_callback(progress, message)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 logger.debug("[analyzer] progress callback skipped: %s", exc)
 
         code = context.get('code', 'Unknown')
@@ -3959,7 +3962,7 @@ class GeminiAnalyzer:
 
             return result
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             safe_error = self._sanitize_hermes_exception_text(e)
             logger.error("AI 分析 %s(%s) 失败: %s", name, code, safe_error)
             if (
@@ -4145,7 +4148,8 @@ class GeminiAnalyzer:
             def _fmt(v, decimals=2):
                 try:
                     return f"{float(v):.{decimals}f}" if v is not None else 'N/A'
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+                    logger.debug("降级处理（跳过）")
                     return 'N/A'
 
             # 计算布林 %B 位置（0=下轨,0.5=中轨,1=上轨）
@@ -4187,7 +4191,8 @@ class GeminiAnalyzer:
                         _kdj_status = "偏热（J 70-90）"
                     else:
                         _kdj_status = "正常区间"
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+                    logger.debug("降级处理（跳过）")
                     pass
 
             prompt += f"""
@@ -4214,7 +4219,8 @@ class GeminiAnalyzer:
 | D | {_fmt(_kdj_d)} | |
 | **J** | **{_fmt(_kdj_j)}** | **{_kdj_status}** |
 """
-        except Exception as _tech_ext_err:
+        except Exception as _tech_ext_err:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+            logger.debug("降级处理（跳过）: %s", _tech_ext_err)
             pass  # 降级：指标缺失时不影响主分析
 
         # 注入近10日简化K线摘要（帮助LLM识别趋势形态）
@@ -4231,16 +4237,19 @@ class GeminiAnalyzer:
                         _bar_vol   = bar.get('vol_ratio', bar.get('volume_ratio_5d', 'N/A'))
                         try:
                             _bar_pct_s = f"{float(_bar_pct):+.2f}%"
-                        except Exception:
+                        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+                            logger.debug("降级处理（跳过）")
                             _bar_pct_s = 'N/A'
                         try:
                             _bar_vol_s = f"{float(_bar_vol):.2f}x"
-                        except Exception:
+                        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+                            logger.debug("降级处理（跳过）")
                             _bar_vol_s = 'N/A'
                         # 趋势箭头
                         try:
                             _arrow = "↑" if float(_bar_pct) > 0 else ("→" if float(_bar_pct) == 0 else "↓")
-                        except Exception:
+                        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+                            logger.debug("降级处理（跳过）")
                             _arrow = " "
                         _kline_rows.append(f"| {_bar_date} | {_bar_close} | {_arrow}{_bar_pct_s} | {_bar_vol_s} |")
 
@@ -4250,7 +4259,8 @@ class GeminiAnalyzer:
 | 日期 | 收盘价 | 涨跌幅 | 量比 |
 |------|--------|--------|------|
 """ + "\n".join(_kline_rows) + "\n"
-        except Exception as _kline_err:
+        except Exception as _kline_err:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+            logger.debug("降级处理（跳过）: %s", _kline_err)
             pass  # 降级：历史K线缺失时不影响主分析
 
         # 添加实时行情数据（量比、换手率等）
@@ -4626,7 +4636,7 @@ class GeminiAnalyzer:
 
 *(请务必在生成做T交易策略时，以此评分、关键价位和风控红线为首要量化依据；若评分为 0（严禁做T），则不得给出做T建议。)*
 """
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     import logging
                     logging.getLogger(__name__).warning("tao_t_fusion 模块调用失败: %s", e)
 
@@ -5037,7 +5047,7 @@ class GeminiAnalyzer:
     def _validate_analysis_minimal_contract(self, data: Dict[str, Any]) -> None:
         try:
             AnalysisReportSchema.model_validate(data)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             logger.warning(
                 "AnalysisReportSchema validation failed; continuing with raw parser contract: %s",
                 str(exc)[:200],
@@ -5108,7 +5118,7 @@ class GeminiAnalyzer:
             try:
                 _json_str, data = self._extract_analysis_json_object(response_text)
                 self._validate_analysis_minimal_contract(data)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 logger.warning("无法从响应中提取唯一有效 JSON，标记为解析失败: %s", exc)
                 return self._parse_text_response(response_text, code, name)
 

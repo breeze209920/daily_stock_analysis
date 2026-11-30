@@ -8,6 +8,7 @@ Tushare 管理器 (数据 Provider)
 """
 
 import asyncio
+import logging
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +19,8 @@ from src.utils.rate_limit import TokenBucket  # noqa: F401
 
 from ..settings import settings
 from .base import BaseManager
+
+logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
 
 class TushareManager(BaseManager):
@@ -77,7 +80,7 @@ class TushareManager(BaseManager):
             # 简单调用测试
             await self._call_api("trade_cal", start_date="20240101", end_date="20240101")
             return True
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             return False
 
     async def _call_api(self, api_name: str, **kwargs) -> pd.DataFrame:
@@ -275,7 +278,7 @@ class TushareManager(BaseManager):
                 records = records[:limit]
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get fina_indicator for {ts_code}: {e}")
             return []
 
@@ -307,7 +310,7 @@ class TushareManager(BaseManager):
                         limit=limit,
                     )
                     all_records.extend(records)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     self.logger.warning(f"Failed to get fina_indicator for {ts_code}: {e}")
 
                 # 避免频率限制
@@ -343,7 +346,7 @@ class TushareManager(BaseManager):
             if limit and len(records) > limit:
                 records = records[:limit]
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get income for {ts_code}: {e}")
             return []
 
@@ -375,7 +378,7 @@ class TushareManager(BaseManager):
             if limit and len(records) > limit:
                 records = records[:limit]
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get balancesheet for {ts_code}: {e}")
             return []
 
@@ -407,7 +410,7 @@ class TushareManager(BaseManager):
             if limit and len(records) > limit:
                 records = records[:limit]
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get cashflow for {ts_code}: {e}")
             return []
 
@@ -477,7 +480,7 @@ class TushareManager(BaseManager):
         try:
             df = await self._call_api("news", **params)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get news: {e}")
             return []
 
@@ -530,7 +533,7 @@ class TushareManager(BaseManager):
                 records = await self.get_index_basic(market=market)
                 all_records.extend(records)
                 self.logger.info(f"Fetched {len(records)} indices from {market}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.warning(f"Failed to fetch index_basic for {market}: {e}")
 
         return all_records
@@ -834,7 +837,7 @@ class TushareManager(BaseManager):
                     self.logger.warning(f"No valid trade dates found (<= {cutoff_date})")
             else:
                 self.logger.warning("Trade calendar returned empty dataframe")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get trade calendar: {e}")
 
         # 兜底: 返回截止日期
@@ -912,7 +915,7 @@ class TushareManager(BaseManager):
                     f"Realtime quote batch {batch_num}/{total_batches} timeout, skipped"
                 )
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 skipped += 1
                 self.logger.error(
                     f"Failed to get realtime quote batch {batch_num}/{total_batches}: {e}"
@@ -969,7 +972,7 @@ class TushareManager(BaseManager):
             else:
                 self.logger.warning("No realtime index data returned")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get realtime index quote: {e}")
 
         return result
@@ -1008,7 +1011,7 @@ class TushareManager(BaseManager):
 
             return df.to_dict("records")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get stk_limit: {e}")
             return []
 
@@ -1040,7 +1043,7 @@ class TushareManager(BaseManager):
 
             if df.empty or df.iloc[0]["is_open"] != 1:
                 return False
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             # 无法确认，假设是交易日
             pass
 

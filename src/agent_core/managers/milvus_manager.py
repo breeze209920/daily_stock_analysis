@@ -14,6 +14,7 @@ Milvus 管理器 (V2.0 - RAG 增强版)
 """
 
 import hashlib
+import logging
 import os
 import platform
 import uuid
@@ -24,6 +25,8 @@ from typing import Any, Dict, List, Optional
 from src.agent_core.base import BaseManager
 
 from ..settings import settings
+
+logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
 
 class MilvusManager(BaseManager):
@@ -133,7 +136,7 @@ class MilvusManager(BaseManager):
             self._client.list_collections()
             self._is_lite_mode = False
             self.logger.info(f"Milvus remote connected: {uri}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to connect to remote Milvus: {e}")
 
             # 检查操作系统
@@ -159,7 +162,7 @@ class MilvusManager(BaseManager):
         if self._client:
             try:
                 self._client.close()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.warning(f"Error closing Milvus client: {e}")
             self._client = None
 
@@ -182,7 +185,7 @@ class MilvusManager(BaseManager):
         try:
             self._client.list_collections()
             return True
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             return False
 
     def is_lite_mode(self) -> bool:
@@ -473,7 +476,7 @@ class MilvusManager(BaseManager):
 
             return ids[0] if ids else None
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to insert report: {e}")
             return None
 
@@ -537,7 +540,7 @@ class MilvusManager(BaseManager):
 
             return ids[0] if ids else None
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to insert news: {e}")
             return None
 

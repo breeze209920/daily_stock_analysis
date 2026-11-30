@@ -161,7 +161,7 @@ class RedisCache(CacheBackend):
 
             self._hits += 1
             return json.loads(value)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             logger.error(f"Redis cache get error: {e}")
             self._misses += 1
             return None
@@ -175,7 +175,7 @@ class RedisCache(CacheBackend):
                 ttl,
                 json.dumps(value, ensure_ascii=False),
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             logger.error(f"Redis cache set error: {e}")
 
     async def delete(self, key: str) -> None:
@@ -183,7 +183,7 @@ class RedisCache(CacheBackend):
 
         try:
             await redis.delete(self._make_key(key))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             logger.error(f"Redis cache delete error: {e}")
 
     async def clear(self) -> None:
@@ -201,7 +201,7 @@ class RedisCache(CacheBackend):
 
             self._hits = 0
             self._misses = 0
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             logger.error(f"Redis cache clear error: {e}")
 
     async def stats(self) -> Dict[str, Any]:

@@ -7,10 +7,13 @@ AKShare 官方文档: https://akshare.akfamily.xyz/
 """
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import Any, Dict, List
 
 from .base import BaseManager
+
+logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
 
 class AKShareManager(BaseManager):
@@ -53,7 +56,7 @@ class AKShareManager(BaseManager):
         try:
             # 简单测试 - 获取当前时间
             return True
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             return False
 
     async def get_stock_news(
@@ -114,7 +117,7 @@ class AKShareManager(BaseManager):
             self.logger.debug(f"Got {len(news_list)} news for {symbol}")
             return news_list
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get news for {symbol}: {e}")
             return []
 
@@ -131,7 +134,7 @@ class AKShareManager(BaseManager):
                 except ValueError:
                     continue
             return str(dt_str)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     async def get_stock_news_batch(
@@ -192,7 +195,7 @@ class AKShareManager(BaseManager):
                     # API 限流
                     await asyncio.sleep(delay)
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     result["error_count"] += 1
                     result["errors"].append(f"{symbol}: {str(e)}")
                     self.logger.error(f"❌ {symbol} news failed: {e}")

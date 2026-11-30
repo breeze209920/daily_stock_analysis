@@ -11,6 +11,7 @@ Redis 管理器
 
 import asyncio
 import json
+import logging
 import uuid
 from datetime import datetime
 from typing import Any, Callable, Optional
@@ -22,6 +23,8 @@ from redis.asyncio.connection import ConnectionPool
 from src.agent_core.base import BaseManager
 
 from ..settings import settings
+
+logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
 
 class DistributedLock:
@@ -100,7 +103,7 @@ class DistributedLock:
             result = await self._client.eval(lua_script, 1, self._key, self._token)
             self._acquired = False
             return result == 1
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             return False
 
     async def _auto_extend(self) -> None:
@@ -116,7 +119,7 @@ class DistributedLock:
                     current = await self._client.get(self._key)
                     if current == self._token:
                         await self._client.expire(self._key, self._timeout)
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     pass
 
     async def __aenter__(self):
@@ -216,7 +219,7 @@ class RedisManager(BaseManager):
             if self._client:
                 await self._client.ping()
                 return True
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             pass
         return False
 

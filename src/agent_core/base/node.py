@@ -299,7 +299,7 @@ class BaseNode(ABC):
                     ttl=self.HEARTBEAT_TTL,
                 )
                 self.logger.debug(f"Heartbeat sent: {self.node_id}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.error(f"Heartbeat failed: {e}")
 
             await asyncio.sleep(self.HEARTBEAT_INTERVAL)
@@ -317,7 +317,7 @@ class BaseNode(ABC):
                     self.logger.info(f"Node Gracefully Offline: {self.node_id}")
                 else:
                     self.logger.warning(f"Node heartbeat key not found: {self.node_id}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.error(f"Failed to unregister node: {e}")
 
     def get_node_info(self) -> NodeInfo:

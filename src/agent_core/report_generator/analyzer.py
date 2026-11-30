@@ -646,7 +646,7 @@ class EventAnalyzer:
 
             self.logger.info(f"[{trace_id}] LLM增强分析完成: {len(items)} events")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"[{trace_id}] LLM importance analysis failed: {e}")
             # 已经有规则打分，不需要降级
 
@@ -705,7 +705,7 @@ class EventAnalyzer:
                     else:
                         self.logger.warning(f"[{trace_id}] 重生成仍相似({new_similarity:.0%}): {item.title[:20]}...")
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.error(f"[{trace_id}] 重生成 impact 失败: {e}")
 
     def _events_to_filtered(self, events: List[Dict[str, Any]]) -> List[FilteredEvent]:
@@ -825,7 +825,7 @@ class EventAnalyzer:
 
             return summary[:200]  # 限制长度
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"[{trace_id}] Generate section summary failed: {e}")
             # 降级：返回第一条标题
             return items[0].title if items else ""
@@ -891,7 +891,7 @@ class EventAnalyzer:
 
             return overview.strip()[:300]
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"[{trace_id}] Generate overview failed: {e}")
             # 降级
             top_items = []

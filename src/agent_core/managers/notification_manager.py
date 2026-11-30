@@ -92,7 +92,7 @@ class NotificationManager(BaseManager):
 
         try:
             return await asyncio.to_thread(self._send_via_dsa, content)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Error sending markdown via DSA: {e}")
             return False
 
@@ -103,7 +103,7 @@ class NotificationManager(BaseManager):
 
         try:
             return await asyncio.to_thread(self._send_via_dsa, content)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Error sending text via DSA: {e}")
             return False
 

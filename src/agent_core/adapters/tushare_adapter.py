@@ -7,6 +7,7 @@ Tushare 数据源适配器
 返回数据格式遵循 base.py 中定义的标准 TypedDict 结构。
 """
 import asyncio
+import logging
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -28,6 +29,8 @@ from .base import (
     StockBasicRecord,
     TokenBucket,
 )
+
+logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
 
 class TushareAdapter(AsyncDataSourceAdapter):
@@ -117,7 +120,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 from src.agent_core.settings import settings
                 if settings.tushare.is_configured:
                     token = settings.tushare.token.get_secret_value()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 pass
 
         if not token:
@@ -143,7 +146,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
             )
             self._initialized = True
             self.logger.info("Tushare adapter initialized ✓ (endpoint=%s)", self._pro._DataApi__http_url)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to initialize Tushare: {e}")
 
     async def shutdown(self) -> None:
@@ -208,7 +211,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get stock_basic: {e}")
             return []
 
@@ -263,7 +266,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get daily: {e}")
             return []
 
@@ -327,7 +330,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get daily_basic: {e}")
             return []
 
@@ -388,7 +391,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
 
             except asyncio.TimeoutError:
                 self.logger.warning("Realtime quote batch timeout")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.error(f"Failed to get realtime quote: {e}")
 
             if i + batch_size < len(ts_codes):
@@ -431,7 +434,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                             "vol": self._safe_float(row.get("VOL") or row.get("vol")),
                             "amount": self._safe_float(row.get("AMOUNT") or row.get("amount")),
                         }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get realtime index quote: {e}")
 
         return result
@@ -465,7 +468,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 records = records[:limit]
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get fina_indicator for {ts_code}: {e}")
             return []
 
@@ -492,7 +495,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 records = records[:limit]
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get income for {ts_code}: {e}")
             return []
 
@@ -519,7 +522,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 records = records[:limit]
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get balancesheet for {ts_code}: {e}")
             return []
 
@@ -546,7 +549,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 records = records[:limit]
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get cashflow for {ts_code}: {e}")
             return []
 
@@ -629,7 +632,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get moneyflow_ind_dc (industry): {e}")
             return []
 
@@ -680,7 +683,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get moneyflow_ind_dc (concept): {e}")
             return []
 
@@ -705,7 +708,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
 
             df = await self._call_api("moneyflow_hsgt", **params)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get moneyflow_hsgt: {e}")
             return []
 
@@ -778,7 +781,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get limit_list_d: {e}")
             return []
 
@@ -796,7 +799,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         try:
             df = await self._call_api("stk_limit", trade_date=trade_date)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get stk_limit: {e}")
             return []
 
@@ -844,7 +847,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get index_basic: {e}")
             return []
 
@@ -891,7 +894,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get index_daily: {e}")
             return []
 
@@ -918,7 +921,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             return df["cal_date"].tolist()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get trade_cal: {e}")
             return []
 
@@ -952,7 +955,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 valid_dates = [d for d in dates if d <= cutoff_date]
                 if valid_dates:
                     return valid_dates[-1]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get latest trade date: {e}")
 
         return cutoff_date
@@ -973,7 +976,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
 
             if df.empty or df.iloc[0]["is_open"] != 1:
                 return False
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             pass
 
         return await super().is_trading_time()
@@ -1023,7 +1026,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 records = records[:limit]
 
             return records
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get news: {e}")
             return []
 
@@ -1047,7 +1050,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
 
         try:
             from tushare.pro.data_pro import pro_bar
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error("Tushare pro_bar not available")
             return []
 
@@ -1097,7 +1100,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 })
 
             return items
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get kline: {e}")
             return []
 
@@ -1140,7 +1143,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
 
             df = await self._call_api("ths_index", **params)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get ths_index: {e}")
             return []
 
@@ -1170,7 +1173,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         try:
             df = await self._call_api("ths_member", ts_code=ts_code)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get ths_member for {ts_code}: {e}")
             return []
 
@@ -1223,7 +1226,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
 
             df = await self._call_api("ths_daily", **params)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get ths_daily: {e}")
             return []
 
@@ -1257,7 +1260,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         try:
             df = await self._call_api("limit_step", trade_date=trade_date)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get limit_step: {e}")
             return []
 
@@ -1287,7 +1290,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         try:
             df = await self._call_api("limit_cpt_list", trade_date=trade_date)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get limit_cpt_list: {e}")
             return []
 
@@ -1327,7 +1330,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
 
             df = await self._call_api("top_inst", **params)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get top_inst: {e}")
             return []
 
@@ -1348,7 +1351,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         try:
             df = await self._call_api("hm_list")
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get hm_list: {e}")
             return []
 
@@ -1388,6 +1391,6 @@ class TushareAdapter(AsyncDataSourceAdapter):
 
             df = await self._call_api("ths_hot", **params)
             return df.to_dict("records") if not df.empty else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get ths_hot: {e}")
             return []

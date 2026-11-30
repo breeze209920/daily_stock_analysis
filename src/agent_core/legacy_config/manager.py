@@ -103,7 +103,7 @@ class ConfigManager:
                 module_name = yaml_file.stem
                 self._load_file(yaml_file, module_name)
                 count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 logger.error(f"Failed to load config {yaml_file}: {e}")
 
         # 也加载 .yml 扩展名的文件
@@ -113,7 +113,7 @@ class ConfigManager:
                 if module_name not in self._config:  # 避免重复
                     self._load_file(yaml_file, module_name)
                     count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 logger.error(f"Failed to load config {yaml_file}: {e}")
 
         logger.info(f"Loaded {count} config files from {self._config_dir}")

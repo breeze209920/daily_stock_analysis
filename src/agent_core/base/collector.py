@@ -85,7 +85,7 @@ class BaseCollector(ScheduledJob):
                 end_date=end_date,
             )
             return sorted(trade_dates) if trade_dates else []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.warning(f"Failed to get trade calendar: {e}, falling back to weekdays")
             # 降级：生成工作日列表（排除周末）
             dates = []
@@ -286,7 +286,7 @@ class BaseCollector(ScheduledJob):
                     # 清除该项的失败记录（如果有）
                     await self._clear_failure(item_id)
                     return {"item_id": item_id, "success": True, "result": result}
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     self.logger.warning(f"Failed to collect {item_id}: {e}")
                     # 记录失败
                     await self._record_failure(item_id, str(e))
@@ -368,7 +368,7 @@ class BaseCollector(ScheduledJob):
             await collection.create_index([("collector", 1), ("item_id", 1)], unique=True)
             await collection.create_index("created_at")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to record failure for {item_id}: {e}")
 
     async def _get_pending_failures(
@@ -399,7 +399,7 @@ class BaseCollector(ScheduledJob):
 
             return await cursor.to_list(None)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to get pending failures: {e}")
             return []
 
@@ -418,7 +418,7 @@ class BaseCollector(ScheduledJob):
                 "collector": self.name,
                 "item_id": item_id,
             })
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to clear failure for {item_id}: {e}")
 
             return 0

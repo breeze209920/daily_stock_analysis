@@ -60,7 +60,8 @@ class DataSourceManager(BaseManager):
         tushare_configured = False
         try:
             tushare_configured = settings.tushare.is_configured
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
+            logger.debug("降级处理（跳过）")
             pass
 
         # 按优先级添加适配器
@@ -93,7 +94,7 @@ class DataSourceManager(BaseManager):
                 else:
                     self.logger.warning(f"Adapter {adapter.name} not available")
                     await adapter.shutdown()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.error(f"Failed to initialize {adapter_cls.__name__}: {e}")
 
         # 按优先级排序 (高优先级在前)
@@ -107,7 +108,7 @@ class DataSourceManager(BaseManager):
         for adapter in self._adapters:
             try:
                 await adapter.shutdown()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.error(f"Error shutting down {adapter.name}: {e}")
 
         self._adapters.clear()
@@ -178,7 +179,7 @@ class DataSourceManager(BaseManager):
                             return result, adapter.name
                     else:
                         return result, adapter.name
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                 self.logger.warning(f"{adapter.name}.{method_name} failed: {e}")
                 continue
 
