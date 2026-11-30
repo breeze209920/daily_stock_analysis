@@ -51,6 +51,9 @@
   --font-size-2xl:        18px;     /* 页面/面板 H3 */
   --font-size-3xl:        20px;     /* 页面 H2 */
 
+  /* 等宽字体栈（全站唯一 mono token，模板与页面样式统一引用） */
+  --font-mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+
   /* 字重 */
   --font-weight-regular:  400;
   --font-weight-medium:   500;     /* 卡片标题、按钮 */
@@ -124,12 +127,16 @@
      新增 token 请加到上方 FOUNDATION 段，不要在这里追加。
      ===================================================================== */
 
-  /* Typography (font-family 等基础属性，浏览器仍读取) */
+  /* Typography (font-family 等基础属性，浏览器仍读取)
+     全站唯一 sans 栈：中文回退显式声明，避免交给系统默认。 */
   font-family:
     "SF Pro Display",
     "Segoe UI",
     system-ui,
     -apple-system,
+    "PingFang SC",
+    "Microsoft YaHei",
+    "Noto Sans SC",
     sans-serif;
   line-height: 1.5;
   font-weight: 400;
@@ -2947,7 +2954,7 @@ textarea {
 }
 .backtest-metric-row .value {
   font-size: 0.9375rem;
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-weight: 600;
   color: hsl(var(--foreground));
 }
@@ -2974,7 +2981,7 @@ textarea {
   border: 1px solid var(--backtest-border-dim);
   background: hsl(var(--elevated));
   font-size: 0.8125rem;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 .backtest-summary .label {
   color: var(--text-secondary-text);
@@ -3126,12 +3133,12 @@ textarea {
 }
 
 .backtest-table-code {
-  font-family: monospace;
+  font-family: var(--font-mono);
   color: hsl(var(--primary));
 }
 
 .backtest-table-return {
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .backtest-table-row {

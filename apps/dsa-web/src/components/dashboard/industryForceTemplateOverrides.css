@@ -10,18 +10,10 @@
   --text-soft: #a8b8c9;
   --muted: #8798ab;
   --muted-2: #72859a;
-  font-family: "SF Pro Display", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* 字体继承全局 :root sans 栈（index.css），不再重复声明第三套字体栈 */
   font-size: var(--ifx-font-body);
   font-weight: 400;
-}
-
-.ifx-template .topbar {
-  min-height: 76px;
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.ifx-template {
+  /* 布局覆盖（原为文件后段重复的 .ifx-template 声明，合并至此） */
   height: auto;
   min-height: 0;
   overflow: visible;
@@ -29,6 +21,12 @@
 
 .ifx-template:not(.is-embed) {
   min-height: 100vh;
+}
+
+.ifx-template .topbar {
+  min-height: 76px;
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 
 .ifx-template .page-frame {

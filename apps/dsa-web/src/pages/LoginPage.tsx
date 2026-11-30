@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useState, useEffect } from 'react';
 import { motion, useMotionValue, useTransform, useSpring } from "framer-motion";
+import './LoginPage.css';
 import {
   Check,
   ClipboardPaste,
@@ -681,14 +682,6 @@ const LoginPage: React.FC = () => {
           </div>
         </motion.div>
       </div>
-
-      <style dangerouslySetInnerHTML={{ __html: `
-        @keyframes shimmer {
-          100% {
-            transform: translateX(100%);
-          }
-        }
-      `}} />
     </div>
   );
 };

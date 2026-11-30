@@ -132,7 +132,7 @@ export const DebugConsole: React.FC = () => {
           </div>
           <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: '10px' }}>
             {logs.map((log, i) => (
-              <div key={i} style={{ 
+              <div key={`${log.timestamp}-${i}`} style={{
                 marginBottom: '8px', 
                 paddingBottom: '8px',
                 borderBottom: '1px solid #333',

@@ -100,11 +100,15 @@ export function useActivityTracker(): {
   useEffect(() => {
     if (!isAuthed) return;
     const onHide = () => void flush();
-    window.addEventListener('pagehide', onHide);
-    document.addEventListener('visibilitychange', () => {
+    const onVisibility = () => {
       if (document.visibilityState === 'hidden') void flush();
-    });
-    return () => window.removeEventListener('pagehide', onHide);
+    };
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [isAuthed, flush]);
 
   return { track };

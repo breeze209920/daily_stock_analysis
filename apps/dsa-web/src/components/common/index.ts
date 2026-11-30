@@ -31,7 +31,6 @@ export * from '../layout/Shell';
 export * from '../layout/SidebarNav';
 export * from '../theme/ThemeProvider';
 export * from '../theme/ThemeToggle';
-export * from './ParticleBackground';
 export * from './GlobalAlertModal';
 export * from './GlobalTaskWatcher';
 export * from './ErrorBoundary';

@@ -4,9 +4,8 @@ import { useT0Store } from '../stores/t0Store';
 import { Bot, RefreshCw, ShieldCheck, ChevronRight, Terminal, Activity, TrendingUp, Shield, Send, Crosshair, PlaySquare, Play } from 'lucide-react';
 import clsx from 'clsx';
 import { motion, AnimatePresence } from 'framer-motion';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { RobotKLineChart } from '../components/robot/RobotKLineChart';
+import { GfmMarkdown } from '../components/report/GfmMarkdown';
 import apiClient from '../api';
 import { uiText } from '../i18n/translate';
 
@@ -442,9 +441,7 @@ export const RobotDashboardPage: React.FC = () => {
                 <div className="p-4">
                   <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2"><Bot className="w-4 h-4 text-blue-500"/> {uiText('auto.pages.326')}</h3>
                   <div className="prose prose-sm prose-slate dark:prose-invert max-w-none prose-headings:font-bold prose-h3:text-sm prose-a:text-blue-500 bg-slate-50 dark:bg-slate-900/30 p-5 rounded-xl border border-slate-100 dark:border-slate-800 text-sm leading-relaxed">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {selectedStock.cot_markdown || uiText('auto.pages.327')}
-                    </ReactMarkdown>
+                    <GfmMarkdown content={selectedStock.cot_markdown || uiText('auto.pages.327')} />
                   </div>
                 </div>
               </div>
@@ -457,8 +454,8 @@ export const RobotDashboardPage: React.FC = () => {
                 
                 <div className="flex-1 overflow-auto p-4 space-y-4">
                   {chatMessages.map((msg, i) => (
-                    <motion.div 
-                      key={i} 
+                    <motion.div
+                      key={`${msg.role}-${i}`}
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       className={clsx(
@@ -474,9 +471,7 @@ export const RobotDashboardPage: React.FC = () => {
                           : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-tl-sm"
                       )}>
                         <div className="prose prose-sm dark:prose-invert">
-                          <ReactMarkdown>
-                            {msg.text}
-                          </ReactMarkdown>
+                          <GfmMarkdown content={msg.text} />
                         </div>
                       </div>
                     </motion.div>

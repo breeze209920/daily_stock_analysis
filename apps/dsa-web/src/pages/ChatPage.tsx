@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { GfmMarkdown } from '../components/report/GfmMarkdown';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { agentApi } from '../api/agent';
@@ -811,7 +810,7 @@ const ChatPage: React.FC = () => {
         }
         return (
           <div
-            key={idx}
+            key={`${idx}-${step.type}-${step.stage ?? ''}-${step.step ?? ''}`}
             className={cn('chat-progress-item', statusClass)}
           >
             <span className={cn('chat-progress-dot', iconClass)} />
@@ -1146,9 +1145,9 @@ const ChatPage: React.FC = () => {
                   )}
                   action={(
                     <div className="flex max-w-lg flex-wrap justify-center gap-2">
-                      {quickQuestions.map((q, i) => (
+                      {quickQuestions.map((q) => (
                         <button
-                          key={i}
+                          key={q.label}
                           onClick={() => handleQuickQuestion(q)}
                           className="quick-question-btn"
                         >
@@ -1209,9 +1208,7 @@ const ChatPage: React.FC = () => {
                     {msg.role === 'assistant' ? (
                       <div className="flex flex-col">
                         <div className="chat-prose">
-                          <Markdown remarkPlugins={[remarkGfm]}>
-                            {msg.content}
-                          </Markdown>
+                          <GfmMarkdown content={msg.content} />
                         </div>
                         <div className="chat-message-actions">
                           <button

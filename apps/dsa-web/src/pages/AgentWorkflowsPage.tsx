@@ -2,8 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Play, Loader2, AlertCircle, FileText, CheckCircle2 } from 'lucide-react';
 import { agentApi } from '../api/agent';
 import { Button, Input, InlineAlert, Badge } from '../components/common';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { GfmMarkdown } from '../components/report/GfmMarkdown';
 import { uiText } from '../i18n/translate';
 
 interface WorkflowOption {
@@ -243,7 +242,7 @@ export function AgentWorkflowsPage() {
                 {uiText('auto.pages.121')}
               </h3>
               <div className="prose prose-sm sm:prose-base dark:prose-invert max-w-none">
-                <Markdown remarkPlugins={[remarkGfm]}>{finalReport}</Markdown>
+                <GfmMarkdown content={finalReport} />
               </div>
             </div>
           )}

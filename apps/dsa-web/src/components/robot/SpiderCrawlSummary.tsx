@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, BrainCircuit, RefreshCw, ShieldCheck, Target, X } from 'lucide-react';
 import './SpiderCrawlSummary.css';
 import { uiText } from '../../i18n/translate';
+import apiClient from '../../api';
 
 interface OrbitAnalysis {
   stock: {
@@ -126,15 +127,16 @@ export const SpiderCrawlSummary: React.FC<SpiderCrawlSummaryProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/orbit/api/analysis/${encodeURIComponent(code)}`, {
-        headers: { Accept: 'application/json' },
-        cache: 'no-store',
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.json() as { data: OrbitAnalysis };
+      // `/orbit/api/` 为历史遗留网关前缀（其余 api 模块不使用），
+      // 路径保持不变以兼容网关路由，传输层统一走 apiClient
+      // （带 X-Device-Machine-Code 头、超时与网络重试框架）。
+      const body = await apiClient.get<{ data: OrbitAnalysis }>(
+        `/orbit/api/analysis/${encodeURIComponent(code)}`,
+        { headers: { Accept: 'application/json' } },
+      );
       if (requestSequenceRef.current !== sequence) return;
-      summaryCache.set(code, body.data);
-      setData(body.data);
+      summaryCache.set(code, body.data.data);
+      setData(body.data.data);
     } catch (reason) {
       if (requestSequenceRef.current !== sequence) return;
       setError(reason instanceof Error ? reason.message : '全页分析数据暂不可用');

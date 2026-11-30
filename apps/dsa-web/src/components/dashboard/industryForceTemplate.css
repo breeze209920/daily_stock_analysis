@@ -22,7 +22,8 @@
   --cyan-soft: rgba(88, 183, 245, 0.12);
   --flat: #8290a3;
   --shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
-  --mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+  /* mono 统一引用全局 token（index.css :root 定义）；sans 为模板域设计字体，含中文回退 */
+  --mono: var(--font-mono, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace);
   --sans: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
 }
 

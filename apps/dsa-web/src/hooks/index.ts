@@ -13,7 +13,6 @@ export type {
 } from './useTaskStream';
 
 export { useMarketColor } from './useMarketColor';
-export { useMarketReview } from './useMarketReview';
 export { useMobileUpdate } from './useMobileUpdate';
 export type { MobileUpdateState } from './useMobileUpdate';
 export { useStockBarTechnicalData } from './useStockBarTechnicalData';

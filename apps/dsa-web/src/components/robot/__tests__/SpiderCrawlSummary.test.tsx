@@ -5,7 +5,13 @@ import {
   SpiderCrawlSummary,
 } from '../SpiderCrawlSummary';
 
-let fetchMock: ReturnType<typeof vi.fn>;
+vi.mock('../../../api', () => ({
+  default: { get: vi.fn() },
+}));
+
+import apiClient from '../../../api';
+
+const getMock = vi.mocked(apiClient.get);
 
 const analysis = {
   stock: {
@@ -40,17 +46,13 @@ const analysis = {
 describe('SpiderCrawlSummary', () => {
   beforeEach(() => {
     clearSpiderSummaryCache();
-    fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ data: analysis }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    getMock.mockReset();
+    getMock.mockResolvedValue({ data: { data: analysis } });
   });
 
   afterEach(() => {
     cleanup();
     clearSpiderSummaryCache();
-    vi.unstubAllGlobals();
   });
 
   it('restores the last full-page result immediately after remount', async () => {
@@ -62,8 +64,18 @@ describe('SpiderCrawlSummary', () => {
 
     expect(screen.getByText('华谊集团 · 区间观察')).toBeInTheDocument();
     expect(screen.getByText(/支撑 7.79/)).toBeInTheDocument();
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByText('华谊集团 · 区间观察')).toBeInTheDocument());
+  });
+
+  it('requests the full-page analysis through the unified api client', async () => {
+    render(<SpiderCrawlSummary stockCode="600623" />);
+
+    await waitFor(() => expect(getMock).toHaveBeenCalled());
+    expect(getMock).toHaveBeenCalledWith(
+      '/orbit/api/analysis/600623',
+      expect.objectContaining({ headers: { Accept: 'application/json' } }),
+    );
   });
 
   it('offers an explicit close action for the persistent result', async () => {

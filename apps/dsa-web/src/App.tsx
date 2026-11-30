@@ -147,6 +147,8 @@ const AppContent: React.FC = () => {
   return (
     <ReasoningHubProvider>
       <Routes>
+        {/* 独立预览页：不在 Shell 布局内渲染，用于势力图模板的隔离预览/联调，
+            日常入口从主布局页面进入，此路由仅供开发与视觉验收使用。 */}
         <Route path="/force-map-preview" element={<ForceMapPreviewPage />} />
         <Route
           element={(

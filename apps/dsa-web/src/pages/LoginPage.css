@@ -1,0 +1,8 @@
+/* LoginPage 专属动画：从组件内 dangerouslySetInnerHTML <style> 迁出，
+   避免每次渲染重复注入全局 <style> 节点。供 Tailwind 任意值动画
+   animate-[shimmer_1.5s_infinite] 使用。 */
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
