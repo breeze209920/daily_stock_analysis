@@ -210,6 +210,7 @@ const fieldTitleMap: Record<string, string> = {
   BACKTEST_MIN_AGE_DAYS: '回测最小历史天数',
   BACKTEST_ENGINE_VERSION: '回测引擎版本',
   BACKTEST_NEUTRAL_BAND_PCT: '回测中性区间阈值（%）',
+  FORECAST_ENGINE_MODE: '次日预测口径',
 };
 
 const fieldDescriptionMap: Record<string, string> = {
@@ -375,9 +376,15 @@ const fieldDescriptionMap: Record<string, string> = {
   BACKTEST_MIN_AGE_DAYS: '仅回测早于该天数的分析记录。',
   BACKTEST_ENGINE_VERSION: '回测引擎版本标识，用于区分结果版本。',
   BACKTEST_NEUTRAL_BAND_PCT: '中性区间阈值百分比，例如 2 表示 -2%~+2%。',
+  FORECAST_ENGINE_MODE: '次日预测只使用这里选中的一种口径：Kronos 面板、本地确定性引擎或随机游走基线。选中的口径不可用时直接报错，不再自动改用其他口径。',
 };
 
 const fieldOptionLabelMap: Record<string, Record<string, string>> = {
+  FORECAST_ENGINE_MODE: {
+    kronos: 'Kronos 面板',
+    engine: '本地引擎',
+    random: '随机游走',
+  },
   NEWS_STRATEGY_PROFILE: {
     ultra_short: '超短线（1天）',
     short: '短期（3天）',
@@ -456,6 +463,11 @@ const fieldOptionLabelMap: Record<string, Record<string, string>> = {
 };
 
 const fieldOptionLabelMapEn: Record<string, Record<string, string>> = {
+  FORECAST_ENGINE_MODE: {
+    kronos: 'Kronos panel',
+    engine: 'Local engine',
+    random: 'Random walk',
+  },
   NEWS_STRATEGY_PROFILE: {
     ultra_short: 'Ultra short (1 day)',
     short: 'Short (3 days)',

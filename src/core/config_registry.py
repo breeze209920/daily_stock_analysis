@@ -389,6 +389,8 @@ WEB_SETTINGS_HIDDEN_FROM_UI = {
     'STOCK_PLATFORM_ADMIN_BRIDGE_TOKEN',
     'STOCK_PLATFORM_HEARTBEAT_REPORT_INTERVAL_SECONDS',
     'STOCK_PLATFORM_LICENSE_STATUS_CACHE_SECONDS',
+    'STOCK_PLATFORM_MONITOR_API_URL',
+    'STOCK_PLATFORM_MONITOR_API_KEY',
     'STOCK_PLATFORM_USER_DB_CACHE_SIZE',
     # 盘中台账、公共池行情窗口、次日预测/概率与评分校准的进程级调参键（.env 管理，不进 Web 设置页）
     'INTRADAY_MARKET_STATS_TTL_SECONDS',
@@ -1557,6 +1559,32 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "examples": [
             "ENABLE_CHIP_DISTRIBUTION=true",
             "ENABLE_CHIP_DISTRIBUTION=false",
+        ],
+        "docs": [
+            {
+                "label": "完整指南：数据源配置",
+                "href": "https://github.com/ZhuLinsen/daily_stock_analysis/blob/main/docs/full-guide.md#数据源配置",
+            },
+        ],
+        "warning_codes": ["cloud_deployments_may_disable"],
+    },
+    "AKSHARE_CHIP_REMOTE_ENABLED": {
+        "title": "Enable Remote Chip Distribution API",
+        "description": "Enable ak.stock_cyq_em remote chip API. Disabled by default because py_mini_racer(V8) can crash the API process; local K-line CYQ estimation is used instead.",
+        "category": "data_source",
+        "data_type": "boolean",
+        "ui_control": "switch",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": "false",
+        "options": [],
+        "validation": {},
+        "display_order": 24,
+        "help_key": "settings.data_source.AKSHARE_CHIP_REMOTE_ENABLED",
+        "examples": [
+            "AKSHARE_CHIP_REMOTE_ENABLED=false",
+            "AKSHARE_CHIP_REMOTE_ENABLED=true",
         ],
         "docs": [
             {
@@ -3315,6 +3343,37 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
             },
         ],
         "warning_codes": ["reserved_flag"],
+    },
+    "FORECAST_ENGINE_MODE": {
+        "title": "Next-day Forecast Engine",
+        "description": "Single active forecast engine for all next-day prediction paths. kronos = Kronos panel, engine = local deterministic engine, random = EWMA random-walk baseline. The selected engine is strict: failures are reported instead of silently falling back to another engine.",
+        "category": "system",
+        "data_type": "string",
+        "ui_control": "select",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": "kronos",
+        "options": [
+            {"label": "Kronos", "value": "kronos"},
+            {"label": "Local engine", "value": "engine"},
+            {"label": "Random walk", "value": "random"},
+        ],
+        "validation": {"enum": ["kronos", "engine", "random"]},
+        "display_order": 5,
+        "help_key": "settings.system.FORECAST_ENGINE_MODE",
+        "examples": [
+            "FORECAST_ENGINE_MODE=kronos",
+            "FORECAST_ENGINE_MODE=engine",
+            "FORECAST_ENGINE_MODE=random",
+        ],
+        "docs": [
+            {
+                "label": "完整指南：次日四价交易规则",
+                "href": "https://github.com/ZhuLinsen/daily_stock_analysis/blob/main/docs/next-day-four-price-trading-rules.md",
+            },
+        ],
+        "warning_codes": [],
     },
     "SCHEDULE_TIME": {
         "title": "Schedule Time",

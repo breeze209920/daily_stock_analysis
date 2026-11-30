@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import useSWR from 'swr';
-import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, Target, MoreHorizontal } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, TrendingUp, TrendingDown, Info, Target, MoreHorizontal } from 'lucide-react';
 import { analysisApi } from '../../api/analysis';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { jiayiScoreApi } from '../../api/jiayiScore';
@@ -311,10 +311,11 @@ const MODEL_OPTIONS = [
   { value: 'kronos-base',  label: 'Kronos-base（102M 精准）' },
 ];
 
-/** 预测来源分层徽标：AI 大模型 / 本系统引擎 / 最简兜底 */
+/** 预测来源分层徽标：AI 大模型 / 本系统引擎 / 随机游走 / 最简兜底 */
 const TIER_META: Record<string, { label: string; className: string }> = {
   kronos: { label: 'AI 预测', className: 'bg-blue-500/10 text-blue-500 border-blue-500/25' },
   engine: { label: '本系统引擎', className: 'bg-forecast/10 text-forecast border-forecast/25' },
+  random: { label: '随机游走', className: 'bg-purple-500/10 text-purple-500 border-purple-500/25' },
   fallback: { label: '兜底', className: 'bg-gray-500/10 text-gray-500 border-gray-500/25' },
 };
 
@@ -476,7 +477,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     () => initialAiJudgment || cachedForecast?.aiJudgment || null,
   );
   const [showAdv,      setShowAdv]      = useState(false);
-  const [showT0,       setShowT0]       = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMobile,     setIsMobile]     = useState(window.innerWidth < 768);
   const [chartHeight,  setChartHeight]  = useState(window.innerWidth < 768 ? 450 : 600);
@@ -624,7 +624,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     if (!stockCode) return;
     let cancelled = false;
     let revalidateTimer: number | undefined;
-    const params = { periods: ['day'] as KLinePeriod[], withAnnotations: false, fast: true };
+    const params = { periods: ['day'] as KLinePeriod[], withAnnotations: false, fast: true, fullHistory: true };
     const cached = klineApi.getCachedMultiPeriodKLine(stockCode, params);
     const cachedBars = cached?.periods?.find((item) => item.period === 'day')?.bars;
     if (cachedBars?.length) {
@@ -1200,7 +1200,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
    * 只有 kronos 才是「Kronos 模型」口径；降级档不能冒用这个名号。老载荷缺该字段时按
    * Kronos 处理（与面板标题栏档位徽标「缺字段即不显示」之前的既有行为一致）。
    */
-  const liveForecastIsKronos = data?.engineTier !== 'engine' && data?.engineTier !== 'fallback';
+  const liveForecastIsKronos =
+    data?.engineTier !== 'engine' && data?.engineTier !== 'fallback' && data?.engineTier !== 'random';
 
   /**
    * 「甲乙综合评分」卡片旁边再给一组 Kronos 四价。
@@ -1339,8 +1340,11 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   );
 
   // 计算 MA5 核心策略状态 (如果是分时图则不计算 MA5 策略状态，因为 MA5 策略基于日线)
+  // 日线历史优先取更完整的一份：预测响应自带的 historicalData 通常只有数十根，
+  // 若直接采用会把图表可视范围压回一两个月，掩盖 fast 路径已取到的全量历史。
+  const predictionHistory = data?.historicalData ?? [];
   let baseHistoricalData = selectedPeriod === 'day'
-    ? (data?.historicalData?.length ? data.historicalData : fastHistoricalData)
+    ? ((fastHistoricalData?.length ?? 0) > predictionHistory.length ? fastHistoricalData : predictionHistory)
     : intradayData;
   const displayPredictedData = React.useMemo(
     () => {
@@ -1922,36 +1926,52 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             </>
           )}
         </div>
-          <div className="flex items-center gap-1 mr-1">
-            {([3, 5, 7] as const).map((days) => (
-              <Button
-                key={days}
-                onClick={() => {
-                  const preset = HORIZON_PRESETS[days] ?? {};
-                  paramsRef.current = { ...paramsRef.current, ...preset, predLen: days };
-                  setParams((p) => ({ ...p, ...preset, predLen: days }));
-                  void fetchPrediction(days);
-                }}
-                disabled={loading}
-                variant={params.predLen === days ? 'primary' : 'secondary'}
-                size="sm"
-                className="px-2 text-[10px] sm:text-xs h-6 sm:h-7 min-w-[32px]"
-              >
-                {days}{uiText('auto.components.429')}
-              </Button>
-            ))}
-          </div>
-          <span className="hidden sm:inline-flex">
+          {/*
+            周期只展示当前选中的一档（3日/5日/7日 不再并排三个按钮）：
+            点击按钮展开下拉，选完立即按新周期重新预测。
+          */}
+          <Popover
+            trigger="click"
+            placement="bottom"
+            closeOnSelect
+            content={
+              <div className="-m-2 flex flex-col gap-0.5">
+                {([3, 5, 7] as const).map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={params.predLen === days}
+                    disabled={loading}
+                    onClick={() => {
+                      const preset = HORIZON_PRESETS[days] ?? {};
+                      paramsRef.current = { ...paramsRef.current, ...preset, predLen: days };
+                      setParams((p) => ({ ...p, ...preset, predLen: days }));
+                      void fetchPrediction(days);
+                    }}
+                    className={`${MENU_ITEM_CLASS} disabled:cursor-not-allowed disabled:opacity-50 ${
+                      params.predLen === days ? 'text-primary font-semibold' : ''
+                    }`}
+                  >
+                    {days}{uiText('auto.components.429')}
+                  </button>
+                ))}
+              </div>
+            }
+          >
             <Button
-              onClick={() => setShowT0((v) => !v)}
-              variant={showT0 ? 'secondary' : 'outline'}
+              variant="secondary"
               size="sm"
-              className="whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7"
+              className="whitespace-nowrap px-2 text-[10px] sm:text-xs h-6 sm:h-7 min-w-[32px]"
+              aria-label={`${uiText('auto.components.446')}${params.predLen}${uiText('auto.components.429')}`}
+              aria-haspopup="menu"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              {uiText('auto.components.130')}
+              <span className="inline-flex items-center gap-0.5">
+                {params.predLen}{uiText('auto.components.429')}
+                <ChevronDown className="h-3 w-3 opacity-70" />
+              </span>
             </Button>
-          </span>
+          </Popover>
           <span className="hidden sm:inline-flex">
             <Tooltip
               content={
@@ -2009,15 +2029,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             closeOnSelect
             content={
               <div className="-m-2 flex flex-col gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => setShowT0((v) => !v)}
-                  aria-pressed={showT0}
-                  className={MENU_ITEM_CLASS}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  {uiText('auto.components.130')}
-                </button>
                 <button
                   type="button"
                   onClick={handleToggleMonitor}
@@ -2450,48 +2461,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       )}
 
       {isFullscreen ? renderFullscreenPortal() : null}
-
-      {/* ── T+0 系统分析面板（可折叠，与「做T」按钮联动） ── */}
-      {showT0 && (
-        <div className="border-b border-border/50 bg-background/20 px-2 pb-1.5 pt-2">
-          <div className="flex items-center gap-1.5 mb-2 text-primary font-semibold text-sm">
-            <RefreshCw className="h-4 w-4" /> {uiText('auto.components.137')}
-            <span className="text-[10px] font-normal text-muted-text">{uiText('auto.components.458')}</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* 五大规则底部看板 */}
-            <div className="rounded-lg bg-card/60 border border-border/50 p-3 shadow-sm">
-              <div className="flex items-center gap-1.5 mb-2 text-primary font-semibold text-xs uppercase tracking-wider">
-                <FileText className="h-4 w-4" /> {uiText('auto.components.459')}
-              </div>
-              <div className="grid grid-cols-1 gap-y-2 text-caption text-muted-text">
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.460')}</span><span>{uiText('auto.components.461')}</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.462')}</span><span>{uiText('auto.components.463')}</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.464')}</span><span>{uiText('auto.components.465')}</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.466')}</span><span>{uiText('auto.components.467')}</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.468')}</span><span>{uiText('auto.components.469')}</span></div>
-              </div>
-            </div>
-
-            {/* 当天做T细则看板 */}
-            <div className="rounded-lg bg-card/60 border border-border/50 p-3 shadow-sm hover:border-warning/30 transition-colors">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-1.5 text-warning font-semibold text-xs uppercase tracking-wider">
-                  <RefreshCw className="h-4 w-4" /> {uiText('auto.components.470')}
-                </div>
-                <span className="text-[10px] bg-warning/10 text-warning px-1.5 py-0.5 rounded border border-warning/20">{uiText('auto.components.471')}</span>
-              </div>
-              <div className="grid grid-cols-1 gap-y-2 text-caption text-muted-text">
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.472')}</span><span>{uiText('auto.components.473')}</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.474')}</span><span>{uiText('auto.components.475')}</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.476')}</span><span>{uiText('auto.components.477')}</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.478')}</span><span>{uiText('auto.components.479')}</span></div>
-                <div className="flex items-start gap-1"><span className="text-foreground shrink-0">{uiText('auto.components.480')}</span><span>{uiText('auto.components.481')}</span></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ── 空状态 / 首次加载 ─────────────────────────── */}
       {!data && !projection.summary && !error && (

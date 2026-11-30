@@ -395,6 +395,14 @@ const settingsHelpZhCN: SettingsHelpMap = {
     impact: ['影响报告中的筹码分布、成本区间等相关判断。'],
     notes: ['该能力依赖外部数据源稳定性。'],
   },
+  'settings.data_source.AKSHARE_CHIP_REMOTE_ENABLED': {
+    title: '远程筹码接口',
+    summary: '控制是否调用东财 ak.stock_cyq_em 远程筹码接口。',
+    usage: '默认 false，使用本地 K 线 CYQ 估算；确认网络可用且接受风险时才开启。',
+    valueNotes: ['该接口每次调用都会初始化 py_mini_racer(V8)，曾导致 API 进程原生崩溃。'],
+    impact: ['关闭时筹码数据来自本地估算，不再发起远程筹码请求。'],
+    notes: ['开启前请确认东财接口未被风控。'],
+  },
   'settings.data_source.BIAS_THRESHOLD': {
     title: '乖离率阈值',
     summary: '设置股价偏离 MA5 的风险提示阈值。',
@@ -576,6 +584,19 @@ const settingsHelpZhCN: SettingsHelpMap = {
     valueNotes: ['报告语言影响默认模板和通知文案，不等同于前端界面语言。'],
     impact: ['影响通知正文长度、语言和阅读体验。'],
     notes: ['full 报告可能更长，部分平台可能触发分段发送。'],
+  },
+  'settings.system.FORECAST_ENGINE_MODE': {
+    title: '次日预测口径',
+    summary: '决定详情页预测、全量四价和次日台账统一使用哪一种预测口径。',
+    usage: '三选一：Kronos 面板、本地引擎、随机游走。保存后后续预测按新口径执行。',
+    valueNotes: [
+      '口径是单选的：选中口径不可用时直接报错或标记缺失，不会静默改用其他口径。',
+      '选择 Kronos 时，浏览态快速预览会跳过推理并提示等待完整预测，不会再退回本地引擎。',
+      '选择本地引擎或随机游走后，详情页、全量四价和夜间留存都会使用该口径。',
+      '选择 Kronos 时，夜间全市场留存会明确跳过（逐只推理成本过高），需要全盘留存请切到本地引擎或随机游走。',
+    ],
+    impact: ['影响详情页预测卡、四价强弱榜、次日预测台账和全量四价产物。'],
+    notes: ['随机游走仅用于基线对照，不构成交易依据。'],
   },
   'settings.system.WEBUI_HOST': {
     title: 'WebUI 监听地址',
@@ -1566,6 +1587,14 @@ const settingsHelpEnUS: SettingsHelpMap = {
     impact: ['Affects chip distribution and cost-area analysis in reports.'],
     notes: ['This feature depends on external data-source stability.'],
   },
+  'settings.data_source.AKSHARE_CHIP_REMOTE_ENABLED': {
+    title: 'Remote Chip API',
+    summary: 'Toggles the Eastmoney ak.stock_cyq_em remote chip API.',
+    usage: 'Defaults to false and uses local K-line CYQ estimation; enable only when the API is reachable and the risk is accepted.',
+    valueNotes: ['Each call initializes py_mini_racer(V8), which has crashed the API process natively.'],
+    impact: ['When disabled, chip data comes from local estimation and no remote chip calls are made.'],
+    notes: ['Confirm the Eastmoney API is not rate-limited before enabling.'],
+  },
   'settings.data_source.BIAS_THRESHOLD': {
     title: 'BIAS Threshold',
     summary: 'Sets the risk-warning threshold for price deviation from MA5.',
@@ -1739,6 +1768,19 @@ const settingsHelpEnUS: SettingsHelpMap = {
     valueNotes: ['Report language affects default report and notification text, not the Web UI language.'],
     impact: ['Affects notification length, language, and readability.'],
     notes: ['Full reports can be long and may be split by some platforms.'],
+  },
+  'settings.system.FORECAST_ENGINE_MODE': {
+    title: 'Next-day Forecast Engine',
+    summary: 'Chooses the single forecast engine used by the detail page, full four-price build, and next-day ledger.',
+    usage: 'Pick one: Kronos panel, local engine, or random walk. New predictions follow the saved engine.',
+    valueNotes: [
+      'The choice is strict: if the selected engine is unavailable, the request fails or is marked missing instead of silently switching engines.',
+      'With Kronos selected, quick previews skip inference and ask you to open the detail page; they no longer fall back to the local engine.',
+      'With local engine or random walk selected, the detail page, full four-price build, and nightly retention all use that engine.',
+      'With Kronos selected, full-market nightly retention is skipped explicitly because per-stock inference is too expensive; choose local engine or random walk if you need full-market retention.',
+    ],
+    impact: ['Affects the detail prediction card, four-price ranking, next-day ledger, and full four-price artifacts.'],
+    notes: ['The random walk is a baseline only and is not trading advice.'],
   },
   'settings.system.WEBUI_HOST': {
     title: 'WebUI Host',

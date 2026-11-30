@@ -35,12 +35,28 @@ ACTION_QUANTILE_SAMPLE = int(os.getenv("KLINE_ACTION_QUANTILE_SAMPLE", "600") or
 #: 方案 E-1 横截面采样只数：用于构建 4 个核心因子的经验分布断点，置 0 关闭。
 COMPOSITE_SAMPLE = int(os.getenv("KLINE_COMPOSITE_SAMPLE", "600") or 0)
 
-#: 全量四价的预测档位：``panel`` = Kronos 模型口径（2026-11-09 起默认，强制全量走主链路），
-#: ``engine`` = 确定性本地引擎（回滚用）。panel 档单只失败/超时在 ``predict_ohlc`` 内自动
-#: 降级 engine → listing-prior，覆盖率不受影响；实际命中档记录在每只的 ``source`` 字段。
-FOURPRICE_TIER = str(os.getenv("KRONOS_NEXT_DAY_FOURPRICE_TIER", "panel") or "panel").strip().lower()
-if FOURPRICE_TIER not in ("panel", "engine"):
-    FOURPRICE_TIER = "panel"
+
+#: 全量四价的预测档位改由系统设置 ``FORECAST_ENGINE_MODE`` 单选决定：
+#: ``kronos`` → panel、``engine`` → engine、``random`` → random，且严格不降级。
+#: 未显式配置新键时，兼容旧的 ``KRONOS_NEXT_DAY_FOURPRICE_TIER=engine`` 回滚开关。
+def _resolve_fourprice_tier() -> str:
+    if not str(os.getenv("FORECAST_ENGINE_MODE") or "").strip():
+        legacy = str(os.getenv("KRONOS_NEXT_DAY_FOURPRICE_TIER", "panel") or "panel").strip().lower()
+        return "engine" if legacy == "engine" else "panel"
+    from src.services.kronos.forecast_mode import resolve_forecast_tier
+
+    return resolve_forecast_tier()
+
+
+def _fourprice_predict_tier() -> str:
+    """传给 ``predict_ohlc`` 的档位：默认按设置（``auto``，严格单选）。
+
+    仅在旧回滚键显式设为 ``engine`` 且新键未配置时保留旧版引擎档行为。
+    """
+    if str(os.getenv("FORECAST_ENGINE_MODE") or "").strip():
+        return "auto"
+    legacy = str(os.getenv("KRONOS_NEXT_DAY_FOURPRICE_TIER") or "").strip().lower()
+    return "engine" if legacy == "engine" else "auto"
 
 
 def _collect_action_quantiles(code_list: List[str]) -> Optional[Dict[str, float]]:
@@ -517,7 +533,7 @@ def build_all(
                 pred = (
                     predict_ohlc(
                         code,
-                        tier=FOURPRICE_TIER,
+                        tier=_fourprice_predict_tier(),
                         preset_df=preset,
                         error_out=reason_box,
                         assessment=assessment,
@@ -525,7 +541,7 @@ def build_all(
                     if preset is not None
                     else predict_ohlc(
                         code,
-                        tier=FOURPRICE_TIER,
+                        tier=_fourprice_predict_tier(),
                         error_out=reason_box,
                         assessment=assessment,
                     )
@@ -556,7 +572,7 @@ def build_all(
                 continue
             row = quant_universe.get(code) or {}
             # 台账/榜单口径归一：predict_ohlc 的 panel 档即 Kronos 模型档，统一记 ``kronos``，
-            # 与 next_day_ledger 的 engine_tier 词表（kronos / engine / listing-prior）一致。
+            # 与 next_day_ledger 的 engine_tier 词表（kronos / engine / random / listing-prior）一致。
             source = str(pred.get("source") or "engine")
             if source == "panel":
                 source = "kronos"
@@ -789,7 +805,7 @@ def build_all(
 
 
 def _main() -> int:
-    ap = argparse.ArgumentParser(description="全量个股次日四价（默认 Kronos 口径；KRONOS_NEXT_DAY_FOURPRICE_TIER=engine 回滚）")
+    ap = argparse.ArgumentParser(description="全量个股次日四价（口径由系统设置 FORECAST_ENGINE_MODE 单选；旧键 KRONOS_NEXT_DAY_FOURPRICE_TIER 仍兼容）")
     ap.add_argument("--codes", default="", help="逗号分隔；缺省全量")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", default="")
@@ -811,7 +827,7 @@ def _main() -> int:
                         enforce_assessment=False if args.no_assessment_gate else None)
     print(json.dumps(
         {"status": payload.get("status"), "count": payload["count"],
-         "tier": FOURPRICE_TIER,
+         "tier": _resolve_fourprice_tier(),
          "elapsed_seconds": payload["elapsed_seconds"],
          "coverage": payload.get("coverage"), "ledger": payload.get("ledger"),
          "consistency": payload.get("consistency"),

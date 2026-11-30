@@ -880,20 +880,6 @@ describe('PredictionPanel', () => {
     expect(screen.getByTestId('kline-chart')).toHaveAttribute('data-rsi', 'true');
   });
 
-  it('opens the T+0 analysis panel and closes it again', async () => {
-    renderPanel();
-    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
-    expect(screen.queryByText('做T系统分析')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /做T/ }));
-    expect(await screen.findByText('做T系统分析')).toBeInTheDocument();
-    expect(screen.getByText('操盘系统五大规则 (趋势与底仓)')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('kline-chart'));
-    fireEvent.click(screen.getByRole('button', { name: /做T/ }));
-    expect(screen.queryByText('做T系统分析')).not.toBeInTheDocument();
-  });
-
   it('toggles T+0 tracking membership from the header', async () => {
     renderPanel();
     await screen.findByTestId('kronos-next-day-strip');
@@ -915,7 +901,9 @@ describe('PredictionPanel', () => {
     renderPanel();
     await waitFor(() => expect(forecastMock).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByRole('button', { name: '7日' }));
+    // 标题栏只展示当前周期，点开下拉后再选 7 日
+    fireEvent.click(screen.getByRole('button', { name: '快捷预测：3日' }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: '7日' }));
     await waitFor(() =>
       expect(forecastMock).toHaveBeenCalledWith(
         expect.objectContaining({
