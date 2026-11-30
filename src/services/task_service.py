@@ -174,8 +174,8 @@ class TaskService:
 
         try:
             # 延迟导入避免循环依赖
-            from main import StockAnalysisPipeline
             from src.config import get_config
+            from src.core.pipeline import StockAnalysisPipeline
 
             logger.info(f"[TaskService] 开始分析股票: {code}")
 

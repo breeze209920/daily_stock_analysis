@@ -162,6 +162,9 @@ class RuntimeSchedulerService:
         return SimpleNamespace(**defaults)
 
     def _reload_config(self) -> Config:
+        # 已知组合根缝隙（审计 M14 残留）：_reload_runtime_config 连同 .env 重载簇
+        # （_INITIAL_PROCESS_ENV / _RUNTIME_ENV_FILE_KEYS 等）是 main 的模块级状态，
+        # 下沉属审计 M19 范围，需同步迁移 tests/test_main_schedule_mode.py 的 patch 目标。
         from main import _reload_runtime_config
 
         return _reload_runtime_config()
@@ -176,6 +179,9 @@ class RuntimeSchedulerService:
             config = self._reload_config()
             runner = self._task_runner
             if runner is None:
+                # 已知组合根缝隙（审计 M14 残留）：run_scheduled_analysis 只是
+                # main.run_full_analysis 的薄包装，下沉需先解耦编排器本身
+                # （审计 M17 的"批量语义统一"），此处保留注入缺省。
                 from main import run_scheduled_analysis
 
                 runner = run_scheduled_analysis

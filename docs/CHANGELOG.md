@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **M14 分层倒挂修正（第一批，Python 环境已解锁）**：
+  - `bot/commands/batch.py`、`src/services/task_service.py` 改从 `src.core.pipeline` 直接导入 `StockAnalysisPipeline`，消除对入口脚本 `main` 的反向依赖（`tests/test_task_service.py` 的 fake 模块同步对准新导入缝隙）；
+  - `main.py` 盘后对账路径改从 `src.repositories` 直接构造 `LockedStockRepository`/`StockRepository`，不再借用 API 层的 FastAPI 依赖注入工厂；
+  - `runtime_scheduler.py` 两处残留的 `from main import`（`_reload_runtime_config` / `run_scheduled_analysis`）加边界注释明确归属：前者连着 `.env` 重载簇（`_INITIAL_PROCESS_ENV`/`_RUNTIME_ENV_FILE_KEYS` 等模块级状态 + 12 处测试 patch），下沉划入审计 M19；后者是 `run_full_analysis` 编排器薄包装，解耦划入审计 M17。
+  - 验证：py_compile 通过、ruff 全绿、相关测试 78 passed（task_service/batch/scheduler/main_schedule）、CI 门禁同款 350 passed 基线预先复核。
 - [改进] **M4 尾项收口：`api/index.ts` 网络错误提示接入 i18n**：`networkAlertDetail` 的 3 条用户可见中文提示（超时/连接拒绝/断网）改走 `uiText()`，`uiText.ts` 中英字典新增 `alert.networkTimeout/networkRefused/networkDown` 语义键。该 3 处为非 JSX 字符串，`extract-ui-text.mjs` 设计上不覆盖，属手工迁移；至此 `extract-ui-text.mjs` 预览为 0 待改写（3466 键，前端 JSX 展示文案 i18n 覆盖完成）。审计点 `LockedStocksPanel.tsx:150` 经核实该文件已不存在（M4 引用为历史遗留路径）。
 - [改进] **M4/L19：硬编码界面文案批量抽取进 i18n 体系**：执行项目自带的 `scripts/extract-ui-text.mjs --apply`（只改写 JSX 展示位置与白名单展示属性，跳过逻辑位置/测试/i18n 目录，键值幂等），改写 26 个文件、301 处文案，新增 193 个 `auto.*` 键（`uiTextAuto.ts` 总量 3466）。英文回落中文原文为该体系既有设计，翻译可在「设置 → 文案配置」逐条补充。验证：eslint 0 error、vite build 通过、相关测试（lockedStocks/ui_governance/SpiderCrawlSummary/ReportMarkdown）4 个文件全绿。
 - [修复] **两个存量测试失败**（stash 基线证实与抽取无关，HEAD 上即失败）：

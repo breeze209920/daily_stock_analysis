@@ -838,8 +838,10 @@ def run_full_analysis(
             def _do_verifications():
                 import asyncio
 
-                from api.locked_stocks import get_locked_stock_repo, get_stock_repo
+                # 仓储直接取自 src.repositories（M14：入口脚本不得依赖 API 层的依赖注入工厂）
                 from api.v1.endpoints.tracked_prediction import verify_tracked_predictions
+                from src.repositories.locked_stock_repo import LockedStockRepository
+                from src.repositories.stock_repo import StockRepository
                 from src.services.locked_stock_service import LockedStockService
 
                 async def run_verifications():
@@ -852,8 +854,8 @@ def run_full_analysis(
 
                     # 2. 验证锁定对账 (Locked Stocks)
                     try:
-                        ls_repo = get_locked_stock_repo()
-                        stock_repo = get_stock_repo()
+                        ls_repo = LockedStockRepository()
+                        stock_repo = StockRepository()
                         svc = LockedStockService(locked_stock_repo=ls_repo, stock_repo=stock_repo)
                         count = await svc.run_daily_reconciliation()
                         logger.info(f"锁定对账自动验证完成: 结算了 {count} 条记录")

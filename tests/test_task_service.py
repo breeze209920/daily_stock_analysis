@@ -48,10 +48,12 @@ class TestTaskService(unittest.TestCase):
         service._tasks = {}
         service._tasks_lock = threading.Lock()
 
-        fake_main = ModuleType("main")
-        fake_main.StockAnalysisPipeline = _FakePipeline
+        # task_service 现直接从 src.core.pipeline 取管道（M14 分层修正），
+        # fake 模块需对准新的导入缝隙。
+        fake_pipeline_module = ModuleType("src.core.pipeline")
+        fake_pipeline_module.StockAnalysisPipeline = _FakePipeline
 
-        with patch.dict("sys.modules", {"main": fake_main}), patch(
+        with patch.dict("sys.modules", {"src.core.pipeline": fake_pipeline_module}), patch(
             "src.config.get_config", return_value=SimpleNamespace()
         ):
             result = service._run_analysis(code="600519", task_id="task-1")

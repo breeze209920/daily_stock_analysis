@@ -101,8 +101,8 @@ class BatchCommand(BotCommand):
     def _run_batch_analysis(self, stock_list: List[str], message: BotMessage) -> None:
         """后台执行批量分析"""
         try:
-            from main import StockAnalysisPipeline
             from src.config import get_config
+            from src.core.pipeline import StockAnalysisPipeline
 
             config = get_config()
 
