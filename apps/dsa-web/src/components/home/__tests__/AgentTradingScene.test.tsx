@@ -201,6 +201,7 @@ describe('AgentTradingScene', () => {
         periods: ['day'],
         withAnnotations: false,
         fast: true,
+        fullHistory: true,
       });
     });
     await settle();

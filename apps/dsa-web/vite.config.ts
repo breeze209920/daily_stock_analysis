@@ -248,6 +248,13 @@ export default defineConfig(({ mode }) => {
           proxy.on('proxyReq', (_, req) => console.log('[proxy →]', req.url));
         },
       },
+      // 实时推理中枢的 WebSocket 同源代理：前端统一连 window.location.host/ws，
+      // 由 Vite 转发到后端，保证 localhost / 局域网 IP 访问时也能带上会话 Cookie。
+      '/ws': {
+        target: apiTarget,
+        ws: true,
+        changeOrigin: true,
+      },
     },
   },
   build: {

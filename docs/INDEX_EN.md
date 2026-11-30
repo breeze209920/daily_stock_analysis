@@ -65,6 +65,7 @@ This is the entry point for project documentation. The README covers the project
 | Document | Contents |
 | --- | --- |
 | [API Spec](architecture/api_spec.json) | FastAPI OpenAPI artifact |
+| [Agent Animation Module Integration](agent-animation-module.md) (Chinese-only) | Architecture, playback state machine, props contract, performance constraints, integration, and troubleshooting for the reasoning-hub canvas |
 | [Contributing Guide (EN)](CONTRIBUTING_EN.md) | Issues, pull requests, tests, documentation sync, and collaboration expectations |
 
 ## Languages

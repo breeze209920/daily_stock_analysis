@@ -22,13 +22,14 @@ import { uiText } from '../../i18n/translate';
  * 视觉结构（一条 27s 循环的镜头时间线）：
  *   0–12s   场景 A：全屏交易大屏 —— 实时 K 线 + 8 个 agent skill 节点 + 粒子/脉冲联动；
  *   12–15.5s 镜头拉远：大屏内容收进显示器，房间 / 桌面 / 人物淡入；
- *   15.5–24s 场景 B：一人一桌一屏，屏幕内呈现完整 K 线界面，数据粒子从屏幕流向人物；
+ *   15.5–24s 场景 B：一人一桌一电脑，屏幕内呈现完整 K 线界面，数据粒子从屏幕流向人物；
  *   24–27s  推回全屏，无缝接回场景 A。
  *
  * 性能约定：
  *   - 全部动画在一张 canvas 上用单个 rAF 驱动，不产生 React 每帧 setState；
  *   - 所有渐变按 1280×560 虚拟坐标**只创建一次**，每帧只做 transform + draw；
- *   - DPR 上限 2，离屏 / 后台标签页自动停帧，`prefers-reduced-motion` 只画静态帧。
+ *   - DPR 上限 2；后台标签页 / 离开视口显式取消 rAF，恢复时从原时间线相位继续；
+ *   - `prefers-reduced-motion` 只画静态帧，且运行中切换系统开关会实时生效。
  *
  * 数据说明：K 线优先使用 `GET /api/v1/kline/SH000001` 的真实上证指数日线
  * （后端 akshare 指数通道，页面可见时每 60s 刷新一次）；接口不可用时回落到
@@ -515,7 +516,6 @@ interface SceneState {
   spawnAcc: number;
   ringAcc: number;
   lastStates: SkillState[];
-  lastTimestamp: number;
   /** 行情 / 预测刷新瞬间的闪入强度，1 → 0 衰减，不参与 React 状态。 */
   flash: number;
   /** 上一帧的数据签名：只有真实数据变化才触发闪入，演示循环不会误闪。 */
@@ -2038,7 +2038,7 @@ function drawMonitorScreen(
   ctx.restore();
 }
 
-function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
+function drawPerson(ctx: CanvasRenderingContext2D, alpha: number, t = 0): void {
   if (alpha <= 0) return;
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -2047,6 +2047,14 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.fillStyle = sf('chair');
   roundRect(ctx, 196, 292, 258, 246, 26);
   ctx.fill();
+
+  /**
+   * 呼吸起伏：胸 / 头 / 手臂整体做 1.4px 的竖向正弦位移。
+   * 幅度压到亚像素级，用来消除「一人一桌一电脑」场景的静态贴图感，
+   * 又不会在缩小成卡片后显得晃动。
+   */
+  ctx.save();
+  ctx.translate(0, Math.sin(t * 0.9) * 1.4);
 
   // 人体（背影）
   ctx.fillStyle = sf('silhouette');
@@ -2105,17 +2113,19 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.arc(322, 252, 33, -Math.PI * 0.6, Math.PI * 0.1);
   ctx.stroke();
 
+  ctx.restore(); // 结束呼吸位移
   ctx.restore();
 }
 
 /**
- * 人物头上的操作员铭牌：「一人一桌一屏」场景需要一眼看到当前登录的是谁。
+ * 人物头上的操作员铭牌：「一人一桌一电脑」场景需要一眼看到当前登录的是谁。
  * 画成「头像 + 大字号账号名 + 权益等级 / 设备绑定」，悬在头顶上方并用细线指向人物。
  */
 function drawOperatorBadge(
   ctx: CanvasRenderingContext2D,
   alpha: number,
   ambient: SceneAmbient,
+  t = 0,
 ): void {
   if (alpha <= 0) return;
   const rawName = ambient.operator || OPERATOR_FALLBACK;
@@ -2128,7 +2138,8 @@ function drawOperatorBadge(
   const w = padX + avatarR * 2 + gap + nameW + padX;
   const h = 48;
   const x = 322 - w / 2;
-  const y = 151;
+  /** 极缓的上下浮动：铭牌与人物呼吸错开相位，画面更有「活人坐在电脑前」的感觉。 */
+  const y = 151 + Math.sin(t * 0.7) * 2;
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -2331,8 +2342,8 @@ function drawSceneB(
   ctx.fillRect(MONITOR.x - 240, 466, MONITOR.w + 480, VH - 466);
   ctx.restore();
 
-  drawPerson(ctx, alpha);
-  drawOperatorBadge(ctx, alpha, ambient);
+  drawPerson(ctx, alpha, t);
+  drawOperatorBadge(ctx, alpha, ambient, t);
   drawRoomAtmosphere(ctx, t, alpha);
 
   // 从屏幕流向人物的数据粒子
@@ -2463,6 +2474,25 @@ export function AgentTradingScene({
   const [agentPage, setAgentPage] = useState<string | null>(null);
   /** 当前 rAF 循环时间（秒），供点击命中判断是否处于可点的场景 A。 */
   const sceneClockRef = useRef(6.2);
+  /**
+   * DOM overlay 层需要知道当前处于哪个场景段，才能把 HUD 胶囊锚定到正确的基线上。
+   * 不直接用 rAF 每帧 setState（避免整棵 overlay 每帧重渲染），而是每 400ms 从 ref
+   * 同步一次，精度够切换 HUD 定位用。
+   */
+  const [scenePhase, setScenePhase] = useState<'A' | 'pull' | 'B' | 'push'>('A');
+  useEffect(() => {
+    const tick = () => {
+      const t = sceneClockRef.current;
+      let next: typeof scenePhase = 'A';
+      if (t >= PUSH_START) next = 'push';
+      else if (t >= PULL_END) next = 'B';
+      else if (t >= PULL_START) next = 'pull';
+      setScenePhase((prev) => (prev === next ? prev : next));
+    };
+    const id = window.setInterval(tick, 400);
+    tick();
+    return () => window.clearInterval(id);
+  }, []);
   /** 亮/暗主题：canvas 内所有颜色由 `applySceneTheme` 统一切换。 */
   const { resolvedTheme } = useTheme();
   const isLight = resolvedTheme === 'light';
@@ -2537,7 +2567,6 @@ export function AgentTradingScene({
       spawnAcc: 0,
       ringAcc: 0,
       lastStates: SKILLS.map(() => 'idle'),
-      lastTimestamp: 0,
       flash: 0,
       dataSig: '',
     };
@@ -2545,6 +2574,14 @@ export function AgentTradingScene({
     const layout = { scale: 1, offsetX: 0, offsetY: 0, dpr: 1 };
     /** 静态降级（reduced-motion / 未进入视口）时，resize 需要重画，否则清屏后留白。 */
     let staticMode = false;
+    /**
+     * 动画时钟（秒）：只累加「可见且在播」的帧间隔，不使用 rAF 的绝对时间戳。
+     *
+     * 旧实现用 ``timestamp / 1000 % LOOP_SECONDS``，切走标签页 8s 再回来会直接跳过
+     * 半个 27s 时间线（可能从场景 A 瞬移到过渡段），是"场景跳帧"的根因。
+     * 改为自累加后，暂停/恢复都从原相位继续。
+     */
+    let clock = 6.2;
 
     const applyBaseTransform = () => {
       ctx.setTransform(
@@ -2573,8 +2610,9 @@ export function AgentTradingScene({
     const drawStaticFrame = () => {
       clearCanvas();
       applyBaseTransform();
-      sceneClockRef.current = 6.2;
-      drawSceneA(ctx, 6.2, grads, state, sceneDataRef.current, ambientRef.current, agentViewRef.current);
+      clock = 6.2;
+      sceneClockRef.current = clock;
+      drawSceneA(ctx, clock, grads, state, sceneDataRef.current, ambientRef.current, agentViewRef.current);
       paintVignette();
     };
     redrawRef.current = () => {
@@ -2598,15 +2636,19 @@ export function AgentTradingScene({
       if (staticMode) drawStaticFrame();
     };
 
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    /** 系统「减少动态效果」查询：保留 MediaQueryList，便于运行中实时响应开关变化。 */
+    const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
+    let reducedMotion = motionQuery?.matches ?? false;
+    /** 帧间隔计时：恢复播放时归零，保证恢复首帧只推进 16ms，不产生时间线跳变。 */
+    let lastFrameTs = 0;
 
     const render = (timestamp: number) => {
-      const cycle = (timestamp / 1000) % LOOP_SECONDS;
+      const elapsed = lastFrameTs ? (timestamp - lastFrameTs) / 1000 : 0.016;
+      lastFrameTs = timestamp;
+      const dt = Math.min(0.06, Math.max(0, elapsed));
+      clock = (clock + dt) % LOOP_SECONDS;
+      const cycle = clock;
       sceneClockRef.current = cycle;
-      const dt = state.lastTimestamp
-        ? Math.min(0.06, (timestamp - state.lastTimestamp) / 1000)
-        : 0.016;
-      state.lastTimestamp = timestamp;
 
       // 粒子推进（只在场景 A 与过渡段）
       state.spawnAcc += dt;
@@ -2666,30 +2708,75 @@ export function AgentTradingScene({
       paintVignette();
     };
 
+    let frame = 0;
+    let running = false;
+
+    const stopLoop = () => {
+      if (!running) return;
+      running = false;
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = 0;
+    };
+
+    const tick = (timestamp: number) => {
+      // stop 之后可能仍有已排队的回调，直接退出，避免多条 rAF 链叠加。
+      if (!running) return;
+      render(timestamp);
+      frame = window.requestAnimationFrame(tick);
+    };
+
+    const startLoop = () => {
+      if (running || staticMode || reducedMotion || !inView) return;
+      if (document.visibilityState === 'hidden') return;
+      running = true;
+      // 起播首帧不继承暂停前的 lastFrameTs，恢复时只推进 16ms。
+      lastFrameTs = 0;
+      frame = window.requestAnimationFrame(tick);
+    };
+
+    /** 统一裁决「现在该不该跑」：隐藏标签页 / 减少动态 / 未进视口一律停帧。 */
+    const syncPlayback = () => {
+      if (staticMode || reducedMotion || !inView || document.visibilityState === 'hidden') {
+        stopLoop();
+      } else {
+        startLoop();
+      }
+    };
+
+    /**
+     * 系统「减少动态效果」运行中被打开/关闭时实时切换：
+     * 打开 → 停帧并补一张静态画面；关闭 → 视口内则恢复连续播放。
+     */
+    const handleMotionChange = () => {
+      reducedMotion = motionQuery?.matches ?? false;
+      if (reducedMotion) {
+        staticMode = true;
+        stopLoop();
+        drawStaticFrame();
+      } else if (inView) {
+        staticMode = false;
+        syncPlayback();
+      }
+    };
+
     resize();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize);
     observer?.observe(canvas);
 
-    if (reducedMotion || !inView) {
-      staticMode = true;
-      drawStaticFrame();
-      return () => {
-        redrawRef.current = null;
-        observer?.disconnect();
-      };
-    }
+    staticMode = reducedMotion || !inView;
+    if (staticMode) drawStaticFrame();
 
-    let frame = 0;
-    const tick = (timestamp: number) => {
-      if (document.visibilityState === 'visible') render(timestamp);
-      frame = window.requestAnimationFrame(tick);
-    };
-    frame = window.requestAnimationFrame(tick);
+    // 隐藏标签页时浏览器仍会保留 rAF 唤醒；显式取消，恢复时重新起播，既省电也不跳帧。
+    document.addEventListener('visibilitychange', syncPlayback);
+    motionQuery?.addEventListener?.('change', handleMotionChange);
+    syncPlayback();
 
     return () => {
       redrawRef.current = null;
-      window.cancelAnimationFrame(frame);
+      stopLoop();
       observer?.disconnect();
+      document.removeEventListener('visibilitychange', syncPlayback);
+      motionQuery?.removeEventListener?.('change', handleMotionChange);
     };
   }, [inView, wrapRef, isLight]);
 
@@ -2703,6 +2790,7 @@ export function AgentTradingScene({
           periods: ['day'],
           withAnnotations: false,
           fast: true,
+          fullHistory: true,
         });
         if (cancelled) return;
         const bars = response.periods.find((item) => item.period === 'day')?.bars ?? [];
@@ -2802,22 +2890,22 @@ export function AgentTradingScene({
           }}
         />
 
-        {/* 常驻叠层只留一个「推理中枢 · 状态」胶囊：账号铭牌由人物头顶的 canvas 铭牌承担，
-            天气 / 蜘蛛状态已在画布标题栏与日志条内绘制，右下角不再重复一份。
-            与左侧工作台胶囊同处画布底部上沿（行情滚动条之上），避免遮住滚动的行情文字。 */}
-        <div className="pointer-events-none absolute bottom-[6.5%] right-3">
-          <span className="inline-flex items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground backdrop-blur">
-            <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
-            {uiText('auto.components.1584')} {hubStatusText}
-          </span>
-        </div>
+        {/* 右下角 HUD 行：工作台胶囊与「推理中枢 · 状态」胶囊。
+            锚点随场景切换：场景 A 锚画布底部行情条上沿（bottom-6.5%），
+            场景 B（一人一桌一电脑）锚桌面基线（bottom-13%），过渡段线性插值。
+            两者用 flex + gap 同行排版，底边天然对齐、任意文案长度下都不重叠。 */}
+        <div
+          className={`pointer-events-none absolute right-3 z-10 flex max-w-[calc(100%-1.5rem)] items-end gap-2 transition-[bottom] duration-500 ${
+            scenePhase === 'B' ? 'bottom-[13%]' : scenePhase === 'push' || scenePhase === 'pull' ? 'bottom-[9.5%]' : 'bottom-[6.5%]'
+          }`}
+        >
 
         {/* 工作台收起态：画布右下方（行情滚动条之上、日志条右侧空白处）的悬浮 HUD 胶囊，
             与右侧「推理中枢 · 状态」胶囊同一行，心跳点 + 中枢/Agent 结论 + 展开。
             不占卡片高度、不压住行情文字，视觉上与大屏同属一层画面。 */}
         <div
-          className={`absolute bottom-[6.5%] right-[6.5rem] z-10 max-w-[calc(100%-9rem)] transition-opacity duration-200 ${
-            workbenchVisible ? 'pointer-events-none invisible opacity-0' : 'opacity-100'
+          className={`min-w-0 transition-opacity duration-200 ${
+            workbenchVisible ? 'pointer-events-none invisible opacity-0' : 'pointer-events-auto opacity-100'
           }`}
         >
           <button
@@ -2840,6 +2928,12 @@ export function AgentTradingScene({
               <span aria-hidden className="transition-transform duration-300 group-hover:-translate-y-0.5">▲</span>
             </span>
           </button>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground backdrop-blur">
+            <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
+            {uiText('auto.components.1584')} {hubStatusText}
+          </span>
         </div>
         {/* 工作台展开态：不往下撑开页面，而是就地铺满同一块画布区域，
             相当于把这块大屏「切换」成控制台画面——中枢/天气、系统控制中心、
@@ -2879,8 +2973,9 @@ export function AgentTradingScene({
             </span>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-2 py-1.5">
-            {workbench ? <div className="pt-1">{workbench}</div> : null}
+          {/* 统一 12 列内边距 + 2px 区块间距，所有子块对齐到同一基线。 */}
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-2">
+            {workbench ? <div>{workbench}</div> : null}
 
             {/* 10 个 Agent 单元的独立启停与调试入口。 */}
             <AgentSkillConsole

@@ -69,6 +69,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [API 规格](architecture/api_spec.json) | FastAPI OpenAPI 规格产物 |
+| [Agent 动画模块接入说明](agent-animation-module.md) | 实时推理中枢大屏的架构、播放状态机、Props 契约、性能约束、接入与排障 |
 | [贡献指南](CONTRIBUTING.md) | Issue、PR、测试、文档同步和协作要求 |
 
 ## 多语言

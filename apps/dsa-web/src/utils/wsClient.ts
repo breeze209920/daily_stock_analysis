@@ -42,8 +42,11 @@ class WSClient {
 
   constructor() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = import.meta.env.DEV ? '127.0.0.1:8000' : window.location.host;
-    this.url = `${protocol}//${host}/ws`;
+    // 始终同源：开发环境由 Vite 的 /ws 代理转发到后端，生产环境由后端直接服务。
+    // 不能写死 127.0.0.1:8000：用 localhost / 局域网 IP 打开页面时主机名不一致，
+    // 浏览器不会把当前站点的会话 Cookie 带给 127.0.0.1，后端 /ws 会以 4401 拒绝，
+    // 前端随即标记「离线」。
+    this.url = `${protocol}//${window.location.host}/ws`;
     this.bindNetworkRestore();
   }
 

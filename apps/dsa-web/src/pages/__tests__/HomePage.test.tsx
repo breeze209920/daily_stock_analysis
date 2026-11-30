@@ -546,7 +546,7 @@ describe('HomePage', () => {
     expect(screen.getByText('贵州茅台 历史运行流')).toBeInTheDocument();
   });
 
-  it('shows market review history in the stock bar', async () => {
+  it('keeps market review history out of the stock bar', async () => {
     vi.mocked(historyApi.getStockBarList).mockResolvedValue({
       total: 1,
       items: [{
@@ -584,28 +584,21 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    // 自动选中的那条（大盘复盘）会被抽到个股栏**顶部固定卡**，列表里不再重复一份
-    const pinnedSlot = await screen.findByTestId('stock-bar-pinned-slot');
-    const marketButton = await waitFor(() => within(pinnedSlot).getByRole('button', { name: /MARKET/ }));
-    const listViewport = document.querySelector('[data-testid="home-stock-bar-scroll"]') as HTMLElement;
-    const newerStockButton = await waitFor(() => within(listViewport).getByRole('button', { name: /AAPL/ }));
-    // 大盘复盘置顶（固定卡在滚动视口之前），其次持仓股，再按实时涨跌幅
-    expect(marketButton.compareDocumentPosition(newerStockButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 个股栏只保留个股：大盘复盘不再以 MARKET 卡片出现（入口在页眉「大盘复盘」）。
+    const stockCard = await screen.findByRole('button', { name: /AAPL/ });
+    expect(stockCard).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /MARKET/ })).not.toBeInTheDocument();
     expect(screen.queryByText('大盘复盘历史')).not.toBeInTheDocument();
+    // 历史数据仍按 MARKET 口径加载，供页眉复盘入口与摘要模块使用。
     expect(historyApi.getList).toHaveBeenCalledWith({
       stockCode: 'MARKET',
       reportType: 'market_review',
       page: 1,
       limit: 10,
     });
-
-    fireEvent.click(marketButton);
-
-    expect(await screen.findByText('大盘复盘摘要')).toBeInTheDocument();
   });
 
-  it('removes the MARKET stock bar item after deleting market review history', async () => {
-    let isMarketReviewDeleted = false;
+  it('never renders a MARKET card in the stock bar even when market review history exists', async () => {
     vi.mocked(historyApi.getStockBarList).mockResolvedValue({
       total: 0,
       items: [],
@@ -613,10 +606,10 @@ describe('HomePage', () => {
     vi.mocked(historyApi.getList).mockImplementation((params: { reportType?: string } = {}) => {
       if (params.reportType === 'market_review') {
         return Promise.resolve({
-          total: isMarketReviewDeleted ? 0 : 1,
+          total: 1,
           page: 1,
           limit: 10,
-          items: isMarketReviewDeleted ? [] : [marketReviewHistoryItem],
+          items: [marketReviewHistoryItem],
         });
       }
       return Promise.resolve({
@@ -626,10 +619,6 @@ describe('HomePage', () => {
         items: [],
       });
     });
-    vi.mocked(historyApi.deleteByCode).mockImplementation(async () => {
-      isMarketReviewDeleted = true;
-      return { deleted: 1 };
-    });
 
     render(
       <MemoryRouter>
@@ -637,14 +626,17 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('button', { name: /MARKET/ })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '删除 大盘复盘 历史记录' }));
-
+    // 历史存在时，MARKET 已在个股栏数据源里被剔除：既不渲染卡片，也不提供删除入口。
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /MARKET/ })).not.toBeInTheDocument();
+      expect(historyApi.getList).toHaveBeenCalledWith({
+        stockCode: 'MARKET',
+        reportType: 'market_review',
+        page: 1,
+        limit: 10,
+      });
     });
-    expect(historyApi.deleteByCode).toHaveBeenCalledWith('MARKET');
+    expect(screen.queryByRole('button', { name: /MARKET/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /删除 大盘复盘 历史记录/ })).not.toBeInTheDocument();
   });
 
   it('surfaces duplicate task warnings from dashboard submission', async () => {
@@ -1795,16 +1787,16 @@ describe('HomePage', () => {
 
     // 大盘复盘完成会触发个股栏刷新，此刻列表处于加载态且页签暂未渲染，需等待回填。
     fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
-    const marketHistoryButton = await screen.findByRole('button', { name: /MARKET/ });
-    fireEvent.click(marketHistoryButton);
+    // 当前选中的个股会被抽到个股栏顶部固定卡，点它即切回该条历史报告。
+    const pinnedSlot = await screen.findByTestId('stock-bar-pinned-slot');
+    fireEvent.click(within(pinnedSlot).getByText('贵州茅台'));
 
+    // 切回任意一条历史报告（大盘复盘已不在个股栏）都应清空屏上的实时复盘输出。
     await waitFor(() => {
       expect(screen.queryByText('市场复盘报告示例文本')).not.toBeInTheDocument();
       expect(screen.queryByText('大盘复盘已完成')).not.toBeInTheDocument();
     });
-    expect(await screen.findByText('大盘复盘摘要')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '市场情绪与赚钱效应' })).toBeInTheDocument();
-    expect(vi.mocked(historyApi.getDetail)).toHaveBeenCalledWith(2);
+    expect(vi.mocked(historyApi.getDetail)).toHaveBeenCalledWith(historyItem.id);
   });
   it('enables native notifications when the browser grants permission', async () => {
     vi.mocked(requestNotificationPermission).mockResolvedValue(true);
