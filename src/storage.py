@@ -1446,7 +1446,8 @@ class TrackedPrediction(Base):
     def to_dict(self) -> Dict[str, Any]:
         try:
             payload = json.loads(self.payload or "{}")
-        except Exception:
+        except Exception as exc:  # 审计 H3：脏行降级留痕
+            logger.debug("payload JSON 解析失败（降级为空对象）id=%s: %s", self.id, exc)
             payload = {}
         return {
             "id": self.id,
@@ -1877,7 +1878,8 @@ class StockCategory(Base):
         if self.keywords:
             try:
                 kw_list = json.loads(self.keywords) if isinstance(self.keywords, str) else self.keywords
-            except Exception:
+            except Exception as exc:  # 审计 H3：脏行降级留痕
+                logger.debug("keywords JSON 解析失败（降级为逗号切分）id=%s: %s", self.id, exc)
                 kw_list = [k.strip() for k in str(self.keywords).split(",") if k.strip()]
         return {
             "id": self.id,
@@ -1924,7 +1926,8 @@ class StockCategoryMapping(Base):
                 return []
             try:
                 return json.loads(val) if isinstance(val, str) else list(val)
-            except Exception:
+            except Exception as exc:  # 审计 H3：脏行降级留痕
+                logger.debug("JSON 列表解析失败（降级为逗号切分）: %s", exc)
                 return [x.strip() for x in str(val).split(",") if x.strip()]
 
         return {
@@ -5519,7 +5522,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         """
         try:
             return json.dumps(data, ensure_ascii=False, default=str)
-        except Exception:
+        except Exception as exc:  # 审计 H3：序列化降级留痕
+            logger.debug("JSON 序列化失败（降级为 str）: %s", exc)
             return json.dumps(str(data), ensure_ascii=False)
 
     @staticmethod

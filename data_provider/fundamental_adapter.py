@@ -568,7 +568,8 @@ class AkshareFundamentalAdapter:
             )
             response.raise_for_status()
             rows = response.json()
-        except Exception:
+        except Exception as exc:  # 审计 H3：资金流抓取失败降级但必须留痕
+            logger.warning("资金流快照抓取失败（降级返回空）: %s", exc, exc_info=True)
             return {}
         if not isinstance(rows, list) or not rows:
             return {}

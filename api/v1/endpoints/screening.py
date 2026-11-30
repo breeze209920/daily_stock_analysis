@@ -60,7 +60,8 @@ def _screening_task_age_days(created_at: Any, now_utc: Optional[datetime] = None
         if created_dt.tzinfo is not None:
             created_dt = created_dt.replace(tzinfo=None)
         return max((now_utc - created_dt).total_seconds() / 86400.0, 0.0)
-    except Exception:
+    except Exception as exc:  # 审计 H3：解析降级留痕
+        logger.debug("created_at 解析失败（按 None 处理）: %s", exc)
         return None
 
 
@@ -277,7 +278,8 @@ async def execute_screening(request: ScreeningExecutionRequest):
     try:
         mongo = get_mongo_manager()
         mongo_ok = await asyncio.wait_for(mongo.health_check(), timeout=3.0)
-    except Exception:
+    except Exception as exc:  # 审计 H3：探活失败补留痕（随后 503 需要根因可查）
+        logger.warning("MongoDB 探活失败，返回 503: %s", exc, exc_info=True)
         mongo_ok = False
     if not mongo_ok:
         raise HTTPException(
@@ -391,14 +393,16 @@ async def get_screening_stats(limit: int = 1000):
         if db is None:
             from src.services.screening_service import compute_screening_stats
             return compute_screening_stats([], 0)
-    except Exception:
+    except Exception as exc:  # 审计 H3：统计静默变空必须留痕
+        logger.warning("筛选统计聚合失败（返回空统计）: %s", exc, exc_info=True)
         from src.services.screening_service import compute_screening_stats
         return compute_screening_stats([], 0)
 
     limit = max(1, min(limit, 5000))
     try:
         total_tasks = await db.screening_tasks.count_documents({})
-    except Exception:
+    except Exception as exc:  # 审计 H3：统计静默变空必须留痕
+        logger.warning("筛选任务计数失败（返回空统计）: %s", exc, exc_info=True)
         from src.services.screening_service import compute_screening_stats
         return compute_screening_stats([], 0)
 
@@ -587,7 +591,8 @@ async def evaluate_screening_task(task_id: str):
             df_corr = pd.DataFrame({"score": scores, "ret": returns})
             correlation = df_corr["score"].corr(df_corr["ret"])
             summary["score_return_correlation"] = round(correlation, 2) if not pd.isna(correlation) else 0.0
-        except Exception:
+        except Exception as exc:  # 审计 H3：相关性降级留痕
+            logger.debug("score-return 相关性计算失败（按 0.0 处理）: %s", exc)
             summary["score_return_correlation"] = 0.0
     else:
         summary["score_return_correlation"] = 0.0
@@ -783,6 +788,7 @@ async def get_custom_screen():
         try:
             with open(file_path, 'r', encoding='utf-8') as f:
                 return json.load(f)
-        except Exception:
+        except Exception as exc:  # 审计 H3：配置文件损坏不得静默变空
+            logger.warning("custom_screen.json 解析失败（返回空列表）: %s", exc, exc_info=True)
             return {"stocks": []}
     return {"stocks": []}

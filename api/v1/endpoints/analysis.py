@@ -2083,8 +2083,8 @@ def _generate_ai_judgment(
                 f"特别注意：如果该个股存在多连跌风险，且当前市场多空分歧、暂无明确方向（震荡观望），"
                 f"必须结合对齐此作战指引的基调来对多连跌加以分析预测。\n\n"
             )
-    except Exception:
-        pass
+    except Exception as exc:  # 审计 H3：提示词增强降级留痕
+        logger.debug("[forecast] 盘前作战指引段落构建失败（跳过该段）: %s", exc)
 
     prompt = (
         f"你是一个资深的量化交易分析师。\n"

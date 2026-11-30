@@ -808,7 +808,7 @@ def run_full_analysis(
                         )
 
         except Exception as e:
-            logger.error(f"飞书文档生成失败: {e}")
+            logger.error("飞书文档生成失败: %s", e, exc_info=True)  # 审计 H3：补堆栈
 
         # === Auto backtest ===
         try:
@@ -828,7 +828,7 @@ def run_full_analysis(
                     f"completed={stats.get('completed')} insufficient={stats.get('insufficient')} errors={stats.get('errors')}"
                 )
         except Exception as e:
-            logger.warning(f"自动回测失败（已忽略）: {e}")
+            logger.warning("自动回测失败（已忽略）: %s", e, exc_info=True)  # 审计 H3：补堆栈
 
         # === 自动盘后对账与验证 ===
         try:
@@ -866,7 +866,7 @@ def run_full_analysis(
 
             threading.Thread(target=_do_verifications, daemon=True).start()
         except Exception as e:
-            logger.warning(f"自动盘后对账与验证失败（已忽略）: {e}")
+            logger.warning("自动盘后对账与验证失败（已忽略）: %s", e, exc_info=True)  # 审计 H3：补堆栈
 
         return True
 

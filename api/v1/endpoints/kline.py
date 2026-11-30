@@ -803,7 +803,8 @@ def _get_stock_name(stock_code: str) -> Optional[str]:
         from data_provider.base import DataFetcherManager
         mgr = DataFetcherManager()
         return mgr.get_stock_name(stock_code)
-    except Exception:
+    except Exception as exc:  # 审计 H3：补降级留痕
+        logger.debug("[KLine] 获取股票名称失败 %s: %s", stock_code, exc)
         return None
 
 
@@ -826,7 +827,8 @@ def _estimate_chip_distribution(df: pd.DataFrame, bins: int = 60) -> Optional[Li
             df["low"].astype(float).tolist(),
             df["volume"].astype(float).tolist(),
         )
-    except Exception:
+    except Exception as exc:  # 审计 H3：补降级留痕
+        logger.debug("[KLine] 筹码分布估算失败: %s", exc)
         return None
     if res is None:
         return None
@@ -1000,7 +1002,8 @@ def get_multi_period_kline(
         from src.services.kline_service import fetch_realtime_quote
         try:
             rt_quote = fetch_realtime_quote(code)
-        except Exception:
+        except Exception as exc:  # 审计 H3：补降级留痕
+            logger.debug("[KLine] 盘中实时行情获取失败 %s: %s", code, exc)
             rt_quote = None
 
     for period in requested_periods:
@@ -1096,8 +1099,8 @@ def get_multi_period_kline(
                     recommended_entry_price = round(float(ma10) * 0.99, 2)
                 if not pd.isna(ma20):
                     best_target_price = round(float(ma20) * 1.01, 2)
-            except Exception:
-                pass
+            except Exception as exc:  # 审计 H3：补降级留痕
+                logger.debug("[KLine] 建议入场点/目标价计算失败 %s: %s", code, exc)
 
         period_results.append(KLinePeriodData(
             period=period,
@@ -1138,8 +1141,8 @@ def get_multi_period_kline(
                 dist = _estimate_chip_distribution(day_df)
                 if dist:
                     chip_info.distribution = [ChipPricePoint(**p) for p in dist]
-            except Exception:
-                pass
+            except Exception as exc:  # 审计 H3：补降级留痕
+                logger.debug("[KLine] 筹码直方图叠加失败 %s: %s", code, exc)
 
     return MultiPeriodKLineResponse(
         stock_code=code,
@@ -1235,5 +1238,6 @@ def _detect_market(code: str) -> str:
     from data_provider.base import _market_tag
     try:
         return _market_tag(code)
-    except Exception:
+    except Exception as exc:  # 审计 H3：补降级留痕
+        logger.debug("[KLine] 市场识别失败 %s，默认 cn: %s", code, exc)
         return "cn"
