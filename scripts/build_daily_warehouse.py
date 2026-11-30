@@ -1519,41 +1519,57 @@ def _fetch_loop(
             "success_codes": success_codes,
             "failed_codes": failed_codes,
         }
-    write_batch: List[tuple[str, pd.DataFrame]] = []
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        futures = {}
-        for stk in todo:
-            fut = ex.submit(_fetch_daily_frame, stk["code"], days, end_date)
-            futures[fut] = stk
-            time.sleep(shard_gap)
-        for i, fut in enumerate(as_completed(futures), 1):
-            stk = futures[fut]
-            df, error = fut.result()
-            code = stk["code"]
-            if error or df is None:
-                logger.warning("拉取 %s 失败: %s", code, error or "empty daily data")
-                fail += 1
-                failed_codes.append(code)
-            else:
-                write_batch.append((code, df))
-            if len(write_batch) >= 100 or i == len(futures):
-                written, bars, write_failed = _flush_daily_frames(write_batch)
-                ok += len(written)
-                success_codes.update(written)
-                total_bars += bars
-                fail += len(write_failed)
-                failed_codes.extend(write_failed)
-                write_batch.clear()
-            if i % 100 == 0 or i == len(futures):
-                logger.info(
-                    "进度 %d/%d 成功 %d 失败 %d 累计K线 %d 耗时 %.0fs",
-                    i,
-                    len(futures),
-                    ok,
-                    fail,
-                    total_bars,
-                    time.time() - t0,
-                )
+    fetched: List[tuple[str, pd.DataFrame]] = []
+    total = len(todo)
+    # 分批「先取数、后落库」：落库会打开 DuckDB 写连接，而 WarehouseFetcher 等数据源会在
+    # 取数线程内打开同一文件的只读连接；两者并发时 DuckDB 报「different configuration」/
+    # 「Unique file handle conflict」，整轮刷新会被打断（2026-11-24 实测：5400 只拉完但只
+    # 写入 94 行）。分批还能限制同时驻留内存的 DataFrame 数量。
+    for base in range(0, total, FETCH_WRITE_CHUNK):
+        chunk_todo = todo[base : base + FETCH_WRITE_CHUNK]
+        fetched.clear()
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = {}
+            for stk in chunk_todo:
+                fut = ex.submit(_fetch_daily_frame, stk["code"], days, end_date)
+                futures[fut] = stk
+                time.sleep(shard_gap)
+            for i, fut in enumerate(as_completed(futures), 1):
+                stk = futures[fut]
+                df, error = fut.result()
+                code = stk["code"]
+                if error or df is None:
+                    logger.warning("拉取 %s 失败: %s", code, error or "empty daily data")
+                    fail += 1
+                    failed_codes.append(code)
+                else:
+                    fetched.append((code, df))
+                if i % 100 == 0 or i == len(futures):
+                    logger.info(
+                        "取数进度 %d/%d 待落库 %d 失败 %d 耗时 %.0fs",
+                        base + i,
+                        total,
+                        len(fetched),
+                        fail,
+                        time.time() - t0,
+                    )
+        for start in range(0, len(fetched), 100):
+            batch = fetched[start : start + 100]
+            written, bars, write_failed = _flush_daily_frames(batch)
+            ok += len(written)
+            success_codes.update(written)
+            total_bars += bars
+            fail += len(write_failed)
+            failed_codes.extend(write_failed)
+            logger.info(
+                "落库进度 %d/%d 成功 %d 失败 %d 累计K线 %d 耗时 %.0fs",
+                base + min(start + 100, len(fetched)),
+                total,
+                ok,
+                fail,
+                total_bars,
+                time.time() - t0,
+            )
     return {
         "ok": ok,
         "fail": fail,
@@ -1570,6 +1586,8 @@ RETRY_THROTTLE_FAIL_RATIO = float(os.getenv("WAREHOUSE_RETRY_THROTTLE_RATIO", "0
 #: 收紧后的下界/上界：workers 不低于 2；shard-gap 不超过 2s
 RETRY_MIN_WORKERS = 2
 RETRY_MAX_SHARD_GAP = 2.0
+#: 分批「取数 → 落库」的批大小：限制内存驻留，并避免写连接与取数线程的只读连接并发
+FETCH_WRITE_CHUNK = max(100, int(os.getenv("WAREHOUSE_FETCH_WRITE_CHUNK", "500") or 500))
 
 
 def _next_retry_budget(
