@@ -682,10 +682,6 @@ class SystemConfigService:
             "updated_at": self._manager.get_updated_at(),
         }
 
-    def export_desktop_env(self) -> Dict[str, Any]:
-        """Return the raw active `.env` content for desktop backup compatibility."""
-        return self.export_env()
-
     def import_env(
         self,
         *,
@@ -703,20 +699,6 @@ class SystemConfigService:
             config_version=config_version,
             items=updates,
             mask_token="__DSA_IMPORT_LITERAL_MASK__",
-            reload_now=reload_now,
-        )
-
-    def import_desktop_env(
-        self,
-        *,
-        config_version: str,
-        content: str,
-        reload_now: bool = True,
-    ) -> Dict[str, Any]:
-        """Merge imported `.env` assignments for desktop backup compatibility."""
-        return self.import_env(
-            config_version=config_version,
-            content=content,
             reload_now=reload_now,
         )
 

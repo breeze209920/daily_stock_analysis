@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
@@ -95,14 +94,11 @@ class EnvBackupAccessDenied(Exception):
 
 
 def _allow_env_backup_access(request: Request) -> None:
-    """Gate raw .env backup/restore to explicit secure modes.
+    """Gate raw .env backup/restore behind admin authentication.
 
-    - Desktop runtime keeps existing local behavior via DSA_DESKTOP_MODE.
-    - Non-desktop runtime must have admin auth enabled and a valid session.
+    - Platform session holders are allowed through.
+    - Otherwise admin auth must be enabled and a valid admin session cookie present.
     """
-    if os.getenv("DSA_DESKTOP_MODE") == "true":
-        return
-
     if resolve_platform_user(request) is not None:
         return
 

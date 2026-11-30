@@ -266,9 +266,6 @@ class PlatformUserSystemConfigService:
             "updated_at": None,
         }
 
-    def export_desktop_env(self) -> Dict[str, Any]:
-        return self.export_env()
-
     def import_env(
         self,
         *,
@@ -286,6 +283,3 @@ class PlatformUserSystemConfigService:
             mask_token="__DSA_IMPORT_LITERAL_MASK__",
             reload_now=reload_now,
         )
-
-    def import_desktop_env(self, **kwargs) -> Dict[str, Any]:
-        return self.import_env(**kwargs)

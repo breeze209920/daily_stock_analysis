@@ -1719,7 +1719,6 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         config = self._config(enabled=True)
 
         with (
-            patch.dict(os.environ, {"DSA_DESKTOP_MODE": "true"}, clear=False),
             patch(
                 "src.services.alphasift_service._get_alphasift_status_snapshot",
                 return_value=(
@@ -1751,7 +1750,6 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         )
 
         with (
-            patch.dict(os.environ, {"DSA_DESKTOP_MODE": "false"}, clear=False),
             patch("src.services.alphasift_service.refresh_auth_state") as refresh_mock,
             patch("src.services.alphasift_service.is_auth_enabled", return_value=True),
             patch("src.services.alphasift_service.verify_session", return_value=False) as verify_session_mock,
@@ -1766,12 +1764,11 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         verify_session_mock.assert_called_once_with("invalid-session")
         run_mock.assert_not_called()
 
-    def test_install_allows_valid_admin_session_outside_desktop_mode(self) -> None:
+    def test_install_allows_valid_admin_session(self) -> None:
         config = self._config(enabled=True)
         request = self._request({alphasift_service.COOKIE_NAME: "valid-session"})
 
         with (
-            patch.dict(os.environ, {"DSA_DESKTOP_MODE": "false"}, clear=False),
             patch("src.services.alphasift_service.refresh_auth_state") as refresh_mock,
             patch("src.services.alphasift_service.is_auth_enabled", return_value=True),
             patch("src.services.alphasift_service.verify_session", return_value=True) as verify_session_mock,
@@ -1788,12 +1785,17 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         config = self._config(enabled=False)
 
         with (
-            patch.dict(os.environ, {"DSA_DESKTOP_MODE": "true"}, clear=False),
+            patch("src.services.alphasift_service.refresh_auth_state"),
+            patch("src.services.alphasift_service.is_auth_enabled", return_value=True),
+            patch("src.services.alphasift_service.verify_session", return_value=True),
             patch("src.services.alphasift_service.subprocess.run") as run_mock,
             patch("src.services.alphasift_service._import_alphasift") as import_mock,
         ):
             with self.assertRaises(HTTPException) as caught:
-                alphasift_endpoint.alphasift_install(request=self._request(), config=config)
+                alphasift_endpoint.alphasift_install(
+                    request=self._request({alphasift_service.COOKIE_NAME: "valid-session"}),
+                    config=config,
+                )
 
         self.assertEqual(caught.exception.status_code, 403)
         self.assertEqual(caught.exception.detail["error"], "alphasift_disabled")
@@ -1805,7 +1807,9 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         completed = SimpleNamespace(returncode=0, stdout="installed", stderr="")
 
         with (
-            patch.dict(os.environ, {"DSA_DESKTOP_MODE": "true"}, clear=False),
+            patch("src.services.alphasift_service.refresh_auth_state"),
+            patch("src.services.alphasift_service.is_auth_enabled", return_value=True),
+            patch("src.services.alphasift_service.verify_session", return_value=True),
             patch("src.services.alphasift_service._is_alphasift_available", side_effect=[False, True]),
             patch(
                 "src.services.alphasift_service._call_alphasift_status",
@@ -1814,7 +1818,10 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             patch("src.services.alphasift_service.subprocess.run", return_value=completed) as run_mock,
             patch("src.services.alphasift_service._get_dsa_adapter", return_value=_make_adapter_module()),
         ):
-            payload = alphasift_endpoint.alphasift_install(request=self._request(), config=config)
+            payload = alphasift_endpoint.alphasift_install(
+                request=self._request({alphasift_service.COOKIE_NAME: "valid-session"}),
+                config=config,
+            )
 
         self.assertEqual(payload["installed"], True)
         self.assertEqual(payload["already_installed"], False)
@@ -1831,7 +1838,9 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         completed = SimpleNamespace(returncode=0, stdout="installed", stderr="")
 
         with (
-            patch.dict(os.environ, {"DSA_DESKTOP_MODE": "true"}, clear=False),
+            patch("src.services.alphasift_service.refresh_auth_state"),
+            patch("src.services.alphasift_service.is_auth_enabled", return_value=True),
+            patch("src.services.alphasift_service.verify_session", return_value=True),
             patch(
                 "src.services.alphasift_service._call_alphasift_status",
                 side_effect=[
@@ -1843,7 +1852,10 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             patch("src.services.alphasift_service._get_dsa_adapter") as get_adapter_mock,
         ):
             with self.assertRaises(HTTPException) as caught:
-                alphasift_endpoint.alphasift_install(request=self._request(), config=config)
+                alphasift_endpoint.alphasift_install(
+                    request=self._request({alphasift_service.COOKIE_NAME: "valid-session"}),
+                    config=config,
+                )
 
         self.assertEqual(caught.exception.status_code, 424)
         self.assertEqual(caught.exception.detail["error"], "alphasift_unavailable")
@@ -1854,12 +1866,17 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         config = self._config(enabled=True, install_spec="git+https://example.com/private/alphasift.git")
 
         with (
-            patch.dict(os.environ, {"DSA_DESKTOP_MODE": "true"}, clear=False),
+            patch("src.services.alphasift_service.refresh_auth_state"),
+            patch("src.services.alphasift_service.is_auth_enabled", return_value=True),
+            patch("src.services.alphasift_service.verify_session", return_value=True),
             patch("src.services.alphasift_service._is_alphasift_available", return_value=False),
             patch("src.services.alphasift_service.subprocess.run") as run_mock,
         ):
             with self.assertRaises(HTTPException) as caught:
-                alphasift_endpoint.alphasift_install(request=self._request(), config=config)
+                alphasift_endpoint.alphasift_install(
+                    request=self._request({alphasift_service.COOKIE_NAME: "valid-session"}),
+                    config=config,
+                )
 
         self.assertEqual(caught.exception.status_code, 403)
         self.assertEqual(caught.exception.detail["error"], "alphasift_install_spec_not_allowed")

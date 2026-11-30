@@ -103,8 +103,6 @@ static/
 !/static-stage/index.html
 !/static-stage/*.tar.gz
 !/static-stage/*.zip
-/apps/dsa-desktop/dist/
-/apps/dsa-desktop/node_modules/
 docs/specs/
 
 # 构建/部署产物，避免误提交

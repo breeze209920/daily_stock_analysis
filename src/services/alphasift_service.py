@@ -1558,15 +1558,14 @@ def _get_alphasift_source_health_snapshot() -> Dict[str, Any]:
 
 
 def _ensure_alphasift_install_access(request: Request) -> None:
-    if os.getenv("DSA_DESKTOP_MODE") == "true":
-        return
+    """AlphaSift 修复安装需要已启用管理员认证且携带有效管理员会话。"""
     refresh_auth_state()
     if not is_auth_enabled():
         raise HTTPException(
             status_code=403,
             detail={
                 "error": "alphasift_install_access_denied",
-                "message": "AlphaSift 修复安装仅允许桌面模式或已启用管理员认证的会话。请先启用管理员认证后重试。",
+                "message": "AlphaSift 修复安装需要已启用管理员认证。请先设置 ADMIN_AUTH_ENABLED=true 后重试。",
             },
         )
 

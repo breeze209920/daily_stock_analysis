@@ -38,7 +38,6 @@ Web 界面所有展示文案都已收口到统一文案表，可在「设置 →
 - **fallback 链**：当前语言覆盖值 → 当前语言默认文案 → 中文覆盖值 → 中文默认文案 → 键名，任何一层丢失都不会渲染空白。
 - **热生效**：页面启动拉取一次 `bundle`，之后每分钟与页面重新可见时按 `version` 对齐；保存成功后立即刷新，`UiLanguageProvider` 上下文更新驱动路由子树重渲染（保留页面内部状态），无需刷新或重启。
 - **重新生成 auto 文案**：改动前端源码里的硬编码文案后，在 `apps/dsa-web` 下执行 `node scripts/extract-ui-text.mjs --apply`。脚本只处理 JSX 文本、展示型属性（`aria-label` / `placeholder` / `label` / `content` 等）与展示位置的字符串字面量，跳过 `src/i18n`、测试文件、比较/分支等逻辑位置，并按原文去重复用已有键。
-- **桌面端壳层文案**（Electron 原生部分）：对话框、托盘菜单、系统通知和启动加载页由 `apps/dsa-desktop/copy.js` 的 `desktop.*` 默认文案表提供，覆盖值放在 `<userData>/desktop-copy.json`（可用环境变量 `DSA_DESKTOP_COPY_FILE` 指向其他路径），按文件 mtime 每次调用重新读取，改完文件下一次弹窗即生效；读不到或 JSON 非法时回退默认文案。这部分不经过 Web「文案配置」页，也不写 `ui_text_overrides`。
 - **不纳入文案表**：`.env` 配置项、报告正文与通知长正文（后端模板渲染出的结果，不是模板本身）、日志与异常堆栈（随 `REPORT_LANGUAGE` 或原样输出）；通知与机器人回复里的固定短文案改由下节的「后端通知 / 机器人文案」机制维护，LLM prompt 与报告模板改由「Prompt 与报告模板」页维护（见 `docs/prompt-and-report-templates.md`）。
 
 ### 后端通知 / 机器人文案

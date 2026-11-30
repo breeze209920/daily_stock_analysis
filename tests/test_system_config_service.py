@@ -1577,7 +1577,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
             encoding="utf-8",
         )
 
-        payload = self.service.export_desktop_env()
+        payload = self.service.export_env()
 
         self.assertEqual(
             payload["content"],
@@ -1591,7 +1591,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
             encoding="utf-8",
         )
 
-        payload = self.service.export_desktop_env()
+        payload = self.service.export_env()
 
         self.assertIn("DATABASE_PATH=./custom/stock_analysis.db\n", payload["content"])
         self.assertIn("USE_PROXY=true\n", payload["content"])
@@ -1599,7 +1599,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
     def test_import_desktop_env_merges_keys_without_deleting_unspecified_values(self) -> None:
         current_version = self.manager.get_config_version()
 
-        payload = self.service.import_desktop_env(
+        payload = self.service.import_env(
             config_version=current_version,
             content="STOCK_LIST=300750\nCUSTOM_NOTE=desktop backup\n",
             reload_now=False,
@@ -1614,7 +1614,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
     def test_import_desktop_env_preserves_hidden_web_settings_keys(self) -> None:
         current_version = self.manager.get_config_version()
 
-        self.service.import_desktop_env(
+        self.service.import_env(
             config_version=current_version,
             content="DATABASE_PATH=./custom/stock_analysis.db\nPROXY_HOST=127.0.0.1\n",
             reload_now=False,
@@ -1627,7 +1627,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
     def test_import_desktop_env_treats_mask_token_as_literal_value(self) -> None:
         current_version = self.manager.get_config_version()
 
-        self.service.import_desktop_env(
+        self.service.import_env(
             config_version=current_version,
             content="GEMINI_API_KEY=******\n",
             reload_now=False,
@@ -1639,7 +1639,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
     def test_import_desktop_env_uses_last_duplicate_assignment(self) -> None:
         current_version = self.manager.get_config_version()
 
-        self.service.import_desktop_env(
+        self.service.import_env(
             config_version=current_version,
             content="STOCK_LIST=000001\nSTOCK_LIST=300750\n",
             reload_now=False,
@@ -1651,7 +1651,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
     def test_import_desktop_env_allows_empty_assignment(self) -> None:
         current_version = self.manager.get_config_version()
 
-        self.service.import_desktop_env(
+        self.service.import_env(
             config_version=current_version,
             content="LOG_LEVEL=\n",
             reload_now=False,
@@ -1669,7 +1669,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
             reload_now=False,
         )
         self.assertTrue(save_payload["success"])
-        backup_content = self.service.export_desktop_env()["content"]
+        backup_content = self.service.export_env()["content"]
         self.assertIn(
             'CUSTOM_WEBHOOK_BODY_TEMPLATE={"content":$${content_json}}\n',
             backup_content,
@@ -1682,7 +1682,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
         )
         self.assertTrue(clear_payload["success"])
 
-        restore_payload = self.service.import_desktop_env(
+        restore_payload = self.service.import_env(
             config_version=self.manager.get_config_version(),
             content=backup_content,
             reload_now=False,
@@ -1696,7 +1696,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
 
     def test_import_desktop_env_rejects_empty_or_comment_only_content(self) -> None:
         with self.assertRaises(ConfigImportError):
-            self.service.import_desktop_env(
+            self.service.import_env(
                 config_version=self.manager.get_config_version(),
                 content="   \n# only comments\n\n",
                 reload_now=False,
@@ -1704,7 +1704,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
 
     def test_import_desktop_env_raises_conflict_for_stale_version(self) -> None:
         with self.assertRaises(ConfigConflictError):
-            self.service.import_desktop_env(
+            self.service.import_env(
                 config_version="stale-version",
                 content="STOCK_LIST=300750\n",
                 reload_now=False,
@@ -4158,7 +4158,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
             "VISION_MODEL=deepseek/deepseek-v4-flash",
         )
 
-        backup_content = self.service.export_desktop_env()["content"]
+        backup_content = self.service.export_env()["content"]
         pre_clear_map = dict(self.manager.read_config_map())
 
         clear_response = self.service.update(
@@ -4180,7 +4180,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
         self.assertEqual(cleared_map["VISION_MODEL"], "")
         self.assertEqual(cleared_map["LITELLM_FALLBACK_MODELS"], "deepseek/deepseek-v4-flash")
 
-        restore_payload = self.service.import_desktop_env(
+        restore_payload = self.service.import_env(
             config_version=self.manager.get_config_version(),
             content=backup_content,
             reload_now=False,
@@ -4202,7 +4202,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
             "OPENAI_API_KEY=legacy-openai-key",
         )
 
-        backup_content = self.service.export_desktop_env()["content"]
+        backup_content = self.service.export_env()["content"]
         pre_clear_map = dict(self.manager.read_config_map())
 
         clear_response = self.service.update(
@@ -4223,7 +4223,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
         self.assertEqual(cleared_map["OPENAI_BASE_URL"], "")
         self.assertEqual(cleared_map["OPENAI_API_KEY"], "")
 
-        restore_payload = self.service.import_desktop_env(
+        restore_payload = self.service.import_env(
             config_version=self.manager.get_config_version(),
             content=backup_content,
             reload_now=False,
