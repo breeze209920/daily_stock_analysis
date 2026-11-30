@@ -11,6 +11,7 @@ from typing import Callable
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from api.platform_session import has_platform_session_cookie, resolve_platform_user
@@ -26,12 +27,14 @@ _PLATFORM_AUTH_ENABLED_CACHE = TTLCache(ttl_seconds=30, max_entries=1)
 
 EXEMPT_PATHS = frozenset({
     "/api/v1/auth/login",
+    "/api/v1/auth/register",
     "/api/v1/auth/status",
     "/api/v1/platform/auth/status",
     "/api/v1/platform/auth/activate",
     "/api/v1/platform/auth/trial",
     "/api/v1/platform/auth/bootstrap",
     "/api/v1/platform/auth/login",
+    "/api/v1/platform/auth/register",
     "/api/health",
     "/api/v1/health",
     "/api/v1/system/version",
@@ -57,9 +60,11 @@ def _path_exempt(path: str) -> bool:
     return normalized.startswith(EXEMPT_PATH_PREFIXES)
 
 
-def _has_platform_session(request: Request) -> bool:
+async def _has_platform_session(request: Request) -> bool:
     """Return whether a valid, active multi-user platform session is present."""
-    return resolve_platform_user(request) is not None
+    # 会话解析可能同步读库或调用授权服务，不能占用 uvicorn 事件循环。
+    user = await run_in_threadpool(resolve_platform_user, request)
+    return user is not None
 
 
 def _platform_auth_enabled() -> bool:
@@ -143,7 +148,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 )
 
         if platform_enabled:
-            if _has_platform_session(request):
+            if await _has_platform_session(request):
                 return await call_next(request)
             if has_platform_session_cookie(request):
                 return _auth_failure_response(

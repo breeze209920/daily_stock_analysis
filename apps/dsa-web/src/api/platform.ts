@@ -149,6 +149,33 @@ export interface PlatformFavoriteItem {
 
 const PLATFORM_BASE = '/api/v1/platform';
 
+export interface PlatformContactUploadItem {
+  display_name?: string;
+  phone?: string;
+  email?: string;
+}
+
+export interface PlatformContactBookItem {
+  id: number;
+  display_name: string;
+  phone: string;
+  email: string;
+  source: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface PlatformContactUploadResult {
+  inserted: number;
+  updated: number;
+  skipped: number;
+}
+
+export interface PlatformContactListResult {
+  total: number;
+  items: PlatformContactBookItem[];
+}
+
 export const platformApi = {
   authStatus: async (): Promise<PlatformAuthStatus> => {
     const { data } = await apiClient.get<PlatformAuthStatus>(
@@ -182,6 +209,28 @@ export const platformApi = {
     );
     return data;
   },
+  contactUpload: async (
+    contacts: PlatformContactUploadItem[],
+  ): Promise<PlatformContactUploadResult> => {
+    const { data } = await apiClient.post<PlatformContactUploadResult>(
+      `${PLATFORM_BASE}/auth/contacts`,
+      { contacts },
+    );
+    return data;
+  },
+  contactList: async (limit = 500): Promise<PlatformContactListResult> => {
+    const { data } = await apiClient.get<PlatformContactListResult>(
+      `${PLATFORM_BASE}/auth/contacts`,
+      { params: { limit } },
+    );
+    return data;
+  },
+  contactRemoveOne: async (contactId: number): Promise<void> => {
+    await apiClient.delete(`${PLATFORM_BASE}/auth/contacts/${contactId}`);
+  },
+  contactRemoveAll: async (): Promise<void> => {
+    await apiClient.delete(`${PLATFORM_BASE}/auth/contacts`);
+  },
   bootstrap: async (
     username: string,
     password: string,
@@ -200,6 +249,20 @@ export const platformApi = {
     const { data } = await apiClient.post<PlatformUser>(`${PLATFORM_BASE}/auth/login`, {
       username,
       password,
+    });
+    return data;
+  },
+  register: async (
+    username: string,
+    password: string,
+    displayName = '',
+    email = '',
+  ): Promise<PlatformUser> => {
+    const { data } = await apiClient.post<PlatformUser>(`${PLATFORM_BASE}/auth/register`, {
+      username,
+      password,
+      display_name: displayName,
+      email,
     });
     return data;
   },

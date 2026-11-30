@@ -1969,6 +1969,7 @@ def test_heartbeat_reports_legacy_app_code_after_compatibility_fallback(
     ):
         captured["machine_code"] = machine_code
         captured["app_code"] = app_code
+        captured["user_name"] = user_name
 
     monkeypatch.setattr(
         LicenseActivationService,
@@ -1985,6 +1986,8 @@ def test_heartbeat_reports_legacy_app_code_after_compatibility_fallback(
 
     assert captured["machine_code"]
     assert captured["app_code"] == "JYAI"
+    # 中控面板按登录账号识别会员，与“股票会员账户管理”列表口径一致
+    assert captured["user_name"] == "heartbeat_admin"
 
 
 def test_authorization_detail_registration_status_matches_remote_contract() -> None:

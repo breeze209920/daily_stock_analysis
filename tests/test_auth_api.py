@@ -5,6 +5,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -233,6 +234,54 @@ class AuthApiTestCase(unittest.TestCase):
             response = asyncio.run(middleware.dispatch(request, AsyncMock(return_value=Response(status_code=200))))
 
         self.assertEqual(response.status_code, 401)
+
+    def test_platform_session_resolution_does_not_block_event_loop(self) -> None:
+        """慢授权在线程池等待时，事件循环仍能调度独立健康探针。"""
+        resolver_started = threading.Event()
+        release_resolver = threading.Event()
+
+        def blocking_resolve(_request):
+            resolver_started.set()
+            if not release_resolver.wait(timeout=3):
+                raise TimeoutError("platform session resolver was not released")
+            return SimpleNamespace(id=1)
+
+        async def health_probe() -> int:
+            while not resolver_started.is_set():
+                await asyncio.sleep(0.005)
+            release_resolver.set()
+            return 200
+
+        async def run_scenario():
+            scope = {
+                "type": "http",
+                "method": "GET",
+                "path": "/api/v1/probe",
+                "headers": [],
+                "query_string": b"",
+                "scheme": "http",
+                "client": ("127.0.0.1", 1234),
+                "server": ("testserver", 80),
+                "root_path": "",
+            }
+            request = Request(scope)
+            middleware = AuthMiddleware(app=MagicMock())
+            call_next = AsyncMock(return_value=Response(status_code=204))
+            with (
+                patch("api.middlewares.auth.is_auth_enabled", return_value=False),
+                patch("api.middlewares.auth._platform_auth_enabled", return_value=True),
+                patch("api.middlewares.auth.resolve_platform_user", side_effect=blocking_resolve),
+            ):
+                result = await asyncio.wait_for(
+                    asyncio.gather(middleware.dispatch(request, call_next), health_probe()),
+                    timeout=2,
+                )
+            call_next.assert_awaited_once()
+            return result
+
+        response, probe_status = asyncio.run(run_scenario())
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(probe_status, 200)
 
     def test_protected_sse_returns_auth_required_event_stream(self) -> None:
         """EventSource 请求未登录时应返回 text/event-stream 的 auth_required 事件，

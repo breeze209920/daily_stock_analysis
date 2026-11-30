@@ -32,6 +32,7 @@ from api.v1.schemas.platform import (
     PlatformLoginRequest,
     PlatformMembershipNoticeItem,
     PlatformMembershipNoticeResponse,
+    PlatformRegisterRequest,
     PlatformTrialRequest,
     PlatformUserItem,
     PlatformVendorInfo,
@@ -46,6 +47,7 @@ from src.stock_platform.machine_identity import (
     normalize_machine_code,
     resolve_request_machine_code,
 )
+from src.stock_platform.models import PlatformContactBook
 from src.stock_platform.security import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
@@ -206,6 +208,9 @@ def _account_license_machine_codes(user) -> list[str]:
 
 def _account_max_sessions(user) -> int:
     """Resolve the account-level concurrent session limit from owned licenses."""
+    override = PlatformSessionService().session_limit_override(user_id=int(user.id))
+    if override is not None:
+        return override
     if user.legacy_source == "trial":
         return 1
 
@@ -781,6 +786,9 @@ async def platform_authorization_detail(
         else local_registration.get("created_at")
     )
     max_sessions = _max_sessions_from_license_payload(remote) if remote else 1
+    override = PlatformSessionService().session_limit_override(user_id=int(user.id))
+    if override is not None:
+        max_sessions = override
 
     registration = PlatformAuthorizationRecord(
         status=status,
@@ -958,7 +966,8 @@ async def _report_heartbeat(user, machine_code: str) -> None:
         return
     await license_service.heartbeat(
         machine_code=machine_code,
-        user_name=user.display_name or user.username,
+        # 中控面板按登录账号识别会员，避免与“股票会员账户管理”列表口径不一致
+        user_name=user.username or user.display_name or "",
         status=access.get("label", ""),
         app_code=app_code,
     )
@@ -1025,6 +1034,9 @@ async def platform_activate_machine(
 
     PlatformLicenseGuard.clear_for_user(user)
     max_sessions = _max_sessions_from_license_payload(payload)
+    override = PlatformSessionService().session_limit_override(user_id=int(user.id))
+    if override is not None:
+        max_sessions = override
     session_id = PlatformSessionService().start_session(
         user_id=int(user.id),
         token_version=int(user.token_version or 1),
@@ -1107,6 +1119,43 @@ async def platform_bootstrap(
             password=body.password,
             display_name=body.display_name,
             email=body.email,
+            request_id=_request_id(request),
+            client_ip=_client_ip(request),
+        )
+    except PlatformUserError as exc:
+        _raise_platform_error(exc)
+    session_id = PlatformSessionService().start_session(
+        user_id=int(user.id),
+        token_version=int(user.token_version or 1),
+        max_sessions=1,
+    )
+    response = JSONResponse(content=serialize_user(user))
+    _set_session_cookie(
+        response,
+        _session_token_for(user, request, session_id=session_id),
+        request,
+    )
+    return response
+
+
+@router.post("/register", response_model=PlatformUserItem)
+async def platform_register(
+    request: Request,
+    body: PlatformRegisterRequest,
+) -> JSONResponse:
+    """Public self-registration. Creates a new account with role='viewer'
+    and starts a session immediately, so the caller is signed-in right away.
+    No machine_code or registration_code is required.
+    """
+    _enforce_attempt_limit(request, limit=10)
+    service = PlatformUserService()
+    try:
+        user = service.register(
+            username=body.username,
+            password=body.password,
+            display_name=body.display_name,
+            email=body.email,
+            role="viewer",
             request_id=_request_id(request),
             client_ip=_client_ip(request),
         )
@@ -1252,3 +1301,185 @@ async def platform_change_password(
         request,
     )
     return response
+
+
+# ---------------------------------------------------------------------------
+# Contact book (uploaded by the logged-in user through the browser Contacts
+# picker).  A batch POST accepts the user's explicit selection, nothing is
+# ever imported silently.  All calls require a valid platform session.
+# ---------------------------------------------------------------------------
+
+_MAX_CONTACT_BATCH = 200
+_MAX_CONTACT_FETCH = 1000
+
+
+def _require_user(request: Request):
+    user = _current_user(request)
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "unauthorized", "message": "Valid platform session required"},
+        )
+    return user
+
+
+def _normalize_contact_input(item: dict) -> dict:
+    display_name = str(item.get("display_name") or item.get("name") or "").strip()
+    phone_raw = str(item.get("phone") or "").strip()
+    # Web Contacts API returns "tel:" URIs occasionally.
+    phone = phone_raw.replace("tel:", "").strip()
+    email = str(item.get("email") or "").strip()
+    if not any([display_name, phone, email]):
+        return {}
+    return {
+        "display_name": display_name[:255],
+        "phone": phone[:64],
+        "email": email[:255],
+    }
+
+
+@router.post("/contacts")
+async def platform_upload_contacts(request: Request) -> dict:
+    user = _require_user(request)
+    body = await request.json()
+    items = body.get("contacts") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_request", "message": "'contacts' must be a non-empty list"},
+        )
+    if len(items) > _MAX_CONTACT_BATCH:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "error": "too_many",
+                "message": f"Batch exceeds limit of {_MAX_CONTACT_BATCH} contacts per request",
+            },
+        )
+
+    cleaned = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        entry = _normalize_contact_input(raw)
+        if entry:
+            cleaned.append(entry)
+
+    if not cleaned:
+        return {"inserted": 0, "updated": 0, "skipped": len(items)}
+
+    from src.stock_platform.database import StockPlatformDatabase
+    from sqlalchemy import or_
+
+    db = StockPlatformDatabase.get_instance()
+    inserted = 0
+    updated = 0
+    with db.transaction(immediate=True) as session:
+        for entry in cleaned:
+            # 用 phone/email 做身份；两者都空则跳过。
+            if not entry["phone"] and not entry["email"]:
+                continue
+            exists = session.query(PlatformContactBook).filter(
+                PlatformContactBook.user_id == int(user.id),
+                or_(
+                    PlatformContactBook.phone == entry["phone"],
+                    (PlatformContactBook.email != "") & (PlatformContactBook.email == entry["email"]),
+                ),
+            ).first()
+            if exists is None:
+                session.add(
+                    PlatformContactBook(
+                        user_id=int(user.id),
+                        display_name=entry["display_name"],
+                        phone=entry["phone"],
+                        email=entry["email"],
+                        source="web",
+                    )
+                )
+                inserted += 1
+            else:
+                changed = False
+                if entry["display_name"] and entry["display_name"] != exists.display_name:
+                    exists.display_name = entry["display_name"]
+                    changed = True
+                if entry["phone"] and entry["phone"] != exists.phone:
+                    exists.phone = entry["phone"]
+                    changed = True
+                if entry["email"] and entry["email"] != exists.email:
+                    exists.email = entry["email"]
+                    changed = True
+                if changed:
+                    updated += 1
+    return {"inserted": inserted, "updated": updated, "skipped": len(items) - inserted - updated}
+
+
+@router.get("/contacts")
+async def platform_list_contacts(request: Request, limit: int = 500) -> dict:
+    user = _require_user(request)
+    limit = max(1, min(limit, _MAX_CONTACT_FETCH))
+    from src.stock_platform.database import StockPlatformDatabase
+
+    db = StockPlatformDatabase.get_instance()
+    with db.transaction() as session:
+        rows = (
+            session.query(PlatformContactBook)
+            .filter(PlatformContactBook.user_id == int(user.id))
+            .order_by(PlatformContactBook.id.desc())
+            .limit(limit)
+            .all()
+        )
+        total = (
+            session.query(PlatformContactBook)
+            .filter(PlatformContactBook.user_id == int(user.id))
+            .count()
+        )
+    return {
+        "total": total,
+        "items": [
+            {
+                "id": int(r.id),
+                "display_name": r.display_name,
+                "phone": r.phone,
+                "email": r.email,
+                "source": r.source,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.delete("/contacts/{contact_id}", status_code=204)
+async def platform_delete_contact(request: Request, contact_id: int) -> Response:
+    user = _require_user(request)
+    from src.stock_platform.database import StockPlatformDatabase
+
+    db = StockPlatformDatabase.get_instance()
+    with db.transaction(immediate=True) as session:
+        row = (
+            session.query(PlatformContactBook)
+            .filter(
+                PlatformContactBook.id == contact_id,
+                PlatformContactBook.user_id == int(user.id),
+            )
+            .first()
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error": "not_found"})
+        session.delete(row)
+    return Response(status_code=204)
+
+
+@router.delete("/contacts", status_code=204)
+async def platform_clear_contacts(request: Request) -> Response:
+    """Delete every contact the current user has uploaded."""
+    user = _require_user(request)
+    from src.stock_platform.database import StockPlatformDatabase
+
+    db = StockPlatformDatabase.get_instance()
+    with db.transaction(immediate=True) as session:
+        session.query(PlatformContactBook).filter(
+            PlatformContactBook.user_id == int(user.id),
+        ).delete()
+    return Response(status_code=204)

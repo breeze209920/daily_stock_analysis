@@ -132,6 +132,17 @@ class PlatformBootstrapRequest(BaseModel):
     email: str = Field("", max_length=255)
 
 
+class PlatformRegisterRequest(BaseModel):
+    """Public self-registration request. No machine code required; role is
+    always 'viewer' for unauthenticated callers.
+    """
+
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=8, max_length=1024)
+    display_name: str = Field("", max_length=128)
+    email: str = Field("", max_length=255)
+
+
 class PlatformLoginRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     password: str = Field(..., min_length=1, max_length=1024)

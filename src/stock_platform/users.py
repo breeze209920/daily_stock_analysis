@@ -110,6 +110,66 @@ class PlatformUserService:
             session.flush()
             return user
 
+    def register(
+        self,
+        *,
+        username: str,
+        password: str,
+        display_name: str = "",
+        email: str = "",
+        role: str = "viewer",
+        request_id: str = "",
+        client_ip: str = "",
+    ) -> PlatformUser:
+        """Public self-registration. Creates a new account with role='viewer' by default."""
+        clean_username = self._normalize_username(username)
+        role = self._validate_role(role or "viewer")
+        clean_email = (email or "").strip().lower()[:255]
+        if clean_email and len(clean_email) < 3:
+            clean_email = ""
+        with self.db.transaction(immediate=True) as session:
+            existing = session.scalar(
+                select(PlatformUser).where(PlatformUser.username == clean_username)
+            )
+            if existing is not None:
+                raise PlatformUserError(
+                    "username_exists",
+                    "Username is already in use",
+                    status_code=409,
+                )
+            if clean_email:
+                existing_email = session.scalar(
+                    select(PlatformUser).where(PlatformUser.email == clean_email)
+                )
+                if existing_email is not None:
+                    raise PlatformUserError(
+                        "email_exists",
+                        "Email is already in use",
+                        status_code=409,
+                    )
+            user = PlatformUser(
+                username=clean_username,
+                password_hash=hash_password(password),
+                role=role,
+                status="active",
+                display_name=(display_name or clean_username).strip()[:128],
+                email=clean_email,
+            )
+            session.add(user)
+            session.flush()
+            self._audit(
+                session,
+                user_id=user.id,
+                action="register",
+                target_type="user",
+                target_id=str(user.id),
+                request_id=request_id,
+                client_ip=client_ip,
+                details={"username": clean_username},
+            )
+            session.flush()
+            return user
+
     def authenticate(
         self,
         *,

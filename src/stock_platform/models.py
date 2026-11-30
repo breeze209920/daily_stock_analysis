@@ -110,9 +110,26 @@ class PlatformSession(StockPlatformBase, TimestampMixin):
     revoked_reason = Column(String(64), default="", nullable=False)
 
 
+class PlatformUserSessionLimit(StockPlatformBase):
+    """Local override of the per-account concurrent session limit.
+
+    Used by the admin bridge so stock deployments without a reachable license
+    center can still manage session counts locally.
+    """
+
+    __tablename__ = "sp_user_session_limits"
+
+    user_id = Column(
+        Integer,
+        ForeignKey("sp_users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    max_sessions = Column(Integer, nullable=False, default=1)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
+
+
 class PlatformMachineTrial(StockPlatformBase, TimestampMixin):
     __tablename__ = "sp_machine_trials"
-
     id = Column(Integer, primary_key=True, autoincrement=True)
     machine_key = Column(String(64), nullable=False, unique=True, index=True)
     user_id = Column(
@@ -328,4 +345,32 @@ class QuoteSnapshotRecord(StockPlatformBase):
 
     __table_args__ = (
         Index("ix_sp_quote_latest", "instrument_id", "fetched_at"),
+    )
+
+
+class PlatformContactBook(StockPlatformBase, TimestampMixin):
+    """One user's personally uploaded contact from their device browser.
+
+    Only holds what the user explicitly selected through the browser Contacts
+    picker (never a full silent import). The pair (user_id, phone, email) is
+    treated as the identity; phone/email are nullable because some contacts
+    may only carry one of the two.
+    """
+
+    __tablename__ = "sp_contact_books"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("sp_users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    display_name = Column(String(255), nullable=False, default="")
+    phone = Column(String(64), nullable=False, default="", index=True)
+    email = Column(String(255), nullable=False, default="")
+    source = Column(String(24), nullable=False, default="web", index=True)
+
+    __table_args__ = (
+        Index("ix_sp_contact_user_phone", "user_id", "phone"),
     )

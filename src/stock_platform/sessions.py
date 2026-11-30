@@ -9,7 +9,11 @@ from typing import Optional
 from sqlalchemy import func, select, update
 
 from src.stock_platform.database import StockPlatformDatabase
-from src.stock_platform.models import PlatformSession, utcnow_naive
+from src.stock_platform.models import (
+    PlatformSession,
+    PlatformUserSessionLimit,
+    utcnow_naive,
+)
 from src.stock_platform.security import SESSION_TTL_SECONDS
 
 MIN_SESSIONS = 1
@@ -133,6 +137,33 @@ class PlatformSessionService:
                     PlatformSession.token_version == int(token_version)
                 )
             return int(session.scalar(statement) or 0)
+
+    def session_limit_override(self, *, user_id: int) -> int | None:
+        """Return the locally stored session limit, or None when not overridden."""
+        with self.db.session() as session:
+            row = session.get(PlatformUserSessionLimit, int(user_id))
+            if row is None:
+                return None
+            return normalize_session_limit(row.max_sessions)
+
+    def set_session_limit_override(self, *, user_id: int, max_sessions: object) -> int:
+        """Upsert and return the normalized local session limit for one account."""
+        limit = normalize_session_limit(max_sessions)
+        now = utcnow_naive()
+        with self.db.transaction(immediate=True) as session:
+            row = session.get(PlatformUserSessionLimit, int(user_id))
+            if row is None:
+                session.add(
+                    PlatformUserSessionLimit(
+                        user_id=int(user_id),
+                        max_sessions=limit,
+                        updated_at=now,
+                    )
+                )
+            else:
+                row.max_sessions = limit
+                row.updated_at = now
+        return limit
 
     def online_session_count(
         self,

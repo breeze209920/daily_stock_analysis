@@ -31,6 +31,12 @@ type AuthContextValue = {
   isLoading: boolean;
   loadError: ParsedApiError | null;
   login: (username: string, password: string, passwordConfirm?: string) => Promise<{ success: boolean; error?: ParsedApiError }>;
+  register: (
+    username: string,
+    password: string,
+    displayName?: string,
+    email?: string,
+  ) => Promise<{ success: boolean; error?: ParsedApiError }>;
   activateWithRegistrationCode: (
     registrationCode: string,
     username?: string,
@@ -278,6 +284,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [fetchStatus, platformEnabled]
   );
 
+  const register = useCallback(
+    async (
+      username: string,
+      password: string,
+      displayName = '',
+      email = '',
+    ): Promise<{ success: boolean; error?: ParsedApiError }> => {
+      try {
+        if (!platformEnabled) {
+          return {
+            success: false,
+            error: createParsedApiError({
+              title: '注册不可用',
+              message: '当前环境未启用多用户平台注册。',
+              rawMessage: 'platform_disabled',
+              status: 400,
+              category: 'validation_error',
+            }),
+          };
+        }
+        await platformApi.register(username, password, displayName, email);
+        await fetchStatus({ silent: true });
+        wsClient.resetAuthRejected();
+        resetTaskStreamAuth();
+        return { success: true };
+      } catch (err: unknown) {
+        return { success: false, error: extractLoginError(err) };
+      }
+    },
+    [fetchStatus, platformEnabled],
+  );
+
   const activateWithRegistrationCode = useCallback(
     async (
       registrationCode: string,
@@ -379,6 +417,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         loadError,
         login,
+        register,
         activateWithRegistrationCode,
         startTrial,
         changePassword,

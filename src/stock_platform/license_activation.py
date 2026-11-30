@@ -86,6 +86,14 @@ class LicenseActivationService:
 
         return payload
 
+    @staticmethod
+    def _monitor_url() -> str:
+        return (os.getenv("STOCK_PLATFORM_MONITOR_API_URL") or "").strip().rstrip("/")
+
+    @staticmethod
+    def _monitor_api_key() -> str:
+        return (os.getenv("STOCK_PLATFORM_MONITOR_API_KEY") or "").strip()
+
     async def heartbeat(
         self,
         *,
@@ -94,25 +102,37 @@ class LicenseActivationService:
         status: str = "",
         app_code: Optional[str] = None,
     ) -> None:
-        base_url = self._base_url()
-        if not base_url or not machine_code.strip():
+        machine = machine_code.strip()
+        if not machine:
+            return
+        license_url = self._base_url()
+        monitor_url = self._monitor_url()
+        if not license_url and not monitor_url:
             return
         resolved_app_code = (app_code or self.app_code()).strip().upper()
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post(
-                    f"{base_url}/api/client/heartbeat",
-                    json={
-                        "MachineCode": machine_code.strip(),
-                        "AppCode": resolved_app_code,
-                        "Platform": "StockWeb",
-                        "Version": os.getenv("STOCK_PLATFORM_CLIENT_VERSION", "1.0.0"),
-                        "UserName": user_name,
-                        "Status": status,
-                    },
-                )
-        except httpx.HTTPError:
-            return
+        payload = {
+            "MachineCode": machine,
+            "AppCode": resolved_app_code,
+            "Platform": "StockWeb",
+            "Version": os.getenv("STOCK_PLATFORM_CLIENT_VERSION", "1.0.0"),
+            "UserName": user_name,
+            "Status": status,
+        }
+        targets: Dict[str, Dict[str, str]] = {}
+        if license_url:
+            targets[f"{license_url}/api/client/heartbeat"] = {}
+        if monitor_url:
+            monitor_headers: Dict[str, str] = {}
+            api_key = self._monitor_api_key()
+            if api_key:
+                monitor_headers["Authorization"] = f"Bearer {api_key}"
+            targets[f"{monitor_url}/api/client/heartbeat"] = monitor_headers
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            for url, headers in targets.items():
+                try:
+                    await client.post(url, json=payload, headers=headers or None)
+                except httpx.HTTPError:
+                    continue
 
     def status(
         self,

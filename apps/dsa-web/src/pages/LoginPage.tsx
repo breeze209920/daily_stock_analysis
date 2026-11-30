@@ -25,6 +25,7 @@ import { WebBrowserDeviceNotice } from '../components/tasks/WebBrowserDeviceNoti
 const LoginPage: React.FC = () => {
   const {
     login,
+    register,
     activateWithRegistrationCode,
     passwordSet,
     setupState,
@@ -72,7 +73,9 @@ const LoginPage: React.FC = () => {
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [username, setUsername] = useState(lastPlatformAccount);
   const [registrationCode, setRegistrationCode] = useState('');
-  const [platformMode, setPlatformMode] = useState<'activate' | 'account'>('account');
+  const [platformMode, setPlatformMode] = useState<'activate' | 'account' | 'register'>('account');
+  const [registerDisplayName, setRegisterDisplayName] = useState('');
+  const [registerEmail, setRegisterEmail] = useState('');
   const [machineCodeCopied, setMachineCodeCopied] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | ParsedApiError | null>(null);
@@ -131,6 +134,20 @@ const LoginPage: React.FC = () => {
         return;
       }
     }
+    if (platformEnabled && platformMode === 'register') {
+      if (!username.trim()) {
+        setError(t('login.usernameRequired'));
+        return;
+      }
+      if (password.length < 8) {
+        setError(t('login.accountPasswordTooShort'));
+        return;
+      }
+      if (password !== passwordConfirm) {
+        setError(t('login.passwordMismatch'));
+        return;
+      }
+    }
     setIsSubmitting(true);
     try {
       const result = platformEnabled
@@ -140,14 +157,16 @@ const LoginPage: React.FC = () => {
             username.trim(),
             password,
           )
-          : await login(username.trim(), password)
+          : platformMode === 'register'
+            ? await register(username.trim(), password, registerDisplayName.trim(), registerEmail.trim())
+            : await login(username.trim(), password)
         : await login(
           '',
           password,
           isLegacyFirstTime ? passwordConfirm : undefined,
         );
       if (result.success) {
-        if (platformEnabled && platformMode === 'activate' && username.trim()) {
+        if (platformEnabled && (platformMode === 'activate' || platformMode === 'register') && username.trim()) {
           try {
             window.localStorage.setItem('dsa:last-platform-account', username.trim());
           } catch {
@@ -263,7 +282,9 @@ const LoginPage: React.FC = () => {
                     <span>
                       {platformMode === 'activate'
                         ? t('login.activationTitle')
-                        : t('login.accountLoginTitle')}
+                        : platformMode === 'register'
+                          ? t('login.selfRegisterTitle')
+                          : t('login.accountLoginTitle')}
                     </span>
                   </>
                 ) : isRegistration ? (
@@ -282,7 +303,9 @@ const LoginPage: React.FC = () => {
                 {platformEnabled
                   ? platformMode === 'activate'
                     ? t('login.activationDescription')
-                    : t('login.accountLoginDescription')
+                    : platformMode === 'register'
+                      ? t('login.selfRegisterDescription')
+                      : t('login.accountLoginDescription')
                   : isRegistration
                   ? (registrationRequired ? t('login.registerDescription') : t('login.setupDescription'))
                   : t('login.loginDescription')}
@@ -294,7 +317,7 @@ const LoginPage: React.FC = () => {
             <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
               {platformEnabled ? (
                 <div className="space-y-3 sm:space-y-4">
-                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--login-border-card)] bg-[var(--login-input-toggle-bg)] p-1">
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--login-border-card)] bg-[var(--login-input-toggle-bg)] p-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -323,27 +346,43 @@ const LoginPage: React.FC = () => {
                     >
                       {t('login.activationTab')}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlatformMode('register');
+                        setError(null);
+                      }}
+                      className={`h-9 rounded-lg text-sm font-medium transition-colors ${
+                        platformMode === 'register'
+                          ? 'bg-[var(--login-brand-button-start)] text-white'
+                          : 'text-[var(--login-text-secondary)]'
+                      }`}
+                    >
+                      {t('login.selfRegisterTab')}
+                    </button>
                   </div>
-                  <Input
-                    id="machineCode"
-                    appearance="login"
-                    label={t('login.machineCode')}
-                    value={machineCode}
-                    readOnly
-                    trailingAction={(
-                      <button
-                        type="button"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--login-input-toggle-border)] bg-[var(--login-input-toggle-bg)] text-[var(--login-input-toggle-text)]"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(machineCode);
-                          setMachineCodeCopied(true);
-                          window.setTimeout(() => setMachineCodeCopied(false), 1500);
-                        }}
-                      >
-                        {machineCodeCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                      </button>
-                    )}
-                  />
+                  {platformMode !== 'register' ? (
+                    <Input
+                      id="machineCode"
+                      appearance="login"
+                      label={t('login.machineCode')}
+                      value={machineCode}
+                      readOnly
+                      trailingAction={(
+                        <button
+                          type="button"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--login-input-toggle-border)] bg-[var(--login-input-toggle-bg)] text-[var(--login-input-toggle-text)]"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(machineCode);
+                            setMachineCodeCopied(true);
+                            window.setTimeout(() => setMachineCodeCopied(false), 1500);
+                          }}
+                        >
+                          {machineCodeCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                        </button>
+                      )}
+                    />
+                  ) : null}
                   {platformMode === 'account' ? (
                     <>
                       <div className="grid grid-cols-2 gap-2 sm:gap-3">
@@ -369,6 +408,70 @@ const LoginPage: React.FC = () => {
                           onChange={(event) => setPassword(event.target.value)}
                           disabled={isSubmitting}
                           autoComplete="current-password"
+                        />
+                      </div>
+                    </>
+                  ) : platformMode === 'register' ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                        <Input
+                          id="registerUsername"
+                          appearance="login"
+                          label={t('login.username')}
+                          placeholder={t('login.usernamePlaceholder')}
+                          value={username}
+                          onChange={(event) => setUsername(event.target.value)}
+                          disabled={isSubmitting}
+                          autoComplete="username"
+                        />
+                        <Input
+                          id="registerPassword"
+                          type="password"
+                          appearance="login"
+                          allowTogglePassword
+                          iconType="password"
+                          label={t('login.loginPassword')}
+                          placeholder={t('login.loginPasswordPlaceholder')}
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                          disabled={isSubmitting}
+                          autoComplete="new-password"
+                        />
+                      </div>
+                      <Input
+                        id="registerPasswordConfirm"
+                        type="password"
+                        appearance="login"
+                        allowTogglePassword
+                        iconType="password"
+                        label={t('login.confirmPassword')}
+                        placeholder={t('login.confirmPasswordPlaceholder')}
+                        value={passwordConfirm}
+                        onChange={(event) => setPasswordConfirm(event.target.value)}
+                        disabled={isSubmitting}
+                        autoComplete="new-password"
+                      />
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3">
+                        <Input
+                          id="registerDisplayName"
+                          appearance="login"
+                          label={t('login.displayName')}
+                          placeholder={t('login.selfRegisterDisplayNamePlaceholder')}
+                          value={registerDisplayName}
+                          onChange={(event) => setRegisterDisplayName(event.target.value)}
+                          disabled={isSubmitting}
+                          autoComplete="nickname"
+                        />
+                        <Input
+                          id="registerEmail"
+                          type="email"
+                          appearance="login"
+                          label={t('login.email')}
+                          placeholder={t('login.selfRegisterEmailPlaceholder')}
+                          value={registerEmail}
+                          onChange={(event) => setRegisterEmail(event.target.value)}
+                          disabled={isSubmitting}
+                          autoComplete="email"
                         />
                       </div>
                     </>
@@ -485,7 +588,13 @@ const LoginPage: React.FC = () => {
                   className="overflow-hidden"
                 >
                   <SettingsAlert
-                    title={platformEnabled ? t('login.activationFailed') : isRegistration ? t('login.setupFailed') : t('login.validationFailed')}
+                    title={platformEnabled
+                      ? platformMode === 'activate'
+                        ? t('login.activationFailed')
+                        : platformMode === 'register'
+                          ? t('login.setupFailed')
+                          : t('login.validationFailed')
+                      : isRegistration ? t('login.setupFailed') : t('login.validationFailed')}
                     message={isParsedApiError(error) ? error.message : error}
                     variant="error"
                     className="!border-[var(--login-error-border)] !bg-[var(--login-error-bg)] !text-[var(--login-error-text)]"
@@ -505,7 +614,9 @@ const LoginPage: React.FC = () => {
                       platformEnabled
                         ? platformMode === 'activate'
                           ? !registrationCode || !username.trim() || password.length < 8 || !passwordConfirm
-                          : !username.trim() || !password
+                          : platformMode === 'register'
+                            ? !username.trim() || password.length < 8 || !passwordConfirm
+                            : !username.trim() || !password
                         : (!password || (isRegistration && !passwordConfirm))
                     )
                   }
@@ -518,7 +629,9 @@ const LoginPage: React.FC = () => {
                           {platformEnabled
                             ? platformMode === 'activate'
                               ? t('login.activationSubmitting')
-                              : t('login.loginSubmitting')
+                              : platformMode === 'register'
+                                ? t('login.selfRegisterSubmitting')
+                                : t('login.loginSubmitting')
                             : registrationRequired
                             ? t('login.registerSubmitting')
                             : isLegacyFirstTime
@@ -531,7 +644,9 @@ const LoginPage: React.FC = () => {
                         {platformEnabled
                           ? platformMode === 'activate'
                             ? t('login.accountActivateSubmit')
-                            : t('login.loginSubmit')
+                            : platformMode === 'register'
+                              ? t('login.selfRegisterSubmit')
+                              : t('login.loginSubmit')
                           : registrationRequired
                           ? t('login.registerSubmit')
                           : isLegacyFirstTime
