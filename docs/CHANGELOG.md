@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [test] **M10 第一步：股票代码规范化行为对比基线**（新增 `tests/test_stock_code_normalization_compare.py`，138 行）：固化 `data_provider.base.normalize_stock_code`（格式剥离器：盲剥、无效输入原样透传、HK 带前缀形式）与 `stock_code_utils.normalize_code`（校验规范化器：SH/SZ 错配拒绝、无效输入 None、HK 5 位裸数字）的 18 个一致用例与 4 类差异；两模块 docstring 声明层级约定。**未做 deprecated 别名**——行为差异实证存在，别名转调会改行为。验证：93 passed（对比 + utils + bse 既有测试）。
+- [docs] **M10 第三步判定**：`decision_signal_service._normalize_stock_code`（信号身份键，有意用剥离语义）与 `backtest_repo._build_market_code_variants`（DB 多形态匹配变体生成器）为**合理适配层**而非平行实现，加判定注释防误收敛。验证：125 passed（stock_code/decision_signal）+ 57 passed（backtest_service/summary）。**剩余项需产品决策**：API 端点从盲剥迁 utils 属行为变更（错配码"剥掉"→"拒绝"），见 `backend-convergence-plan-m9-m14.md` §2 执行进度。
 - [改进] **M14 分层倒挂修正（第一批，Python 环境已解锁）**：
   - `bot/commands/batch.py`、`src/services/task_service.py` 改从 `src.core.pipeline` 直接导入 `StockAnalysisPipeline`，消除对入口脚本 `main` 的反向依赖（`tests/test_task_service.py` 的 fake 模块同步对准新导入缝隙）；
   - `main.py` 盘后对账路径改从 `src.repositories` 直接构造 `LockedStockRepository`/`StockRepository`，不再借用 API 层的 FastAPI 依赖注入工厂；
