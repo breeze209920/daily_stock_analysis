@@ -929,6 +929,11 @@ class DecisionSignalService:
 
     @classmethod
     def _normalize_stock_code(cls, value: Any, *, market: Optional[str] = None) -> str:
+        # 审计 M10 判定：此处**有意**基于 data_provider.base 的剥离原语而非
+        # stock_code_utils.normalize_code——决策信号需要"永不返回 None"的
+        # 宽松语义与 HK 带前缀形式（HK00700）作为身份键；utils 的校验语义
+        # （错配拒绝、HK 裸数字）会改变信号匹配口径。差异基线见
+        # tests/test_stock_code_normalization_compare.py，勿在此处"收敛"。
         raw = str(value or "").strip()
         if market == "us":
             code = canonical_stock_code(raw)

@@ -558,7 +558,13 @@ class BacktestRepository:
 
     @staticmethod
     def _build_market_code_variants(raw_code: str, normalized_code: str) -> List[str]:
-        """Return additional market-formatted variants for safe stock-code matching."""
+        """Return additional market-formatted variants for safe stock-code matching.
+
+        审计 M10 判定：这是**DB 匹配变体生成器**，不是规范化实现——历史回测
+        行的代码以多种存储形态存在（HK 补零/不补零/遗留裸数字、US 带后缀/
+        裸字母等），必须生成多形态候选才能命中。与 stock_code_utils 的
+        "单一规范形式"语义不同，勿"收敛"到 utils。
+        """
         variants: List[str] = []
         if not raw_code:
             return variants
