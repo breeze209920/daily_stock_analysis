@@ -16,6 +16,7 @@ import requests
 from src.config import Config
 from src.formatters import chunk_content_by_max_bytes, slice_at_max_bytes
 from src.notification_contracts import classify_http_exception
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -118,13 +119,21 @@ class CustomWebhookSender:
                         headers["Authorization"] = (
                             f"Bearer {self._custom_webhook_bearer_token}"
                         )
-                    response = requests.post(
-                        url, data=data, files=files, headers=headers, timeout=30,
-                        verify=self._webhook_verify_ssl
+                    response = send_with_retry(
+                        lambda url=url, data=data, files=files, headers=headers: requests.post(
+                            url, data=data, files=files, headers=headers, timeout=30,
+                            verify=self._webhook_verify_ssl
+                        ),
+                        describe=f"自定义 Webhook {i + 1}（Discord 图片）",
                     )
-                    if response.status_code in (200, 204):
+                    if response is not None and response.status_code in (200, 204):
                         logger.info("自定义 Webhook %d（Discord 图片）推送成功", i + 1)
                         success_count += 1
+                    elif response is None:
+                        logger.error(
+                            "自定义 Webhook %d（Discord 图片）推送失败: 传输层错误（重试耗尽）",
+                            i + 1,
+                        )
                     else:
                         logger.error(
                             "自定义 Webhook %d（Discord 图片）推送失败: HTTP %s",
@@ -155,11 +164,18 @@ class CustomWebhookSender:
         if self._custom_webhook_bearer_token:
             headers['Authorization'] = f'Bearer {self._custom_webhook_bearer_token}'
         body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
-        response = requests.post(url, data=body, headers=headers, timeout=timeout, verify=self._webhook_verify_ssl)
-        if response.status_code == 200:
+        # 审计 M11 批次 2：传输层失败指数退避重试（原为单发）
+        response = send_with_retry(
+            lambda: requests.post(url, data=body, headers=headers, timeout=timeout, verify=self._webhook_verify_ssl),
+            describe="自定义 Webhook",
+        )
+        if response is not None and response.status_code == 200:
             return True
-        logger.error(f"自定义 Webhook 推送失败: HTTP {response.status_code}")
-        logger.debug(f"响应内容: {response.text[:200]}")
+        if response is None:
+            logger.error("自定义 Webhook 推送失败: 传输层错误（重试耗尽）")
+        else:
+            logger.error(f"自定义 Webhook 推送失败: HTTP {response.status_code}")
+            logger.debug(f"响应内容: {response.text[:200]}")
         return False
 
     def test_custom_webhooks(self, content: str, *, timeout_seconds: float = 20.0) -> List[Dict[str, Any]]:

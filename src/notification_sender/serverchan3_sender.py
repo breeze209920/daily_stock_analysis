@@ -13,6 +13,7 @@ from typing import Optional
 import requests
 
 from src.config import Config
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -89,19 +90,25 @@ class Serverchan3Sender:
                 'options': {}
             }
 
-            # 发送请求
+            # 发送请求（审计 M11 批次 2：传输层失败指数退避重试，原为单发）
             headers = {
                 'Content-Type': 'application/json;charset=utf-8'
             }
-            response = requests.post(url, json=params, headers=headers, timeout=timeout_seconds or 10)
+            response = send_with_retry(
+                lambda: requests.post(url, json=params, headers=headers, timeout=timeout_seconds or 10),
+                describe="Server酱3",
+            )
 
-            if response.status_code == 200:
+            if response is not None and response.status_code == 200:
                 result = response.json()
                 logger.info(f"Server酱3 消息发送成功: {result}")
                 return True
             else:
-                logger.error(f"Server酱3 请求失败: HTTP {response.status_code}")
-                logger.error(f"响应内容: {response.text}")
+                if response is None:
+                    logger.error("Server酱3 请求失败: 传输层错误（重试耗尽）")
+                else:
+                    logger.error(f"Server酱3 请求失败: HTTP {response.status_code}")
+                    logger.error(f"响应内容: {response.text}")
                 return False
 
         except Exception as e:

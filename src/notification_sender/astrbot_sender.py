@@ -15,6 +15,7 @@ import requests
 
 from src.config import Config
 from src.formatters import markdown_to_html_document
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -82,21 +83,28 @@ class AstrbotSender:
                     hashlib.sha256
                 ).hexdigest()
             url = self._astrbot_config['astrbot_url']
-            response = requests.post(
-                url, json=payload, timeout=timeout_seconds or 10,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-Signature": signature,
-                    "X-Timestamp": timestamp
-                },
-                verify=self._webhook_verify_ssl
+            # 审计 M11 批次 2：传输层失败指数退避重试（原为单发）
+            response = send_with_retry(
+                lambda: requests.post(
+                    url, json=payload, timeout=timeout_seconds or 10,
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Signature": signature,
+                        "X-Timestamp": timestamp
+                    },
+                    verify=self._webhook_verify_ssl
+                ),
+                describe="AstrBot",
             )
 
-            if response.status_code == 200:
+            if response is not None and response.status_code == 200:
                 logger.info("AstrBot 消息发送成功")
                 return True
             else:
-                logger.error(f"AstrBot 发送失败: {response.status_code} {response.text}")
+                if response is None:
+                    logger.error("AstrBot 发送失败: 传输层错误（重试耗尽）")
+                else:
+                    logger.error(f"AstrBot 发送失败: {response.status_code} {response.text}")
                 return False
         except Exception as e:
             logger.error(f"AstrBot 发送异常: {e}")

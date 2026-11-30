@@ -13,6 +13,7 @@ import requests
 
 from src.config import Config
 from src.formatters import markdown_to_plain_text
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -134,9 +135,13 @@ class PushoverSender:
                 "priority": priority,
             }
 
-            response = requests.post(api_url, data=payload, timeout=timeout_seconds or 30)
+            # 审计 M11 批次 2：传输层失败指数退避重试（原为单发）
+            response = send_with_retry(
+                lambda: requests.post(api_url, data=payload, timeout=timeout_seconds or 30),
+                describe="Pushover",
+            )
 
-            if response.status_code == 200:
+            if response is not None and response.status_code == 200:
                 result = response.json()
                 if result.get('status') == 1:
                     logger.info("Pushover 消息发送成功")
@@ -146,8 +151,11 @@ class PushoverSender:
                     logger.error(f"Pushover 返回错误: {errors}")
                     return False
             else:
-                logger.error(f"Pushover 请求失败: HTTP {response.status_code}")
-                logger.debug(f"响应内容: {response.text}")
+                if response is None:
+                    logger.error("Pushover 请求失败: 传输层错误（重试耗尽）")
+                else:
+                    logger.error(f"Pushover 请求失败: HTTP {response.status_code}")
+                    logger.debug(f"响应内容: {response.text}")
                 return False
 
         except Exception as e:

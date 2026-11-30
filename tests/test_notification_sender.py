@@ -1018,7 +1018,9 @@ class TestCustomWebhookSender(unittest.TestCase):
 
     @mock.patch("src.notification_sender.custom_webhook_sender.requests.post")
     def test_send_returns_true_when_one_custom_webhook_succeeds(self, mock_post):
-        mock_post.side_effect = [_response(500), _response(200)]
+        # 审计 M11 批次 2：首个 webhook 返回 500 会重试 3 次（传输层 5xx 可重试），
+        # 耗尽后轮到第二个 webhook 成功
+        mock_post.side_effect = [_response(500), _response(500), _response(500), _response(200)]
         cfg = _config(
             custom_webhook_urls=[
                 "https://example.com/fail",
@@ -1030,7 +1032,7 @@ class TestCustomWebhookSender(unittest.TestCase):
         result = sender.send_to_custom("hello")
 
         self.assertTrue(result)
-        self.assertEqual(mock_post.call_count, 2)
+        self.assertEqual(mock_post.call_count, 4)
 
     @mock.patch("src.notification_sender.custom_webhook_sender.requests.post")
     def test_test_custom_webhooks_returns_ordered_attempts(self, mock_post):

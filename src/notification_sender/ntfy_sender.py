@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlparse, urlunparse
 import requests
 
 from src.config import Config
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -97,19 +98,26 @@ class NtfySender:
         }
 
         try:
-            response = requests.post(
-                server_url,
-                json=payload,
-                headers=headers,
-                timeout=timeout_seconds or 10,
-                verify=self._webhook_verify_ssl,
+            # 审计 M11 批次 2：传输层失败指数退避重试（原为单发）
+            response = send_with_retry(
+                lambda: requests.post(
+                    server_url,
+                    json=payload,
+                    headers=headers,
+                    timeout=timeout_seconds or 10,
+                    verify=self._webhook_verify_ssl,
+                ),
+                describe="ntfy",
             )
-            if 200 <= response.status_code < 300:
+            if response is not None and 200 <= response.status_code < 300:
                 logger.info("ntfy 消息发送成功")
                 return True
 
-            logger.error("ntfy 请求失败: HTTP %s", response.status_code)
-            logger.debug("ntfy 响应内容: %s", response.text)
+            if response is None:
+                logger.error("ntfy 请求失败: 传输层错误（重试耗尽）")
+            else:
+                logger.error("ntfy 请求失败: HTTP %s", response.status_code)
+                logger.debug("ntfy 响应内容: %s", response.text)
             return False
         except requests.exceptions.Timeout:
             logger.error("发送 ntfy 消息失败: 请求超时")
