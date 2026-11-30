@@ -415,7 +415,7 @@ def _realtime_get_with_deadline(url: str, headers: dict, timeout_total: float = 
     def _runner() -> None:
         try:
             outcome["response"] = requests.get(url, headers=headers, timeout=timeout_total)
-        except BaseException as exc:  # noqa: BLE001 - 原样回抛给调用方
+        except Exception as exc:  # noqa: BLE001 - 跨线程回抛给调用方
             outcome["error"] = exc
 
     thread = threading.Thread(target=_runner, daemon=True)
@@ -426,6 +426,9 @@ def _realtime_get_with_deadline(url: str, headers: dict, timeout_total: float = 
         raise requests.exceptions.ReadTimeout(f"实时行情总耗时超过 {timeout_total:.0f}s，强制降级")
     if "error" in outcome:
         raise outcome["error"]
+    if "response" not in outcome:
+        # 线程已退出但既无结果也无异常：极端情况（如线程内 BaseException 逃逸），显式报错而非 KeyError
+        raise requests.exceptions.RequestException(f"实时行情请求线程异常退出: {url}")
     return outcome["response"]
 
 

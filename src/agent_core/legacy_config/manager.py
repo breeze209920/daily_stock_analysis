@@ -28,7 +28,7 @@ class ConfigManager:
     - 支持默认值
     
     目录结构:
-        config/
+        agent_config/  （仓库根目录，DEFAULT_CONFIG_DIR 指向此处）
         ├── news_filter.yaml      # 新闻筛选配置
         ├── report.yaml           # 报告生成配置
         ├── collector.yaml        # 采集器配置

@@ -9,25 +9,23 @@
 2. 自动故障切换
 3. 防封禁流控策略
 
-数据源优先级（动态调整）：
-【配置了 TUSHARE_TOKEN 时】
-1. TushareFetcher (Priority 0) - 🔥 最高优先级（动态提升）
-2. EfinanceFetcher (Priority 0) - 同优先级
-3. AkshareFetcher (Priority 1) - 来自 akshare 库
-4. PytdxFetcher (Priority 2) - 来自 pytdx 库（通达信）
-5. BaostockFetcher (Priority 3) - 来自 baostock 库
-6. YfinanceFetcher (Priority 4) - 来自 yfinance 库
+数据源优先级（默认值，均可通过 *_PRIORITY 环境变量覆盖；数字越小越优先，
+同优先级按初始化顺序排列）：
+- WarehouseFetcher (Priority -10) - 本地数仓（已构建时绝对最高）
+- TushareFetcher (Priority -1，动态) - 配置 TUSHARE_TOKEN 且 API 初始化成功时提升；
+  否则回落默认 Priority 2
+- EfinanceFetcher (Priority 0)
+- TencentFetcher (Priority 0) - 腾讯行情
+- AkshareFetcher (Priority 1) - akshare 库
+- PytdxFetcher (Priority 2) - pytdx 库（通达信）
+- FinnhubFetcher (Priority 2) - 美股/港股
+- BaostockFetcher (Priority 3) - baostock 库
+- AlphaVantageFetcher (Priority 3) - 美股/港股
+- YfinanceFetcher (Priority 4) - yfinance 库
+- LongbridgeFetcher (Priority 5) - 长桥 OpenAPI（美股/港股兜底）
 
-【未配置 TUSHARE_TOKEN 时】
-1. EfinanceFetcher (Priority 0) - 最高优先级，来自 efinance 库
-2. AkshareFetcher (Priority 1) - 来自 akshare 库
-3. PytdxFetcher (Priority 2) - 来自 pytdx 库（通达信）
-4. TushareFetcher (Priority 2) - 来自 tushare 库（不可用）
-5. BaostockFetcher (Priority 3) - 来自 baostock 库
-6. YfinanceFetcher (Priority 4) - 来自 yfinance 库
-7. LongbridgeFetcher (Priority 5) - 长桥 OpenAPI（美股/港股兜底）
-
-提示：优先级数字越小越优先，同优先级按初始化顺序排列
+提示：未配置的可选数据源不实例化；实际生效顺序以 DataFetcherManager
+初始化日志"已初始化 N 个数据源（按优先级）"为准。
 """
 
 from importlib import import_module

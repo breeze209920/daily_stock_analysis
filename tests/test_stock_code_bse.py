@@ -19,14 +19,10 @@ if "litellm" not in sys.modules:
 if "json_repair" not in sys.modules:
     sys.modules["json_repair"] = MagicMock()
 
-# Core imports (should stay runnable even when optional data-source deps are absent)
-try:
-    from data_provider.base import is_bse_code, normalize_stock_code
-    _BASE_IMPORTS_OK = True
-    _BASE_IMPORT_ERROR = ""
-except ImportError as e:
-    _BASE_IMPORTS_OK = False
-    _BASE_IMPORT_ERROR = str(e)
+# Core import: data_provider.base is a production module whose top-level deps
+# (numpy/pandas/src.*) are mandatory requirements — if this import breaks it is
+# a regression and must fail loudly, not silently skip the whole suite (M23).
+from data_provider.base import is_bse_code, normalize_stock_code
 
 # Optional fetcher-specific imports
 try:
@@ -46,7 +42,6 @@ except ImportError as e:
     _AKSHARE_IMPORT_ERROR = str(e)
 
 
-@unittest.skipIf(not _BASE_IMPORTS_OK, f"base imports failed: {_BASE_IMPORT_ERROR}")
 class TestIsBseCode(unittest.TestCase):
     """Tests for is_bse_code()."""
 
@@ -85,7 +80,6 @@ class TestIsBseCode(unittest.TestCase):
         self.assertTrue(is_bse_code("920748.BJ"))
 
 
-@unittest.skipIf(not _BASE_IMPORTS_OK, "base imports failed")
 class TestNormalizeStockCode(unittest.TestCase):
     """Tests for normalize_stock_code() BJ support."""
 
