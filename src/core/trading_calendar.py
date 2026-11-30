@@ -184,8 +184,8 @@ def is_market_open(market: str, check_date: date) -> bool:
         cal = xcals.get_calendar(ex)
         session = datetime(check_date.year, check_date.month, check_date.day)
         return cal.is_session(session)
-    except Exception as e:
-        logger.warning("trading_calendar.is_market_open fail-open: %s", e)
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+        logger.warning("trading_calendar.is_market_open fail-open: %s", e, exc_info=True)
         # 异常时也降级为周末过滤而非完全 fail-open
         return check_date.weekday() < 5
 
@@ -221,8 +221,8 @@ def count_trading_days(market: str, start_date: date, end_date: date) -> int:
                     pd.Timestamp(start_date), pd.Timestamp(end_date)
                 )
                 return int(len(sessions))
-            except Exception as e:
-                logger.warning("trading_calendar.count_trading_days fallback: %s", e)
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.warning("trading_calendar.count_trading_days fallback: %s", e, exc_info=True)
     days = 0
     cursor = start_date
     while cursor <= end_date:
@@ -316,8 +316,8 @@ def get_effective_trading_date(
             return session.date()
 
         return cal.previous_session(session).date()
-    except Exception as e:
-        logger.warning("trading_calendar.get_effective_trading_date fail-open: %s", e)
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+        logger.warning("trading_calendar.get_effective_trading_date fail-open: %s", e, exc_info=True)
         return fallback_date
 
 
@@ -423,8 +423,8 @@ def infer_market_phase(
         if market_now < closing_window_start:
             return MarketPhase.INTRADAY
         return MarketPhase.CLOSING_AUCTION
-    except Exception as e:
-        logger.warning("trading_calendar.infer_market_phase fail-closed: %s", e)
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+        logger.warning("trading_calendar.infer_market_phase fail-closed: %s", e, exc_info=True)
         return MarketPhase.UNKNOWN
 
 
@@ -488,8 +488,8 @@ def _phase_minutes(
 
     try:
         session_open, session_close = _session_open_close_for_today(market, market_now)
-    except Exception as e:
-        logger.warning("trading_calendar.market_phase_context calendar_error: %s", e)
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+        logger.warning("trading_calendar.market_phase_context calendar_error: %s", e, exc_info=True)
         return None, None, True
 
     if session_open is None or session_close is None:
@@ -614,8 +614,8 @@ def get_open_markets_today() -> Set[str]:
             today = datetime.now(tz).date()
             if is_market_open(mkt, today):
                 result.add(mkt)
-        except Exception as e:
-            logger.warning("get_open_markets_today fail-open for %s: %s", mkt, e)
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+            logger.warning("get_open_markets_today fail-open for %s: %s", mkt, e, exc_info=True)
             result.add(mkt)
     return result
 

@@ -81,7 +81,7 @@ class AIEnhancementOrchestrator:
                     result["enhancement_status"] = "ai_polished"
                     result["synergy_mode"] = SynergyMode.AI_POLISH.value
                     return result
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
                 logger.warning("[AIEnhancement] AI 润色调用异常，自动降级为本地研报: %s", exc)
 
         # 3. AI 深度透视模式 (AI_DEEP_DIVE)
@@ -104,7 +104,7 @@ class AIEnhancementOrchestrator:
                     result["enhancement_status"] = "ai_deep_enhanced"
                     result["synergy_mode"] = SynergyMode.AI_DEEP_DIVE.value
                     return result
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
                 logger.warning("[AIEnhancement] AI 深度分析调用异常，自动降级为本地研报: %s", exc)
 
         # 降级回退保护 (Fallback)

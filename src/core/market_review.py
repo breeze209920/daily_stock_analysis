@@ -206,8 +206,8 @@ def _refresh_market_review_history_diagnostics(*, query_id: str) -> None:
                 code=MARKET_REVIEW_HISTORY_CODE,
                 diagnostics=diagnostic_snapshot,
             )
-    except Exception as exc:
-        logger.warning("回写大盘复盘运行诊断失败（fail-open）: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+        logger.warning("回写大盘复盘运行诊断失败（fail-open）: %s", exc, exc_info=True)
 
 
 def _record_market_review_notification_run(
@@ -496,8 +496,8 @@ def run_market_review(
 
                         review_report += ai_picks_md
                         logger.info(f"[MarketReview] Successfully appended {len(final_stocks)} AI picks to report.")
-            except Exception as e:
-                logger.error(f"[MarketReview] Auto screening failed during market review: {e}")
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.error(f"[MarketReview] Auto screening failed during market review: {e}", exc_info=True)
             # === [END NEW] ===
 
         # intraday 台账调参跟踪并入报告（文件/历史/推送全链路生效）

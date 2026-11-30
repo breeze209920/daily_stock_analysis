@@ -23,6 +23,7 @@ blind_except_gate() {
   python3 -m ruff check --select BLE001 --no-cache api/v1/endpoints/
   python3 -m ruff check --select BLE001 --no-cache data_provider/
   python3 -m ruff check --select BLE001 --no-cache src/services/
+  python3 -m ruff check --select BLE001 --no-cache src/core/
 }
 
 deterministic_checks() {

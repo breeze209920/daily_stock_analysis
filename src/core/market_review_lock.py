@@ -83,7 +83,7 @@ def _is_windows_process_alive(pid: int) -> bool:
             return exit_code.value == 259
         finally:
             kernel32.CloseHandle(handle)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
         logger.warning("Windows 进程存活探测失败，保守视为仍在运行: %s", exc)
         return True
 

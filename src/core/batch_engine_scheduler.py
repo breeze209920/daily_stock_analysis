@@ -176,8 +176,8 @@ class BatchEngineScheduler:
                 try:
                     res = future.result()
                     results[code] = res
-                except Exception as exc:
-                    logger.error("[BatchEngineScheduler] Worker 未捕获异常 %s: %s", code, exc)
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                    logger.error("[BatchEngineScheduler] Worker 未捕获异常 %s: %s", code, exc, exc_info=True)
                     results[code] = {"stock_code": code, "available": False, "error": str(exc)}
                 finally:
                     completed_count += 1

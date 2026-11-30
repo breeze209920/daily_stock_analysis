@@ -37,8 +37,8 @@ class VectorBTBacktestEngine:
             df['date'] = pd.to_datetime(df['date'])
             df.set_index('date', inplace=True)
             return df
-        except Exception as e:
-            logger.error(f"Backtest data fetch error: {e}")
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+            logger.error(f"Backtest data fetch error: {e}", exc_info=True)
             return pd.DataFrame()
 
     def run_backtest(self, price_series: pd.Series, entries: pd.Series, exits: pd.Series) -> Dict[str, Any]:
@@ -62,7 +62,7 @@ class VectorBTBacktestEngine:
             max_drawdown = stats.get('Max Drawdown [%]', 0.0)
             win_rate = stats.get('Win Rate [%]', 0.0)
             sharpe_ratio = stats.get('Sharpe Ratio', 0.0)
-        except Exception:
+        except Exception:  # noqa: BLE001 - vectorbt 版本兼容回退（审计 H3 第六批）
             # Fallback for different vectorbt versions
             total_return = portfolio.total_return() * 100
             max_drawdown = portfolio.max_drawdown() * 100

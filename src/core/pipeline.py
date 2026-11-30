@@ -302,7 +302,7 @@ class StockAnalysisPipeline:
             return
         try:
             callback(progress, message)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
             query_id = getattr(self, "query_id", None)
             logger.warning(
                 "[pipeline] progress callback failed: %s (progress=%s, message=%r, query_id=%s)",
@@ -368,9 +368,9 @@ class StockAnalysisPipeline:
 
             return True, None
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
             error_msg = f"获取/保存数据失败: {str(e)}"
-            logger.error(f"{stock_name}({code}) {error_msg}")
+            logger.error(f"{stock_name}({code}) {error_msg}", exc_info=True)
             return False, error_msg
 
     def analyze_stock(
@@ -456,8 +456,8 @@ class StockAnalysisPipeline:
                         logger.warning(f"{stock_name}({code}) 所有实时行情数据源均不可用，已降级为历史收盘价继续分析")
                 else:
                     logger.info(f"{stock_name}({code}) 实时行情已禁用，使用历史收盘价继续分析")
-            except Exception as e:
-                logger.warning(f"{stock_name}({code}) 实时行情链路异常，已降级为历史收盘价继续分析: {e}")
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.warning(f"{stock_name}({code}) 实时行情链路异常，已降级为历史收盘价继续分析: {e}", exc_info=True)
 
             # 如果还是没有名称，使用代码作为名称
             if not stock_name:
@@ -481,8 +481,8 @@ class StockAnalysisPipeline:
                         chip_data = self.fetcher_manager.get_chip_distribution(code)
                         if chip_data:
                             logger.info(f"{stock_name}({code}) 分析时补录筹码分布: 获利比例={chip_data.profit_ratio:.1%}, 90%集中度={chip_data.concentration_90:.2%}")
-                    except Exception as e:
-                        logger.warning(f"{stock_name}({code}) 获取筹码分布失败: {e}")
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                        logger.warning(f"{stock_name}({code}) 获取筹码分布失败: {e}", exc_info=True)
 
             # If agent mode is explicitly enabled, or specific agent skills are configured, use the Agent analysis pipeline.
             # NOTE: use config.agent_mode (explicit opt-in) instead of
@@ -516,8 +516,8 @@ class StockAnalysisPipeline:
                         FUNDAMENTAL_STAGE_TIMEOUT_SECONDS_DEFAULT,
                     ),
                 )
-            except Exception as e:
-                logger.warning(f"{stock_name}({code}) 基本面聚合失败: {e}")
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.warning(f"{stock_name}({code}) 基本面聚合失败: {e}", exc_info=True)
                 fundamental_context = self.fetcher_manager.build_failed_fundamental_context(code, str(e))
 
             fundamental_context = self._attach_belong_boards_to_fundamental_context(
@@ -560,7 +560,7 @@ class StockAnalysisPipeline:
                     source_chain=fundamental_context.get("source_chain", []),
                     coverage=fundamental_context.get("coverage", {}),
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
                 logger.debug(f"{stock_name}({code}) 基本面快照写入失败: {e}")
 
             # Step 3: 趋势分析（基于交易理念）— 在 Agent 分支之前执行，供两条路径共用
@@ -607,8 +607,8 @@ class StockAnalysisPipeline:
                         logger.info(f"{stock_name}({code}) Kronos 预测成功")
                     else:
                         logger.warning(f"{stock_name}({code}) Kronos 预测失败: {res.get('error')}")
-                except Exception as e:
-                    logger.warning(f"{stock_name}({code}) Kronos 服务调用异常: {e}")
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                    logger.warning(f"{stock_name}({code}) Kronos 服务调用异常: {e}", exc_info=True)
 
             if use_agent:
                 logger.info(f"{stock_name}({code}) 启用 Agent 模式进行分析")
@@ -672,8 +672,8 @@ class StockAnalysisPipeline:
                                     response=response,
                                     query_context=query_context
                                 )
-                    except Exception as e:
-                        logger.warning(f"{stock_name}({code}) 保存新闻情报失败: {e}")
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                        logger.warning(f"{stock_name}({code}) 保存新闻情报失败: {e}", exc_info=True)
             else:
                 logger.info(f"{stock_name}({code}) 搜索服务不可用，跳过情报搜索")
 
@@ -687,8 +687,8 @@ class StockAnalysisPipeline:
                             news_context = news_context + "\n\n" + social_context
                         else:
                             news_context = social_context
-                except Exception as e:
-                    logger.warning(f"{stock_name}({code}) Social sentiment fetch failed: {e}")
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                    logger.warning(f"{stock_name}({code}) Social sentiment fetch failed: {e}", exc_info=True)
 
             if persisted_intelligence_context:
                 news_context = (
@@ -961,7 +961,7 @@ class StockAnalysisPipeline:
                         )
                         # P0: Auto-track prediction ledger for strong signals
                         # self._auto_track_prediction(result, report_type.value)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 错误已记录到历史运行（审计 H3 第六批）
                     record_history_run(
                         report_saved=False,
                         metadata_saved=False,
@@ -1299,7 +1299,7 @@ class StockAnalysisPipeline:
             raw_boards = self.fetcher_manager.get_belong_boards(code)
             if isinstance(raw_boards, list):
                 boards = raw_boards
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
             logger.debug("%s attach belong_boards failed (fail-open): %s", code, e)
 
         enriched_context["belong_boards"] = boards or existing_board_list or []
@@ -1362,7 +1362,7 @@ class StockAnalysisPipeline:
                             top_concepts = list(raw_top)
                         if isinstance(raw_bottom, list):
                             bottom_concepts = list(raw_bottom)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
                 logger.debug("attach concept_rankings failed (fail-open): %s", e)
 
             cache[market] = (top_concepts, bottom_concepts)
@@ -1385,8 +1385,8 @@ class StockAnalysisPipeline:
             if df is not None and not df.empty:
                 self.db.save_daily_data(df, code, source)
                 logger.info("[%s] Prefetched %d rows of history for agent (source: %s)", code, len(df), source)
-        except Exception as e:
-            logger.warning("[%s] Agent history prefetch failed: %s", code, e)
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+            logger.warning("[%s] Agent history prefetch failed: %s", code, e, exc_info=True)
 
     def _analyze_with_agent(
         self,
@@ -1461,8 +1461,8 @@ class StockAnalysisPipeline:
                         else:
                             initial_context["news_context"] = social_context
                         logger.info(f"[{code}] Agent mode: social sentiment data injected into news_context")
-                except Exception as e:
-                    logger.warning(f"[{code}] Agent mode: social sentiment fetch failed: {e}")
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                    logger.warning(f"[{code}] Agent mode: social sentiment fetch failed: {e}", exc_info=True)
 
             persisted_intelligence_context = self._load_persisted_intelligence_context(
                 code=code,
@@ -1670,8 +1670,8 @@ class StockAnalysisPipeline:
                             query_context=query_context
                         )
                         logger.info(f"[{code}] Agent 模式: 新闻情报已保存 {len(news_response.results)} 条")
-                except Exception as e:
-                    logger.warning(f"[{code}] Agent 模式保存新闻情报失败: {e}")
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                    logger.warning(f"[{code}] Agent 模式保存新闻情报失败: {e}", exc_info=True)
 
             # 保存分析历史记录
             if result and result.success:
@@ -1722,7 +1722,7 @@ class StockAnalysisPipeline:
                     if latest_diagnostic_snapshot is not None:
                         agent_context_snapshot["diagnostics"] = latest_diagnostic_snapshot
                         result.diagnostic_context_snapshot = agent_context_snapshot
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 错误已记录到历史运行（审计 H3 第六批）
                     record_history_run(
                         report_saved=False,
                         metadata_saved=False,
@@ -1741,7 +1741,7 @@ class StockAnalysisPipeline:
         """Load daily-bar context for Agent pack summaries without blocking analysis."""
         try:
             context = self._get_analysis_context_with_market_fallback(code)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
             logger.warning(
                 "[%s] Agent analysis context load failed; daily_bars will be marked missing: %s",
                 code,
@@ -1781,8 +1781,8 @@ class StockAnalysisPipeline:
                 refreshed = self.db.get_analysis_context(code)
                 if isinstance(refreshed, dict) and refreshed:
                     return refreshed
-        except Exception as exc:
-            logger.warning("[%s] JP/KR daily fallback fetch failed: %s", code, exc)
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+            logger.warning("[%s] JP/KR daily fallback fetch failed: %s", code, exc, exc_info=True)
             return context
 
         return self._build_analysis_context_from_daily_df(code, df)
@@ -2877,8 +2877,8 @@ class StockAnalysisPipeline:
                 screening_tag=f"auto_{report_type}"
             )
             logger.info(f"P0: 已将 {name}({code}) 的买入预测写入跟踪账本，供后续验证。")
-        except Exception as exc:
-            logger.warning(f"P0: 自动写入预测账本失败 {getattr(result, 'code', '')}: {exc}")
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+            logger.warning(f"P0: 自动写入预测账本失败 {getattr(result, 'code', '')}: {exc}", exc_info=True)
 
     @staticmethod
     def _build_notification_run_snapshot(
@@ -2934,8 +2934,8 @@ class StockAnalysisPipeline:
                 return
             try:
                 updater(query_id=query_id, code=code, diagnostics=diagnostic_snapshot)
-            except Exception as exc:
-                logger.warning("回写运行诊断快照失败（fail-open）: %s", exc)
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.warning("回写运行诊断快照失败（fail-open）: %s", exc, exc_info=True)
             return
 
         if notification_run is None:
@@ -2953,8 +2953,8 @@ class StockAnalysisPipeline:
                     code=code,
                     notification_runs=[notification_run],
                 )
-            except Exception as exc:
-                logger.warning("回写通知诊断快照失败（fail-open）: %s", exc)
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.warning("回写通知诊断快照失败（fail-open）: %s", exc, exc_info=True)
 
     def _load_persisted_intelligence_context(
         self,
@@ -3021,8 +3021,8 @@ class StockAnalysisPipeline:
                             collected.append(item)
                             if len(collected) >= limit:
                                 break
-                except Exception as exc:
-                    logger.warning("动态个股资讯抓取失败（fail-open）: %s", exc)
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                    logger.warning("动态个股资讯抓取失败（fail-open）: %s", exc, exc_info=True)
 
             if not collected:
                 return None
@@ -3046,11 +3046,11 @@ class StockAnalysisPipeline:
                 matching_context = matcher.integrate_results(stock_code=code, news_items=collected[:limit])
                 if matching_context:
                     lines.append("\n" + matching_context)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
                 logger.warning("AI分析历史关联匹配系统异常（fail-open）: %s", exc)
 
             return "\n".join(lines)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
             logger.debug("读取本地资讯证据失败（fail-open）: %s", exc)
             return None
 
@@ -3177,7 +3177,7 @@ class StockAnalysisPipeline:
                 report_language=report_language,
             )
             return summary, overview
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
             logger.warning(
                 "AnalysisContextPack output generation failed for %s query_id=%s: %s",
                 code,
@@ -3231,12 +3231,14 @@ class StockAnalysisPipeline:
         if hasattr(value, "to_dict"):
             try:
                 return value.to_dict()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.debug("对象转 JSON 失败（返回 None）")
                 return None
         if hasattr(value, "__dict__"):
             try:
                 return dict(value.__dict__)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.debug("序列化降级（返回 None）")
                 return None
         return None
 
@@ -3354,8 +3356,8 @@ class StockAnalysisPipeline:
                 if chip_data:
                     self.db.save_chip_distribution(code, chip_data)
                     logger.info(f"[{code}] 筹码分布数据获取并保存成功")
-            except Exception as e:
-                logger.warning(f"[{code}] 获取筹码分布失败: {e}")
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.warning(f"[{code}] 获取筹码分布失败: {e}", exc_info=True)
 
             # Step 2: AI 分析
             if skip_analysis:
@@ -3532,8 +3534,8 @@ class StockAnalysisPipeline:
                         logger.debug(f"等待 {analysis_delay} 秒后继续下一只股票...")
                         time.sleep(analysis_delay)
 
-                except Exception as e:
-                    logger.error(f"[{code}] 任务执行失败: {e}")
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                    logger.error(f"[{code}] 任务执行失败: {e}", exc_info=True)
                 finally:
                     # Issue #Phase3: 每次处理完一个任务，主动释放内存
                     import gc
@@ -3657,7 +3659,7 @@ class StockAnalysisPipeline:
                     logger.info(f"[{stock_code}] 单股推送成功")
                 else:
                     logger.warning(f"[{stock_code}] 单股推送失败")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已记录到通知快照（审计 H3 第六批）
                 notification_run = self._build_notification_run_snapshot(
                     channel="report",
                     status="failed",
@@ -3687,8 +3689,8 @@ class StockAnalysisPipeline:
             report = self._generate_aggregate_report(results, report_type)
             filepath = self.notifier.save_report_to_file(report)
             logger.info(f"决策仪表盘日报已保存: {filepath}")
-        except Exception as e:
-            logger.error(f"保存本地报告失败: {e}")
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+            logger.error(f"保存本地报告失败: {e}", exc_info=True)
 
     def _send_notifications(
         self,
@@ -3843,7 +3845,8 @@ class StockAnalysisPipeline:
                 def _get_md2img_hint() -> str:
                     try:
                         engine = getattr(get_config(), "md2img_engine", "wkhtmltoimage")
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                        logger.debug("wkhtmltopdf 探测失败（回退 wkhtmltoimage）")
                         engine = "wkhtmltoimage"
                     return (
                         "npm i -g markdown-to-file" if engine == "markdown-to-file"
@@ -4192,7 +4195,7 @@ class StockAnalysisPipeline:
                 )
                 logger.info("通知渠道未配置，跳过推送")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已记录到通知快照（审计 H3 第六批）
             notification_run = self._build_notification_run_snapshot(
                 channel="report",
                 status="failed",

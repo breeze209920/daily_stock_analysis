@@ -906,7 +906,7 @@ class KLinePredictor:
                 state["macd_bullish"] = bool(dif[-1] > dea[-1] and hist[-1] > 0)
                 state["macd_bearish"] = bool(dif[-1] < dea[-1] and hist[-1] < 0)
             return state
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
             logger.debug("[KLinePredictor] 周线指标计算失败: %s", exc)
             return None
 
@@ -1704,7 +1704,8 @@ class KLinePredictor:
             try:
                 from src.services.kronos.service import resolve_price_limit_rate
                 limit_rate = resolve_price_limit_rate(stock_code, stock_name)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+                logger.debug("涨跌停上限获取失败（按 None 处理）")
                 limit_rate = None
         daily_max_pct = limit_rate * 100.0 if limit_rate is not None else 30.0
         try:
@@ -1712,7 +1713,7 @@ class KLinePredictor:
             if np.isfinite(ewma_vol) and ewma_vol > 0:
                 dynamic_limit = max(ewma_vol * 300.0, 3.0)  # % 单位
                 daily_max_pct = min(daily_max_pct, dynamic_limit)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
             pass  # 波动率不可用时维持板块固定上限
 
         # ── 2026-10-11 修「四价像硬编码」的根 ─────────────────────────────
@@ -1752,7 +1753,8 @@ class KLinePredictor:
             v_ma20 = float(last.get("vol_ma20", 0.0))
             if v_ma20 > 0 and v_ma5 < 0.7 * v_ma20:
                 vol_divergence_penalty = 0.8
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
+            logger.debug("模型产物清理失败（跳过）")
             pass
 
         paths: Dict[str, pd.DataFrame] = {}

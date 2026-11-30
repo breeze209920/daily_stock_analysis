@@ -181,7 +181,7 @@ def _mapping_value(value: Any, key: str) -> Any:
     try:
         return value[key]
     except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
-        logger.debug("属性提取失败（按 None 处理）")
+        logger.debug("下标取值失败（回退属性访问）")
         return getattr(value, key, None)
 
 
