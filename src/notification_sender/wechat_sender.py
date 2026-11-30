@@ -16,6 +16,7 @@ import requests
 
 from src.config import Config
 from src.formatters import chunk_markdown_preserving_blocks, format_wechat_markdown
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -113,9 +114,14 @@ class WechatSender:
                 "msgtype": "image",
                 "image": {"base64": b64, "md5": md5_hash},
             }
-            response = requests.post(
-                self._wechat_url, json=payload, timeout=30, verify=self._webhook_verify_ssl
+            response = send_with_retry(
+                lambda: requests.post(
+                    self._wechat_url, json=payload, timeout=30, verify=self._webhook_verify_ssl
+                ),
+                describe="企业微信图片",
             )
+            if response is None:
+                return False
             if response.status_code == 200:
                 result = response.json()
                 if result.get("errcode") == 0:
@@ -130,15 +136,20 @@ class WechatSender:
             return False
 
     def _send_wechat_message(self, content: str, *, timeout_seconds: Optional[float] = None) -> bool:
-        """发送企业微信消息"""
+        """发送企业微信消息（传输层失败指数退避重试，审计 M11；errcode 业务错误不重试）"""
         payload = self._gen_wechat_payload(content)
 
-        response = requests.post(
-            self._wechat_url,
-            json=payload,
-            timeout=timeout_seconds or 10,
-            verify=self._webhook_verify_ssl
+        response = send_with_retry(
+            lambda: requests.post(
+                self._wechat_url,
+                json=payload,
+                timeout=timeout_seconds or 10,
+                verify=self._webhook_verify_ssl,
+            ),
+            describe="企业微信",
         )
+        if response is None:
+            return False
 
         if response.status_code == 200:
             result = response.json()

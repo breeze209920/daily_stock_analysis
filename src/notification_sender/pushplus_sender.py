@@ -14,6 +14,7 @@ import requests
 
 from src.config import Config
 from src.formatters import chunk_content_by_max_bytes
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -110,10 +111,21 @@ class PushplusSender:
         if self._pushplus_topic:
             payload["topic"] = self._pushplus_topic
 
-        response = requests.post(api_url, json=payload, timeout=timeout_seconds or 10)
+        # 传输层失败指数退避重试（审计 M11）；业务级 code!=200 不重试
+        response = send_with_retry(
+            lambda: requests.post(api_url, json=payload, timeout=timeout_seconds or 10),
+            describe="PushPlus",
+        )
+        if response is None:
+            return False
 
         if response.status_code == 200:
-            result = response.json()
+            try:
+                result = response.json()
+            except ValueError:
+                logger.error(f"PushPlus 响应非 JSON: HTTP {response.status_code} {response.text[:200]}")
+                return False
+
             if result.get('code') == 200:
                 logger.info("PushPlus 消息发送成功")
                 return True

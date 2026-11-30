@@ -14,6 +14,7 @@ import requests
 
 from src.config import Config
 from src.formatters import chunk_content_by_max_bytes
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -113,17 +114,27 @@ class SlackSender:
                 "text": content,
                 "blocks": self._build_blocks(content),
             }
-            response = requests.post(
-                self._slack_webhook_url,
-                data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
-                headers={'Content-Type': 'application/json; charset=utf-8'},
-                timeout=timeout_seconds or 15,
-                verify=self._webhook_verify_ssl,
+            # 审计 M11：传输层失败指数退避重试；成功判定改用 HTTP 状态码——
+            # 旧实现要求响应体严格等于 "ok"，经过代理/网关时可能被改写而误判失败
+            response = send_with_retry(
+                lambda: requests.post(
+                    self._slack_webhook_url,
+                    data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                    headers={'Content-Type': 'application/json; charset=utf-8'},
+                    timeout=timeout_seconds or 15,
+                    verify=self._webhook_verify_ssl,
+                ),
+                describe="Slack Webhook",
             )
-            if response.status_code == 200 and response.text == "ok":
+            if response is not None and response.status_code == 200:
+                if response.text != "ok":
+                    logger.debug("Slack Webhook 返回非标准体: %s", response.text[:200])
                 logger.info("Slack Webhook 消息发送成功")
                 return True
-            logger.error(f"Slack Webhook 发送失败: HTTP {response.status_code} {response.text[:200]}")
+            if response is None:
+                logger.error("Slack Webhook 发送失败: 传输层错误（重试耗尽）")
+            else:
+                logger.error(f"Slack Webhook 发送失败: HTTP {response.status_code} {response.text[:200]}")
             return False
         except Exception as e:
             logger.error(f"Slack Webhook 发送异常: {e}")
@@ -149,12 +160,18 @@ class SlackSender:
                 "text": content,
                 "blocks": self._build_blocks(content),
             }
-            response = requests.post(
-                'https://slack.com/api/chat.postMessage',
-                data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
-                headers=headers,
-                timeout=timeout_seconds or 15,
+            # 审计 M11：传输层失败指数退避重试；ok=false 为业务级错误，不重试
+            response = send_with_retry(
+                lambda: requests.post(
+                    'https://slack.com/api/chat.postMessage',
+                    data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                    headers=headers,
+                    timeout=timeout_seconds or 15,
+                ),
+                describe="Slack Bot",
             )
+            if response is None:
+                return False
             result = response.json()
             if result.get("ok"):
                 logger.info("Slack Bot 消息发送成功")

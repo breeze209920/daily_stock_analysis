@@ -16,6 +16,7 @@ class TestDingtalkSender(unittest.TestCase):
     @patch("src.notification_sender.dingtalk_sender.requests.post")
     def test_send_success(self, mock_post):
         mock_response = MagicMock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {"errcode": 0, "errmsg": "ok"}
         mock_post.return_value = mock_response
 
@@ -31,6 +32,7 @@ class TestDingtalkSender(unittest.TestCase):
     def test_send_chunked_long_chinese_message_payload_size(self, mock_post):
         """测试超过 20KB 限制的多字节中文长文本与长标题，验证实际发送的 JSON payload 字节数严格遵守限制"""
         mock_response = MagicMock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {"errcode": 0, "errmsg": "ok"}
         mock_post.return_value = mock_response
 
@@ -60,6 +62,7 @@ class TestDingtalkSender(unittest.TestCase):
     @patch("src.notification_sender.dingtalk_sender.requests.post")
     def test_send_api_error(self, mock_post):
         mock_response = MagicMock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {"errcode": 310000, "errmsg": "invalid token"}
         mock_post.return_value = mock_response
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **M11 第一批：通知渠道传输层重试统一（行为变更）**：新增共享原语 `src/notification_sender/_retry.py::send_with_retry`（指数退避 2s/4s、最多 3 次，口径与 telegram 既有重试一致）；接入审计点名的 4 个单发渠道：`pushplus`/`dingtalk`/`wechat`/`slack`（Bot+Webhook 双路径）。**行为变更**：① 这 4 个渠道此前无重试，瞬时网络抖动即丢通知，现在传输错误/HTTP 5xx/429 会重试——"服务端已处理但连接中断"的极端情况可能重复通知（与 telegram 对齐的一致性代价）；② **Slack Webhook 成功判定从 `body=="ok"` 改为 HTTP 200**——经代理/网关时响应体可能被改写而误判失败（审计点名的判定 bug），非标准 200 响应体降级为 debug 日志。业务级错误（钉钉 errcode、PushPlus code、Slack ok=false）不重试，由调用方判定；钉钉保留原 catch-all 外壳。telegram 自带的重试与回退逻辑不动（待后续批次评估是否并入共享原语）。验证：新增 `tests/test_notification_retry.py` 16 用例（退避序列/Retry-After/429 耗尽/4xx 不重试/渠道集成），全量通知回归 248 passed；ruff 全绿。回滚：`git revert` 本提交即可恢复单发行为。
 - [test] **M10 第一步：股票代码规范化行为对比基线**（新增 `tests/test_stock_code_normalization_compare.py`，138 行）：固化 `data_provider.base.normalize_stock_code`（格式剥离器：盲剥、无效输入原样透传、HK 带前缀形式）与 `stock_code_utils.normalize_code`（校验规范化器：SH/SZ 错配拒绝、无效输入 None、HK 5 位裸数字）的 18 个一致用例与 4 类差异；两模块 docstring 声明层级约定。**未做 deprecated 别名**——行为差异实证存在，别名转调会改行为。验证：93 passed（对比 + utils + bse 既有测试）。
 - [docs] **M10 第三步判定**：`decision_signal_service._normalize_stock_code`（信号身份键，有意用剥离语义）与 `backtest_repo._build_market_code_variants`（DB 多形态匹配变体生成器）为**合理适配层**而非平行实现，加判定注释防误收敛。验证：125 passed（stock_code/decision_signal）+ 57 passed（backtest_service/summary）。**剩余项需产品决策**：API 端点从盲剥迁 utils 属行为变更（错配码"剥掉"→"拒绝"），见 `backend-convergence-plan-m9-m14.md` §2 执行进度。
 - [改进] **M14 分层倒挂修正（第一批，Python 环境已解锁）**：

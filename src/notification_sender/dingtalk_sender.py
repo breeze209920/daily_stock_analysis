@@ -10,6 +10,7 @@ import requests
 
 from src.config import Config
 from src.formatters import chunk_markdown_preserving_blocks, utf8_len  # <-- 引入项目内置的切片器
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -64,20 +65,31 @@ class DingtalkSender:
             }
             headers = {'Content-Type': 'application/json'}
 
-            # 4. 发送请求
+            # 4. 发送请求（传输层失败指数退避重试，审计 M11；业务级 errcode 不重试）
             try:
-                response = requests.post(url, json=payload, headers=headers, timeout=timeout_seconds)
-                response.raise_for_status()
-
-                result = response.json()
-                if result.get("errcode") == 0:
-                    logger.info(f"钉钉消息分段 {index + 1} 发送成功 (Chunk {index + 1} sent successfully)")
-                else:
-                    logger.error(f"钉钉消息分段 {index + 1} 发送失败 (DingTalk API error): {result}")
-                    all_success = False
+                response = send_with_retry(
+                    lambda url=url, payload=payload, headers=headers, timeout_seconds=timeout_seconds: requests.post(
+                        url, json=payload, headers=headers, timeout=timeout_seconds
+                    ),
+                    describe=f"DingTalk chunk {index + 1}",
+                )
             except Exception as e:
                 logger.error(f"发送钉钉消息异常 (Failed to send DingTalk notification chunk {index + 1}): {e}")
+                response = None
+            if response is None:
                 all_success = False
+            else:
+                try:
+                    result = response.json()
+                except ValueError as e:
+                    logger.error(f"钉钉消息分段 {index + 1} 响应非 JSON: {e}")
+                    all_success = False
+                else:
+                    if result.get("errcode") == 0:
+                        logger.info(f"钉钉消息分段 {index + 1} 发送成功 (Chunk {index + 1} sent successfully)")
+                    else:
+                        logger.error(f"钉钉消息分段 {index + 1} 发送失败 (DingTalk API error): {result}")
+                        all_success = False
 
             if len(chunks) > 1 and index < len(chunks) - 1:
                 time.sleep(0.1)  # 缩短休眠避免完全卡死线程池
