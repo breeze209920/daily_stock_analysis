@@ -44,6 +44,11 @@ from src.config import setup_env
 _INITIAL_PROCESS_ENV = dict(os.environ)
 setup_env()
 
+# 进程级保护：串行化 py_mini_racer(V8) 的 isolate 构造，规避并发初始化原生崩溃。
+from src.core.mini_racer_guard import install as _install_mini_racer_guard  # noqa: E402
+
+_install_mini_racer_guard()
+
 # 代理配置 - 通过 USE_PROXY 环境变量控制，默认关闭
 # GitHub Actions 环境自动跳过代理配置
 if os.getenv("GITHUB_ACTIONS") != "true" and os.getenv("USE_PROXY", "false").lower() == "true":

@@ -36,6 +36,11 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from src.core.mini_racer_guard import install as install_mini_racer_guard
+
+# 进程级保护：串行化 py_mini_racer(V8) 的 isolate 构造，规避并发初始化原生崩溃。
+install_mini_racer_guard()
+
 logger = logging.getLogger(__name__)
 
 # Match src="/assets/foo.js" / href="/assets/foo.css" produced by the
@@ -1585,5 +1590,29 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     return app
 
 
+def _prewarm_litellm_log_filters() -> None:
+    """把 litellm 日志脱敏过滤器里的惰性 import 提前到单线程启动阶段。
+
+    litellm（实测 1.105.1）会给 ``uvicorn.access`` 装上
+    ``AccessLogRedactionFilter`` / ``SecretRedactionFilter``，这两个过滤器在
+    **每一条日志**里执行 ``from litellm.rust_bridge... import ...``（见
+    ``litellm/_logging.py`` 的 ``_process_record`` / ``AccessLogRedactionFilter``）。
+    并发请求时这条惰性 import 会和其它线程的首次 litellm import 抢 import 锁，实测抛
+    ``KeyError: 'litellm'``，并在 logging handler 内自锁，最终整个事件循环卡死
+    （表现为前端“网络连接异常 / 请求超时”，``/api/v1/health`` 60s 无响应）。
+
+    这里在启动时（此时还没有并发请求）先跑一次 ``diagnostics.run``，让相关模块、
+    原生桥与内部缓存全部就位；之后过滤器只走 ``sys.modules`` 命中路径，不再触发
+    import 机制。任何失败都不应影响服务启动，因此整体吞掉异常。
+    """
+    try:
+        from litellm.rust_bridge.diagnostics import run as _litellm_diagnostics_run
+
+        _litellm_diagnostics_run(lambda _native: None, lambda: None)
+    except Exception:  # noqa: BLE001 - 纯预热，失败时保持原有惰性行为
+        pass
+
+
 # 默认应用实例（供 uvicorn 直接使用）
 app = create_app()
+_prewarm_litellm_log_filters()
