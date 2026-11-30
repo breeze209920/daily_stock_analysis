@@ -3,6 +3,7 @@ import { API_BASE_URL } from '../utils/constants';
 import { getDeviceMachineCode } from '../utils/deviceIdentity';
 import { attachParsedApiError } from './error';
 import { useGlobalAlertStore } from '../stores/globalAlertStore';
+import { uiText } from '../i18n/translate';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -170,12 +171,12 @@ export async function probeServerConnection(): Promise<void> {
 function networkAlertDetail(error: unknown): string {
   const code = (error as { code?: string })?.code;
   if (code === 'ECONNABORTED') {
-    return '请求超时，服务器响应较慢。系统未自动重试，请稍后再试。';
+    return uiText('alert.networkTimeout');
   }
   if (code === 'ECONNREFUSED' || code === 'ERR_CONNECTION_REFUSED') {
-    return '无法连接服务器（连接被拒绝），系统已自动重试。服务可能正在重启，请稍后重试。';
+    return uiText('alert.networkRefused');
   }
-  return '无法连接服务器，系统已自动重试。请检查网络设置后重试，或稍后再试。';
+  return uiText('alert.networkDown');
 }
 
 /** 网络异常弹窗防抖：冷却期内或已展示时不重复打断浏览 */

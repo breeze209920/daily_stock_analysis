@@ -35,6 +35,10 @@ const zh = {
   'common.passwordVerifyConfirm': '确认无误，提交',
   'common.passwordVerifyBack': '返回修改',
 
+  'alert.networkTimeout': '请求超时，服务器响应较慢。系统未自动重试，请稍后再试。',
+  'alert.networkRefused': '无法连接服务器（连接被拒绝），系统已自动重试。服务可能正在重启，请稍后重试。',
+  'alert.networkDown': '无法连接服务器，系统已自动重试。请检查网络设置后重试，或稍后再试。',
+
   'language.current': '中文',
   'language.english': 'English',
   'language.short.en': 'EN',
@@ -1134,6 +1138,10 @@ const en: Record<keyof typeof zh, string> = {
   'common.passwordVerifyLength': '{count} characters',
   'common.passwordVerifyConfirm': 'Looks correct, submit',
   'common.passwordVerifyBack': 'Back to edit',
+
+  'alert.networkTimeout': 'Request timed out — the server responded slowly. The system did not retry automatically; please try again later.',
+  'alert.networkRefused': 'Cannot reach the server (connection refused). The system retried automatically. The service may be restarting; please try again later.',
+  'alert.networkDown': 'Cannot reach the server. The system retried automatically. Check your network settings and try again later.',
 
   'language.current': 'English',
   'language.english': 'English',

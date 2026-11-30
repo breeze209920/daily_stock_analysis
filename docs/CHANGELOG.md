@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **M4 尾项收口：`api/index.ts` 网络错误提示接入 i18n**：`networkAlertDetail` 的 3 条用户可见中文提示（超时/连接拒绝/断网）改走 `uiText()`，`uiText.ts` 中英字典新增 `alert.networkTimeout/networkRefused/networkDown` 语义键。该 3 处为非 JSX 字符串，`extract-ui-text.mjs` 设计上不覆盖，属手工迁移；至此 `extract-ui-text.mjs` 预览为 0 待改写（3466 键，前端 JSX 展示文案 i18n 覆盖完成）。审计点 `LockedStocksPanel.tsx:150` 经核实该文件已不存在（M4 引用为历史遗留路径）。
 - [改进] **M4/L19：硬编码界面文案批量抽取进 i18n 体系**：执行项目自带的 `scripts/extract-ui-text.mjs --apply`（只改写 JSX 展示位置与白名单展示属性，跳过逻辑位置/测试/i18n 目录，键值幂等），改写 26 个文件、301 处文案，新增 193 个 `auto.*` 键（`uiTextAuto.ts` 总量 3466）。英文回落中文原文为该体系既有设计，翻译可在「设置 → 文案配置」逐条补充。验证：eslint 0 error、vite build 通过、相关测试（lockedStocks/ui_governance/SpiderCrawlSummary/ReportMarkdown）4 个文件全绿。
 - [修复] **两个存量测试失败**（stash 基线证实与抽取无关，HEAD 上即失败）：
   - `tests/ui_governance.test.ts`：`WebBrowserDeviceNotice.tsx` 的 span 原生 `title` 移除（值已 break-all 全文展示）；`RobotDashboardPage.tsx` 扫描按钮的原生 `title` 改为项目标准 `Tooltip` 组件。
