@@ -19,10 +19,10 @@ import asyncio
 import concurrent.futures
 import json
 import logging
+import math
 import mimetypes
 import os
 import re
-import threading
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +37,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from src.core.mini_racer_guard import install as install_mini_racer_guard
+from src.utils.simple_ttl_cache import TTLCache
 
 # 进程级保护：串行化 py_mini_racer(V8) 的 isolate 构造，规避并发初始化原生崩溃。
 install_mini_racer_guard()
@@ -113,22 +114,23 @@ def _read_static_payload(path: Path) -> tuple:
 # 之前只给大 JSON 用、缓存槽 8 个；现在 JS/CSS 也走预压缩，首屏就有 vendor-react /
 # vendor-router / index / 主 CSS 等十来个文件，8 个槽位会频繁淘汰重压缩。
 # 扩到 48：覆盖首屏全部静态资源 + 常用懒加载 chunk，内存占用 ~10-15MB（压缩后体积）。
-_encoded_payload_cache: "dict[str, tuple[bytes, Optional[bytes]]]" = {}
-_encoded_payload_lock = threading.Lock()
+# 审计 M12：收敛到标准 TTLCache。TTL=inf 保留原"无时间过期"语义——key 是
+# 文件 ETag（mtime+size），文件变更即换 key，旧条目天然失活；容量淘汰由
+# max_entries 承担（原为插入序 FIFO，标准实现按到期时间淘汰最旧，等价）。
 _ENCODED_PAYLOAD_CACHE_MAX = 48
+_encoded_payload_cache = TTLCache(
+    ttl_seconds=math.inf, max_entries=_ENCODED_PAYLOAD_CACHE_MAX
+)
 
 
 def _encoded_payload(etag: str, payload: bytes) -> tuple:
     """返回该 payload 的 (gzip, brotli) 字节；按 ETag 复用，省掉重复压缩。"""
-    with _encoded_payload_lock:
-        hit = _encoded_payload_cache.get(etag)
+    hit = _encoded_payload_cache.get(etag)
     if hit is not None:
         return hit
+    # 压缩在锁外执行（TTLCache 计算不持锁），并发未命中最多重复压一次
     encoded = encode_payloads(payload)
-    with _encoded_payload_lock:
-        _encoded_payload_cache[etag] = encoded
-        while len(_encoded_payload_cache) > _ENCODED_PAYLOAD_CACHE_MAX:
-            _encoded_payload_cache.pop(next(iter(_encoded_payload_cache)))
+    _encoded_payload_cache.set(etag, encoded)
     return encoded
 
 
