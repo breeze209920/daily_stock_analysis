@@ -34,7 +34,7 @@ class CrossBorderFlowFetcher:
                     "value_w": float(latest["value"]),
                     "label": "北向资金"
                 }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[CrossBorderFlow] 获取北向资金流向失败: {e}")
         return None
 
@@ -50,7 +50,7 @@ class CrossBorderFlowFetcher:
                     "value_w": float(latest["value"]),
                     "label": "南向资金"
                 }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[CrossBorderFlow] 获取南向资金流向失败: {e}")
         return None
 

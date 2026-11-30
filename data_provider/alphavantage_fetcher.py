@@ -127,7 +127,7 @@ class AlphaVantageFetcher(BaseFetcher):
             }, timeout=15)
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[AlphaVantage] Realtime quote failed for {symbol}: {e}")
             return None
 
@@ -171,7 +171,7 @@ class AlphaVantageFetcher(BaseFetcher):
             }, timeout=10)
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug(f"[AlphaVantage] Symbol search failed for {symbol}: {e}")
             return None
 

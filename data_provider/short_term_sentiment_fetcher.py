@@ -80,7 +80,7 @@ def _safe_fetch(fn, *args, retry: int = _DEFAULT_RETRY, timeout: float = _CALL_T
                 getattr(fn, "__name__", str(fn)), timeout, exc,
             )
             return pd.DataFrame()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             if attempt < retry:
                 logger.warning(
                     "short_term_fetcher: %s 第%d次失败，%.1fs后重试: %s",

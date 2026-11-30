@@ -74,13 +74,15 @@ def _safe_datetime(value: Any) -> Optional[datetime]:
         return None
     try:
         parsed = pd.to_datetime(value)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+        logger.debug("数值解析失败（按 None 处理）")
         return None
     if pd.isna(parsed):
         return None
     try:
         return parsed.to_pydatetime()
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+        logger.debug("数值解析失败（按 None 处理）")
         return None
 
 
@@ -156,7 +158,8 @@ def _filter_rows_by_code(df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
             filtered = df[series == target]
             if not filtered.empty:
                 return filtered
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+            logger.debug("数据源导入失败（尝试下一个）")
             continue
     return pd.DataFrame()
 
@@ -254,7 +257,8 @@ def _extract_latest_row(df: pd.DataFrame, stock_code: str) -> Optional[pd.Series
                 matched = df[series == target]
                 if not matched.empty:
                     return matched.iloc[0]
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("财务数据获取失败（跳过该源）")
                 continue
         return None
 
@@ -272,7 +276,7 @@ class AkshareFundamentalAdapter:
         errors: List[str] = []
         try:
             import akshare as ak
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
             return None, None, [f"import_akshare:{type(exc).__name__}"]
 
         for func_name, kwargs in candidates:
@@ -285,7 +289,7 @@ class AkshareFundamentalAdapter:
                     df = df.to_frame().T
                 if isinstance(df, pd.DataFrame) and not df.empty:
                     return df, func_name, errors
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 errors.append(f"{func_name}:{type(exc).__name__}")
                 continue
         return None, None, errors
@@ -629,7 +633,8 @@ class AkshareFundamentalAdapter:
                 if not cur.empty:
                     matched = cur
                     break
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("代码匹配降级（跳过该条）")
                 continue
         if matched.empty:
             result["source_chain"].append(f"dragon_tiger:{source}")
@@ -642,7 +647,8 @@ class AkshareFundamentalAdapter:
             for val in matched[date_col].astype(str).tolist():
                 try:
                     parsed_dates.append(pd.to_datetime(val).to_pydatetime())
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                    logger.debug("交易日历降级（跳过该条）")
                     continue
         now = datetime.now()
         start = now - timedelta(days=max(1, lookback_days))

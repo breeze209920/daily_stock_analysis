@@ -123,7 +123,7 @@ class A50FuturesFetcher:
                     "source": "akshare_futures",
                     "is_fallback": False,
                 }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug("[A50FuturesFetcher] akshare 获取 A50 失败，尝试备用接口: %s", exc)
 
         # 备用方案 2：请求东财或新浪外盘期货 HTTP API
@@ -158,7 +158,7 @@ class A50FuturesFetcher:
                             "source": "sina_futures",
                             "is_fallback": False,
                         }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning("[A50FuturesFetcher] 新浪 A50 获取失败: %s", e)
 
         return None
@@ -193,7 +193,7 @@ class A50FuturesFetcher:
                     "source": "eastmoney_hsgt",
                     "date": flow.get("date", ""),
                 }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning("[A50FuturesFetcher] 北向资金意向获取失败: %s", exc)
 
         return {
@@ -222,7 +222,8 @@ class A50FuturesFetcher:
                     q = fetcher.get_realtime_quote(code)
                     if q:
                         quotes_dict[code] = q
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                    logger.debug("A50 通道探测失败（跳过候选）")
                     continue
 
             def _safe_val(obj, *keys, default=0.0):
@@ -268,7 +269,7 @@ class A50FuturesFetcher:
                     "amount_w": round(amount / 10000, 2),
                     "open_pct": open_pct,
                 })
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning("[A50FuturesFetcher] 龙头股行情抓取降级: %s", e)
             tech_results = [{**t, "price": 0.0, "change_pct": 0.0, "volume": 0.0, "amount_w": 0.0, "open_pct": 0.0} for t in TECH_LEADERS]
             weight_results = [{**w, "price": 0.0, "change_pct": 0.0, "volume": 0.0, "amount_w": 0.0, "open_pct": 0.0} for w in WEIGHT_LEADERS]

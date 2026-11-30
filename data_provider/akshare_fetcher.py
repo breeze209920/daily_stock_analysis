@@ -551,13 +551,13 @@ def fetch_index_daily_sina(symbol: str):
 def _akshare_timeout_worker(conn, func, args, kwargs) -> None:
     try:
         conn.send((True, func(*args, **kwargs)))
-    except BaseException as exc:
+    except BaseException as exc:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
         try:
             conn.send((False, exc))
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
             try:
                 conn.send((False, RuntimeError(f"{type(exc).__name__}: {exc}")))
-            except BaseException:
+            except BaseException:  # noqa: BLE001 - 子任务错误已 conn 上报（审计 H3 第四批）
                 pass
     finally:
         conn.close()
@@ -626,7 +626,7 @@ class AkshareFetcher(BaseFetcher):
             # 实际上 akshare 可能不直接暴露 session，这里通过 fake_useragent 作为补充
             random_ua = random.choice(USER_AGENTS)
             logger.debug(f"设置 User-Agent: {random_ua[:50]}...")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug(f"设置 User-Agent 失败: {e}")
 
     def _enforce_realtime_rate_limit(self) -> None:
@@ -750,7 +750,7 @@ class AkshareFetcher(BaseFetcher):
                 if df is not None and not df.empty:
                     logger.info(f"[数据源] {source_name} 获取成功")
                     return df
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 last_error = e
                 logger.warning(f"[数据源] {source_name} 获取失败: {e}")
                 # 继续尝试下一个
@@ -1317,7 +1317,7 @@ class AkshareFetcher(BaseFetcher):
                 )
                 circuit_breaker.record_success(source_key)
                 break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 last_error = e
                 logger.info(f"[API错误] ak.stock_zh_a_spot_em 获取失败 (attempt {attempt}/2): {e}")
                 time.sleep(min(2 ** attempt, 5))
@@ -1414,7 +1414,7 @@ class AkshareFetcher(BaseFetcher):
                        f"量比={quote.volume_ratio}, 换手率={quote.turnover_rate}%")
             return quote
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.info(f"[API错误] 获取 {stock_code} 实时行情(东财)失败: {e}")
             circuit_breaker.record_failure(source_key, str(e))
             return None
@@ -1554,7 +1554,7 @@ class AkshareFetcher(BaseFetcher):
             )
             return quote
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
             api_elapsed = time.time() - api_start
             category, detail = _classify_realtime_http_error(e)
             failure_message = _build_realtime_failure_message(
@@ -1682,7 +1682,7 @@ class AkshareFetcher(BaseFetcher):
             )
             return quote
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
             api_elapsed = time.time() - api_start
             category, detail = _classify_realtime_http_error(e)
             failure_message = _build_realtime_failure_message(
@@ -1850,7 +1850,7 @@ class AkshareFetcher(BaseFetcher):
                         logger.info(f"[API返回] ak.fund_etf_spot_em 成功: 返回 {len(df)} 只ETF, 耗时 {api_elapsed:.2f}s")
                         circuit_breaker.record_success(source_key)
                         break
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                         last_error = e
                         logger.info(f"[API错误] ak.fund_etf_spot_em 获取失败 (attempt {attempt}/2): {e}")
                         time.sleep(min(2 ** attempt, 5))
@@ -1905,7 +1905,7 @@ class AkshareFetcher(BaseFetcher):
                        f"换手率={quote.turnover_rate}%")
             return quote
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.info(f"[API错误] 获取 ETF {stock_code} 实时行情失败: {e}")
             circuit_breaker.record_failure(source_key, str(e))
             return None
@@ -1983,7 +1983,7 @@ class AkshareFetcher(BaseFetcher):
                                 f"换手率={quote.turnover_rate}%")
                     return quote
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning(f"[API错误] ak.stock_hk_spot_em 获取港股 {stock_code} 失败: {e}，尝试 stock_hk_spot 备用接口")
                 circuit_breaker.record_failure(em_key, str(e))
         else:
@@ -2024,7 +2024,7 @@ class AkshareFetcher(BaseFetcher):
             logger.info(f"[港股实时行情-备用] {stock_code} {quote.name}: 价格={quote.price}, 涨跌={quote.change_pct}%")
             return quote
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.info(f"[API错误] ak.stock_hk_spot 备用接口也失败: {e}")
             circuit_breaker.record_failure(sina_key, str(e))
             return None
@@ -2228,7 +2228,7 @@ class AkshareFetcher(BaseFetcher):
                        f"70%集中度={chip.concentration_70:.2%}")
             return chip
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[API错误] 获取 {stock_code} 筹码分布失败: {e}")
             return None
 
@@ -2259,7 +2259,7 @@ class AkshareFetcher(BaseFetcher):
                     "medium_inflow": self._safe_float(latest.get("中单净流入-净额", 0)),
                     "small_inflow": self._safe_float(latest.get("小单净流入-净额", 0))
                 }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[API错误] 获取 {stock_code} 资金流向失败: {e}")
 
         return None
@@ -2287,7 +2287,7 @@ class AkshareFetcher(BaseFetcher):
         try:
             df = self.get_daily_data(stock_code, days=days)
             result['daily_data'] = df
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"获取 {stock_code} 日线数据失败: {e}")
 
         # 获取实时行情
@@ -2363,7 +2363,7 @@ class AkshareFetcher(BaseFetcher):
                         })
             return results
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Akshare] 获取指数行情失败: {e}")
             return None
 
@@ -2400,7 +2400,7 @@ class AkshareFetcher(BaseFetcher):
                 "[MarketStats] component=market_stats provider=AkshareFetcher "
                 "api=ak.stock_zh_a_spot_em action=parse status=empty"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(
                 "[MarketStats] component=market_stats provider=AkshareFetcher "
                 "api=ak.stock_zh_a_spot_em action=failed error=%s fallback=ak.stock_zh_a_spot",
@@ -2453,7 +2453,7 @@ class AkshareFetcher(BaseFetcher):
                 "api=ak.stock_zh_a_spot action=parse status=empty"
             )
             breaker.record_inconclusive(_SINA_SPOT_SOURCE_KEY)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(
                 "[MarketStats] component=market_stats provider=AkshareFetcher "
                 "api=ak.stock_zh_a_spot action=failed error=%s",
@@ -2594,7 +2594,7 @@ class AkshareFetcher(BaseFetcher):
                 name = '板块名称'
                 return _get_rank_top_n(df, change_col, name, n)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Akshare] 东财接口获取行业板块排行失败: {e}，尝试新浪接口")
 
         # 东财失败后，尝试新浪接口
@@ -2610,7 +2610,7 @@ class AkshareFetcher(BaseFetcher):
             name = '板块'
             return _get_rank_top_n(df, change_col, name, n)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Akshare] 新浪接口获取板块排行也失败: {e}")
             return None
 
@@ -2652,7 +2652,7 @@ class AkshareFetcher(BaseFetcher):
                     for _, row in bottom.iterrows()
                 ],
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Akshare] 东财接口获取概念排行失败: {e}，尝试新浪接口")
 
         # 东财失败后，尝试新浪接口
@@ -2685,7 +2685,7 @@ class AkshareFetcher(BaseFetcher):
                     for _, row in bottom.iterrows()
                 ],
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Akshare] 新浪接口获取概念板块排行也失败: {e}")
             return None
 
@@ -2704,7 +2704,7 @@ class AkshareFetcher(BaseFetcher):
                 rows = fetch(n)
                 if rows:
                     return rows[:n]
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 last_error = f"{source}: {e}"
                 logger.debug("[Akshare] 人气股候选源失败 source=%s: %s", source, e)
         if last_error:
@@ -2751,7 +2751,7 @@ class AkshareFetcher(BaseFetcher):
                 result = _from_df(ak.stock_board_region_name_em(), '涨跌幅', '板块名称')
                 if result is not None:
                     return result
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning(f"[Akshare] 东财接口获取地域板块排行失败: {e}，尝试新浪接口")
         else:
             logger.warning("[Akshare] 当前 akshare 无 stock_board_region_name_em，改用新浪接口")
@@ -2766,7 +2766,7 @@ class AkshareFetcher(BaseFetcher):
             if result is not None:
                 return result
             return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Akshare] 新浪接口获取地域板块排行也失败: {e}")
             return None
 
@@ -2892,7 +2892,7 @@ class AkshareFetcher(BaseFetcher):
                     'industry': str(row.get('所属行业', '')).strip(),
                 })
             return rows
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Akshare] 获取涨停池失败: {e}")
             return None
 
@@ -2954,7 +2954,7 @@ class AkshareFetcher(BaseFetcher):
 
             logger.info(f"[API返回] ak.stock_individual_info_em 成功: {code} -> {industry}")
             return pd.DataFrame([{"板块名称": industry, "板块类型": "东财行业"}])
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[API错误] 获取 {code} 所属行业失败: {e}")
             return None
 
@@ -3036,7 +3036,7 @@ if __name__ == "__main__":
         df = fetcher.get_daily_data('600519')  # 茅台
         print(f"[股票] 获取成功，共 {len(df)} 条数据")
         print(df.tail())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[股票] 获取失败: {e}")
 
     # 测试 ETF 基金
@@ -3047,7 +3047,7 @@ if __name__ == "__main__":
         df = fetcher.get_daily_data('512400')  # 有色龙头ETF
         print(f"[ETF] 获取成功，共 {len(df)} 条数据")
         print(df.tail())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[ETF] 获取失败: {e}")
 
     # 测试 ETF 实时行情
@@ -3060,7 +3060,7 @@ if __name__ == "__main__":
             print(f"[ETF实时] {quote.name}: 价格={quote.price}, 涨跌幅={quote.change_pct}%")
         else:
             print("[ETF实时] 未获取到数据")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[ETF实时] 获取失败: {e}")
 
     # 测试港股历史数据
@@ -3071,7 +3071,7 @@ if __name__ == "__main__":
         df = fetcher.get_daily_data('00700')  # 腾讯控股
         print(f"[港股] 获取成功，共 {len(df)} 条数据")
         print(df.tail())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[港股] 获取失败: {e}")
 
     # 测试港股实时行情
@@ -3084,7 +3084,7 @@ if __name__ == "__main__":
             print(f"[港股实时] {quote.name}: 价格={quote.price}, 涨跌幅={quote.change_pct}%")
         else:
             print("[港股实时] 未获取到数据")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[港股实时] 获取失败: {e}")
 
     # 测试市场统计
@@ -3101,7 +3101,7 @@ if __name__ == "__main__":
             print(f"Total Amount: {stats['total_amount']:.2f} 亿 (Yi)")
         else:
             print("Failed to compute market stats.")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"Failed to compute market stats: {e}")
 
     # 测试筹码分布数据
@@ -3110,7 +3110,7 @@ if __name__ == "__main__":
     print("=" * 50)
     try:
         chip = fetcher.get_chip_distribution('600519')  # 茅台
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[筹码分布] 获取失败: {e}")
 
     # 测试行业板块排名
@@ -3129,5 +3129,5 @@ if __name__ == "__main__":
                 print(f"{sector['name']}: {sector['change_pct']}%")
         else:
             print("未获取到行业板块排名数据")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[行业板块排名] 获取失败: {e}")

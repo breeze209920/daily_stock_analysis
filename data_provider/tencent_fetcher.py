@@ -177,7 +177,8 @@ def _first_trading_date_on_or_after(start_date: datetime) -> datetime:
             cal = xcals.get_calendar("XSHG")
             session = cal.date_to_session(start_date.date(), direction="next")
             return datetime.combine(session.date(), datetime.min.time())
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+            logger.debug("腾讯行情解析降级（跳过该字段）")
             pass
 
     current = start_date

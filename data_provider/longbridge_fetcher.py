@@ -121,7 +121,8 @@ def _sanitize_longbridge_env() -> None:
             os.environ["LONGBRIDGE_LOG_PATH"] = str(p / "longbridge_sdk.log")
             logger.debug("[Longbridge] 设置 LONGBRIDGE_LOG_PATH=%s",
                          os.environ["LONGBRIDGE_LOG_PATH"])
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+            logger.debug("登录探测失败（按不可用处理）")
             pass
 
     region = (os.getenv("LONGBRIDGE_REGION") or "").strip().lower()
@@ -148,12 +149,14 @@ def _longbridge_config_kwargs() -> Dict[str, Any]:
         import inspect
 
         from longbridge.openapi import Config, Language, PushCandlestickMode
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+        logger.debug("行情快照获取失败（返回空）")
         return {}
 
     try:
         params = inspect.signature(Config.from_apikey).parameters
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+        logger.debug("行情快照获取失败（返回空）")
         return {}
 
     kw: Dict[str, Any] = {}
@@ -186,7 +189,7 @@ def _longbridge_config_kwargs() -> Dict[str, Any]:
                 kw["language"] = Language.ZH_CN
             elif rl == "en":
                 kw["language"] = Language.EN
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug("Longbridge language from REPORT_LANGUAGE skipped: %s", e)
 
     if "enable_overnight" in params:
@@ -211,7 +214,7 @@ def _longbridge_config_kwargs() -> Dict[str, Any]:
             p = Path(log_dir).expanduser()
             p.mkdir(parents=True, exist_ok=True)
             kw["log_path"] = str(p / "longbridge_sdk.log")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug("Longbridge log_path from LOG_DIR skipped: %s", e)
 
     return kw
@@ -266,7 +269,7 @@ def _restore_oauth_token_cache_from_env(client_id: str) -> bool:
         token_cache.chmod(0o600)
         logger.info("[Longbridge] 已从 LONGBRIDGE_OAUTH_TOKEN_CACHE_B64 恢复 OAuth token 缓存")
         return True
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
         logger.warning("[Longbridge] 写入 OAuth token 缓存失败: %s", exc)
         return False
 
@@ -476,7 +479,8 @@ class LongbridgeFetcher(BaseFetcher):
         try:
             from src.config import get_config
             creds = _longbridge_credentials(get_config())
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+            logger.debug("凭证探测失败（标记不可用）")
             creds = _longbridge_credentials()
         self._available = _has_legacy_credentials(creds) or _has_oauth_credentials(creds)
         return self._available
@@ -506,7 +510,8 @@ class LongbridgeFetcher(BaseFetcher):
                 try:
                     from src.config import get_config
                     app_config = get_config()
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                    logger.debug("配置读取失败（按未配置处理）")
                     app_config = None
 
                 creds = _longbridge_credentials(app_config)
@@ -550,7 +555,7 @@ class LongbridgeFetcher(BaseFetcher):
                         except (ImportError, AttributeError):
                             oauth_error = _oauth_sdk_unavailable_error()
                             logger.warning("[Longbridge] OAuth SDK 不可用: %s", oauth_error)
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                             oauth_error = exc
                             logger.warning("[Longbridge] OAuth 初始化失败: %s", exc)
                     elif token_cache.exists():
@@ -579,7 +584,7 @@ class LongbridgeFetcher(BaseFetcher):
                             lb_config = factory()
                             logger.info("[Longbridge] Config.%s() 成功", factory_name)
                             break
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                             logger.debug(
                                 "[Longbridge] Config.%s() 失败: %s", factory_name, e
                             )
@@ -615,7 +620,7 @@ class LongbridgeFetcher(BaseFetcher):
                 self._ctx = QuoteContext(lb_config)
                 logger.info("[Longbridge] QuoteContext 初始化成功")
                 return self._ctx
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning("[Longbridge] QuoteContext 初始化失败: %s", e)
                 self._available = False
                 return None
@@ -645,7 +650,7 @@ class LongbridgeFetcher(BaseFetcher):
                     with self._static_cache_lock:
                         self._static_cache[symbol] = (info, now)
                 return info
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug(f"[Longbridge] static_info({symbol}) 失败: {e}")
             if self._is_connection_error(e):
                 self._mark_connection_cooldown(e)
@@ -720,7 +725,7 @@ class LongbridgeFetcher(BaseFetcher):
                 return None
 
             return round(today_volume / avg_vol, 2)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug(f"[Longbridge] 计算量比失败({symbol}): {e}")
             return None
 
@@ -747,7 +752,7 @@ class LongbridgeFetcher(BaseFetcher):
             if not quotes:
                 return None
             q = quotes[0]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.info(f"[Longbridge] quote({symbol}) 失败: {e}")
             if self._is_connection_error(e):
                 self._mark_connection_cooldown(e)

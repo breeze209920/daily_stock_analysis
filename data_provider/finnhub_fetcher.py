@@ -110,7 +110,7 @@ class FinnhubFetcher(BaseFetcher):
             )
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Finnhub] Realtime quote failed for {symbol}: {e}")
             return None
 
@@ -159,7 +159,7 @@ class FinnhubFetcher(BaseFetcher):
             )
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug(f"[Finnhub] Symbol search failed for {symbol}: {e}")
             return None
 

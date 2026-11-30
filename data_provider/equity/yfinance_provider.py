@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -14,6 +15,8 @@ from data_provider.equity.base import (
     normalize_bars,
 )
 from src.stock_platform.instruments import resolve_instrument
+
+logger = logging.getLogger(__name__)  # 审计 H3 第四批：降级留痕
 
 
 class YFinanceEquityProvider(EquityProvider):
@@ -149,7 +152,8 @@ class YFinanceEquityProvider(EquityProvider):
                         source=self.name,
                     )
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("YFinance 拉取失败（跳过该符号）")
                 continue
         return normalize_bars(
             bars,
@@ -176,7 +180,8 @@ class YFinanceEquityProvider(EquityProvider):
 def _mapping_value(value: Any, key: str) -> Any:
     try:
         return value[key]
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+        logger.debug("属性提取失败（按 None 处理）")
         return getattr(value, key, None)
 
 

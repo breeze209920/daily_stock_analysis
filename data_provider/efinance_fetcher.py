@@ -360,7 +360,7 @@ class EfinanceFetcher(BaseFetcher):
                 # efinance 结构变化时退化为无害 no-op，不阻断数据拉取
                 pass
             logger.debug(f"设置 User-Agent: {random_ua[:50]}...")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug(f"设置 User-Agent 失败: {e}")
 
     def _enforce_rate_limit(self) -> None:
@@ -814,7 +814,7 @@ class EfinanceFetcher(BaseFetcher):
             logger.info(f"[超时] ef.stock.get_realtime_quotes() 超过 {_EF_CALL_TIMEOUT}s，跳过 {stock_code}")
             circuit_breaker.record_failure(source_key, "timeout")
             return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.info(f"[API错误] 获取 {stock_code} 实时行情(efinance)失败: {e}")
             circuit_breaker.record_failure(source_key, str(e))
             return None
@@ -908,7 +908,7 @@ class EfinanceFetcher(BaseFetcher):
                 f"价格={quote.price}, 涨跌={quote.change_pct}%, 换手率={quote.turnover_rate}%"
             )
             return quote
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.info(f"[API错误] 获取 ETF {stock_code} 实时行情(efinance)失败: {e}")
             circuit_breaker.record_failure(source_key, str(e))
             return None
@@ -994,7 +994,7 @@ class EfinanceFetcher(BaseFetcher):
             if results:
                 logger.info(f"[efinance] 获取到 {len(results)} 个指数行情")
             return results if results else None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[efinance] 获取指数行情失败: {e}")
             return None
 
@@ -1043,7 +1043,7 @@ class EfinanceFetcher(BaseFetcher):
                 return None
 
             return self._calc_market_stats(df)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(
                 "[MarketStats] component=market_stats provider=EfinanceFetcher "
                 "api=ef.stock.get_realtime_quotes action=failed error=%s",
@@ -1175,7 +1175,7 @@ class EfinanceFetcher(BaseFetcher):
                 for _, row in bottom.iterrows()
             ]
             return top_sectors, bottom_sectors
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[efinance] 获取板块排行失败: {e}")
             return None
 
@@ -1221,7 +1221,7 @@ class EfinanceFetcher(BaseFetcher):
 
             return None
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[API错误] 获取 {stock_code} 基本信息失败: {e}")
             return None
 
@@ -1262,7 +1262,7 @@ class EfinanceFetcher(BaseFetcher):
         except FuturesTimeoutError:
             logger.warning(f"[超时] ef.stock.get_belong_board({stock_code}) 超过 {_EF_CALL_TIMEOUT}s，跳过")
             return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[API错误] 获取 {stock_code} 所属板块失败: {e}")
             return None
 
@@ -1289,7 +1289,7 @@ class EfinanceFetcher(BaseFetcher):
         try:
             df = self.get_daily_data(stock_code, days=days)
             result['daily_data'] = df
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"获取 {stock_code} 日线数据失败: {e}")
 
         # 获取实时行情
@@ -1318,7 +1318,7 @@ if __name__ == "__main__":
         df = fetcher.get_daily_data('600519')  # 茅台
         print(f"[股票] 获取成功，共 {len(df)} 条数据")
         print(df.tail())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[股票] 获取失败: {e}")
 
     # 测试 ETF 基金
@@ -1329,7 +1329,7 @@ if __name__ == "__main__":
         df = fetcher.get_daily_data('512400')  # 有色龙头ETF
         print(f"[ETF] 获取成功，共 {len(df)} 条数据")
         print(df.tail())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[ETF] 获取失败: {e}")
 
     # 测试实时行情
@@ -1342,7 +1342,7 @@ if __name__ == "__main__":
             print(f"[实时行情] {quote.name}: 价格={quote.price}, 涨跌幅={quote.change_pct}%")
         else:
             print("[实时行情] 未获取到数据")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[实时行情] 获取失败: {e}")
 
     # 测试基本信息
@@ -1355,7 +1355,7 @@ if __name__ == "__main__":
             print(f"[基本信息] 市盈率={info.get('市盈率(动)', 'N/A')}, 市净率={info.get('市净率', 'N/A')}")
         else:
             print("[基本信息] 未获取到数据")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[基本信息] 获取失败: {e}")
 
     # 测试市场统计
@@ -1372,5 +1372,5 @@ if __name__ == "__main__":
             print(f"Total Amount: {stats['total_amount']:.2f} 亿 (Yi)")
         else:
             print("Failed to compute market stats.")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"Failed to compute market stats: {e}")

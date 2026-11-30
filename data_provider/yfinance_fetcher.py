@@ -370,7 +370,8 @@ class YfinanceFetcher(BaseFetcher):
                             candidate_value = float(candidate)
                             if math.isfinite(candidate_value) and candidate_value > 0:
                                 prev_close = candidate_value
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                        logger.debug("前收盘获取失败（后续判空处理）")
                         pass
                     if prev_close is None:
                         # 尝试更长周期取昨收
@@ -403,7 +404,7 @@ class YfinanceFetcher(BaseFetcher):
                     'amount': 0.0,  # Yahoo Finance 不提供准确成交额
                     'amplitude': amplitude,
                 }
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug(f"[Yfinance] 尝试符号 {sym} 获取 {name} 失败: {e}")
                 continue
 
@@ -447,14 +448,14 @@ class YfinanceFetcher(BaseFetcher):
                     if item:
                         results.append(item)
                         logger.debug(f"[Yfinance] 获取指数 {name} 成功")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[Yfinance] 获取指数 {name} 失败: {e}")
 
             if results:
                 logger.info(f"[Yfinance] 成功获取 {len(results)} 个 A 股指数行情")
                 return results
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Yfinance] 获取 A 股指数行情失败: {e}")
 
         return None
@@ -474,14 +475,14 @@ class YfinanceFetcher(BaseFetcher):
                     if item:
                         results.append(item)
                         logger.debug(f"[Yfinance] 获取美股指数 {name} 成功")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[Yfinance] 获取美股指数 {name} 失败: {e}")
 
             if results:
                 logger.info(f"[Yfinance] 成功获取 {len(results)} 个美股指数行情")
                 return results
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Yfinance] 获取美股指数行情失败: {e}")
 
         return None
@@ -501,14 +502,14 @@ class YfinanceFetcher(BaseFetcher):
                     if item:
                         results.append(item)
                         logger.debug(f"[Yfinance] 获取港股指数 {name} 成功")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[Yfinance] 获取港股指数 {name} 失败: {e}")
 
             if results:
                 logger.info(f"[Yfinance] 成功获取 {len(results)} 个港股指数行情")
                 return results
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Yfinance] 获取港股指数行情失败: {e}")
 
         return None
@@ -529,12 +530,12 @@ class YfinanceFetcher(BaseFetcher):
                     if item:
                         results.append(item)
                         logger.debug(f"[Yfinance] 获取日本指数 {name} 成功")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[Yfinance] 获取日本指数 {name} 失败: {e}")
             if results:
                 logger.info(f"[Yfinance] 成功获取 {len(results)} 个日本指数行情")
                 return results
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Yfinance] 获取日本指数行情失败: {e}")
         return None
 
@@ -554,12 +555,12 @@ class YfinanceFetcher(BaseFetcher):
                     if item:
                         results.append(item)
                         logger.debug(f"[Yfinance] 获取韩国指数 {name} 成功")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[Yfinance] 获取韩国指数 {name} 失败: {e}")
             if results:
                 logger.info(f"[Yfinance] 成功获取 {len(results)} 个韩国指数行情")
                 return results
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Yfinance] 获取韩国指数行情失败: {e}")
         return None
 
@@ -577,12 +578,12 @@ class YfinanceFetcher(BaseFetcher):
                     if item:
                         results.append(item)
                         logger.debug(f"[Yfinance] 获取台湾指数 {name} 成功")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[Yfinance] 获取台湾指数 {name} 失败: {e}")
             if results:
                 logger.info(f"[Yfinance] 成功获取 {len(results)} 个台湾指数行情")
                 return results
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Yfinance] 获取台湾指数行情失败: {e}")
         return None
 
@@ -667,7 +668,8 @@ class YfinanceFetcher(BaseFetcher):
                     try:
                         dt = datetime.strptime(date_text, "%Y-%m-%d")
                         close_val = float(close_text)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                        logger.debug("日线行解析失败（跳过该行）")
                         continue
                     daily_rows.append((dt, close_val))
 
@@ -676,7 +678,8 @@ class YfinanceFetcher(BaseFetcher):
 
                 daily_rows.sort(key=lambda item: item[0])
                 return daily_rows[-2][1]
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("历史日线获取失败（返回 None）")
                 return None
 
         try:
@@ -741,7 +744,7 @@ class YfinanceFetcher(BaseFetcher):
             )
             logger.info(f"[Stooq] 获取美股 {symbol} 兜底行情成功: 价格={price}")
             return quote
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Stooq] 解析美股 {symbol} 行情失败: {exc}")
             return None
 
@@ -778,7 +781,7 @@ class YfinanceFetcher(BaseFetcher):
                 high = getattr(info, 'dayHigh', None) or getattr(info, 'day_high', None)
                 low = getattr(info, 'dayLow', None) or getattr(info, 'day_low', None)
                 volume = getattr(info, 'lastVolume', None) or getattr(info, 'last_volume', None)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug("[Yfinance] fast_info 失败，尝试 history 方法")
                 hist = _call_yf_with_timeout(ticker.history, period='2d')
                 if hist.empty:
@@ -805,7 +808,8 @@ class YfinanceFetcher(BaseFetcher):
 
             try:
                 ticker_info = ticker.info or {}
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("info 获取失败（按空字典处理）")
                 ticker_info = {}
             missing_fields = [
                 field
@@ -847,7 +851,7 @@ class YfinanceFetcher(BaseFetcher):
             )
             logger.info(f"[Yfinance] 获取美股指数 {user_code} 实时行情成功: 价格={price}")
             return quote
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Yfinance] 获取美股指数 {user_code} 实时行情失败: {e}")
             return None
 
@@ -906,7 +910,7 @@ class YfinanceFetcher(BaseFetcher):
                 volume = getattr(info, 'lastVolume', None) or getattr(info, 'last_volume', None)
                 market_cap = getattr(info, 'marketCap', None) or getattr(info, 'market_cap', None)
 
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 # 回退到 history 方法获取最新数据
                 logger.debug("[Yfinance] fast_info 失败，尝试 history 方法")
                 hist = _call_yf_with_timeout(ticker.history, period='2d')
@@ -943,12 +947,14 @@ class YfinanceFetcher(BaseFetcher):
             # 获取股票名称与 provider 元数据
             try:
                 ticker_info = ticker.info or {}
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("info 获取失败（按空字典处理）")
                 ticker_info = {}
             try:
                 info_name = ticker_info.get('shortName', '') or ticker_info.get('longName', '') or ''
                 name = info_name if is_meaningful_stock_name(info_name, symbol) else STOCK_NAME_MAP.get(symbol, '')
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("股票名获取失败（回退静态映射）")
                 name = STOCK_NAME_MAP.get(symbol, '')
 
             missing_fields = [
@@ -992,7 +998,7 @@ class YfinanceFetcher(BaseFetcher):
             logger.info(f"[Yfinance] 获取 {symbol} 实时行情成功: 价格={price}")
             return quote
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             if self._is_us_stock(stock_code):
                 logger.warning(f"[Yfinance] 获取美股 {stock_code} 实时行情失败: {e}，尝试 Stooq 兜底")
                 return self._get_us_stock_quote_from_stooq(stock_code)
@@ -1010,5 +1016,5 @@ if __name__ == "__main__":
         df = fetcher.get_daily_data('600519')  # 茅台
         print(f"获取成功，共 {len(df)} 条数据")
         print(df.tail())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"获取失败: {e}")

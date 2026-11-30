@@ -641,7 +641,7 @@ class BaostockFetcher(BaseFetcher):
                             logger.debug(f"Baostock 获取股票名称成功: {stock_code} -> {name}")
                             return name
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"Baostock 获取股票名称失败 {stock_code}: {e}")
 
         return None
@@ -681,7 +681,7 @@ class BaostockFetcher(BaseFetcher):
                         logger.info(f"Baostock 获取股票列表成功: {len(df)} 条")
                         return df[['code', 'name']]
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"Baostock 获取股票列表失败: {e}")
 
         return None
@@ -703,5 +703,5 @@ if __name__ == "__main__":
         name = fetcher.get_stock_name('600519')
         print(f"股票名称: {name}")
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"获取失败: {e}")

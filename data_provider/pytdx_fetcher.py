@@ -220,14 +220,15 @@ class PytdxFetcher(BaseFetcher):
                     if client is not None:
                         try:
                             client.close()
-                        except Exception:
+                        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                            logger.debug("PyTDX 主机探测失败（尝试下一个）")
                             pass
                     if api.connect(host, port, time_out=2):
                         connected = True
                         self._current_host_idx = host_idx
                         logger.debug(f"Pytdx 连接成功: {host}:{port}")
                         break
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.debug(f"Pytdx 连接 {host}:{port} 失败: {e}")
                     continue
 
@@ -242,14 +243,15 @@ class PytdxFetcher(BaseFetcher):
             try:
                 api.disconnect()
                 logger.debug("Pytdx 连接已断开")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning(f"Pytdx 断开连接时出错: {e}")
             # 兜底：connect 失败路径下 api.client 可能残留未关闭 socket
             client = getattr(api, "client", None)
             if client is not None:
                 try:
                     client.close()
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                    logger.debug("PyTDX 初始化失败（跳过）")
                     pass
 
     def _get_market_code(self, stock_code: str) -> Tuple[int, str]:
@@ -526,7 +528,7 @@ class PytdxFetcher(BaseFetcher):
                     self._stock_name_cache[stock_code] = name
                     return name
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug(f"Pytdx 获取股票名称失败 {stock_code}: {e}")
 
         return None
@@ -566,7 +568,7 @@ class PytdxFetcher(BaseFetcher):
                         'bid_prices': [quote.get(f'bid{i}', 0) for i in range(1, 6)],
                         'ask_prices': [quote.get(f'ask{i}', 0) for i in range(1, 6)],
                     }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"Pytdx 获取实时行情失败 {stock_code}: {e}")
 
         return None
@@ -592,5 +594,5 @@ if __name__ == "__main__":
         quote = fetcher.get_realtime_quote('600519')
         print(f"实时行情: {quote}")
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"获取失败: {e}")

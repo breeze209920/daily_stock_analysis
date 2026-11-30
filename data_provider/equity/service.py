@@ -216,7 +216,7 @@ class EquityMarketDataService:
                     provider.name,
                     exc.code,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 failures.append(f"{provider.name}:{type(exc).__name__}")
                 self._note_provider_failure(provider, market, symbol, exc)
                 logger.warning(

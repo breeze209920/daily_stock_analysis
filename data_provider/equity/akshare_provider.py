@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -14,6 +15,8 @@ from data_provider.equity.base import (
     normalize_bars,
 )
 from src.stock_platform.instruments import resolve_instrument
+
+logger = logging.getLogger(__name__)  # 审计 H3 第四批：降级留痕
 
 
 class AkShareEquityProvider(EquityProvider):
@@ -172,7 +175,8 @@ def _bars_from_frame(frame: Any, *, market: str) -> list[EquityBar]:
                     source=AkShareEquityProvider.name,
                 )
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+            logger.debug("AkShare 拉取失败（尝试下一 provider）")
             continue
     return output
 

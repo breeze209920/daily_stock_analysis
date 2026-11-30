@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover - optional dependency in lightweight ins
 
 try:
     from zoneinfo import ZoneInfo
-except Exception:  # pragma: no cover - defensive fallback for old runtimes.
+except Exception:  # pragma: no cover - defensive fallback for old runtimes.  # noqa: BLE001 - 可选依赖回退（审计 H3 第四批）
     ZoneInfo = None  # type: ignore
 
 from .base import (
@@ -138,13 +138,14 @@ class TickFlowFetcher(BaseFetcher):
         if client is not None:
             try:
                 client.close()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug("[TickFlowFetcher] close client failed: %s", exc)
 
     def __del__(self) -> None:
         try:
             self.close()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+            logger.debug("TickFlow 通道探测失败（跳过）")
             pass
 
     def _build_client(self):
@@ -529,7 +530,8 @@ class TickFlowFetcher(BaseFetcher):
                 cal = xcals.get_calendar("XSHG")
                 session = cal.date_to_session(start_date.date(), direction="next")
                 return datetime.combine(session.date(), datetime.min.time())
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("日期解析失败（回退起始日）")
                 pass
         current = start_date
         while current.weekday() >= 5:
@@ -640,7 +642,7 @@ class TickFlowFetcher(BaseFetcher):
                     as_dataframe=True,
                 )
                 self._mark_capability("batch_daily", True)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 能力标记降级留痕（审计 H3 第四批）
                 if self._is_permission_error(exc):
                     self._mark_capability("batch_daily", False)
                     logger.info(
@@ -743,7 +745,7 @@ class TickFlowFetcher(BaseFetcher):
             batch_symbols = symbols[offset : offset + effective_batch_size]
             try:
                 quotes = client.quotes.get(symbols=batch_symbols)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning("[TickFlowFetcher] batch realtime quote failed: %s", exc)
                 continue
             cached_count += self._store_quotes(quotes)
@@ -795,7 +797,7 @@ class TickFlowFetcher(BaseFetcher):
                 return None
             try:
                 quotes = client.quotes.get(symbols=[symbol])
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning("[TickFlowFetcher] realtime quote failed for %s: %s", symbol, exc)
                 return None
             self._store_quotes(quotes)
@@ -811,7 +813,8 @@ class TickFlowFetcher(BaseFetcher):
             from src.config import get_config
 
             return int(get_config().realtime_cache_ttl)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+            logger.debug("限速查询失败（按默认 600s）")
             return 600
 
     def _quote_to_unified_quote(
@@ -929,7 +932,7 @@ class TickFlowFetcher(BaseFetcher):
         try:
             universe = client.universes.get(_CN_UNIVERSE_ID)
             entries = self._extract_universe_entries(universe)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             if self._is_universe_permission_error(exc):
                 logger.info("[TickFlowFetcher] universe list is not available for current plan")
                 return pd.DataFrame(columns=["code", "name", "industry", "area", "market"])

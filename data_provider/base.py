@@ -582,7 +582,7 @@ class BaseFetcher(ABC):
             # 分钟级盯盘每分钟都要对每只股票调一次，等于持续给**日线源熔断器**喂失败
             # （2026-10-16 开启分钟级盯盘时发现：三个不支持分钟的好源每分钟被记 3×N 次）。
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[{self.name}] 获取分钟数据失败 {stock_code}: {e}")
             raise DataFetchError(f"[{self.name}] 分钟数据失败: {str(e)}")
 
@@ -1133,7 +1133,7 @@ class DataFetcherManager:
             return bool(probe())
         except TypeError:
             return bool(probe())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug(
                 "[数据源可用性] %s.%s 检查失败(capability=%s): %s",
                 fetcher.name,
@@ -1470,7 +1470,7 @@ class DataFetcherManager:
                 if current_fetcher is not None and hasattr(current_fetcher, "close"):
                     try:
                         current_fetcher.close()
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                         logger.debug("[TickFlowFetcher] 关闭旧实例失败: %s", exc)
                 self._tickflow_fetcher = None
                 self._tickflow_api_key = None
@@ -1486,7 +1486,7 @@ class DataFetcherManager:
             if current_fetcher is not None and hasattr(current_fetcher, "close"):
                 try:
                     current_fetcher.close()
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.debug("[TickFlowFetcher] 切换实例时关闭失败: %s", exc)
 
             try:
@@ -1502,7 +1502,7 @@ class DataFetcherManager:
                 self._tickflow_fetcher = fetcher
                 self._tickflow_api_key = api_key
                 return fetcher
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning("[TickFlowFetcher] 初始化失败: %s", exc)
                 self._tickflow_fetcher = None
                 self._tickflow_api_key = None
@@ -1521,13 +1521,13 @@ class DataFetcherManager:
         if current_fetcher is not None and hasattr(current_fetcher, "close"):
             try:
                 current_fetcher.close()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug("[TickFlowFetcher] 关闭管理器资源失败: %s", exc)
 
     def __del__(self) -> None:
         try:
             self.close()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 解释器关闭期尽力清理（审计 H3 第四批）
             # Best-effort cleanup during interpreter shutdown.
             pass
 
@@ -2112,7 +2112,7 @@ class DataFetcherManager:
                         )
                         if df is not None and df.empty:
                             self._record_daily_source_success(fetcher, market, bulk_mode=bulk_mode)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                         error_type, error_reason = summarize_exception(e)
                         error_msg = f"[{fetcher.name}] ({error_type}) {error_reason}"
                         duration_ms = int((time.time() - attempt_start) * 1000)
@@ -2318,7 +2318,7 @@ class DataFetcherManager:
                             if is_updated:
                                 # 重新计算技术指标以反映最新价格
                                 df = self._call_fetcher_method(fetcher, "_calculate_indicators", df)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                         logger.warning(f"[数据源对齐] {stock_code} 注入实时行情失败，忽略: {e}")
                     # ----------------------------------------
 
@@ -2384,7 +2384,7 @@ class DataFetcherManager:
                 if df is not None and df.empty:
                     self._record_daily_source_success(fetcher, market, bulk_mode=bulk_mode)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_type, error_reason = summarize_exception(e)
                 error_msg = f"[{fetcher.name}] ({error_type}) {error_reason}"
                 duration_ms = int((time.time() - attempt_start) * 1000)
@@ -2534,7 +2534,7 @@ class DataFetcherManager:
                     )
                     or 0
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning("[TickFlowFetcher] realtime prefetch failed: %s", exc)
                 return 0
 
@@ -2560,7 +2560,7 @@ class DataFetcherManager:
                 )
                 return 0
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(
                 "[预取] component=realtime_prefetch action=complete status=error "
                 "stock_count=%d prefetch_source=%s error=%s",
@@ -2577,7 +2577,7 @@ class DataFetcherManager:
         for raw_code in stock_codes or []:
             try:
                 code = normalize_stock_code(str(raw_code))
-            except Exception:
+            except Exception:  # noqa: BLE001 - 代码清洗降级留痕（审计 H3 第四批）
                 code = str(raw_code or "").strip()
             if code and code not in seen_codes:
                 seen_codes.add(code)
@@ -2598,7 +2598,7 @@ class DataFetcherManager:
                     )
                     or 0
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.warning("[TickFlowFetcher] daily K-line prefetch failed: %s", exc)
 
         warehouse_count = self._local_warehouse_prefetch_coverage(normalized_codes, days)
@@ -2643,7 +2643,7 @@ class DataFetcherManager:
             finally:
                 connection.close()
             return int(row[0] or 0) if row else 0
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug("[日线预取] 本地仓库覆盖统计失败: %s", exc)
             return 0
 
@@ -2770,7 +2770,7 @@ class DataFetcherManager:
             except (RateLimitError, DataSourceUnavailableError) as e:
                 breaker.record_failure(key, error=str(e))
                 err_logs.append(f"{fetcher.name}: {e}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 # 个股级无数据/解析失败不熔断整个源，否则单只停牌股会拖垮整池分钟K
                 err_logs.append(f"{fetcher.name}: {e}")
 
@@ -3085,7 +3085,7 @@ class DataFetcherManager:
                     if primary_quote is None:
                         failed_sources.append(source)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_msg = f"[{source}] 失败: {str(e)}"
                 error_type, error_reason = summarize_exception(e)
                 record_provider_run(
@@ -3204,7 +3204,7 @@ class DataFetcherManager:
                 error_message="empty or incomplete quote",
                 record_count=0,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
             error_type, error_reason = summarize_exception(e)
             record_provider_run(
                 data_type="realtime_quote",
@@ -3233,7 +3233,7 @@ class DataFetcherManager:
                     filled = self._merge_quote_fields(primary_quote, secondary)
                     if filled:
                         logger.info(f"[实时行情] {stock_code} 从 {fetcher_name} 补充了: {filled}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug(f"[实时行情] {stock_code} {fetcher_name} 补充失败: {e}")
             return primary_quote
 
@@ -3342,7 +3342,7 @@ class DataFetcherManager:
                         )
                     # 空结果或占位结果：释放 HALF_OPEN 探测名额，避免卡死
                     circuit_breaker.record_inconclusive(source_key)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_type, error_reason = summarize_exception(e)
                 record_provider_run(
                     data_type="chip",
@@ -3436,7 +3436,7 @@ class DataFetcherManager:
                     prepared = _prepare_local_daily_rows(list(reversed(rows)), min_rows=min_rows)
                     if prepared is not None:
                         return prepared
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug("[筹码估算] %s 读取本地日线仓库失败，回退 SQLite: %s", stock_code, exc)
 
         # ── 2. 回退：SQLite stock_daily ──
@@ -3461,7 +3461,7 @@ class DataFetcherManager:
                     None,
                 ))
             return _prepare_local_daily_rows(rows, min_rows=min_rows)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.debug("[筹码估算] %s 读取 SQLite 日线失败: %s", stock_code, exc)
             return None
 
@@ -3565,7 +3565,7 @@ class DataFetcherManager:
                 f"90%区间=[{chip.cost_90_low},{chip.cost_90_high}], 90%集中度={chip.concentration_90:.2%}"
             )
             return chip
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
             if reason_out is not None:
                 reason_out["reason"] = f"本地筹码估算异常：{e}"
             logger.debug(f"[筹码估算] {stock_code} 本地估算失败（fail-open）: {e}")
@@ -3634,7 +3634,7 @@ class DataFetcherManager:
                     self._cache_stock_name(stock_code, name)
                     logger.info(f"[股票名称] 从 {fetcher.name} 获取: {stock_code} -> {name}")
                     return name
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug(f"[股票名称] {fetcher.name} 获取失败: {e}")
                 continue
 
@@ -3693,7 +3693,7 @@ class DataFetcherManager:
                     fallback_to=fallback_to,
                     record_count=0,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_type, error_reason = summarize_exception(e)
                 record_provider_run(
                     data_type="belong_boards",
@@ -3786,7 +3786,7 @@ class DataFetcherManager:
                         break
 
                     logger.info(f"[股票名称] 从 {fetcher.name} 批量获取完成，剩余 {len(missing_codes)} 个待查")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug(f"[股票名称] {fetcher.name} 批量获取失败: {e}")
                 continue
 
@@ -3875,7 +3875,7 @@ class DataFetcherManager:
                     data = tickflow_fetcher.get_main_indices(region=region)
                     if data:
                         logger.info("[TickFlowFetcher] 获取指数行情成功")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[TickFlowFetcher] 获取指数行情失败: {e}")
 
         if not data:
@@ -3888,7 +3888,7 @@ class DataFetcherManager:
                         data = fetched
                         logger.info(f"[{fetcher.name}] 获取指数行情成功")
                         break
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[{fetcher.name}] 获取指数行情失败: {e}")
                     continue
 
@@ -3996,7 +3996,7 @@ class DataFetcherManager:
                         purpose,
                         elapsed,
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 elapsed = time.monotonic() - started_at
                 logger.warning(
                     "[MarketStats] component=market_stats action=provider_failed "
@@ -4030,7 +4030,7 @@ class DataFetcherManager:
                         fetcher.name,
                         elapsed,
                     )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     elapsed = time.monotonic() - started_at
                     logger.warning(
                         "[MarketStats] component=market_stats action=provider_failed "
@@ -4124,7 +4124,7 @@ class DataFetcherManager:
         def runner() -> None:
             try:
                 result_holder["value"] = task()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_holder["value"] = exc
             finally:
                 try:
@@ -4135,7 +4135,7 @@ class DataFetcherManager:
         worker = Thread(target=runner, daemon=True, name=f"fundamental-{task_name}")
         try:
             worker.start()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 信号量释放清理（审计 H3 第四批）
             try:
                 self._fundamental_timeout_slots.release()
             except ValueError:
@@ -5169,7 +5169,7 @@ class DataFetcherManager:
                             "error": last_error,
                         }
                     )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                     error_type, error_reason = summarize_exception(e)
                     last_error = f"{fetcher.name} ({error_type}) {error_reason}"
                     duration_ms = int((time.time() - start) * 1000)
@@ -5232,7 +5232,7 @@ class DataFetcherManager:
                         logger.info(f"[{fetcher.name}] 获取概念排行成功")
                         break
                     last_error = f"{fetcher.name}返回空结果"
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                     error_type, error_reason = summarize_exception(e)
                     last_error = f"{fetcher.name} ({error_type}) {error_reason}"
                     logger.warning(f"[{fetcher.name}] 获取概念排行失败: {error_reason}")
@@ -5288,7 +5288,7 @@ class DataFetcherManager:
                         logger.info(f"[{fetcher.name}] 获取地域板块排行成功")
                         break
                     last_error = f"{fetcher.name}返回空结果"
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                     error_type, error_reason = summarize_exception(e)
                     last_error = f"{fetcher.name} ({error_type}) {error_reason}"
                     logger.warning(f"[{fetcher.name}] 获取地域板块排行失败: {error_reason}")
@@ -5320,7 +5320,7 @@ class DataFetcherManager:
                     logger.info(f"[{fetcher.name}] 获取人气股成功")
                     return data[:n]
                 last_error = f"{fetcher.name}返回空结果"
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_type, error_reason = summarize_exception(e)
                 last_error = f"{fetcher.name} ({error_type}) {error_reason}"
                 logger.warning(f"[{fetcher.name}] 获取人气股失败: {error_reason}")
@@ -5342,7 +5342,7 @@ class DataFetcherManager:
                     logger.info(f"[{fetcher.name}] 获取涨停池成功")
                     return data[:n]
                 last_error = f"{fetcher.name}返回空结果"
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_type, error_reason = summarize_exception(e)
                 last_error = f"{fetcher.name} ({error_type}) {error_reason}"
                 logger.warning(f"[{fetcher.name}] 获取涨停池失败: {error_reason}")

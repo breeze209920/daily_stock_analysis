@@ -178,7 +178,7 @@ class TushareFetcher(BaseFetcher):
         try:
             self._api = self._build_api_client(config.tushare_token)
             logger.info("Tushare API 初始化成功")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"Tushare API 初始化失败: {e}")
             self._api = None
 
@@ -631,7 +631,7 @@ class TushareFetcher(BaseFetcher):
                 logger.debug(f"Tushare 获取股票名称成功: {stock_code} -> {name}")
                 return name
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"Tushare 获取股票名称失败 {stock_code}: {e}")
 
         return None
@@ -672,7 +672,7 @@ class TushareFetcher(BaseFetcher):
             logger.info(f"Tushare 获取股票列表成功: {len(df)} 条")
             return df[['code', 'name', 'industry', 'area', 'market']]
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"Tushare 获取股票列表失败: {e}")
 
         return None
@@ -734,7 +734,7 @@ class TushareFetcher(BaseFetcher):
                     pb_ratio=safe_float(row.get('pb')),
                     total_mv=safe_float(row.get('total_mv')),
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             # 仅记录调试日志，不报错，继续尝试降级
             logger.debug(f"Tushare Pro 实时行情不可用 (可能是积分不足): {e}")
 
@@ -778,7 +778,7 @@ class TushareFetcher(BaseFetcher):
                 pre_close=pre_close,
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"Tushare (旧版) 获取实时行情失败 {stock_code}: {e}")
             return None
 
@@ -839,7 +839,7 @@ class TushareFetcher(BaseFetcher):
                             'amount': safe_float(row['amount']) * 1000, # 千元转元
                             'amplitude': 0.0 # Tushare index_daily 不直接返回振幅
                         })
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.debug(f"Tushare 获取指数 {name} 失败: {e}")
                     continue
 
@@ -848,7 +848,7 @@ class TushareFetcher(BaseFetcher):
             else:
                 logger.warning("[Tushare] 未获取到指数行情数据")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Tushare] 获取指数行情失败: {e}")
 
         return None
@@ -889,7 +889,7 @@ class TushareFetcher(BaseFetcher):
                     if df is not None and not df.empty:
                         return self._calc_market_stats(df)
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.error(f"[Tushare] ts.pro_api().rt_k 尝试获取实时数据失败: {e}")
                     return None
             else:
@@ -924,11 +924,11 @@ class TushareFetcher(BaseFetcher):
 
                     if df is not None and not df.empty:
                         return self._calc_market_stats(df)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.error(f"[Tushare] ts.pro_api().daily 获取数据失败: {e}")
 
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[Tushare] 获取市场统计失败: {e}")
 
         return None
@@ -1100,7 +1100,7 @@ class TushareFetcher(BaseFetcher):
                 name = 'industry'
                 if change_col in df.columns:
                     return _get_rank_top_n(df, change_col, name, n)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Tushare] 获取同花顺行业板块涨跌榜失败: {e} 尝试东财接口")
 
         # 同花顺接口失败，降级尝试东财接口
@@ -1113,7 +1113,7 @@ class TushareFetcher(BaseFetcher):
                 name = 'name'
                 if change_col in df.columns:
                     return _get_rank_top_n(df, change_col, name, n)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Tushare] 获取东财行业板块涨跌榜失败: {e}")
             return None
 
@@ -1194,7 +1194,7 @@ class TushareFetcher(BaseFetcher):
                         f"70%集中度={chip.concentration_70:.2%}")
                 return chip
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.warning(f"[Tushare] 获取筹码分布失败 {stock_code}: {e}")
             return None
 
@@ -1279,7 +1279,7 @@ if __name__ == "__main__":
         name = fetcher.get_stock_name('600519')
         print(f"股票名称: {name}")
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"获取失败: {e}")
 
     # 测试市场统计
@@ -1296,7 +1296,7 @@ if __name__ == "__main__":
             print(f"Total Amount: {stats['total_amount']:.2f} 亿 (Yi)")
         else:
             print("Failed to compute market stats.")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"Failed to compute market stats: {e}")
 
 
@@ -1306,7 +1306,7 @@ if __name__ == "__main__":
     print("=" * 50)
     try:
         chip = fetcher.get_chip_distribution('600519')  # 茅台
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[筹码分布] 获取失败: {e}")
 
     # 测试行业板块排名
@@ -1325,5 +1325,5 @@ if __name__ == "__main__":
                 print(f"{sector['name']}: {sector['change_pct']}%")
         else:
             print("未获取到行业板块排名数据")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 演示入口 print 留痕（审计 H3 第四批）
         print(f"[行业板块排名] 获取失败: {e}")

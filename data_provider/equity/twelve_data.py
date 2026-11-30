@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -16,6 +17,8 @@ from data_provider.equity.base import (
     normalize_bars,
 )
 from src.stock_platform.instruments import resolve_instrument
+
+logger = logging.getLogger(__name__)  # 审计 H3 第四批：降级留痕
 
 
 class TwelveDataEquityProvider(EquityProvider):
@@ -115,7 +118,8 @@ class TwelveDataEquityProvider(EquityProvider):
                         source=self.name,
                     )
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.debug("TwelveData 拉取失败（跳过该符号）")
                 continue
         return normalize_bars(
             bars,
