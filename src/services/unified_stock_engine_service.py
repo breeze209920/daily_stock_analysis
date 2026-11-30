@@ -86,7 +86,7 @@ class UnifiedStockEngineService:
                     target_codes = [
                         c for c in (hist_codes + watch_codes) if c and c != "MARKET"
                     ]
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.debug("[UnifiedEngine] 查询本地股票失败: %s", e)
 
             # 去重并清洗
@@ -210,7 +210,7 @@ class UnifiedStockEngineService:
                         bullish_count += 1
                     if res.get("has_dividend"):
                         dividend_count += 1
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.error("[UnifiedEngine] 评估个股 %s 出错: %s", code, exc)
 
                 done += 1
@@ -225,7 +225,7 @@ class UnifiedStockEngineService:
         try:
             from src.services.stock_value_service import StockValueService
             StockValueService.refresh_now(codes=codes, session=None)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("[UnifiedEngine] 联动刷新时效价值通知: %s", e)
 
         summary = {

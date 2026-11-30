@@ -562,7 +562,7 @@ def fetch_market_regime(fetcher: Any) -> Dict[str, Any]:
     """通过 DataFetcherManager 获取主要指数并判定大盘环境。"""
     try:
         indices = fetcher.get_main_indices(region="cn")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("[sparrow] fetch market indices failed: %s", exc)
         indices = []
     return classify_market_regime(indices)
@@ -591,7 +591,7 @@ def fetch_stock_evaluation(
                 "amplitude": getattr(raw_quote, "amplitude", None),
             }
             stock_name = quote.get("name") or ""
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("[sparrow] realtime quote failed for %s: %s", stock_code, exc)
 
     history: Optional[List[Dict[str, Any]]] = None
@@ -601,7 +601,7 @@ def fetch_stock_evaluation(
         df, _source = load_history_df(stock_code, days=history_days)
         if df is not None and not df.empty:
             history = df.tail(history_days).to_dict(orient="records")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("[sparrow] history load failed for %s: %s", stock_code, exc)
 
     return evaluate_stock(
@@ -621,7 +621,8 @@ class SparrowService:
             try:
                 from src.data_fetcher_manager import DataFetcherManager
                 self.data_manager = DataFetcherManager()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("data manager 初始化失败（按 None 处理）")
                 self.data_manager = None
         else:
             self.data_manager = data_manager

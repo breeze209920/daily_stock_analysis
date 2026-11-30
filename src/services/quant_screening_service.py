@@ -65,7 +65,7 @@ class QuantScreeningService:
         except ImportError:
             logger.warning("DuckDB not available. Fallback to dynamic hot stocks.")
             pool = None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"Failed to fetch stock pool from DuckDB: {e}")
             pool = None
             
@@ -260,7 +260,7 @@ class QuantScreeningService:
                 'price': price,
                 'reason': reason_text,
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug(f"Evaluation failed for {code}: {e}")
             return None
 

@@ -150,7 +150,7 @@ class PositionAdvisoryService:
                             "total_portfolio_mv": total_mv,
                             "found": True,
                         }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("get_position failed for %s: %s", symbol, exc)
         return {
             "symbol": symbol, "stock_name": "", "quantity": 0,
@@ -167,7 +167,7 @@ class PositionAdvisoryService:
             result = svc.get_latest_active(stock_code=symbol, limit=1)
             items = result.get("items") or []
             return items[0] if items else None
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("get_latest_decision_signal failed for %s: %s", symbol, exc)
             return None
 
@@ -189,7 +189,7 @@ class PositionAdvisoryService:
             if rows:
                 row = rows[0]
                 return dict(row._mapping) if hasattr(row, "_mapping") else dict(row)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("get_latest_alert_trigger failed for %s: %s", symbol, exc)
         return None
 
@@ -209,7 +209,7 @@ class PositionAdvisoryService:
                 "volume": float(getattr(quote_obj, "volume", 0) or 0),
                 "name": getattr(quote_obj, "name", ""),
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("get_realtime_quote failed for %s: %s", symbol, exc)
             return {}
 

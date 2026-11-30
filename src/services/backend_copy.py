@@ -159,7 +159,7 @@ def backend_copy(key: str, **params: Any) -> str:
     key_text = str(key or "")
     try:
         template = _lookup(key_text)
-    except Exception as exc:  # pragma: no cover - defensive, cache already guards
+    except Exception as exc:  # pragma: no cover - defensive, cache already guards  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("后端文案解析失败，使用默认文案: %s", exc)
         template = BACKEND_COPY_DEFAULTS.get(key_text, key_text)
     return _render(template, params)
@@ -218,7 +218,8 @@ def _resolve_language() -> str:
 
             raw = getattr(get_config(), "report_language", None)
         return normalize_report_language(raw, default="zh")
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("语言检测失败（默认 zh）")
         return "zh"
 
 
@@ -240,7 +241,7 @@ def _load_overrides() -> Dict[str, Dict[str, str]]:
                 entries = bundle.get("entries") if isinstance(bundle, dict) else None
                 _cached_entries = _normalize_entries(entries)
                 _cached_version = version if isinstance(version, int) else None
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             # 文案覆盖是增强能力：读不到就继续用当前缓存 / 默认文案，绝不打断主流程。
             logger.warning("后端文案覆盖值读取失败，继续使用默认文案: %s", exc)
         finally:

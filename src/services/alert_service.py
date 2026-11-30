@@ -221,7 +221,7 @@ class AlertService:
                 return self._dry_run_response_for_single(payloads[0], result, target_scope=row.target_scope)
             results = asyncio.run(self._evaluate_runtime_payloads(payloads, monitor))
             return aggregate_dry_run_results(rule_id, row.target_scope, results)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             sanitized_message = sanitize_diagnostic_text(str(exc) or "Alert evaluation failed")
             return {
                 "rule_id": rule_id,
@@ -294,7 +294,7 @@ class AlertService:
                         "reason": "dry-run evaluation timed out",
                         "message": "dry-run evaluation timed out",
                     }
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     sanitized_message = sanitize_diagnostic_text(str(exc) or "Alert evaluation failed")
                     result = {
                         "rule_id": self._runtime_rule_id(payload.rule),
@@ -353,7 +353,7 @@ class AlertService:
         threshold = float(rule.price)
         try:
             quote = await monitor._get_realtime_quote(rule.stock_code)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已随降级 payload 返回（审计 H3 第五批）
             return self._evaluation_error(
                 rule,
                 exc,
@@ -476,7 +476,7 @@ class AlertService:
         )
         try:
             quote = await monitor._get_realtime_quote(rule.stock_code)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已随降级 payload 返回（审计 H3 第五批）
             return self._evaluation_error(
                 rule, exc, threshold=threshold, data_source="realtime_quote"
             )
@@ -541,7 +541,7 @@ class AlertService:
         threshold = abs(float(rule.change_pct))
         try:
             quote = await monitor._get_realtime_quote(rule.stock_code)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已随降级 payload 返回（审计 H3 第五批）
             return self._evaluation_error(
                 rule,
                 exc,
@@ -607,7 +607,7 @@ class AlertService:
 
         try:
             result = await asyncio.to_thread(_fetch_daily_data)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已随降级 payload 返回（审计 H3 第五批）
             return self._evaluation_error(rule, exc, data_source="daily_data")
         if result is None:
             return self._not_triggered(
@@ -707,7 +707,7 @@ class AlertService:
                 result = await asyncio.to_thread(_fetch_daily_data)
                 if daily_cache is not None:
                     daily_cache[cache_key] = result
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已随降级 payload 返回（审计 H3 第五批）
             return self._evaluation_error(rule, exc, data_source="daily_data")
 
         if result is None:
@@ -749,7 +749,7 @@ class AlertService:
                 data_source="daily_data",
                 data_timestamp=self._extract_daily_timestamp(df),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已随降级 payload 返回（审计 H3 第五批）
             return self._evaluation_error(
                 rule,
                 exc,
@@ -923,7 +923,8 @@ class AlertService:
         if hasattr(quote, "to_dict"):
             try:
                 return quote.to_dict().get(field_name)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("告警数值字段解析失败（按 None 处理）")
                 return None
         return None
 
@@ -936,7 +937,8 @@ class AlertService:
             if field_name in getattr(df, "columns", []):
                 try:
                     parsed = cls._coerce_datetime(df[field_name].iloc[-1])
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                    logger.debug("时间解析失败（保持 None）")
                     parsed = None
                 if parsed is not None:
                     return parsed
@@ -946,7 +948,8 @@ class AlertService:
             if isinstance(index_value, (int, float)):
                 return None
             return cls._coerce_datetime(index_value)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("时间戳解析失败（按 None 处理）")
             return None
 
     @staticmethod
@@ -961,7 +964,8 @@ class AlertService:
             try:
                 parsed = value.to_pydatetime()
                 return parsed.replace(tzinfo=None) if parsed.tzinfo is not None else parsed
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("数值转换失败（按 None 处理）")
                 return None
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             try:
@@ -1215,7 +1219,8 @@ class AlertService:
                     target=data["target"],
                     config=config,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("静态 payload 构建降级（返回默认）: %s", exc)
                 return [
                     make_static_payload(
                         parent_key=parent_key,
@@ -1379,7 +1384,7 @@ class AlertService:
                 target=cooldown_target,
                 severity=str(row.severity) if row.severity else None,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "[AlertService] Failed to load alert cooldown summary for rule %s: %s",
                 getattr(row, "id", "?"),

@@ -47,7 +47,8 @@ def _is_live_session(market: str, now: Optional[datetime] = None) -> bool:
 
         if not is_market_open(market, current.date()):
             return False
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("交易日判定失败（按 False 处理）")
         if current.weekday() >= 5:
             return False
     close_time = time(16, 10) if market == "hk" else time(15, 5)
@@ -272,7 +273,7 @@ class StockMarketDataService:
                     "[StockMarketData] %s 常规日线链路失败，批量熔断通道恢复成功",
                     code,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 raise first_error
         quote = None
         injected = False

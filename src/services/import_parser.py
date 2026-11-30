@@ -215,7 +215,8 @@ def parse_import_from_bytes(data: bytes, filename: Optional[str] = None) -> List
             f"CSV 解析失败：请检查分隔符是否一致、列数是否匹配。"
             f"常见原因：引号未闭合、某行列数与其他行不一致。原始错误: {e}"
         ) from e
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("记录解析失败（跳过）")
         pass
 
     # Fallback: plain text, split by comma/tab/space

@@ -166,7 +166,7 @@ class PortfolioImportService:
                 normalized["_source_line_number"] = int(idx) + 2
                 normalized["dedup_hash"] = self._build_dedup_hash(normalized)
                 records.append(normalized)
-            except Exception as exc:  # pragma: no cover - defensive path
+            except Exception as exc:  # pragma: no cover - defensive path  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 skipped += 1
                 errors.append(f"row={idx + 1}: {exc}")
 
@@ -255,7 +255,7 @@ class PortfolioImportService:
             except PortfolioBusyError as exc:
                 failed_count += 1
                 errors.append(f"idx={i}: portfolio_busy: {exc}")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 failed_count += 1
                 errors.append(f"idx={i}: {exc}")
 

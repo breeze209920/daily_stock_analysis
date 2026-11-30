@@ -219,7 +219,7 @@ def render(
         from src.services.prompt_registry import REPORT_TEMPLATE_IDS, resolve_prompt
 
         template_source = resolve_prompt(REPORT_TEMPLATE_IDS[platform])
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug("Report template override unavailable for %s: %s", template_name, e)
 
     file_system_loader = FileSystemLoader(str(templates_dir))
@@ -235,7 +235,7 @@ def render(
         )
         template = env.get_template(template_name)
         return template.render(**context)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("Report render failed for %s: %s", template_name, e)
         if template_source:
             try:
@@ -244,6 +244,6 @@ def render(
                     autoescape=select_autoescape(default=False),
                 )
                 return fallback_env.get_template(template_name).render(**context)
-            except Exception as fallback_exc:
+            except Exception as fallback_exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("Report fallback render failed for %s: %s", template_name, fallback_exc)
         return None

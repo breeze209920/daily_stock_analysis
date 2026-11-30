@@ -491,7 +491,7 @@ class MarketReviewService:
         try:
             predictor = KLinePredictor(rr_threshold=1.5)
             pred_result = predictor.evaluate_signal(df)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[MarketReview] 指数 %s K线引擎预测失败: %s", spec["name"], exc)
             pred_result = {}
             

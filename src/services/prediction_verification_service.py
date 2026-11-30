@@ -1137,7 +1137,8 @@ class PredictionVerificationService:
                     import json as _json
                     try:
                         vh = _json.loads(vh)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                        logger.debug("记录解析失败（跳过该条）")
                         continue
                 if not isinstance(vh, dict):
                     continue
@@ -1194,7 +1195,8 @@ class PredictionVerificationService:
                 if isinstance(vh, str):
                     try:
                         vh = json.loads(vh)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                        logger.debug("记录解析失败（跳过该条）")
                         continue
                 if not isinstance(vh, dict):
                     continue
@@ -1482,7 +1484,8 @@ def _as_date(value: Any) -> Optional[date]:
             cleaned = value.replace("Z", "+00:00")
             dt = datetime.fromisoformat(cleaned)
             return dt.date()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("结果解析失败（按 None 处理）")
             return None
     return None
 

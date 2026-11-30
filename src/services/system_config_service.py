@@ -553,7 +553,7 @@ class SystemConfigService:
                 content=content.strip(),
                 timeout_seconds=float(timeout_seconds),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("Notification channel test failed for %s: %s", normalized_channel, exc)
             error_code, retryable = classify_http_exception(exc)
             return self._build_notification_test_result(
@@ -1387,7 +1387,7 @@ class SystemConfigService:
                 capability_results=capability_results,
                 redaction_values=redaction_values,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "LLM channel test failed for %s: %s",
                 channel_name,
@@ -1520,7 +1520,7 @@ class SystemConfigService:
                     details={"reason": "json_valid"},
                     redaction_values=redaction_values,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 diagnostic = cls._classify_llm_capability_exception(exc, "json")
                 results[capability] = cls._build_llm_capability_result_from_diagnostic(
                     "json",
@@ -1641,7 +1641,7 @@ class SystemConfigService:
                 latency_ms=latency_ms,
                 details={"reason": "json_valid"},
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             diagnostic = cls._classify_llm_capability_exception(exc, "json")
             return cls._build_llm_capability_result_from_diagnostic("json", diagnostic, str(exc))
 
@@ -1704,7 +1704,7 @@ class SystemConfigService:
                 latency_ms=latency_ms,
                 details={"reason": "tool_call_returned"},
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             diagnostic = cls._classify_llm_capability_exception(exc, "tools")
             return cls._build_llm_capability_result_from_diagnostic("tools", diagnostic, str(exc))
 
@@ -1755,7 +1755,7 @@ class SystemConfigService:
                 latency_ms=latency_ms,
                 details={"reason": "stream_no_content"},
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             diagnostic = cls._classify_llm_capability_exception(exc, "stream")
             return cls._build_llm_capability_result_from_diagnostic("stream", diagnostic, str(exc))
         finally:
@@ -1763,7 +1763,7 @@ class SystemConfigService:
             if callable(close_stream):
                 try:
                     close_stream()
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.debug("Failed to close LLM stream capability probe: %s", exc)
 
     @classmethod
@@ -1815,7 +1815,7 @@ class SystemConfigService:
                 latency_ms=latency_ms,
                 details={"reason": "vision_response_received", "response_preview": content[:80]},
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             diagnostic = cls._classify_llm_capability_exception(exc, "vision")
             return cls._build_llm_capability_result_from_diagnostic("vision", diagnostic, str(exc))
 

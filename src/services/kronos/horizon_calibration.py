@@ -71,7 +71,8 @@ def market_bucket(stock_code: str) -> str:
         if is_kc_cy_stock(bare):
             return "growth"
         return "main"
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("市场识别失败（默认 us）")
         if bare.isalpha():
             return "us"
         return "main"

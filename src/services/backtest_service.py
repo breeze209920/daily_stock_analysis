@@ -225,7 +225,7 @@ class BacktestService:
                     )
                 )
 
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 errors += 1
                 logger.error(f"回测失败: {analysis.code}#{analysis.id}: {exc}")
                 resolved_date = analysis_date if 'analysis_date' in locals() else self._resolve_analysis_date(analysis)
@@ -964,7 +964,7 @@ class BacktestService:
             if df is None or df.empty:
                 return
             self.db.save_daily_data(df, code=refill_code, data_source=source)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"补全日线数据失败({refill_code}): {exc}")
 
     def _recompute_summaries(self, *, touched_codes: List[str], eval_window_days: int, engine_version: str) -> None:

@@ -338,7 +338,7 @@ def _watchlist_symbols(config: Any) -> List[str]:
     if callable(refresh):
         try:
             refresh()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[portfolio_alerts] Failed to refresh watchlist symbols: %s", exc)
     return list(getattr(config, "stock_list", []) or [])
 

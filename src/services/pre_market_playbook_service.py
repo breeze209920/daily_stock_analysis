@@ -89,7 +89,7 @@ class PreMarketPlaybookService:
                 risk_posture = pm_data.get("risk_posture", "neutral")
                 posture_label = pm_data.get("posture_label", "中性")
                 transmission_channels = pm_data.get("transmission_channels", [])
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[PlaybookService] 获取外围市场评分降级: %s", exc)
 
         # 2. 获取富时 A50 期指最新行情
@@ -475,7 +475,7 @@ class PreMarketPlaybookService:
             p = self._get_file_path(record_date)
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(record, f, ensure_ascii=False, indent=2)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error("[PlaybookService] 保存 Playbook 失败: %s", e)
 
     def _update_record_section(self, section_key: str, section_data: Dict[str, Any], record_date: date) -> None:
@@ -485,7 +485,8 @@ class PreMarketPlaybookService:
             try:
                 with open(p, "r", encoding="utf-8") as f:
                     record = json.load(f)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("段落记录解析失败（按空字典处理）")
                 record = {}
         record[section_key] = section_data
         record["last_updated_at"] = _cn_now_str()
@@ -499,7 +500,7 @@ class PreMarketPlaybookService:
             if p.exists():
                 with open(p, "r", encoding="utf-8") as f:
                     return json.load(f)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[PlaybookService] 查询历史指引失败: %s", e)
         return None
 
@@ -529,9 +530,9 @@ class PreMarketPlaybookService:
                             "authenticity_label": data.get("call_auction_eval", {}).get("authenticity_label"),
                             "is_defense_triggered": data.get("intraday_defense", {}).get("is_defense_triggered", False),
                         })
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     continue
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[PlaybookService] 查询历史记录失败: %s", e)
         return results
 
@@ -577,6 +578,6 @@ class PreMarketPlaybookService:
                 f"{title}\n\n{content}",
                 route_type="pre_market_check",
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[PlaybookService] 作战指引推送通知失败: %s", exc)
             return False

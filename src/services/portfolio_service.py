@@ -33,7 +33,7 @@ PortfolioBusyError = RepoPortfolioBusyError
 
 try:
     import yfinance as yf
-except Exception:  # pragma: no cover - optional dependency path
+except Exception:  # pragma: no cover - optional dependency path  # noqa: BLE001 - 可选依赖 yfinance 回退（审计 H3 第五批）
     yf = None
 
 EPS = 1e-8
@@ -1244,7 +1244,7 @@ class PortfolioService:
                 from data_provider.base import DataFetcherManager
 
                 DataFetcherManager().prefetch_realtime_quotes(unique_symbols)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("Failed to prefetch realtime portfolio quotes: %s", exc)
 
         if len(unique_symbols) == 1:
@@ -1262,7 +1262,7 @@ class PortfolioService:
                 symbol = futures[future]
                 try:
                     results[symbol] = future.result()
-                except Exception as exc:  # pragma: no cover - defensive guard for patched fetchers
+                except Exception as exc:  # pragma: no cover - defensive guard for patched fetchers  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning("Failed to prefetch realtime portfolio price for %s: %s", symbol, exc)
                     results[symbol] = (None, None)
 
@@ -1275,7 +1275,7 @@ class PortfolioService:
 
             fetcher_manager = DataFetcherManager()
             quote = fetcher_manager.get_realtime_quote(symbol, log_final_failure=False)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("Failed to fetch realtime portfolio price for %s: %s", symbol, exc)
             return None, None
 
@@ -1599,7 +1599,7 @@ class PortfolioService:
                     )
                     summary["updated_count"] += 1
                     continue
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning(
                     "FX online fetch failed for %s/%s on %s: %s",
                     from_currency,

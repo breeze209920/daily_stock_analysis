@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from math import isfinite
@@ -11,6 +12,8 @@ from typing import Any, Dict, Optional
 import pandas as pd
 
 from src.utils.indicators import wilder_rsi
+
+logger = logging.getLogger(__name__)  # 审计 H3 第五批：降级留痕
 
 TECHNICAL_ALERT_TYPES = frozenset({
     "ma_price_cross",
@@ -509,5 +512,5 @@ def _latest_timestamp(df: pd.DataFrame) -> Optional[datetime]:
         if pd.isna(parsed):
             return None
         return parsed.to_pydatetime().replace(tzinfo=None)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         return None

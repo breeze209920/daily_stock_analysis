@@ -255,7 +255,7 @@ class DailyMarketContextService:
                 days=history_days,
                 limit=20,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("读取大盘复盘历史失败，跳过市场上下文缓存: %s", exc)
             return None
 

@@ -168,7 +168,8 @@ def _state_guard():
                 import fcntl  # type: ignore
 
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("策略读取失败（跳过）")
                 pass
             try:
                 yield
@@ -177,7 +178,8 @@ def _state_guard():
                     import fcntl  # type: ignore
 
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                    logger.debug("策略读取失败（跳过）")
                     pass
 
 
@@ -604,7 +606,8 @@ def _available_memory_mb() -> Optional[float]:
         for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
             if line.startswith("MemAvailable:"):
                 return round(float(line.split()[1]) / 1024.0, 1)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("策略读取失败（按 None 处理）")
         pass
     return None
 

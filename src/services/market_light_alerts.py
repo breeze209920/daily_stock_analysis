@@ -133,7 +133,7 @@ def evaluate_market_light_alert(
         snapshot = current_snapshot or _cached_current_snapshot(rule.target, cache)
         current = MarketLightSnapshot.model_validate(snapshot)
         data_timestamp = parse_trade_date_to_datetime(current.trade_date)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 错误已随降级 payload 返回（审计 H3 第五批）
         return _market_result(
             rule,
             triggered=False,
@@ -219,7 +219,7 @@ def _evaluate_score_drop(
     try:
         raw_previous = load_previous_snapshot(rule.target, before_trade_date=current.trade_date)
         previous = MarketLightSnapshot.model_validate(raw_previous) if raw_previous else None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 错误已随降级 payload 返回（审计 H3 第五批）
         return _market_result(
             rule,
             triggered=False,

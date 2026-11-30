@@ -80,7 +80,7 @@ class WatchlistSyncService:
                     uid=trade_uid
                 )
                 logger.info(f"Synced {symbol} to Watchlist virtual account.")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"Failed to sync {symbol} to watchlist virtual account: {e}")
 
     def sync_delete(self, symbol: str) -> None:
@@ -116,5 +116,5 @@ class WatchlistSyncService:
                     uid=trade_uid
                 )
                 logger.info(f"Removed {symbol} from Watchlist virtual account.")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"Failed to sync delete for {symbol}: {e}")

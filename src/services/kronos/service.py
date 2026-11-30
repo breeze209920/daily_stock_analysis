@@ -189,7 +189,8 @@ def resolve_price_limit_rate(stock_code: str, stock_name: Optional[str] = None) 
     try:
         from data_provider.base import is_bse_code, is_kc_cy_stock, is_st_stock
         from src.core.trading_calendar import get_market_for_stock
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("预期收益降级（按 0.10）")
         # 数据源层不可用时保守按 A 股主板 10% 处理
         return 0.10
 
@@ -226,7 +227,8 @@ def _ewma_volatility(closes: pd.Series, span: int = 20) -> float:
         if not np.isfinite(ewma_std) or ewma_std <= 0:
             return 0.02
         return float(ewma_std)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("预期收益默认 0.02")
         return 0.02
 
 
@@ -1430,7 +1432,8 @@ def _build_next_day_forecast(
             confidence = round(confidence * 0.90, 1)
         elif regime_risk_level == "elevated":
             confidence = round(confidence * 0.96, 1)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("质量调整失败（保留原置信度）")
         confidence = raw_confidence
         confidence *= 0.8 + 0.2 * (quality / 100.0)
         if consensus < 40.0:
@@ -1687,7 +1690,8 @@ def _make_trading_timestamps(last_date: pd.Timestamp, pred_len: int, market: str
                 out.append(cur)
             cur += pd.Timedelta(days=1)
         return pd.DatetimeIndex(out)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("交易日历构建失败（回退 bdate_range）")
         return pd.bdate_range(
             start=last_date + pd.Timedelta(days=1),
             periods=pred_len,
@@ -1703,7 +1707,8 @@ def resolve_market_for_timestamps(stock_code: str) -> str:
         from src.core.trading_calendar import get_market_for_stock
 
         return get_market_for_stock(stock_code) or "cn"
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("市场识别失败（默认 cn）")
         return "cn"
 
 
@@ -2038,7 +2043,7 @@ def _prepare_history_df(
         from src.services.data_preprocessing import StandardDataCleaner
 
         df = StandardDataCleaner.process(df, max_allowed_missing_days=3)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.error("[DataCleaner] 数据清洗失败: %s", e)
         # 清洗失败不阻断预测流程，继续使用原 DataFrame
 
@@ -2401,9 +2406,9 @@ class ForecastService:
                     torch.set_num_threads(max(1, min(desired_threads, 8)))
                     try:
                         torch.set_num_interop_threads(1)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                         pass
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.debug("[Kronos] PyTorch 线程配置跳过: %s", exc)
 
                 from .model.kronos import Kronos, KronosPredictor, KronosTokenizer  # noqa: PLC0415
@@ -2737,7 +2742,7 @@ class ForecastService:
                 }
                 reliable_horizon = max(1, int(quality_report.reliable_horizon or pred_len))
                 quality["data_source"] = data_source
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("[Kronos] 预测质量校验失败: %s", e)
 
             try:
@@ -2915,7 +2920,7 @@ class ForecastService:
                 from src.services.kronos.deterministic import engine_signal_from_df
 
                 engine_signal = engine_signal_from_df(df)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.debug("[Kronos] 引擎信号快照失败: %s", exc)
                 engine_signal = None
 

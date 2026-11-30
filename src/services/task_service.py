@@ -231,7 +231,7 @@ class TaskService:
                 logger.warning(f"[TaskService] 股票 {code} 分析失败: {fail_message}")
                 return {"success": False, "task_id": task_id, "error": fail_message}
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             error_msg = str(e)
             logger.error(f"[TaskService] 股票 {code} 分析异常: {error_msg}")
 

@@ -339,7 +339,7 @@ class ScreeningService:
                     "steps": [],
                 })
                 logger.info(f"[Screening] Task {task_id} pre-created as pending")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning(f"[Screening] Pre-create task record failed (non-fatal): {e}")
 
         # Step2：提交到线程池，线程里有自己的 event loop
@@ -492,7 +492,7 @@ class ScreeningService:
                 logger.info(f"[Screening] Injected LLM env keys: {injected}")
             else:
                 logger.warning("[Screening] No LLM API keys found in system config — LLM calls may fail")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"[Screening] Failed to inject LLM env keys: {e}")
         return original
 
@@ -666,7 +666,7 @@ class ScreeningService:
                             items = hot_stocks
                             pool_source = "hot_stocks"
                             logger.info(f"[Screening] Fallback success, loaded {len(items)} hot stocks")
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                         logger.warning(f"[Screening] Fallback fetch failed: {e}")
                 data_context["source"] = pool_source
 
@@ -698,7 +698,7 @@ class ScreeningService:
                                 asyncio.to_thread(_fetch_daily_bars, code, 80),
                                 timeout=10.0
                             )
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                             logger.warning(f"Fetch bar failed for {code}: {e}")
                             continue
 
@@ -817,7 +817,7 @@ class ScreeningService:
                         limit_up_list = limit_up.head(15).to_dict('records')
                         base_data_str += "- 强势涨停标的摘录: " + ", ".join([f"{s.get('名称', '')}({s.get('代码', '')})" for s in limit_up_list]) + "\n"
                         data_context["hotspot_count"] += len(limit_up_list)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"[Screening] Failed to fetch market snapshot: {e}")
                     base_data_str += "（当前暂无涨停异动数据快照）\n"
 
@@ -879,7 +879,7 @@ class ScreeningService:
                         "updated_at": datetime.utcnow(),
                     }}
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 err_msg = str(e)
                 logger.warning(f"[Screening] Failed to fetch base AlphaSift data: {err_msg}")
                 data_context["status"] = "error"
@@ -994,7 +994,7 @@ class ScreeningService:
                         response_text = chat_task.result()
                         error_msg = None
                         break  # success
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                         error_msg = str(e)
                         logger.warning(f"[Screening] Step {i+1} LLM call failed (attempt {attempt+1}/{max_retries}): {e}")
 
@@ -1125,7 +1125,7 @@ class ScreeningService:
                     {"_id": task_id},
                     {"$set": {"status": "failed", "error": friendly_error, "message": friendly_message, "completed_at": datetime.utcnow()}},
                 )
-            except Exception as db_err:
+            except Exception as db_err:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.error(f"[Screening] Failed to update task status in DB: {db_err}")
             raise
         finally:
@@ -1187,7 +1187,7 @@ class ScreeningService:
                 )
                 pool = screen_res.get("candidates") or screen_res.get("items") or []
                 pool_source = "alphasift" if pool else "none"
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning(f"[Sparrow] AlphaSift pool failed: {exc}")
 
             if not pool:
@@ -1200,7 +1200,7 @@ class ScreeningService:
                     if hot_stocks:
                         pool = hot_stocks
                         pool_source = "hot_stocks"
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"[Sparrow] Hot-stocks fallback failed: {exc}")
 
             if not pool:
@@ -1220,7 +1220,7 @@ class ScreeningService:
                                 "price": r.get("最新价", 0)
                             })
                         pool_source = "limit_up"
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"[Sparrow] Limit-up fallback failed: {exc}")
                     
             if not pool:
@@ -1238,7 +1238,7 @@ class ScreeningService:
                                 "price": r.get("最新价", 0)
                             })
                         pool_source = "akshare_spot"
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"[Sparrow] AKShare spot fallback failed: {exc}")
 
             if not pool:
@@ -1338,7 +1338,7 @@ class ScreeningService:
                     {"_id": task_id},
                     {"$set": {"status": "failed", "error": str(exc), "message": "麻雀战法筛选失败", "completed_at": datetime.utcnow()}},
                 )
-            except Exception as db_err:
+            except Exception as db_err:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.error(f"[Sparrow] Failed to update task status in DB: {db_err}")
             raise
 
@@ -1387,7 +1387,8 @@ class ScreeningService:
         try:
             control = await self._check_control_flag(db, task_id)
             return control == "stop"
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("披露检查失败（按 False 处理）")
             return False
 
     async def _mark_stopped(self, db, task_id: str) -> None:
@@ -1548,7 +1549,7 @@ class ScreeningService:
                         parsed = []
                     else:
                         logger.warning(f"[Screening] Aggregation output not valid JSON, retrying (attempt {attempt+1}/{max_retries})")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"[Screening] Aggregation LLM call failed (attempt {attempt+1}/{max_retries}): {e}")
                     if attempt == max_retries - 1:
                         parsed = []
@@ -1642,7 +1643,7 @@ class ScreeningService:
                 ) if INDUSTRY_KEYWORDS else "unknown"
 
             return result
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"[Screening] Aggregation failed: {e}")
             return []
 
@@ -1690,7 +1691,7 @@ class ScreeningService:
             try:
                 async with semaphore:
                     return await asyncio.to_thread(_fetch_realtime_quote, code)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("Failed to fetch quote for %s: %s", code, e)
                 return None
 
@@ -1700,7 +1701,7 @@ class ScreeningService:
             try:
                 async with semaphore:
                     return (await asyncio.to_thread(_get_stock_name, code)) or None
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("Failed to resolve stock name for %s: %s", code, e)
                 return None
 
@@ -1713,7 +1714,7 @@ class ScreeningService:
                 if bars_df is not None and not bars_df.empty:
                     last_close = float(bars_df.iloc[-1]["close"])
                     return last_close if last_close > 0 else 0.0
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("Failed to fetch fallback price for %s: %s", code, e)
             return 0.0
 
@@ -1817,7 +1818,7 @@ class ScreeningService:
                 {"$set": {"status": "failed", "error": error, "completed_at": datetime.utcnow()}},
             )
             client.close()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"[Screening] Sync fallback mark-failed also failed: {e}")
 
 

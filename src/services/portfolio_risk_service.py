@@ -411,7 +411,7 @@ class PortfolioRiskService:
                 coverage["classified_count"] += 1
                 board_cache[cache_key] = sector_name
                 return board_cache[cache_key]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             coverage["failed_count"] += 1
             errors.append(f"{symbol}: {exc}")
 
@@ -459,7 +459,7 @@ class PortfolioRiskService:
 
             self._data_manager = DataFetcherManager()
             return self._data_manager
-        except Exception as exc:  # pragma: no cover - fail-open initialization
+        except Exception as exc:  # pragma: no cover - fail-open initialization  # noqa: BLE001 - 错误已记录到实例属性（审计 H3 第五批）
             self._data_manager_init_error = str(exc)
             return None
 

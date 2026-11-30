@@ -248,7 +248,8 @@ def _get_market_phase(code: str) -> Tuple[str, bool]:
             phase = getattr(summary, "phase", "unknown")
             is_trading = phase == "intraday"
             return str(phase), is_trading
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("缓存清理失败（跳过）")
         pass
 
     if _SHANGHAI_TZ is not None:
@@ -520,7 +521,7 @@ def fetch_realtime_quote(
             unified_quote = mgr.get_realtime_quote(code)
         if unified_quote is not None:
             quote = _build_quote(code, unified_quote)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("[Realtime] DataFetcherManager 获取行情失败 %s: %s", code, exc)
     finally:
         # 自己构造的 manager 需要显式释放（如 TickFlow 长连接），
@@ -529,7 +530,8 @@ def fetch_realtime_quote(
         if borrowed and mgr is not None:
             try:
                 mgr.close()
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("字段提取失败（跳过）")
                 pass
 
     if quote is None:

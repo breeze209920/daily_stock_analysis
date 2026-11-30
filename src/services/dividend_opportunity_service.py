@@ -119,7 +119,7 @@ class DividendOpportunityService:
         adapter = AkshareFundamentalAdapter()
         try:
             fund_data = adapter.get_dividend_bundle(code) or {}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("[DividendService] 获取基本面 %s 失败: %s", code, e)
             return {}
         with _bundle_cache_lock:
@@ -143,7 +143,8 @@ class DividendOpportunityService:
                 return manager.get_realtime_quote(code)
             finally:
                 release_data_manager(manager)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("分红数据获取失败（按 None 处理）")
             return None
 
     def get_opportunity(self, code: str, stock_name: Optional[str] = None) -> Dict[str, Any]:
@@ -220,14 +221,16 @@ class DividendOpportunityService:
                 if record_date_str:
                     try:
                         rec_dt = datetime.strptime(record_date_str[:10], "%Y-%m-%d").date()
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                        logger.debug("记录解析失败（跳过）")
                         pass
 
                 ex_dt: Optional[date] = None
                 if ex_date_str:
                     try:
                         ex_dt = datetime.strptime(ex_date_str[:10], "%Y-%m-%d").date()
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                        logger.debug("字段提取失败（跳过）")
                         pass
 
                 # 判定是否在未来 3 天内可实现
@@ -357,7 +360,7 @@ class DividendOpportunityService:
                         pending_codes.discard(code)
                         try:
                             results[code] = future.result()
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                             logger.error("[DividendService] 异步执行异常 %s: %s", code, exc)
                             results[code] = self._error_result(code)
                 except concurrent.futures.TimeoutError:

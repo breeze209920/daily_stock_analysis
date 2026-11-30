@@ -123,7 +123,7 @@ class QuantScoringAggregator:
                         rationale_parts.append("ML预测(无足够样本)")
                 else:
                     rationale_parts.append("ML预测(无历史数据)")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning(f"ML打分失败: {e}")
                 rationale_parts.append("ML预测(异常)")
             final_score = int(
@@ -151,7 +151,8 @@ class QuantScoringAggregator:
                 if chg_pct <= -4.0 and vr >= 1.2:
                     final_score = min(final_score, 38)
                     rationale_parts.append(f"⚠️ 单日放量杀跌大阴线({chg_pct:.1f}%,量比{vr:.1f})，一票否决封顶38分")
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("评分聚合失败（跳过）")
                 pass
 
         # 计算总分 (加权)

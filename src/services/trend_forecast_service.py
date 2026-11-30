@@ -512,7 +512,7 @@ class TrendForecastService:
                         pending_codes.discard(code)
                         try:
                             results[code] = future.result()
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                             logger.error("[TrendForecast] 异步执行异常 %s: %s", code, exc)
                             results[code] = self._error_result(code, str(exc))
                 except concurrent.futures.TimeoutError:

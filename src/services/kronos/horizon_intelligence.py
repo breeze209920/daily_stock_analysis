@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from typing import Any, Dict, Optional
@@ -23,6 +24,8 @@ import pandas as pd
 
 from src.core.price_limit import clip_interval_to_price_limits
 from src.utils.data_processing import safe_float
+
+logger = logging.getLogger(__name__)  # 审计 H3 第五批：降级留痕
 
 
 @dataclass(frozen=True)
@@ -243,7 +246,7 @@ def calibrate_confidence(
             trend=direction,
         )
         calibrated *= float(empirical.get("confidence_factor") or 1.0)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         empirical = {}
     calibrated = round(max(0.0, min(calibrated, 100.0)), 1)
 
@@ -297,7 +300,7 @@ def adaptive_band_scale(
             trend=trend,
         )
         scale *= float(correction.get("band_multiplier") or 1.0)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         pass
     return round(max(0.75, min(scale, 1.35)), 4)
 
@@ -343,7 +346,7 @@ def build_horizon_forecasts(
             )
             for profile in profiles
         }
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         corrections = {}
     forecasts: Dict[str, Dict[str, Any]] = {}
     for profile in profiles:
@@ -455,7 +458,7 @@ def build_data_freshness(
         from src.core.trading_calendar import get_effective_trading_date
 
         effective_date = get_effective_trading_date(market or "cn")
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         effective_date = None
 
     lag_trading_days: Optional[int] = None

@@ -90,7 +90,7 @@ class LockedStockService:
                     pnl_value=pnl_value,
                 )
                 reconciled_count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.error(f"Failed to reconcile locked stock {ls.code} on {record_date}: {e}")
 
         logger.info(f"Successfully reconciled {reconciled_count} active locked stocks.")

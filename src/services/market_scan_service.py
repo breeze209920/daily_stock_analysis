@@ -144,7 +144,7 @@ def _load_a_share_codes(index_path: Optional[str] = None) -> List[Dict[str, str]
 
         logger.info(f"[MarketScan] 加载 A 股代码: {len(result)} 只")
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.error(f"[MarketScan] 加载股票列表失败: {e}")
         return []
 
@@ -217,7 +217,8 @@ def _count_golden_crosses(df: pd.DataFrame) -> int:
                 score += 1
                 break
 
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("评分计算失败（返回部分分）")
         pass
     return score
 
@@ -331,7 +332,7 @@ def _score_single_df(code: str, name: str, df: pd.DataFrame) -> Optional[Dict[st
             "reason": reason_text,
             "features": reason_parts,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug(f"[MarketScan] {code} _score_single_df 失败: {e}")
         return None
 
@@ -372,7 +373,7 @@ def _fetch_and_score_single(code: str, name: str) -> Optional[Dict[str, Any]]:
             dm = DataFetcherManager()
             df, _ = dm.get_daily_data(code, days=130)
         return _score_single_df(code, name, df)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug(f"[MarketScan] {code} _fetch_and_score_single 失败: {e}")
         return None
 
@@ -717,7 +718,7 @@ def _do_scan_duckdb() -> Optional[Dict[str, Any]]:
             "quality_level": "premium",
             "mode": "vectorized",
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning(f"[MarketScan] DuckDB 扫描失败，降级回常规模式: {e}")
         return None
 
@@ -827,7 +828,7 @@ def _load_cached_picks() -> Optional[Dict[str, Any]]:
         if data.get("date") != date.today().isoformat():
             return None
         return data
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug(f"[MarketScan] 缓存读取失败: {e}")
         return None
 
@@ -845,7 +846,7 @@ def _save_picks(data: Dict[str, Any]) -> None:
             f.write(json.dumps(data, ensure_ascii=False) + "\n")
             
         logger.info(f"[MarketScan] 精品结果已写入: {_PICKS_FILE} 并归档至历史记录")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.error(f"[MarketScan] 保存失败: {e}")
 
 

@@ -25,6 +25,7 @@
 调度时间: 每小时执行一次
 """
 
+import logging
 import re
 from typing import Any, Dict, List
 
@@ -43,6 +44,8 @@ from src.nodes.data_sync.collectors.news.hot_news import (
     WallstreetcnSource,
     XueqiuSource,
 )
+
+logger = logging.getLogger(__name__)  # 审计 H3 第五批：降级留痕
 
 # ==================== 热点新闻采集器 ====================
 
@@ -92,8 +95,8 @@ class GovSource(HotNewsSource):
                     "extra": {"summary": item.get("summary", "")}
                 })
             return result
-        except Exception as e:
-            print(f"[GovSource] Fetch error: {e}")
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.warning(f"[GovSource] Fetch error: {e}", exc_info=True)
             return []
 
 class MIITSource(HotNewsSource):
@@ -133,8 +136,8 @@ class MIITSource(HotNewsSource):
                     "extra": {"pubDate": item.get("publishDate", "")}
                 })
             return result
-        except Exception as e:
-            print(f"[MIITSource] Fetch error: {e}")
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.warning(f"[MIITSource] Fetch error: {e}", exc_info=True)
             return []
 
 async def fetch_all_news() -> Dict[str, List[Dict[str, Any]]]:
@@ -151,8 +154,8 @@ async def fetch_all_news() -> Dict[str, List[Dict[str, Any]]]:
         try:
             res = await s.fetch()
             results[s.name] = res
-        except Exception as e:
-            print(f"Error fetching {s.name}: {e}")
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.warning("Error fetching %s: %s", s.name, e, exc_info=True)
             results[s.name] = []
         finally:
             await s.close()

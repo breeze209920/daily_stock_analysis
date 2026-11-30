@@ -142,7 +142,8 @@ class EnhancedMLEngine:
             # 柱的缩放因子不影响该判定。本函数内已有局部变量 `macd`，故用别名。
             w_dif, w_dea, _ = calc_macd(wc)
             feat['weekly_macd_bull'] = (w_dif > w_dea).astype(float)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("特征计算失败（按默认 0.5）")
             feat['weekly_macd_bull'] = 0.5
 
         # 5日大单净买
@@ -248,7 +249,7 @@ class EnhancedMLEngine:
             self._trained_at = payload["trained_at"]
             self.is_enhanced_trained = True
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"[EnhancedML] load failed: {e}")
             return False
 
@@ -264,7 +265,7 @@ class EnhancedMLEngine:
                 "cal_history": self._calibration_history,
                 "trained_at": self._trained_at,
             }, self._model_path(code))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"[EnhancedML] save failed: {e}")
 
     def _build_labels(self, df: pd.DataFrame) -> pd.Series:
@@ -296,7 +297,7 @@ class EnhancedMLEngine:
             self._trained_at = time.time()
             self._save(code)
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"[EnhancedML] training failed: {e}")
             return False
 
@@ -340,13 +341,15 @@ class EnhancedMLEngine:
             if self._xgb is not None and self.xgb_model is not None:
                 try:
                     probs["xgb"] = float(self.xgb_model.predict_proba(latest)[0][1])
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                    logger.debug("xgb 推理失败（回退 base_prob）")
                     probs["xgb"] = base_prob
 
             if self._lgb is not None and self.lgb_model is not None:
                 try:
                     probs["lgb"] = float(self.lgb_model.predict_proba(latest)[0][1])
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                    logger.debug("lgb 推理失败（回退 base_prob）")
                     probs["lgb"] = base_prob
 
             # 仅对有值的模型做融合
@@ -368,7 +371,7 @@ class EnhancedMLEngine:
             }
             return win_rate, details
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"[EnhancedML] predict failed, fallback to base: {e}")
             base_details["mode"] = "base_fallback"
             return base_win_rate, base_details

@@ -103,7 +103,8 @@ def _prepare_inputs(
         return None, data_source, None
     try:
         stock_name: Optional[str] = manager.get_stock_name(stock_code)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("股票名获取失败（按 None 处理）")
         stock_name = None
     return df, data_source, stock_name
 
@@ -193,7 +194,8 @@ def _format_output(
             from src.services.kronos.service import resolve_price_limit_rate
 
             limit_rate = resolve_price_limit_rate(stock_code, stock_name)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("涨跌停上限获取失败（按 None 处理）")
             limit_rate = None
 
     # 向量化构造历史序列：原先 `df.iterrows()` 每行都要新建 Series（线上实测约占
@@ -244,7 +246,7 @@ def _format_output(
         }
         reliable_horizon = max(1, int(report.reliable_horizon or pred_len))
         quality["data_source"] = data_source
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("[deterministic] 质量校验失败: %s", exc)
 
     band_multiplier = 1.0
@@ -409,7 +411,7 @@ def _format_output(
             summary=summary,
             quality=quality,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("[deterministic] 预测剧本构建失败: %s", exc)
 
     return {
@@ -453,7 +455,7 @@ def engine_forecast(
     try:
         helpers = _load_service_helpers()
         from src.core.kline_predictor import KLinePredictor
-    except Exception as exc:  # pragma: no cover - 数据层异常
+    except Exception as exc:  # pragma: no cover - 数据层异常  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.error("[engine] 依赖加载失败: %s", exc)
         return {"success": False, "stock_code": stock_code, "error": str(exc)}
 
@@ -572,7 +574,7 @@ def fallback_forecast(
     """
     try:
         helpers = _load_service_helpers()
-    except Exception as exc:  # pragma: no cover - 数据层异常
+    except Exception as exc:  # pragma: no cover - 数据层异常  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.error("[fallback] 依赖加载失败: %s", exc)
         return {"success": False, "stock_code": stock_code, "error": str(exc)}
 
@@ -612,7 +614,8 @@ def fallback_forecast(
                 from src.services.kronos.service import resolve_price_limit_rate
 
                 limit_rate = resolve_price_limit_rate(stock_code, stock_name)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("涨跌停上限获取失败（按 None 处理）")
                 limit_rate = None
         daily_max_pct = limit_rate * 100.0 if limit_rate is not None else 30.0
 

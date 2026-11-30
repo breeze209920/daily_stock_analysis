@@ -118,7 +118,7 @@ def _get_akshare_name_to_code() -> Optional[Dict[str, str]]:
         _akshare_cache = (now, result)
         logger.info(f"[NameResolver] AkShare cache loaded: {len(result)} name->code mappings")
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning(f"[NameResolver] AkShare fallback failed: {e}")
         return None
 
@@ -183,7 +183,7 @@ def resolve_name_to_code(name: str) -> Optional[str]:
                 return code
     except ImportError:
         pass
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug(f"[NameResolver] Pinyin match failed: {e}")
 
     # Skip AkShare/fuzzy fallback for non-CJK free text such as random Latin noise.

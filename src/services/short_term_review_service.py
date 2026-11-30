@@ -61,7 +61,8 @@ def _load_cache(date: str) -> Optional[Dict]:
     try:
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("回顾获取失败（按 None 处理）")
         return None
 
 
@@ -69,7 +70,7 @@ def _save_cache(date: str, data: Dict) -> None:
     try:
         with open(_cache_path(date), "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2, default=str)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("short_term_review: 写缓存失败: %s", e)
 
 

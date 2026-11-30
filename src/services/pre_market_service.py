@@ -185,7 +185,8 @@ def _yf_snapshot(symbol: str, name: str) -> Optional[Dict[str, Any]]:
                     fast_pc = getattr(ticker, "fast_info", None)
                     if fast_pc and getattr(fast_pc, "previous_close", None):
                         prev_close = float(fast_pc.previous_close)
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                    logger.debug("前收盘获取失败（后续判空处理）")
                     pass
                 if prev_close is None:
                     hist_mo = ticker.history(period="1mo")

@@ -200,7 +200,7 @@ class LocalMLEngine:
                 "predicted_3d_return_pct": round(predicted_return * 100, 2),
                 "flow_trend": flow_trend,
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"[LocalMLEngine] 资金流拟合失败: {e}")
             return neutral
 
@@ -225,7 +225,7 @@ class LocalMLEngine:
             }
             joblib.dump(payload, self._model_path(code))
             logger.debug(f"[LocalMLEngine] 模型已持久化: {code}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"[LocalMLEngine] 模型保存失败: {e}")
 
     def _load_model(self, code: str) -> bool:
@@ -247,7 +247,7 @@ class LocalMLEngine:
             self._trained_at = trained_at
             self.is_trained = True
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"[LocalMLEngine] 模型加载失败: {e}")
             return False
 
@@ -293,7 +293,7 @@ class LocalMLEngine:
             self.online_fit_fund_flow(df)
 
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"[LocalMLEngine] 训练失败: {e}")
             return False
 
@@ -315,7 +315,7 @@ class LocalMLEngine:
                 self.online_fit_fund_flow(df)
                 self.save_model(code)
                 logger.debug(f"[LocalMLEngine] 在线更新完成: {code}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning(f"[LocalMLEngine] 在线更新失败: {e}")
 
         threading.Thread(target=_update, daemon=True).start()
@@ -361,6 +361,6 @@ class LocalMLEngine:
 
             return win_rate, details
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"[LocalMLEngine] 预测失败: {e}")
             return 50.0, {"error": str(e)}

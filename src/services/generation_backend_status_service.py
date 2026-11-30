@@ -293,7 +293,7 @@ class GenerationBackendStatusService:
                 "message": exc.message,
                 "status": status,
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已记录 failed_backend_id（审计 H3 第五批）
             failed_backend_id = request.backend_id if request is not None else str(
                 backend_id or self._primary_backend_id() or "unknown"
             )

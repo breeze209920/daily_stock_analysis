@@ -138,7 +138,8 @@ class DragonCatchService:
                         time_score = 20.0
                     else:
                         time_score = 10.0
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                    logger.debug("时间因子计算失败（按默认 20.0）")
                     time_score = 20.0
 
             # 招式 2：封板质量评估 (权重 35分)

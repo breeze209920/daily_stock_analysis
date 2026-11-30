@@ -123,7 +123,7 @@ def build_agent_event_monitor_background_tasks(
     interval_seconds = _agent_event_monitor_interval_seconds(config)
     try:
         alert_worker = AlertWorker(config_provider=config_provider, price_debounce_count=3)
-    except Exception as exc:  # pragma: no cover - defensive branch
+    except Exception as exc:  # pragma: no cover - defensive branch  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("Failed to initialize AlertWorker for event monitor: %s", exc)
         return []
 
@@ -288,7 +288,7 @@ class RuntimeSchedulerService:
                     self._run_analysis_once(stock_codes=codes)
                     
             logger.info("[RuntimeScheduler] 自定义选股及自动分析执行完成")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"[RuntimeScheduler] 自定义选股及自动分析执行失败: {e}")
 
     def _run_sparrow_screen_once(self) -> None:
@@ -598,7 +598,7 @@ class RuntimeSchedulerService:
                     from src.services.stock_category_service import StockCategoryService
                     res = StockCategoryService().auto_sync_all_stocks(overwrite_manual=False)
                     logger.info(f"[CategorySync] 自动定期同步股票分类完成: {res.get('message')}")
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"[CategorySync] 自动定期同步股票分类失败: {exc}")
 
             # 默认每 6 小时自动同步一次分类信息
@@ -663,7 +663,7 @@ class RuntimeSchedulerService:
         try:
             _thread.start_new_thread(target, ())
             return
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort 环境回退（审计 H3 第五批）
             # Best-effort fallback for environments where the low-level thread API
             # is unavailable or restricted.
             thread = threading.Thread(target=target, daemon=True)
@@ -840,7 +840,8 @@ class RuntimeSchedulerService:
         else:
             try:
                 schedule_times = self._current_times()
-            except Exception:  # pragma: no cover - defensive status fallback
+            except Exception:  # pragma: no cover - defensive status fallback  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("调度时间解析失败（按空列表处理）")
                 schedule_times = []
         running = self._run_lock.locked()
         return {

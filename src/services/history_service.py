@@ -100,7 +100,8 @@ class HistoryService:
 
             raw_canonical = canonical_stock_code(raw_code)
             normalized = canonical_stock_code(normalize_stock_code(raw_canonical))
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("代码解析失败（保留原始码）")
             add(raw_code)
             return candidates
 
@@ -121,7 +122,8 @@ class HistoryService:
         if resolved:
             try:
                 resolved_normalized = canonical_stock_code(normalize_stock_code(resolved))
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("解析失败（保留原始码）")
                 resolved_normalized = resolved
             add(resolved)
             add(resolved_normalized)
@@ -419,7 +421,7 @@ class HistoryService:
                     df = None
                     try:
                         df = ak.stock_news_em(symbol=code_clean)
-                    except Exception as inner_e:
+                    except Exception as inner_e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                         logger.warning(f"stock_news_em failed for {code_clean}, trying general news: {inner_e}")
 
                     if df is not None and not df.empty:
@@ -443,7 +445,7 @@ class HistoryService:
                                     "snippet": summary,
                                     "url": str(row.get("url", "")),
                                 })
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"Dynamic news fetch fallback failed for {record.code}: {e}")
 
             return items

@@ -93,7 +93,7 @@ def load_previous_snapshot(
                 continue
             try:
                 candidate = MarketLightSnapshot.model_validate(snapshot).model_dump()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning(
                     "invalid persisted market light snapshot: row_id=%s region=%s trade_date=%s error=%s",
                     getattr(row, "id", "?"),

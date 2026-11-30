@@ -471,7 +471,7 @@ class RunDiagnosticContext:
             event_payload = dict(event_payload) if isinstance(event_payload, Mapping) else {}
             event_payload["id"] = event_payload.get("id") or f"flow_{self.flow_event_index:04d}"
             self.event_sink(event_payload)
-        except Exception as exc:  # pragma: no cover - defensive fail-open guard
+        except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("run-flow event sink failed: %s", exc)
 
     def snapshot(self) -> Dict[str, Any]:
@@ -521,7 +521,7 @@ def reset_run_diagnostic_context(token: Optional[Token]) -> None:
         return
     try:
         _CURRENT_CONTEXT.reset(token)
-    except Exception as exc:  # pragma: no cover - defensive fail-open guard
+    except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("run diagnostic context reset failed: %s", exc)
 
 
@@ -531,7 +531,7 @@ def current_diagnostic_snapshot() -> Optional[Dict[str, Any]]:
         return None
     try:
         return context.snapshot()
-    except Exception as exc:  # pragma: no cover - defensive fail-open guard
+    except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("run diagnostic snapshot failed: %s", exc)
         return None
 
@@ -908,7 +908,7 @@ def record_provider_run(
                 record_count=record_count,
             )
         )
-    except Exception as exc:  # pragma: no cover - defensive fail-open guard
+    except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("provider diagnostic record failed: %s", exc)
 
 
@@ -929,7 +929,7 @@ def record_provider_run_started(
             provider=provider,
             operation=operation,
         )
-    except Exception as exc:  # pragma: no cover - defensive fail-open guard
+    except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("provider started diagnostic record failed: %s", exc)
 
 
@@ -965,7 +965,7 @@ def record_llm_run(
                 error_message_sanitized=sanitize_diagnostic_text(error_message),
             )
         )
-    except Exception as exc:  # pragma: no cover - defensive fail-open guard
+    except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("llm diagnostic record failed: %s", exc)
 
 
@@ -986,7 +986,7 @@ def record_llm_run_started(
             model=model,
             call_type=call_type,
         )
-    except Exception as exc:  # pragma: no cover - defensive fail-open guard
+    except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("llm started diagnostic record failed: %s", exc)
 
 
@@ -1014,7 +1014,7 @@ def record_notification_run(
                 error_message_sanitized=sanitize_diagnostic_text(error_message),
             )
         )
-    except Exception as exc:  # pragma: no cover - defensive fail-open guard
+    except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("notification diagnostic record failed: %s", exc)
 
 
@@ -1040,7 +1040,7 @@ def record_history_run(
                 error_message_sanitized=sanitize_diagnostic_text(error_message),
             )
         )
-    except Exception as exc:  # pragma: no cover - defensive fail-open guard
+    except Exception as exc:  # pragma: no cover - defensive fail-open guard  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("history diagnostic record failed: %s", exc)
 
 

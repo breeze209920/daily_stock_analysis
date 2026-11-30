@@ -108,7 +108,7 @@ class SocialSentimentService:
             logger.warning("Social sentiment API %s returned %s", url, resp.status_code)
         except _TRANSIENT_EXCEPTIONS as e:
             logger.warning("Social sentiment API %s network error: %s", url, e)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("Social sentiment API %s unexpected error: %s", url, e)
         return None
 

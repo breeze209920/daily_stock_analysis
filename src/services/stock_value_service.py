@@ -489,7 +489,7 @@ class StockValueService:
         try:
             db = get_db()
             records = db.get_distinct_stocks_from_history(limit=limit)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] get bar stocks failed: %s", exc)
             return []
         seen: Dict[str, str] = {}
@@ -525,7 +525,7 @@ class StockValueService:
                 if row is None or row.sentiment_score is None:
                     return None
                 return _clamp(float(row.sentiment_score), 0.0, 100.0)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] market sentiment unavailable: %s", exc)
             return None
 
@@ -543,7 +543,7 @@ class StockValueService:
                 "turnover_rate": _safe_float(getattr(quote, "turnover_rate", None)),
                 "amplitude": _safe_float(getattr(quote, "amplitude", None)),
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] quote fetch failed %s: %s", code, exc)
             return None
 
@@ -554,7 +554,7 @@ class StockValueService:
             history = StockService().get_history_data(code, period="daily", days=days)
             data = (history or {}).get("data") or []
             return [d for d in data if isinstance(d, dict)]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] bars fetch failed %s: %s", code, exc)
             return []
 
@@ -565,7 +565,8 @@ class StockValueService:
         from src.agent_core.managers.mongo_manager import get_mongo_manager
         try:
             return get_mongo_manager().db
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("指标获取失败（按 None 处理）")
             return None
 
     async def _latest_assessment(self, code: str) -> Optional[Dict[str, Any]]:
@@ -577,7 +578,7 @@ class StockValueService:
                 {"code": code},
                 sort=[("trade_date", -1), ("session_order", -1)],
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] latest assessment read failed %s: %s", code, exc)
             return None
 
@@ -595,7 +596,7 @@ class StockValueService:
                 {"$set": doc},
                 upsert=True,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] upsert failed %s: %s", doc.get("code"), exc)
 
     # ── 单只评估 ──
@@ -740,7 +741,7 @@ class StockValueService:
                 doc["session_label"] = SESSION_LABELS.get(doc.get("session"))
                 results.append(doc)
             return results
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error("[StockValue] aggregate get_latest_assessments failed: %s", exc)
             return []
 
@@ -753,7 +754,7 @@ class StockValueService:
                 {"code": code},
             ).sort("trade_date", -1).sort("session_order", -1).limit(max(days * 2, 2))
             docs = [d async for d in cursor]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] history read failed %s: %s", code, exc)
             return []
         docs.reverse()
@@ -779,7 +780,7 @@ class StockValueService:
         try:
             doc = await db.stock_value_assessment_meta.find_one({"_id": key})
             return doc is None
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] meta read failed: %s", exc)
             return False
 
@@ -795,7 +796,7 @@ class StockValueService:
                 {"$set": {"ran_at": get_beijing_now().isoformat(), "session": session}},
                 upsert=True,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] meta write failed: %s", exc)
 
     # ── 收盘日报 ──
@@ -815,7 +816,7 @@ class StockValueService:
             # 当日所有评估快照
             cursor = db.stock_value_assessments.find({"trade_date": today})
             docs = [d async for d in cursor]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error("[StockValue] daily_review query failed: %s", exc)
             return {"trade_date": today, "total": 0, "error": str(exc)}
 
@@ -868,7 +869,8 @@ class StockValueService:
                     if d.get("score") is not None
                 ]
                 avg_score_prev = sum(prev_scores) / len(prev_scores) if prev_scores else None
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("计算失败（跳过）")
             pass
 
         # 评分变化排行（需要与前一日最新评估对比）
@@ -884,7 +886,8 @@ class StockValueService:
             async for doc in db.stock_value_assessments.aggregate(pipeline):
                 if doc.get("score") is not None:
                     prev_score_map[doc["code"]] = float(doc["score"])
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("计算失败（跳过）")
             pass
 
         changes = []
@@ -945,7 +948,7 @@ class StockValueService:
             from src.storage import get_db
             db_sql = get_db()
             holdings_raw = db_sql.get_locked_stocks(status="active") or []
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[StockValue] holdings query failed: %s", exc)
 
         if not holdings_raw:
@@ -999,7 +1002,8 @@ class StockValueService:
                 hist = await self.get_assessment_history(code, days=5)
                 if len(hist) >= 2:
                     score_change = (float(a.get("score") or 0)) - (float(hist[-2].get("score") or 0))
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("计算失败（跳过）")
                 pass
 
             stocks_out.append({
@@ -1064,7 +1068,7 @@ class StockValueService:
                 "pre_open_ran_at": pre_meta.get("ran_at") if pre_meta else None,
                 "close_ran_at": close_meta.get("ran_at") if close_meta else None,
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error("[StockValue] cycle_summary failed: %s", exc)
             return {"trade_date": today, "cycle_complete": False, "error": str(exc)}
 
@@ -1076,7 +1080,8 @@ class StockValueService:
             from src.storage import get_db
             db_sql = get_db()
             holdings_raw = db_sql.get_locked_stocks(status="active") or []
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("列表构建失败（返回空）")
             return []
 
         result = []

@@ -230,7 +230,7 @@ class IntelligenceService:
                 payload["enabled"] = True
                 self.create_source(payload)
                 created_count += 1
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 errors.append({"source": name, "error": self._sanitize_error(exc)})
         return {
             "created_count": created_count,
@@ -299,7 +299,7 @@ class IntelligenceService:
                 source_count += 1
                 try:
                     results.append(self.fetch_source(row.id))
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第五批）
                     results.append({"ok": False, "source_id": row.id, "error": self._sanitize_error(exc)})
             if source_count >= total:
                 break
@@ -346,7 +346,7 @@ class IntelligenceService:
                     "published_at": self._iso(entry.published_at) or self._iso(now),
                 })
             return items
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("Dynamic news search failed for query %s: %s", query, exc)
             return []
 
@@ -391,7 +391,7 @@ class IntelligenceService:
                 bootstrap.get("enabled_count"),
                 bootstrap.get("error_count"),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             error = self._sanitize_error(exc)
             logger.warning("Intelligence auto fetch failed (fail-open): %s", error)
             result = {"ok": False, "skipped": False, "error": error}

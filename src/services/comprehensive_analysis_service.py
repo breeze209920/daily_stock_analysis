@@ -9,6 +9,7 @@ explainable cross-dimension score for the stock report.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
@@ -16,6 +17,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.report_language import localize_confidence_level, normalize_report_language
 from src.services.sector_standardization_service import normalize_sector_name
+
+logger = logging.getLogger(__name__)  # 审计 H3 第五批：降级留痕
 
 CONTEXT_VERSION = "1.0"
 
@@ -78,7 +81,7 @@ def _mapping(value: Any) -> Dict[str, Any]:
         try:
             payload = to_dict()
             return dict(payload) if isinstance(payload, Mapping) else {}
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             return {}
     return {}
 

@@ -492,7 +492,7 @@ def get_youzi_overview(
 ) -> Dict[str, Any]:
     try:
         return _load_payload(force=force, allow_fetch=allow_fetch)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("[Youzi] Failed to load public dataset: %s", exc)
         with _CACHE_LOCK:
             cached = _CACHE.get("payload")

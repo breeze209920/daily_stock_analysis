@@ -194,7 +194,7 @@ class AlertWorker:
 
         try:
             config = self.config_provider()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[AlertWorker] Failed to load runtime config: %s", exc)
             return stats
 
@@ -221,7 +221,7 @@ class AlertWorker:
             stats["evaluated"] += 1
             try:
                 result = asyncio.run(self.service._evaluate_rule(runtime_rule.rule, monitor, daily_cache=daily_cache))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 result = {
                     "rule_id": self.service._runtime_rule_id(runtime_rule.rule),
                     "record_status": "failed",
@@ -326,7 +326,7 @@ class AlertWorker:
                     seen_keys.add(payload.key)
                 if len(runtime_rules) >= ALERT_WORKER_RULE_LIMIT:
                     break
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("[AlertWorker] Skip invalid persisted alert rule %s: %s", getattr(row, "id", "?"), exc)
 
         for key, rule in self._load_legacy_rules(config):
@@ -342,7 +342,7 @@ class AlertWorker:
         raw_rules = getattr(config, "agent_event_alert_rules_json", "")
         try:
             parsed_rules = parse_event_alert_rules(raw_rules)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[AlertWorker] Failed to parse legacy alert rules: %s", exc)
             return []
 
@@ -378,7 +378,7 @@ class AlertWorker:
                 else:
                     raise ValueError(f"unsupported alert_type: {alert_type}")
                 legacy_rules.append((key, rule))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("[AlertWorker] Skip invalid legacy alert rule #%d: %s", index, exc)
         return legacy_rules
 
@@ -415,7 +415,7 @@ class AlertWorker:
     ) -> TriggerWriteResult:
         try:
             return self._record_trigger(runtime_rule, result, status)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "[AlertWorker] Failed to record alert trigger for %s: %s",
                 self._display_target(runtime_rule),
@@ -476,7 +476,7 @@ class AlertWorker:
             payload = self._diagnostics_payload(result.get("diagnostics"))
             payload["decision_signal_summary"] = summary
             result["diagnostics"] = payload
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug(
                 "[AlertWorker] decision signal summary unavailable for %s: %s",
                 self._display_target(runtime_rule),
@@ -647,7 +647,7 @@ class AlertWorker:
             )
             payload = context.to_dict() if hasattr(context, "to_dict") else context
             return render_market_phase_summary(payload)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("[AlertWorker] phase summary unavailable: %s", exc)
             return None
 
@@ -682,7 +682,7 @@ class AlertWorker:
             records = sorted(records, key=lambda item: getattr(item, "created_at", None) or datetime.min, reverse=True)
             if records:
                 overview = extract_analysis_context_pack_overview(getattr(records[0], "context_snapshot", None))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("[AlertWorker] recent history overview unavailable for %s: %s", target, exc)
             overview = None
         self._analysis_visibility_cache[cache_key] = overview
@@ -750,7 +750,7 @@ class AlertWorker:
     def _send_notification_safely(self, runtime_rule: RuntimeAlertRule, result: Dict[str, Any]) -> "NotificationDispatchResult":
         try:
             return self._send_notification(runtime_rule, result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 错误已日志留痕（审计 H3 第五批）
             from src.notification import ChannelAttemptResult, NotificationDispatchResult
 
             sanitized = sanitize_diagnostic_text(str(exc) or "notification failed")
@@ -782,7 +782,7 @@ class AlertWorker:
     ) -> int:
         try:
             return self._record_notification_attempts(trigger_id, dispatch)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "[AlertWorker] Failed to record alert notification attempt: %s",
                 sanitize_diagnostic_text(str(exc) or "notification attempt write failed"),
@@ -871,7 +871,7 @@ class AlertWorker:
                 severity=runtime_rule.severity,
                 now=now_dt,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "[AlertWorker] Failed to read alert cooldown for %s: %s",
                 self._display_target(runtime_rule),
@@ -956,7 +956,7 @@ class AlertWorker:
                 cooldown_until=now_dt + timedelta(seconds=cooldown_seconds),
                 reason=sanitize_diagnostic_text(result.get("reason") or result.get("message")),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "[AlertWorker] Failed to update alert cooldown for %s: %s",
                 self._display_target(runtime_rule),

@@ -44,7 +44,7 @@ class JiaYiRobotService:
                 pool = df_pool['code'].tolist()
             else:
                 pool = None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"[JiaYiRobot] DuckDB不可用，使用动态池: {e}")
             pool = None
 

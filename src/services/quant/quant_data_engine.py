@@ -136,7 +136,8 @@ class QuantDataEngine:
             pred_result = predictor.evaluate_signal(df)
             kline_action = pred_result.get("action", "hold")
             kline_rr = pred_result.get("rr_ratio", 0)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("K线信号计算失败（默认 hold）")
             kline_action = "hold"
             kline_rr = 0
 
@@ -270,7 +271,7 @@ class QuantDataEngine:
                 elif inst_proxy < 0:
                     features.append("散户主导(机构流出)")
                     base_score -= 5
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"ML引擎预测失败: {e}")
 
         # ==========================================
@@ -422,7 +423,7 @@ class QuantDataEngine:
             final_score = base_score * 0.6 + tech_score * 0.4
             final_score = max(0, min(100, final_score))
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"[QuantEngine] Scoring error: {e}")
             final_score = base_score
 
@@ -464,12 +465,12 @@ class QuantDataEngine:
                 if pred_result.get("target_price"):
                     anchor_parts.append(f"kline_target={pred_result['target_price']:.2f}")
                 anchor_parts.append(f"kline_rr={kline_rr:.2f}")
-            except Exception as e_kline:
+            except Exception as e_kline:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.debug(f"[QuantEngine] KLine info inject err: {e_kline}")
 
             if anchor_parts:
                 features.append("quant_anchor:" + ",".join(anchor_parts))
-        except Exception as _e:
+        except Exception as _e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("[QuantEngine] anchor extraction error: %s", _e)
 
         return True, round(final_score, 1), features, "PASS"

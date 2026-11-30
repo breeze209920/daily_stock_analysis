@@ -659,7 +659,7 @@ class AnalysisTaskQueue:
         """
         try:
             event_payload = copy.deepcopy(flow_event)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("[TaskQueue] 忽略不可复制的运行流事件: task_id=%s", task_id)
             return None
 
@@ -880,7 +880,7 @@ class AnalysisTaskQueue:
                     from src.services.stock_value_service import StockValueService
                     _run_async_safe(StockValueService().assess_bar_stocks(codes=[stock_code]))
                     logger.info(f"[TaskQueue] 已触发个股价值评估刷新: {stock_code}")
-                except Exception as eval_exc:
+                except Exception as eval_exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"[TaskQueue] 自动触发价值评估刷新失败: {stock_code}, {eval_exc}")
 
                 # 清理过期任务
@@ -891,7 +891,7 @@ class AnalysisTaskQueue:
                 # 分析返回空结果
                 raise Exception(service.last_error or "分析返回空结果")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - diag_token 已保留用于诊断（审计 H3 第五批）
             # diag_token 在 try 块头部已初始化为 None，直接判断是否需要重置
             if diag_token is not None:
                 reset_run_diagnostic_context(diag_token)
@@ -1027,7 +1027,7 @@ class AnalysisTaskQueue:
             self._cleanup_old_tasks()
             return result
 
-        except Exception as e:  # pragma: no cover - behavior verified in downstream tests
+        except Exception as e:  # pragma: no cover - behavior verified in downstream tests  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             error_msg = str(e)
             logger.error(
                 f"[TaskQueue] 自定义任务失败: {task_id}, 错误: {error_msg}"
@@ -1155,7 +1155,7 @@ class AnalysisTaskQueue:
                 # 事件循环已关闭或队列失效
                 dead_queues.append(queue)
                 logger.debug(f"[TaskQueue] 广播事件跳过（循环已关闭）: {e}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 dead_queues.append(queue)
                 logger.warning(f"[TaskQueue] 广播事件失败: {e}")
 
@@ -1192,7 +1192,7 @@ def get_task_queue() -> AnalysisTaskQueue:
         config = get_config()
         target_workers = max(1, int(getattr(config, "max_workers", queue.max_workers)))
         queue.sync_max_workers(target_workers, log=False)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug("[TaskQueue] 读取 MAX_WORKERS 失败，使用当前并发设置: %s", exc)
 
     return queue

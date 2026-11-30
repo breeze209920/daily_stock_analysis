@@ -68,7 +68,7 @@ class T0SignalEngine:
             try:
                 await self._process_stock(ls, quote)
                 count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.error(f"Failed to generate T0 signal for {ls.code}: {e}")
 
         return count
@@ -80,7 +80,7 @@ class T0SignalEngine:
             # 同步调用，可以使用 asyncio.to_thread 如果阻塞过长
             df_1m = self._fetcher.get_minute_data(locked_stock.code, days=2, interval='1m')
             df_daily = self._fetcher.get_daily_data(locked_stock.code, days=30)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.error(f"T0Engine: failed to fetch data for {locked_stock.code}: {e}")
             return
             

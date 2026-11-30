@@ -111,7 +111,7 @@ class StockCategoryService:
                 )
             if cat:
                 meta = {"code": cat.code, "name": cat.name, "color": cat.color}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"确保未分类兜底分类失败: {e}")
         self._uncategorized_category = meta
         return meta
@@ -407,7 +407,7 @@ class StockCategoryService:
                         industry = b_name
                 else:
                     concepts.append(b_name)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug(f"获取股票 {stock_code} 板块信息失败: {e}")
 
         # 尝试调用 efinance get_base_info
@@ -420,7 +420,7 @@ class StockCategoryService:
                         industry = industry or base_info.get("所处行业", "")
                         stock_name = stock_name or base_info.get("股票名称", "")
                         business_summary = base_info.get("主营业务", "") or base_info.get("主要业务", "") or ""
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.debug(f"efinance 获取基本信息失败 {stock_code}: {e}")
 
         return {
@@ -644,7 +644,7 @@ class StockCategoryService:
                         "trend_reason": cat_trend.get("trend_reason", ""),
                         "momentum_score": cat_trend.get("momentum_score", 0.0),
                     }
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.warning(f"补齐股票 {code} 分类失败: {e}")
                     # 坚固兜底：失败时归入「未分类」，避免把取不到元数据的股票伪装成科技
                     uncat = self._ensure_uncategorized_category()
@@ -694,7 +694,7 @@ class StockCategoryService:
                     pct = it.get("change_pct")
                     if code and pct is not None:
                         global_indices[code] = float(pct)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug(f"读取盘前全球市场数据异常: {e}")
 
         ixic = global_indices.get("IXIC", 0.0)
@@ -1054,7 +1054,7 @@ class StockCategoryService:
         if import_format.lower() == "json":
             try:
                 payload = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 raise ValueError(f"JSON 解析失败: {e}")
 
             # 导入自定义类别（若有）
@@ -1132,7 +1132,7 @@ class StockCategoryService:
                     )
                     if saved:
                         imported_mappings_count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 raise ValueError(f"CSV 解析失败: {e}")
 
         return {
@@ -1162,7 +1162,7 @@ class StockCategoryService:
             if watchlist_str:
                 for c in split_stock_list(watchlist_str):
                     codes_to_sync.add(normalize_stock_code(c))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"读取自选股列表失败: {e}")
 
         # 2. 从已有映射读取股票
@@ -1171,7 +1171,7 @@ class StockCategoryService:
             for m in existing_mappings:
                 if overwrite_manual or m.source != "manual":
                     codes_to_sync.add(m.stock_code)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(f"读取已有映射股票失败: {e}")
 
         total_synced = 0
@@ -1181,7 +1181,7 @@ class StockCategoryService:
                 res = self.classify_and_save_stock(code, overwrite_manual=overwrite_manual)
                 success_list.append(res)
                 total_synced += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.error(f"同步股票 {code} 分类失败: {e}")
 
         return {

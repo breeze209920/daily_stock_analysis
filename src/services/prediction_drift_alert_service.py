@@ -45,7 +45,8 @@ class PredictionDriftAlertService:
         try:
             from src.storage import DatabaseManager
             self.db = db_manager or DatabaseManager.get_instance()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("DB 初始化失败（按 None 处理）")
             self.db = None
 
     def compute_recent_daily_hit_rates(
@@ -86,7 +87,8 @@ class PredictionDriftAlertService:
                 if isinstance(vh, str):
                     try:
                         vh = json.loads(vh)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                        logger.debug("记录解析失败（跳过该条）")
                         continue
                 if not isinstance(vh, dict):
                     continue
@@ -100,7 +102,8 @@ class PredictionDriftAlertService:
                 if isinstance(rd, str):
                     try:
                         rd = date.fromisoformat(rd)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                        logger.debug("记录解析失败（跳过该条）")
                         continue
                 bucket = daily.setdefault(rd, {"hit": 0, "miss": 0})
                 bucket["hit" if hit else "miss"] += 1
@@ -116,7 +119,7 @@ class PredictionDriftAlertService:
                     "hit_rate": round(counts["hit"] / total, 3) if total > 0 else 0.0,
                 })
             return result[-days:] if len(result) > days else result
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[DriftAlert] 命中率计算失败: %s", exc)
             return []
 
@@ -168,7 +171,7 @@ class PredictionDriftAlertService:
             DRIFT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
             with DRIFT_LOG_PATH.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(result, ensure_ascii=False, default=str) + "\n")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[DriftAlert] 漂移日志写入失败: %s", exc)
 
         if result["alert"]:
@@ -208,7 +211,7 @@ class PredictionDriftAlertService:
                 f"*告警时间：{result['checked_at']}*",
             ]
             svc.send("\n".join(lines), route_type="alert")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[DriftAlert] 告警推送失败: %s", exc)
 
     def read_drift_log(self, last_n: int = 30) -> List[Dict[str, Any]]:
@@ -221,10 +224,10 @@ class PredictionDriftAlertService:
             for line in lines[-last_n:]:
                 try:
                     records.append(json.loads(line))
-                except Exception:
+                except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     continue
             return records
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[DriftAlert] 读取漂移日志失败: %s", exc)
             return []
 

@@ -48,7 +48,7 @@ class NewsAnalysisMatcher:
                 "trend": latest.trend_prediction or "无明确趋势",
                 "date": str(latest.created_at)[:10] if latest.created_at else "近期"
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("特征提取(获取历史分析记录)失败: %s", exc)
             return None
 

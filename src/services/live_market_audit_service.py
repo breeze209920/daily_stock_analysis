@@ -232,7 +232,7 @@ class LiveMarketAuditService:
             market_tone = pb.get("market_tone", "neutral")
             tone_label = pb.get("tone_label", "中性")
             suggested_position = pb.get("suggested_position", "40%-60%")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[LiveAudit] 获取宏观定调降级: %s", e)
             market_tone = "neutral"
             tone_label = "中性震荡"
@@ -250,7 +250,8 @@ class LiveMarketAuditService:
             quote = None
             try:
                 quote = self.fetcher.get_realtime_quote(code, log_final_failure=False)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("实时行情获取失败（按 None 处理）")
                 quote = None
 
             real_price = getattr(quote, "price", 0.0) if quote else 0.0

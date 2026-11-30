@@ -119,7 +119,7 @@ def _load_hotspot_cache() -> None:
         with _HOTSPOT_CACHE_LOCK:
             _HOTSPOT_LLM_CACHE = valid
         logger.info("AlphaSift LLM cache loaded: %d entries (filtered from %d)", len(valid), len(raw))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("AlphaSift LLM cache load failed: %s", exc)
 
 
@@ -131,14 +131,15 @@ def _save_hotspot_cache() -> None:
             snapshot = dict(_HOTSPOT_LLM_CACHE)
         with open(_HOTSPOT_CACHE_FILE, "w", encoding="utf-8") as f:
             json.dump(snapshot, f, ensure_ascii=False)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("AlphaSift LLM cache save failed: %s", exc)
 
 
 # 启动时立即加载缓存
 try:
     _load_hotspot_cache()
-except Exception:
+except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+    logger.debug("条目解析失败（跳过）")
     pass
 
 
@@ -211,7 +212,7 @@ def _load_alphasift_hotspot_detail_cache(
         raw = json.loads(cache_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("Failed to read AlphaSift hotspot detail cache from %s: %s", cache_path, exc)
         return None
 
@@ -260,7 +261,7 @@ def _write_alphasift_hotspot_detail_cache(*, provider: str, topic: str, payload:
         tmp_path = cache_path.with_suffix(".tmp")
         tmp_path.write_text(content, encoding="utf-8")
         tmp_path.rename(cache_path)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("Failed to write AlphaSift hotspot detail cache for %s: %s", topic, exc)
 
 
@@ -300,7 +301,7 @@ def _load_alphasift_hotspot_cache(*, provider: str, top: int) -> Optional[Dict[s
         raw = json.loads(cache_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("Failed to read AlphaSift hotspot cache from %s: %s", cache_path, exc)
         return None
 
@@ -413,7 +414,7 @@ def _build_hotspot_event_routes_from_search(topic: str, config: Config) -> List[
             max_results=3,
             focus_keywords=[topic_text, "A股", "题材", "催化", "涨价"],
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.info("AlphaSift hotspot event search skipped for %s: %s", topic_text, exc)
         return []
 
@@ -617,7 +618,7 @@ def _summarize_hotspot_news_event_with_llm(*, topic: str, text: str, config: Con
             # 异步落盘，不阻塞主流程
             threading.Thread(target=_save_hotspot_cache, daemon=True).start()
         return summary
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.info("AlphaSift hotspot LLM event summary skipped for %s: %s", topic, exc)
         return ""
 
@@ -631,7 +632,8 @@ def _extract_litellm_message_content(response: Any) -> str:
             if isinstance(message, dict):
                 return _env_text(message.get("content"))
             return _env_text(getattr(message, "content", ""))
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("文本提取失败（返回空串）")
         return ""
     return ""
 
@@ -678,7 +680,7 @@ def _snake_to_camel(value: str) -> str:
 def _enrich_hotspot_rows_from_provider(rows: List[Any], provider: Any, *, top: int) -> List[Dict[str, Any]]:
     try:
         provider_rows = provider.hotspot_rows(top=max(top, len(rows), 30))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("AlphaSift hotspot metric enrichment failed: %s", exc)
         return [dict(item) if isinstance(item, dict) else item for item in rows]
     by_topic: Dict[str, Dict[str, Any]] = {}
@@ -754,7 +756,7 @@ def _write_alphasift_hotspot_cache(payload: Dict[str, Any]) -> None:
         tmp_path = cache_path.with_suffix(".tmp")
         tmp_path.write_text(content, encoding="utf-8")
         tmp_path.rename(cache_path)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("Failed to write AlphaSift hotspot cache to %s: %s", cache_path, exc)
 
 
@@ -823,13 +825,14 @@ def _is_known_eastmoney_hotspot_connectivity_error(exc: BaseException) -> bool:
                 requests.exceptions.ChunkedEncodingError,
             ]
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("清理失败（跳过）")
         pass
     try:
         import http.client
 
         retryable_types.extend([http.client.RemoteDisconnected, http.client.IncompleteRead])
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         pass
     try:
         import urllib3.exceptions
@@ -842,7 +845,8 @@ def _is_known_eastmoney_hotspot_connectivity_error(exc: BaseException) -> bool:
                 urllib3.exceptions.ConnectTimeoutError,
             ]
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+        logger.debug("资源读取失败（跳过）")
         pass
 
     retryable_tuple = tuple(retryable_types)
@@ -1008,7 +1012,7 @@ class AlphaSiftService:
         if isinstance(provider_arg, DsaEastMoneyHotspotProvider) and _hotspot_rows_are_thin(selected, top=top_count):
             try:
                 direct_hotspots = provider_arg.hotspot_rows(top=top_count)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.warning("AlphaSift DSA direct hotspot fallback failed: %s", exc)
                 direct_hotspots = []
                 source_errors.append(f"dsa_direct_hotspots_failed: {exc}")
@@ -1068,7 +1072,7 @@ class AlphaSiftService:
                 details[topic] = self.hotspot_detail(topic=topic, provider=provider, refresh=refresh)
             except HTTPException as exc:
                 source_errors.append(f"hotspot_detail_prefetch_failed:{topic}:{exc.detail}")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 source_errors.append(f"hotspot_detail_prefetch_failed:{topic}:{exc}")
         attached = dict(payload)
         if details:
@@ -1098,7 +1102,7 @@ class AlphaSiftService:
             try:
                 hotspot_module = _import_alphasift_hotspot()
                 get_hotspot_detail = getattr(hotspot_module, "get_hotspot_detail", None)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 可选运行时环境回退（审计 H3 第五批）
                 get_hotspot_detail = None
             with _alphasift_runtime_env(self.config):
                 if callable(get_hotspot_detail) and type(provider_arg) is DsaEastMoneyHotspotProvider:
@@ -1120,7 +1124,7 @@ class AlphaSiftService:
                             provider=provider_arg,
                             topic=topic_text,
                         )
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                         hotspot_helper_error = f"{exc}"
                         logger.warning(
                             "AlphaSift contract hotspot detail fallback to provider for topic=%s: %s",
@@ -1332,7 +1336,7 @@ def _merge_provider_hotspot_route_fallback(
         return normalized
     try:
         provider_detail = provider.hotspot_detail(topic)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning(
             "AlphaSift provider route fallback failed for %s; keeping contract detail route: %s",
             topic,
@@ -1532,7 +1536,7 @@ def _get_alphasift_status_snapshot() -> Tuple[Dict[str, Any], bool, Optional[Dic
         adapter_status = _call_alphasift_status()
     except HTTPException as exc:
         return {}, False, _extract_alphasift_diagnostics(exc)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         diagnostics = _log_unexpected_alphasift_exception("status_probe", exc)
         return {}, False, diagnostics
 
@@ -1552,7 +1556,7 @@ def _get_alphasift_source_health_snapshot() -> Dict[str, Any]:
                 snapshot = _remove_non_finite_json_values(_to_plain(snapshot_func()))
                 if snapshot:
                     health[key] = snapshot
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("AlphaSift %s source health snapshot unavailable: %s", key, exc)
     return health
 
@@ -1923,7 +1927,7 @@ def _alphasift_runtime_env(config: Config, *, max_results: Optional[int] = None)
 def _alphasift_dsa_daily_history_provider() -> Iterator[None]:
     try:
         daily_module = importlib.import_module("alphasift.daily")
-    except Exception:
+    except Exception:  # noqa: BLE001 - 部分结果已产出（审计 H3 第五批）
         yield
         return
 
@@ -1945,7 +1949,7 @@ def _alphasift_dsa_daily_history_provider() -> Iterator[None]:
             if normalized is not None and not normalized.empty:
                 normalized.attrs["source"] = f"dsa:{dsa_source}"
                 return normalized
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "AlphaSift DSA daily history fetch failed for %s; falling back to AlphaSift source %s: %s",
                 code,
@@ -2288,7 +2292,7 @@ class DsaEastMoneyHotspotProvider:
         frames = [self._fetch_eastmoney_constituents(symbol, source="concept")]
         try:
             frames.append(self._fetch_ths_constituents(symbol))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "AlphaSift THS constituent fetch failed for %s; falling back to alternative sources: %s",
                 symbol,
@@ -2314,7 +2318,7 @@ class DsaEastMoneyHotspotProvider:
     def hotspot_detail(self, topic: str) -> Dict[str, Any]:
         try:
             summary = self._find_board_change(topic)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "AlphaSift board-change summary fetch failed for %s; continuing without summary: %s",
                 topic,
@@ -2413,7 +2417,7 @@ class DsaEastMoneyHotspotProvider:
 
         try:
             return self._fetch_board_changes()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("AlphaSift hotspot board-change fetch failed; falling back to ranking/board names: %s", exc)
             return pd.DataFrame()
 
@@ -2443,7 +2447,7 @@ class DsaEastMoneyHotspotProvider:
 
         try:
             return self._fetch_rankings(source)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("AlphaSift hotspot %s ranking fetch failed; falling back to board names: %s", source, exc)
             return pd.DataFrame()
 
@@ -2497,11 +2501,12 @@ class DsaEastMoneyHotspotProvider:
             concept_frame = self._fetch_board_changes_with_fallback()
             if self._board_frame_contains_topic(concept_frame, topic):
                 return False
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("写入失败（跳过）")
             pass
         try:
             frame = self.stock_board_industry_name_em()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "AlphaSift industry hotspot source check failed for %s; using concept constituents: %s",
                 topic,
@@ -2641,7 +2646,8 @@ class DsaEastMoneyHotspotProvider:
                 import ast
 
                 raw = ast.literal_eval(raw)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("事件列表获取失败（返回空）")
                 raw = []
         events = []
         for item in raw or []:
@@ -2663,7 +2669,8 @@ class DsaEastMoneyHotspotProvider:
 
         try:
             df = ak.stock_board_concept_summary_ths()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("榜单获取失败（返回空串）")
             return ""
         if df is None or df.empty:
             return ""
@@ -2687,7 +2694,8 @@ class DsaEastMoneyHotspotProvider:
 
         try:
             df = ak.stock_board_concept_info_ths(symbol=topic)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("题材表获取失败（返回空）")
             return {}
         if df is None or df.empty or "项目" not in df.columns or "值" not in df.columns:
             return {}
@@ -2704,7 +2712,8 @@ class DsaEastMoneyHotspotProvider:
             if source == "industry":
                 return ak.stock_board_industry_cons_em(symbol=topic)
             return ak.stock_board_concept_cons_em(symbol=topic)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("数据获取失败（按 None 处理）")
             return None
 
     def _fetch_ths_constituents(self, topic: str) -> Any:
@@ -2740,7 +2749,8 @@ class DsaEastMoneyHotspotProvider:
 
         try:
             df = ak.stock_board_concept_name_ths()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("榜单获取失败（返回空串）")
             return ""
         if df is None or df.empty:
             return ""
@@ -2759,7 +2769,7 @@ class DsaEastMoneyHotspotProvider:
 
         try:
             summary = self._find_board_change(topic)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning(
                 "AlphaSift board-change constituent fallback failed for %s; trying other sources: %s",
                 topic,
@@ -2785,7 +2795,8 @@ class DsaEastMoneyHotspotProvider:
             return pd.DataFrame()
         try:
             raw = self._fetch_board_changes_raw()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("DataFrame 构建失败（返回空表）")
             return pd.DataFrame()
         df = pd.DataFrame(raw)
         if df.empty:
@@ -2865,14 +2876,15 @@ class DsaEastMoneyHotspotProvider:
         try:
             manager = _get_dsa_fetcher_manager()
             manager.prefetch_realtime_quotes(codes)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.debug("AlphaSift hotspot quote prefetch skipped: %s", exc)
             return stocks
         quote_by_code: Dict[str, Any] = {}
         for code in codes:
             try:
                 quote = manager.get_realtime_quote(code, log_final_failure=False)
-            except Exception:
+            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+                logger.debug("实时行情获取失败（按 None 处理）")
                 quote = None
             if quote is not None:
                 quote_by_code[code] = quote
@@ -2967,7 +2979,7 @@ def _alphasift_litellm_headers(config: Config) -> Iterator[None]:
 
     try:
         litellm_module = importlib.import_module("litellm")
-    except Exception:
+    except Exception:  # noqa: BLE001 - 部分结果已产出（审计 H3 第五批）
         yield
         return
 

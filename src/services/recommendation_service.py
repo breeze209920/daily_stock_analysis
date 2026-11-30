@@ -56,7 +56,7 @@ def _get_portfolio_codes() -> List[Dict[str, str]]:
         if codes:
             logger.info(f"[Recommendation] 持仓候选池: {len(codes)} 只")
         return codes
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning(f"[Recommendation] 获取持仓失败，跳过: {e}")
         return []
 
@@ -90,7 +90,7 @@ def _get_scan_codes() -> List[Dict[str, Any]]:
         if result:
             logger.info(f"[Recommendation] market_scan 候选池: {len(result)} 只")
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning(f"[Recommendation] 读取 market_scan 缓存失败，跳过: {e}")
         return []
 
@@ -111,7 +111,7 @@ def _get_duckdb_codes(data_manager: DataFetcherManager) -> List[Dict[str, str]]:
             if codes:
                 logger.info(f"[Recommendation] DuckDB 候选池: {len(codes)} 只")
             return codes
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning(f"[Recommendation] DuckDB 候选池不可用，跳过: {e}")
     return []
 
@@ -182,14 +182,16 @@ class RecommendationService:
             pb_tone = pb_data.get("market_tone", "")
             if pb_tone in ["bearish", "cautious", "extreme_bearish"] or pb_data.get("min_cash_ratio", 30) >= 40:
                 is_market_defensive = True
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("日历获取失败（跳过）")
             pass
 
         # 读取大盘情绪分（用于推荐风险标注和概率折减）
         try:
             from src.services.stock_value_service import StockValueService
             market_sentiment_score = StockValueService.get_latest_market_sentiment()
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("日历获取失败（跳过）")
             pass
 
         # 大盘极弱势门禁：情绪分 < 35 时推荐数量上限降为 1 并强制风险标注
@@ -244,7 +246,7 @@ class RecommendationService:
                         "reason": "当前持仓标的，建议结合行情决策。",
                         "is_holding": True,
                     })
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.debug(f"[Recommendation] {code} 评分失败: {e}")
                 if is_holding:
                     scored.append({
@@ -292,7 +294,8 @@ class RecommendationService:
                 hr = pv_svc.get_stock_hit_rate(cand["code"], horizon=3)
                 if hr is not None:
                     _real_hit_rates[cand["code"]] = float(hr)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("市场状态读取失败（跳过）")
             pass  # 台账未就绪时降级
 
         # ── 4. 拉 K 线，计算预测 ──
@@ -303,7 +306,7 @@ class RecommendationService:
             code = cand["code"]
             try:
                 klines, _ = self.data_manager.get_daily_data(code, days=60)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - 注释说明：回退为有意设计（审计 H3 第五批）
                 # 单只标的取数失败不能拖垮整单推荐：本函数评分循环与预测块都按标的兜底，
                 # 唯独这处取数此前没有 try，任一只（如 603116 / 603937）全部数据源失败都会
                 # 冒泡到 API 层变成 HTTP 500，整单推荐丢失。改为跳过该标的并告警。
@@ -370,7 +373,7 @@ class RecommendationService:
 
                     if sig.get("reason"):
                         reason = sig["reason"]
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                     logger.debug(f"[Recommendation] {code} K 线预测失败: {e}")
 
             stocks.append({

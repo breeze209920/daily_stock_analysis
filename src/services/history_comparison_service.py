@@ -26,7 +26,7 @@ def _record_to_signal(record: Any) -> Optional[Dict[str, Any]]:
             "operation_advice": record.operation_advice,
             "trend_prediction": record.trend_prediction,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug("Skip record for history comparison: %s", e)
         return None
 

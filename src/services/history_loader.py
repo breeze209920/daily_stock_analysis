@@ -86,7 +86,8 @@ def _coerce_bar_date(value: Any) -> date:
         try:
             coerced = value.date()
             return coerced if isinstance(coerced, date) else date.min
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("日期解析失败（按 date.min 处理）")
             return date.min
     return date.min
 
@@ -98,7 +99,8 @@ def _bar_date(bar: Any) -> date:
     if hasattr(bar, "to_dict"):
         try:
             return _coerce_bar_date((bar.to_dict() or {}).get("date"))
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("日期解析失败（按 date.min 处理）")
             return date.min
     return date.min
 
@@ -159,7 +161,7 @@ def load_history_df(
                 stock_code, len(df), days,
             )
             return df, "db_cache"
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug("load_history_df(%s): DB read failed: %s", stock_code, e)
 
     # --- 2. Network fallback via singleton DataFetcherManager -------------
@@ -168,7 +170,7 @@ def load_history_df(
         df, source = manager.get_daily_data(stock_code, days=days)
         if df is not None and not df.empty:
             return df, source
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.warning("load_history_df(%s): DataFetcherManager failed: %s", stock_code, e)
 
     return None, "none"

@@ -183,7 +183,8 @@ def _parse_items_from_text(text: str) -> List[Tuple[str, Optional[str], str]]:
 
             parsed_data = repair_json(cleaned, return_objects=True)
             logger.debug("[ImageExtractor] json.loads failed, repaired malformed JSON response")
-        except Exception:
+        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
+            logger.debug("OCR 解析失败（按 None 处理）")
             parsed_data = None
 
     if isinstance(parsed_data, list):
@@ -424,7 +425,7 @@ def extract_stock_codes_from_image(
                 f"{[(i[0], i[1]) for i in items[:5]]}{'...' if len(items) > 5 else ''}"
             )
             return items, raw
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 错误已记录 last_error（审计 H3 第五批）
             last_error = e
             if attempt < 2:
                 delay = 2 ** attempt
