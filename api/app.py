@@ -310,6 +310,7 @@ from src.services.runtime_scheduler import (
     RUNTIME_SCHEDULER_RUN_IMMEDIATELY_ENV,
     RUNTIME_SCHEDULER_SUPPRESS_START_ENV,
     RuntimeSchedulerService,
+    pop_runtime_scheduler_handoff,
 )
 from src.services.stock_index_remote_service import (
     get_remote_stock_index_cache_path,
@@ -620,19 +621,35 @@ async def app_lifespan(app: FastAPI):
         "yes",
         "on",
     }
-    runtime_force_enabled = os.getenv(RUNTIME_SCHEDULER_FORCE_ENABLED_ENV, "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-    runtime_suppress_start = os.getenv(RUNTIME_SCHEDULER_SUPPRESS_START_ENV, "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-    runtime_run_immediately_override = os.getenv(RUNTIME_SCHEDULER_RUN_IMMEDIATELY_ENV)
+    # 审计 M9：同进程交接优先走 main 写入的显式 handoff；env 变量保留一个
+    # 版本做兼容回落（跨进程部署或旧版 main 未写 handoff 时仍可读取）。
+    handoff = pop_runtime_scheduler_handoff()
+    if handoff is not None:
+        runtime_force_enabled = handoff.force_enabled
+        runtime_suppress_start = handoff.suppress_start
+        runtime_run_immediately_override = handoff.run_immediately
+        runtime_scheduler_args = dict(handoff.args)
+    else:
+        runtime_force_enabled = os.getenv(RUNTIME_SCHEDULER_FORCE_ENABLED_ENV, "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        runtime_suppress_start = os.getenv(RUNTIME_SCHEDULER_SUPPRESS_START_ENV, "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        runtime_run_immediately_env = os.getenv(RUNTIME_SCHEDULER_RUN_IMMEDIATELY_ENV)
+        runtime_run_immediately_override = (
+            None
+            if runtime_run_immediately_env is None
+            else runtime_run_immediately_env.strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
+        runtime_scheduler_args = _load_runtime_scheduler_args()
     if runtime_suppress_start or not runtime_owns_schedule:
         runtime_run_immediately = False
     elif runtime_run_immediately_override is None:
@@ -640,13 +657,7 @@ async def app_lifespan(app: FastAPI):
             getattr(platform_config, "schedule_run_immediately", False)
         )
     else:
-        runtime_run_immediately = runtime_run_immediately_override.strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
-    runtime_scheduler_args = _load_runtime_scheduler_args()
+        runtime_run_immediately = runtime_run_immediately_override
     os.environ.pop(RUNTIME_SCHEDULER_FORCE_ENABLED_ENV, None)
     os.environ.pop(RUNTIME_SCHEDULER_RUN_IMMEDIATELY_ENV, None)
     os.environ.pop(RUNTIME_SCHEDULER_SUPPRESS_START_ENV, None)

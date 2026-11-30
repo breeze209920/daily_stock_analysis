@@ -7,6 +7,7 @@ import _thread
 import logging
 import os
 import threading
+from dataclasses import dataclass
 from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Set
@@ -20,6 +21,49 @@ RUNTIME_SCHEDULER_FORCE_ENABLED_ENV = "DSA_RUNTIME_SCHEDULER_FORCE_ENABLED"
 RUNTIME_SCHEDULER_RUN_IMMEDIATELY_ENV = "DSA_RUNTIME_SCHEDULER_RUN_IMMEDIATELY"
 RUNTIME_SCHEDULER_SUPPRESS_START_ENV = "DSA_RUNTIME_SCHEDULER_SUPPRESS_START"
 RUNTIME_SCHEDULER_ARGS_ENV = "DSA_RUNTIME_SCHEDULER_ARGS"
+
+
+# === main → api 同进程调度交接（审计 M9）===
+@dataclass
+class RuntimeSchedulerHandoff:
+    """main.py 启动 Web 服务时交给 api.app 的调度器参数（进程内显式交接）。
+
+    替代隐式 os.environ 写读 + JSON 双向序列化。``args`` 键集合即
+    ``SCHEDULE_ARGS_OVERRIDE_KEYS``；``run_immediately`` 为 ``None`` 表示
+    未显式指定（回落 config 默认）。旧 env 变量保留一个版本做兼容回落，
+    废弃计划见 CHANGELOG。
+    """
+
+    suppress_start: bool = False
+    force_enabled: bool = False
+    run_immediately: Optional[bool] = None
+    args: Dict[str, Any] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.args is None:
+            self.args = {}
+
+
+_RUNTIME_SCHEDULER_HANDOFF_LOCK = threading.Lock()
+_RUNTIME_SCHEDULER_HANDOFF: Optional[RuntimeSchedulerHandoff] = None
+
+
+def set_runtime_scheduler_handoff(handoff: RuntimeSchedulerHandoff) -> None:
+    """main 写入交接参数（同进程，供 api.app 启动时取用）。"""
+    global _RUNTIME_SCHEDULER_HANDOFF
+    with _RUNTIME_SCHEDULER_HANDOFF_LOCK:
+        _RUNTIME_SCHEDULER_HANDOFF = handoff
+
+
+def pop_runtime_scheduler_handoff() -> Optional[RuntimeSchedulerHandoff]:
+    """api.app 启动时取走交接参数（取后即清，与旧 env pop 语义一致）。"""
+    global _RUNTIME_SCHEDULER_HANDOFF
+    with _RUNTIME_SCHEDULER_HANDOFF_LOCK:
+        handoff = _RUNTIME_SCHEDULER_HANDOFF
+        _RUNTIME_SCHEDULER_HANDOFF = None
+        return handoff
+
+
 _RUNTIME_ANALYSIS_LOCK = threading.Lock()
 _WAREHOUSE_REFRESH_LOCK = threading.Lock()
 SCHEDULE_ARGS_OVERRIDE_KEYS = {

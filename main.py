@@ -1323,12 +1323,15 @@ def main() -> int:
             RUNTIME_SCHEDULER_FORCE_ENABLED_ENV,
             RUNTIME_SCHEDULER_RUN_IMMEDIATELY_ENV,
             RUNTIME_SCHEDULER_SUPPRESS_START_ENV,
+            RuntimeSchedulerHandoff,
+            set_runtime_scheduler_handoff,
         )
 
         # The API runtime scheduler owns schedules once the Web/API service starts.
         # This keeps Web settings, status, and run-now actions attached to the real
         # scheduler instead of a separate CLI loop.
         os.environ.pop(CLI_SCHEDULER_OWNER_ENV, None)
+        suppress_start = bool(args.serve_only)
         if args.serve_only:
             os.environ[RUNTIME_SCHEDULER_SUPPRESS_START_ENV] = "true"
         else:
@@ -1336,10 +1339,12 @@ def main() -> int:
         runtime_schedule_requested = not args.serve_only and (
             args.schedule or config.schedule_enabled
         )
+        force_enabled = not args.serve_only and bool(args.schedule)
         if not args.serve_only and args.schedule:
             os.environ[RUNTIME_SCHEDULER_FORCE_ENABLED_ENV] = "true"
         else:
             os.environ.pop(RUNTIME_SCHEDULER_FORCE_ENABLED_ENV, None)
+        runtime_run_immediately: Optional[bool] = None
         if runtime_schedule_requested:
             runtime_run_immediately = config.schedule_run_immediately
             if getattr(args, 'no_run_immediately', False):
@@ -1349,7 +1354,7 @@ def main() -> int:
             )
         else:
             os.environ.pop(RUNTIME_SCHEDULER_RUN_IMMEDIATELY_ENV, None)
-        os.environ[RUNTIME_SCHEDULER_ARGS_ENV] = json.dumps({
+        scheduler_handoff_args = {
             "no_notify": bool(getattr(args, "no_notify", False)),
             "no_market_review": bool(getattr(args, "no_market_review", False)),
             "dry_run": bool(getattr(args, "dry_run", False)),
@@ -1357,7 +1362,17 @@ def main() -> int:
             "single_notify": bool(getattr(args, "single_notify", False)),
             "no_context_snapshot": bool(getattr(args, "no_context_snapshot", False)),
             "workers": getattr(args, "workers", None),
-        })
+        }
+        # 审计 M9：同进程交接走显式 handoff（env 写入保留一个版本做兼容回落）
+        os.environ[RUNTIME_SCHEDULER_ARGS_ENV] = json.dumps(scheduler_handoff_args)
+        set_runtime_scheduler_handoff(
+            RuntimeSchedulerHandoff(
+                suppress_start=suppress_start,
+                force_enabled=force_enabled,
+                run_immediately=runtime_run_immediately,
+                args=scheduler_handoff_args,
+            )
+        )
         if not prepare_webui_frontend_assets():
             logger.warning("前端静态资源未就绪，继续启动 FastAPI 服务（Web 页面可能不可用）")
         try:
