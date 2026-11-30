@@ -30,7 +30,7 @@ export const RobotKLineChart: React.FC<RobotKLineChartProps> = ({ stockCode }) =
     setBars([]);
 
     klineApi
-      .getMultiPeriodKLine(stockCode, { periods: ['day'], withAnnotations: false, fast: true })
+      .getMultiPeriodKLine(stockCode, { periods: ['day'], withAnnotations: false, fast: true, fullHistory: true })
       .then((res) => {
         if (cancelled) return;
         const day = (res.periods ?? []).find((p) => p.period === 'day');

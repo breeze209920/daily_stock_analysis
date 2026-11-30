@@ -14,6 +14,7 @@ import { DebugConsole } from './components/common/DebugConsole';
 import { MessageContainer } from './components/common/Message';
 import { DataTooltipProvider } from './components/common/DataTooltipProvider';
 import { WebBrowserDeviceNotice } from './components/tasks/WebBrowserDeviceNotice';
+import { AuthorizationCapsule } from './components/tasks/AuthorizationCapsule';
 import { DeferredGlobalWidgets } from './components/layout/DeferredGlobalWidgets';
 import { GlobalFloatingToolbar } from './components/layout/GlobalFloatingToolbar';
 import { ReasoningHubProvider } from './contexts/ReasoningHubContext';
@@ -190,8 +191,11 @@ const App: React.FC = () => {
     <UiLanguageProvider>
       <Router>
         <DebugConsole />
-        <WebBrowserDeviceNotice mode="modal" />
         <AuthProvider>
+          {/* 放在 AuthProvider 内：授权说明弹窗要展示当前登录账号与机器码 */}
+          <WebBrowserDeviceNotice mode="modal" />
+          {/* 全局授权详情宿主：供「账号授权说明」信息卡点击后展开「授权有效」详情 */}
+          <AuthorizationCapsule showTrigger={false} />
           <GlobalAlertModal />
           <MessageContainer />
           <DataTooltipProvider />

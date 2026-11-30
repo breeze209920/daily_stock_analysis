@@ -1185,32 +1185,32 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     expect((await screen.findAllByText('365.20')).length).toBeGreaterThan(0);
   });
 
-  it('大盘复盘卡只在市场级页签（全部 / 资讯信号）展示', async () => {
+  it('个股栏不再展示大盘复盘卡（含当前查看吸顶卡）', async () => {
     render(
       <SWRConfig value={{ provider: () => new Map() }}>
         <StockBar
           items={[...items, baseItem(9, 'MARKET', '大盘复盘')]}
           isLoading={false}
+          selectedRecordId={9}
+          selectedStockCode="MARKET"
           onItemClick={vi.fn()}
         />
       </SWRConfig>,
     );
-    // 默认落在「高价值」页签（评估快照含 600519 high），此时不应出现大盘卡
+    // 默认落在「高价值」页签（评估快照含 600519 high）
     await screen.findByRole('tab', { name: /高价值/ });
     await waitFor(() => {
       expect(screen.getByRole('tab', { name: /高价值/ })).toHaveAttribute('aria-selected', 'true');
     });
     expect(screen.queryByText('大盘复盘')).not.toBeInTheDocument();
 
+    // 「全部」与「资讯信号」都不再置顶大盘复盘卡
     fireEvent.click(screen.getByRole('tab', { name: /全部/ }));
-    expect(await screen.findByText('大盘复盘')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('大盘复盘')).not.toBeInTheDocument();
+    });
 
-    // 「资讯信号」是市场级页签，大盘卡同样置顶
     fireEvent.click(screen.getByRole('tab', { name: /资讯信号/ }));
-    expect(await screen.findByText('大盘复盘')).toBeInTheDocument();
-
-    // 回到个股语义页签（持仓）后大盘卡再次隐藏
-    fireEvent.click(screen.getByRole('tab', { name: /💼 持仓/ }));
     await waitFor(() => {
       expect(screen.queryByText('大盘复盘')).not.toBeInTheDocument();
     });

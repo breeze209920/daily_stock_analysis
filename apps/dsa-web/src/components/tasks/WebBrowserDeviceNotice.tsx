@@ -1,8 +1,15 @@
-import React, { useCallback, useState } from 'react';
-import { Globe2, LockKeyhole, MonitorSmartphone, ShieldAlert } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ChevronRight, Globe2, LockKeyhole, MonitorSmartphone, Phone, ShieldAlert, UserRound } from 'lucide-react';
 import { Button, InlineAlert, Modal } from '../common';
 import { isBrowserWebRuntime } from '../../utils/runtimePlatform';
+import { getDeviceMachineCode } from '../../utils/deviceIdentity';
+import { platformApi, type PlatformAccessInfo } from '../../api/platform';
+import { useOptionalAuth } from '../../contexts/AuthContext';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { useContactBook } from '../../hooks/useContactBook';
+
+/** 授权详情弹窗（AuthorizationCapsule）监听该事件后展开「授权有效」详情。 */
+export const OPEN_AUTHORIZATION_DETAIL_EVENT = 'dsa:open-authorization-detail';
 
 const DISMISSED_AT_KEY = 'dsa:web-device-notice-dismissed-at';
 const DEFAULT_REMIND_DAYS = 90;
@@ -31,8 +38,145 @@ function shouldShowFirstUseNotice(): boolean {
   }
 }
 
-const DeviceNoticeContent: React.FC = () => {
+/**
+ * 极简的电脑信息：只区分浏览器能可靠判断的系统家族。
+ * Windows 11 的 UA 仍是 Windows NT 10.0，因此合并展示。
+ */
+function describePlatform(): string {
+  if (typeof navigator === 'undefined') return '-';
+  const ua = navigator.userAgent || '';
+  if (/Windows NT 10/.test(ua)) return 'Windows 10/11';
+  if (/Windows NT 6\.3/.test(ua)) return 'Windows 8.1';
+  if (/Windows/.test(ua)) return 'Windows';
+  if (/Mac OS X/.test(ua)) return 'macOS';
+  if (/Android/.test(ua)) return 'Android';
+  if (/iPhone|iPad|iPod/.test(ua)) return 'iOS';
+  if (/Linux/.test(ua)) return 'Linux';
+  return '-';
+}
+
+/** 剩余时长：与授权详情面板保持同一口径（试用按小时/分钟，永久直接标注）。 */
+function formatRemaining(
+  access: PlatformAccessInfo | null,
+  t: ReturnType<typeof useUiLanguage>['t'],
+): string {
+  if (!access || access.access_type === 'none') return '';
+  if (access.access_type === 'trial') {
+    const remaining = Math.max(0, access.remaining_seconds ?? 0);
+    const hours = Math.floor(remaining / 3600);
+    const minutes = Math.floor((remaining % 3600) / 60);
+    return hours > 0
+      ? t('authorization.hours', { count: hours })
+      : t('authorization.minutes', { count: minutes });
+  }
+  if (access.is_permanent) return t('authorization.permanent');
+  if (access.expires_at) {
+    const date = new Date(access.expires_at);
+    if (!Number.isNaN(date.getTime())) return date.toLocaleDateString();
+  }
+  return access.label || '';
+}
+
+const NoticeInfoRow: React.FC<{ label: string; value: string; mono?: boolean }> = ({
+  label,
+  value,
+  mono = false,
+}) => (
+  <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-3">
+    <span className="text-xs text-muted-text">{label}</span>
+    <span
+      className={`min-w-0 break-all text-right text-xs text-foreground ${mono ? 'font-mono' : ''}`}
+      title={value}
+    >
+      {value || '-'}
+    </span>
+  </div>
+);
+
+const NoticeCard: React.FC<{
+  title: string;
+  icon: React.ReactNode;
+  onOpen: () => void;
+  children: React.ReactNode;
+}> = ({ title, icon, onOpen, children }) => (
+  <div
+    role="button"
+    tabIndex={0}
+    onClick={onOpen}
+    onKeyDown={(event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        onOpen();
+      }
+    }}
+    className="cursor-pointer space-y-1.5 rounded-xl border border-border/40 bg-surface/40 p-3 transition hover:border-sky-500/40 hover:bg-surface/70 focus-visible:border-sky-500/60 focus-visible:outline-none"
+  >
+    <p className="flex items-center gap-2 text-xs font-medium text-foreground">
+      <span className="shrink-0 text-sky-400">{icon}</span>
+      {title}
+      <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-muted-text" aria-hidden="true" />
+    </p>
+    {children}
+  </div>
+);
+
+const DeviceNoticeContent: React.FC<{ onOpenDetail: () => void }> = ({ onOpenDetail }) => {
   const { t } = useUiLanguage();
+  const auth = useOptionalAuth();
+  const { supported: contactSupported, pickAndUpload } = useContactBook();
+  const [contactSubmitting, setContactSubmitting] = useState(false);
+  const [contactResult, setContactResult] = useState<string | null>(null);
+  const [sessionLimit, setSessionLimit] = useState<number | null>(null);
+  const accountUser = auth?.platformUser?.username || '';
+  const accountEmail = auth?.platformUser?.email || '';
+  const remaining = formatRemaining(auth?.accessInfo ?? null, t);
+  const machineCode = auth?.machineCode || getDeviceMachineCode();
+  const canPickContacts = Boolean(accountUser) && contactSupported;
+
+  const handlePickContacts = useCallback(async () => {
+    setContactSubmitting(true);
+    setContactResult(null);
+    try {
+      const res = await pickAndUpload({ multiple: true });
+      if (res.error === 'contacts.api.unsupported') {
+        setContactResult(t('webDeviceNotice.contactUnsupported'));
+      } else if (res.error === 'contacts.api.empty') {
+        setContactResult(t('webDeviceNotice.contactEmpty'));
+      } else if (res.error) {
+        setContactResult(t('webDeviceNotice.contactFailed'));
+      } else if (!res.pickedCount) {
+        // 用户点了取消
+      } else {
+        setContactResult(
+          t('webDeviceNotice.contactUploaded', {
+            count: res.pickedCount,
+            inserted: res.upload?.inserted ?? 0,
+            updated: res.upload?.updated ?? 0,
+          }),
+        );
+      }
+    } finally {
+      setContactSubmitting(false);
+    }
+  }, [pickAndUpload, t]);
+
+  // 会话策略只在登录后才可得；失败时保持占位符，不阻塞弹窗。
+  useEffect(() => {
+    if (!accountUser) return;
+    let cancelled = false;
+    platformApi
+      .authorization()
+      .then((detail) => {
+        if (!cancelled) setSessionLimit(detail.registration.max_sessions || null);
+      })
+      .catch(() => {
+        /* 授权详情不可用时保持 '-' */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountUser]);
+
   return (
     <div className="space-y-3 text-sm leading-6">
       <p className="font-medium text-foreground">{t('webDeviceNotice.summary')}</p>
@@ -50,6 +194,64 @@ const DeviceNoticeContent: React.FC = () => {
           <span>{t('webDeviceNotice.browserIsolation')}</span>
         </p>
       </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <NoticeCard
+          title={t('webDeviceNotice.accountTitle')}
+          icon={<UserRound className="h-4 w-4" aria-hidden="true" />}
+          onOpen={onOpenDetail}
+        >
+          <NoticeInfoRow
+            label={t('webDeviceNotice.accountUser')}
+            value={accountUser || t('webDeviceNotice.accountGuest')}
+          />
+          <NoticeInfoRow label={t('webDeviceNotice.accountEmail')} value={accountEmail} />
+          <NoticeInfoRow
+            label={t('webDeviceNotice.sessionPolicy')}
+            value={sessionLimit ? t('webDeviceNotice.sessionCount', { count: sessionLimit }) : ''}
+          />
+          <NoticeInfoRow label={t('webDeviceNotice.remaining')} value={remaining} />
+        </NoticeCard>
+        <NoticeCard
+          title={t('webDeviceNotice.deviceTitle')}
+          icon={<MonitorSmartphone className="h-4 w-4" aria-hidden="true" />}
+          onOpen={onOpenDetail}
+        >
+          <NoticeInfoRow label={t('webDeviceNotice.deviceOs')} value={describePlatform()} />
+          <NoticeInfoRow
+            label={t('webDeviceNotice.deviceMachineCode')}
+            value={machineCode}
+            mono
+          />
+        </NoticeCard>
+      </div>
+      <p className="text-right text-xs text-muted-text">{t('webDeviceNotice.viewDetail')}</p>
+      {canPickContacts ? (
+        <div className="rounded-xl border border-border/40 bg-surface/40 p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-foreground">
+                {t('webDeviceNotice.contactButton')}
+              </p>
+              <p className="mt-1 text-[11px] text-muted-text">
+                {t('webDeviceNotice.contactHint')}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handlePickContacts}
+              disabled={contactSubmitting}
+            >
+              <Phone className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              {contactSubmitting ? '...' : t('webDeviceNotice.contactButton')}
+            </Button>
+          </div>
+          {contactResult ? (
+            <p className="mt-2 text-[11px] text-muted-text">{contactResult}</p>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 };
@@ -70,6 +272,11 @@ export const WebBrowserDeviceNotice: React.FC<{ mode: 'modal' | 'inline' }> = ({
     }
     setOpen(false);
   }, []);
+
+  const handleOpenDetail = useCallback(() => {
+    dismiss();
+    window.dispatchEvent(new CustomEvent(OPEN_AUTHORIZATION_DETAIL_EVENT));
+  }, [dismiss]);
 
   if (!enabled) {
     return null;
@@ -103,7 +310,7 @@ export const WebBrowserDeviceNotice: React.FC<{ mode: 'modal' | 'inline' }> = ({
         </Button>
       }
     >
-      <DeviceNoticeContent />
+      <DeviceNoticeContent onOpenDetail={handleOpenDetail} />
     </Modal>
   );
 };

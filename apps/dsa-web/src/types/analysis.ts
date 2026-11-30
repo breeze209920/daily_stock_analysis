@@ -325,8 +325,8 @@ export interface ForecastResponse {
   scenario?: ForecastScenario;
   aiJudgment?: string;
   evaluation?: ForecastEvaluation;
-  /** 预测来源分层：kronos(AI大模型) / engine(本系统量化引擎) / fallback(最简兜底) */
-  engineTier?: 'kronos' | 'engine' | 'fallback' | string;
+  /** 预测来源分层：kronos(AI大模型) / engine(本系统量化引擎) / random(随机游走) / fallback(最简兜底) */
+  engineTier?: 'kronos' | 'engine' | 'random' | 'fallback' | string;
   /** 本系统引擎 v3.x 信号快照（Tier 1 组合研判透传：评分/动作/偏置/climax 旗标） */
   engineSignal?: {
     score: number;

@@ -10,7 +10,12 @@ from pydantic import BaseModel
 
 from api.v1.schemas.platform import PlatformUserResetPasswordRequest
 from src.stock_platform.license_guard import PlatformLicenseGuard
-from src.stock_platform.sessions import PlatformSessionService, normalize_session_limit
+from src.stock_platform.sessions import (
+    MAX_SESSIONS,
+    MIN_SESSIONS,
+    PlatformSessionService,
+    normalize_session_limit,
+)
 from src.stock_platform.users import (
     PlatformUserError,
     PlatformUserService,
@@ -38,6 +43,15 @@ class InternalStockMemberItem(BaseModel):
     session_active: bool = False
     active_session_count: int = 0
     max_sessions: int = 1
+
+
+class InternalStockMemberSessionLimitRequest(BaseModel):
+    max_sessions: int
+
+
+class InternalStockMemberSessionLimitResponse(BaseModel):
+    user_id: int
+    max_sessions: int
 
 
 def require_internal_bridge_token(
@@ -92,7 +106,9 @@ def _license_max_sessions(payload: object) -> int:
     return normalize_session_limit(value)
 
 
-def _authorized_sessions(user, machine_code: str) -> int:
+def _authorized_sessions(user, machine_code: str, override: int | None = None) -> int:
+    if override is not None:
+        return normalize_session_limit(override)
     if not machine_code or user.legacy_source == "trial":
         return 1
     try:
@@ -132,13 +148,14 @@ async def list_stock_members(
             user_id=int(user.id),
             token_version=token_version,
         )
+        override = sessions.session_limit_override(user_id=int(user.id))
         rows.append(
             InternalStockMemberItem(
                 **payload,
                 machine_code=machine_code,
                 session_active=active_session_count > 0,
                 active_session_count=active_session_count,
-                max_sessions=_authorized_sessions(user, machine_code),
+                max_sessions=_authorized_sessions(user, machine_code, override),
             )
         )
     return rows
@@ -164,3 +181,37 @@ async def reset_stock_member_password(
     except PlatformUserError as exc:
         _raise(exc)
     return Response(status_code=204)
+
+
+@router.patch(
+    "/platform/users/{user_id}/max-sessions",
+    response_model=InternalStockMemberSessionLimitResponse,
+    dependencies=[Depends(require_internal_bridge_token)],
+)
+async def update_stock_member_max_sessions(
+    user_id: int,
+    body: InternalStockMemberSessionLimitRequest,
+) -> InternalStockMemberSessionLimitResponse:
+    if body.max_sessions < MIN_SESSIONS or body.max_sessions > MAX_SESSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "invalid_max_sessions",
+                "message": (
+                    f"max_sessions must be between {MIN_SESSIONS} and {MAX_SESSIONS}"
+                ),
+            },
+        )
+    if PlatformUserService().get_user(user_id) is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "user_not_found", "message": "Member not found"},
+        )
+    applied = PlatformSessionService().set_session_limit_override(
+        user_id=user_id,
+        max_sessions=body.max_sessions,
+    )
+    return InternalStockMemberSessionLimitResponse(
+        user_id=user_id,
+        max_sessions=applied,
+    )

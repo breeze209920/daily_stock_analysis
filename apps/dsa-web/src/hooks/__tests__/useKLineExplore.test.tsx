@@ -42,11 +42,13 @@ describe('useKLineExplore（K线数据共享层）', () => {
       periods: ['1min', 'day'],
       withAnnotations: false,
       fast: true,
+      fullHistory: true,
     });
     expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', {
       periods: ['1min', 'day'],
       withAnnotations: true,
       fast: false,
+      fullHistory: true,
     });
     expect(result.current.chip).toEqual({ price: 10.2, chip: 0.55 });
     expect(result.current.latestAction).toEqual({ action: 'buy' });

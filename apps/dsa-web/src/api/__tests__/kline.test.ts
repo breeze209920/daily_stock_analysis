@@ -37,7 +37,7 @@ describe('klineApi', () => {
     const result = await klineApi.getMultiPeriodKLine('600519');
 
     expect(get).toHaveBeenCalledWith('/api/v1/kline/600519', {
-      params: { periods: 'day,week', with_annotations: true, fast: false },
+      params: { periods: 'day,week', with_annotations: true, fast: false, full_history: false },
       timeout: 20_000,
       silent: true,
     });
@@ -85,7 +85,7 @@ describe('klineApi', () => {
     await klineApi.getMultiPeriodKLine('000001', { periods: ['5min', '15min'], withAnnotations: false });
 
     expect(get).toHaveBeenCalledWith('/api/v1/kline/000001', {
-      params: { periods: '5min,15min', with_annotations: false, fast: false },
+      params: { periods: '5min,15min', with_annotations: false, fast: false, full_history: false },
       timeout: 20_000,
       silent: true,
     });
@@ -101,7 +101,7 @@ describe('klineApi', () => {
     });
 
     expect(get).toHaveBeenCalledWith('/api/v1/kline/600519', {
-      params: { periods: 'day', with_annotations: false, fast: true },
+      params: { periods: 'day', with_annotations: false, fast: true, full_history: false },
       timeout: 20_000,
       silent: true,
     });

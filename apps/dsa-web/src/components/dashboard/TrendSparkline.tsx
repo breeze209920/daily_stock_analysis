@@ -12,7 +12,7 @@ export const TrendSparkline: React.FC<TrendSparklineProps> = ({ stockCode }) => 
     `kline-sparkline-${stockCode}`,
     // 只画最近 30 根收盘价：走 fast 模式（跳过实时行情/筹码/注释），单只 27KB → 13KB。
     // 首页一屏十几条 sparkline，在慢链路上这一半就是几百 KB（2026-10-17）。
-    () => klineApi.getMultiPeriodKLine(stockCode, { periods: ['day'], withAnnotations: false, fast: true }),
+    () => klineApi.getMultiPeriodKLine(stockCode, { periods: ['day'], withAnnotations: false, fast: true, fullHistory: true }),
     {
       // 点开个股时控制台切 tab，榜单会重新挂载；默认 2s 去重一过就整屏重取（十几只 × 13KB）。
       // 迷你走势只用来"看个形状"，10 分钟内复用同一份即可。

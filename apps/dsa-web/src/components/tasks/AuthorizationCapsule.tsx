@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
   CalendarClock,
@@ -24,7 +24,7 @@ import {
 } from '../../api/platform';
 import { getParsedApiError } from '../../api/error';
 import { MembershipNotice } from './MembershipNotice';
-import { WebBrowserDeviceNotice } from './WebBrowserDeviceNotice';
+import { WebBrowserDeviceNotice, OPEN_AUTHORIZATION_DETAIL_EVENT } from './WebBrowserDeviceNotice';
 
 function formatAccessText(
   access: PlatformAccessInfo | null,
@@ -68,7 +68,7 @@ function DetailRow({
   mono?: boolean;
 }) {
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(6rem,0.38fr)_minmax(0,1fr)] items-start gap-3 border-b border-border/20 py-2 last:border-b-0">
+    <div className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-start gap-3 border-b border-border/20 py-2 last:border-b-0">
       <span className="text-xs text-muted-text">{label}</span>
       <span className={`min-w-0 break-words text-xs text-foreground ${mono ? 'font-mono' : ''}`}>
         {value || '-'}
@@ -77,7 +77,9 @@ function DetailRow({
   );
 }
 
-export const AuthorizationCapsule: React.FC = () => {
+export const AuthorizationCapsule: React.FC<{ showTrigger?: boolean }> = ({
+  showTrigger = true,
+}) => {
   const auth = useOptionalAuth();
   const accessInfo = auth?.accessInfo ?? null;
   const platformEnabled = Boolean(auth?.platformEnabled);
@@ -117,6 +119,15 @@ export const AuthorizationCapsule: React.FC = () => {
       void loadDetail();
     }
   }, [detail, loadDetail]);
+
+  // 只有全局无触发器实例响应「账号授权说明」弹窗的跳转，避免同页多实例重复弹窗。
+  useEffect(() => {
+    if (showTrigger) return;
+    window.addEventListener(OPEN_AUTHORIZATION_DETAIL_EVENT, handleOpen);
+    return () => {
+      window.removeEventListener(OPEN_AUTHORIZATION_DETAIL_EVENT, handleOpen);
+    };
+  }, [handleOpen, showTrigger]);
 
   const handleCopyMachineCode = useCallback(async () => {
     const machineCode = detail?.machine_code || '';
@@ -237,17 +248,19 @@ export const AuthorizationCapsule: React.FC = () => {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={handleOpen}
-        aria-label={t('authorization.openAria', { status: capsuleText })}
-        className={`group flex w-full min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors hover:bg-surface/70 ${statusTone(capsuleStatus)}`}
-      >
-        <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-xs font-semibold">{capsuleText}</span>
-        <span className="hidden shrink-0 text-[11px] opacity-75 sm:inline">{remainingText}</span>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-      </button>
+      {showTrigger ? (
+        <button
+          type="button"
+          onClick={handleOpen}
+          aria-label={t('authorization.openAria', { status: capsuleText })}
+          className={`group flex w-full min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors hover:bg-surface/70 ${statusTone(capsuleStatus)}`}
+        >
+          <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold">{capsuleText}</span>
+          <span className="hidden shrink-0 text-[11px] opacity-75 sm:inline">{remainingText}</span>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+        </button>
+      ) : null}
 
       <Modal
         open={open}

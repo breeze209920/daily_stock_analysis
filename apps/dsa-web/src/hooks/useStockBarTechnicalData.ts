@@ -91,6 +91,7 @@ async function fetchTechnicalDataBatch(codes: string[]): Promise<TechnicalDataMa
               periods: ['day'],
               withAnnotations: false,
               fast: true,
+              fullHistory: true,
             });
             const dayPeriod = data.periods.find((p) => p.period === 'day');
             const bars = dayPeriod?.bars ?? [];

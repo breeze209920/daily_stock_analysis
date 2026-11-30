@@ -2076,6 +2076,17 @@ class AkshareFetcher(BaseFetcher):
             logger.debug(f"[API跳过] {stock_code} 是 ETF/指数，无筹码分布数据")
             return None
 
+        # py_mini_racer(V8) 原生崩溃治理（2026-11-21 Windows WER 取证）：
+        # ak.stock_cyq_em 每次调用都会 new MiniRacer，近 30 天本机 python.exe 10 次崩溃中
+        # 9 次故障模块为 mini_racer.dll（0x80000003，故障偏移一致），进程级互斥无法覆盖
+        # V8 的整个生命周期；本机东财 push2his 又处于 IP 级风控（实测 15/15 ConnectionError），
+        # 远程调用只剩崩溃风险、没有数据收益。默认直接返回 None，由上层
+        # DataFetcherManager 走本地 K 线 CYQ 估算兜底（忠实复刻东财算法）。
+        # 确认网络可用且接受该风险时，设 AKSHARE_CHIP_REMOTE_ENABLED=1 可恢复真实接口。
+        if os.getenv("AKSHARE_CHIP_REMOTE_ENABLED", "0").strip().lower() not in {"1", "true", "yes", "on"}:
+            logger.debug(f"[API跳过] {stock_code} 远程筹码接口默认禁用，使用本地 K 线 CYQ 估算")
+            return None
+
         try:
             # 防封禁策略
             self._set_random_user_agent()

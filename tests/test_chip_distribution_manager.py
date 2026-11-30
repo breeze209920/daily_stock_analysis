@@ -4,8 +4,16 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from data_provider.base import DataFetcherManager
 from data_provider.realtime_types import ChipDistribution, get_chip_circuit_breaker
+
+
+@pytest.fixture
+def enable_remote_chip(monkeypatch):
+    """真实 stock_cyq_em 远程路径默认禁用（mini_racer/V8 原生崩溃治理），测试显式开启。"""
+    monkeypatch.setenv("AKSHARE_CHIP_REMOTE_ENABLED", "1")
 
 
 class _ChipFetcher:
@@ -217,7 +225,7 @@ def test_manager_records_estimate_failure_without_faking_success():
     assert provider_runs[1]["fallback_from"] == "AkshareFetcher"
 
 
-def test_akshare_chip_call_returns_quickly_when_upstream_hangs():
+def test_akshare_chip_call_returns_quickly_when_upstream_hangs(enable_remote_chip):
     """BUG 回归：上游挂死时筹码调用必须在硬超时内返回。
 
     历史故障是 ThreadPoolExecutor 的 with 退出时 shutdown(wait=True) 阻塞在卡死线程上，
@@ -254,7 +262,7 @@ def test_akshare_chip_call_returns_quickly_when_upstream_hangs():
     get_chip_circuit_breaker().reset()
 
 
-def test_akshare_chip_transport_failure_trips_chip_circuit_breaker():
+def test_akshare_chip_transport_failure_trips_chip_circuit_breaker(enable_remote_chip):
     """回归：筹码接口的传输层失败必须计入筹码熔断器。
 
     历史故障：ak.stock_cyq_em 的风控异常（RemoteDisconnected / 硬超时）被
@@ -386,7 +394,7 @@ def test_local_estimate_omits_sample_flag_once_history_is_sufficient():
     assert chip.main_force_desc.endswith("动向中性")
 
 
-def test_akshare_chip_call_maps_stock_cyq_em_columns_and_units():
+def test_akshare_chip_call_maps_stock_cyq_em_columns_and_units(enable_remote_chip):
     """对齐校验：ak.stock_cyq_em 中文列名 -> ChipDistribution 字段及量纲。
 
     akshare 的 benefitPart / concentration 均为 0~1 占比（源自东财 CYQCalculator
@@ -445,7 +453,7 @@ def test_akshare_chip_call_maps_stock_cyq_em_columns_and_units():
     assert chip.main_force_trend == "accumulating"
 
 
-def test_akshare_chip_calls_are_serialized_across_threads():
+def test_akshare_chip_calls_are_serialized_across_threads(enable_remote_chip):
     """回归：ak.stock_cyq_em 内部初始化 py_mini_racer(V8)，并发调用会 SIGSEGV。
 
     2026-11-17 20:47:49 线上 full-cycle 进程两个线程同时进入该接口，

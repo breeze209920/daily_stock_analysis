@@ -1854,7 +1854,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     return (
       <div className="flex flex-col gap-3 md:gap-4">
         {/* 盯盘池为空时持仓仍然要能管理：同一份快照直接铺在这里 */}
-        <HoldingsSummaryBar overview={holdingsOverview} title="我的持仓 · T+0 视角" defaultOpen />
+        <HoldingsSummaryBar overview={holdingsOverview} title="我的持仓 · T+0 视角" defaultOpen onSelectStock={onSelectStock} />
         <div
           data-testid="t0-watchlist-empty"
           className="rounded-2xl border border-border/50 bg-surface/60 p-3.5 shadow-sm backdrop-blur-xl md:p-4"
@@ -1885,7 +1885,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
       <div className="absolute -bottom-32 -left-32 w-80 h-80 bg-blue-500/10 rounded-full blur-[80px] pointer-events-none"></div>
 
       {/* 我的持仓：与四价强弱榜/多股盯盘/中控台同一份快照，展开即可直接加减仓或设阈值 */}
-      <HoldingsSummaryBar overview={holdingsOverview} title="我的持仓 · T+0 视角" className="relative z-10" defaultOpen />
+      <HoldingsSummaryBar overview={holdingsOverview} title="我的持仓 · T+0 视角" className="relative z-10" defaultOpen onSelectStock={onSelectStock} />
 
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-3 text-sm font-medium">

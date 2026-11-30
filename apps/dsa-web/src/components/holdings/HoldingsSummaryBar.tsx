@@ -16,6 +16,8 @@ export interface HoldingsSummaryBarProps {
   /** 右侧附加内容，例如未读告警角标 */
   extra?: ReactNode;
   className?: string;
+  /** 点击持仓行股票名/代码 → 中控台切到该股浏览态（2026-11-23 用户反馈） */
+  onSelectStock?: (code: string, name?: string) => void;
 }
 
 function ThresholdChip({
@@ -71,6 +73,7 @@ export function HoldingsSummaryBar({
   title = '我的持仓',
   extra,
   className,
+  onSelectStock,
 }: HoldingsSummaryBarProps) {
   const [open, setOpen] = useState(defaultOpen);
   const { holdings, realHoldings, summary, realSummary, accountId, positions, account, refresh, loading } = overview;
@@ -168,10 +171,14 @@ export function HoldingsSummaryBar({
                     alertRowClass(holding.alertState),
                   )}
                 >
-                  <div className="min-w-0 sm:col-span-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectStock?.(holding.code, holding.name)}
+                    className="min-w-0 text-left cursor-pointer hover:text-primary transition-colors sm:col-span-1"
+                  >
                     <div className="truncate text-xs font-medium text-foreground">{holding.name}</div>
                     <div className="font-mono text-[10px] text-muted-text">{holding.code}</div>
-                  </div>
+                  </button>
                   <div className="text-right font-mono tabular-nums">
                     <div className="text-foreground">{fmtPrice(holding.avgCost)}</div>
                     <div className="text-[10px] text-muted-text">{fmtPrice(holding.price)}</div>

@@ -291,10 +291,13 @@ test.describe('甲乙分析重命名 + 入监控按钮', () => {
   test('切换预测天数后标题同步更新', async ({ page }) => {
     await openReportPage(page);
 
-    await page.getByRole('button', { name: '7日', exact: true }).click();
+    // 标题栏只展示当前周期，切换需要先展开下拉
+    await page.getByRole('button', { name: '快捷预测：3日' }).click();
+    await page.getByRole('menuitemradio', { name: '7日' }).click();
     await expect(page.getByText('甲乙分析 · 个股研判与 7 日 K 线预测')).toBeVisible();
 
-    await page.getByRole('button', { name: '5日', exact: true }).click();
+    await page.getByRole('button', { name: '快捷预测：7日' }).click();
+    await page.getByRole('menuitemradio', { name: '5日' }).click();
     await expect(page.getByText('甲乙分析 · 个股研判与 5 日 K 线预测')).toBeVisible();
   });
 });

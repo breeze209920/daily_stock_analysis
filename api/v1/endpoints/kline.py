@@ -79,6 +79,10 @@ _PERIOD_DAYS: Dict[str, int] = {
 
 _MINUTE_PERIODS = {"60min", "30min", "15min", "5min", "1min"}
 
+# 日线全量历史上限：stock_daily 已覆盖 2021 至今（单只约 1200+ 行），
+# 给一个足够大的上限让 _load_local_daily_bars 不做截断，返回该标的完整历史。
+_DAY_FULL_HISTORY_LIMIT = 100_000
+
 
 def _get_cache_ttl(period: str) -> float:
     return _MINUTE_CACHE_TTL if period in _MINUTE_PERIODS else _DAILY_CACHE_TTL
@@ -907,9 +911,9 @@ _kline_inflight_lock = RLock()
 _KLINE_INFLIGHT_WAIT_SECONDS = 30.0
 
 
-def _fetch_bars_single_flight(code: str, period: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
+def _fetch_bars_single_flight(code: str, period: str, days: int, full_history: bool = False) -> Tuple[Optional[pd.DataFrame], str]:
     """拉取并缓存某个周期的 K 线；并发同 key 时只有一个请求真正打上游。"""
-    cache_key = f"kline:{code}:{period}"
+    cache_key = f"kline:{code}:{period}{'_full' if (full_history is True and period == 'day') else ''}"
     with _kline_inflight_lock:
         event = _kline_inflight.get(cache_key)
         is_leader = event is None
@@ -958,6 +962,10 @@ def get_multi_period_kline(
     ),
     with_annotations: bool = Query(True, description="是否注入历史 AI 分析分值节点"),
     fast: bool = Query(False, description="快速模式：跳过实时行情、筹码与历史注释，优先首屏渲染"),
+    full_history: bool = Query(
+        False,
+        description="日线返回本地 stock_daily 的完整历史（2021 至今），忽略 365 天上限与 180 根截断；仅 day 生效，走独立缓存键",
+    ),
 ) -> MultiPeriodKLineResponse:
     from data_provider.base import canonical_stock_code
     code = canonical_stock_code(stock_code)
@@ -996,7 +1004,11 @@ def get_multi_period_kline(
             rt_quote = None
 
     for period in requested_periods:
-        cache_key = f"kline:{code}:{period}"
+        # 日线全量历史走独立缓存键，避免与默认 365 天结果互相覆盖。
+        # 用 `is True` 严格判断：直接调用端点函数时未传的 Query 参数会拿到
+        # Query 对象本身（truthy），普通 bool() 会误判为开启全量。
+        want_full_day = bool(full_history is True and period == "day" and not is_index)
+        cache_key = f"kline:{code}:{period}{'_full' if want_full_day else ''}"
         cached_df = _cache_get(cache_key)
         df: Optional[pd.DataFrame] = None
         source = "cache"
@@ -1007,8 +1019,17 @@ def get_multi_period_kline(
             source = "cache"
         else:
             days = _PERIOD_DAYS.get(period, 365)
+            if want_full_day:
+                # 全量历史：直接读本地 stock_daily（2021 至今），不限 365 天、不截断。
+                # stock_daily 是当前最完整来源，无需再用 warehouse 回刷覆盖（避免把 5 年
+                # 历史缩成 warehouse 的 1.5 年）；stock_daily 缺失该标的时再回退仓库通道。
+                df = _load_local_daily_bars(code, _DAY_FULL_HISTORY_LIMIT)
+                source = "local_sqlite_full" if df is not None and not df.empty else "error"
+                if df is not None and not df.empty:
+                    df = _enrich_df_with_indicators(df)
+                    _cache_set(cache_key, df)
             # 指数不走个股日线落库表（stock_daily 里没有指数序列），直接打指数通道
-            if fast and period == "day" and _cn_index_symbol(code) is None:
+            elif fast and period == "day" and _cn_index_symbol(code) is None:
                 df = _load_local_daily_bars(code, max(240, days))
                 source = "local_sqlite" if df is not None and not df.empty else "error"
                 if df is not None and not df.empty:
@@ -1017,7 +1038,7 @@ def get_multi_period_kline(
                     _schedule_fast_daily_refresh(code, days)
             if df is None or df.empty:
                 # 并发同 key 只让一个请求打上游，避免首屏 K 线风暴占满线程池
-                df, source = _fetch_bars_single_flight(code, period, days)
+                df, source = _fetch_bars_single_flight(code, period, days, full_history=want_full_day)
 
         if df is None or df.empty:
             period_results.append(KLinePeriodData(
@@ -1060,7 +1081,8 @@ def get_multi_period_kline(
                 df = _enrich_df_with_indicators(df)
 
         is_minute = period in _MINUTE_PERIODS
-        if fast and len(df) > 0:
+        # 全量历史不截断；其余快速模式仍按原上限裁剪，保持首屏载荷稳定
+        if fast and len(df) > 0 and not want_full_day:
             df = df.tail(240 if is_minute else 180).copy()
         bars = _df_to_bars(df, report_map if with_annotations else None, is_minute=is_minute)
         tech_score = _compute_technical_score(df)

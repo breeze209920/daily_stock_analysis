@@ -85,11 +85,13 @@ describe('StockKLineDrawer', () => {
         periods: ['1min', 'day'],
         withAnnotations: false,
         fast: true,
+        fullHistory: true,
       });
       expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', {
         periods: ['1min', 'day'],
         withAnnotations: true,
         fast: false,
+        fullHistory: true,
       });
     });
     expect(screen.getByText('贵州茅台 (600519) 走势分析')).toBeInTheDocument();

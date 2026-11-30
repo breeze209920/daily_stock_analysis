@@ -103,7 +103,9 @@ export function buildVolumeData(
 
 export const INTRADAY_FULL_RANGE = { from: -0.5, to: 240.5 } as const;
 
-const PREDICTION_VISIBLE_HISTORY_BARS = 45;
+// 预测模式下默认可视的历史根数。取足够大的值（大于单只股票 5 年约 1200 根），
+// 让首屏直接铺满本地 stock_daily 的全量历史（2021 至今），用户仍可用滚轮缩放细看。
+const PREDICTION_VISIBLE_HISTORY_BARS = 1500;
 
 export function getPredictionDefaultVisibleRange(historicalCount: number, predictedCount: number) {
   return {

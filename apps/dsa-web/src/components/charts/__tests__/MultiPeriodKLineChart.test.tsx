@@ -240,7 +240,7 @@ describe('MultiPeriodKLineChart', () => {
     );
     await flush();
 
-    expect(mainChart.timeScale().setVisibleLogicalRange).toHaveBeenCalledWith({ from: 15, to: 68 });
+    expect(mainChart.timeScale().setVisibleLogicalRange).toHaveBeenCalledWith({ from: 0, to: 68 });
 
     mainChart.timeScale().setVisibleLogicalRange.mockClear();
     rerender(
@@ -254,7 +254,7 @@ describe('MultiPeriodKLineChart', () => {
     );
     await flush();
 
-    expect(mainChart.timeScale().setVisibleLogicalRange).toHaveBeenCalledWith({ from: 15, to: 68 });
+    expect(mainChart.timeScale().setVisibleLogicalRange).toHaveBeenCalledWith({ from: 0, to: 68 });
   });
 
   it('分时(1min)渲染面积图+均价线+基准线，T0开启时显示监控雷达', async () => {

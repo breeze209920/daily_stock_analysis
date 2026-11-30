@@ -101,20 +101,6 @@ const STOCK_BAR_TABS: { key: StockBarTab; label: string; dot: string; Icon: Reac
   { key: 'news', label: '资讯信号', dot: 'bg-sky-400', Icon: Newspaper },
 ];
 
-/**
- * 大盘复盘卡（`stockCode === 'MARKET'`）允许置顶展示的页签。
- *
- * 「全部」是总览页，「资讯信号」是市场级信息流（全球资讯 → 个股影响权重），
- * 这两处放大盘复盘卡与页签语义一致；指定筛选 / 今日推荐 / 持仓 / 大佬动向 /
- * 高·中·低价值 / 待评估都属于个股语义页签，大盘卡放在那里只会挤占列表。
- */
-const MARKET_CARD_TABS: ReadonlySet<StockBarTab> = new Set<StockBarTab>(['all', 'news']);
-
-/** 当前页签是否属于「市场级页签」（决定大盘复盘卡是否渲染）。 */
-function isMarketTab(tab: StockBarTab): boolean {
-  return MARKET_CARD_TABS.has(tab);
-}
-
 /** 个股栏排序模式：LC（预LC）/ 价值 / 引擎 / 预测涨幅 / 最近分析 / 代码 */
 type StockBarSortMode = 'lc' | 'value' | 'engine' | 'pct' | 'recent' | 'code';
 
@@ -263,10 +249,10 @@ interface StockBarProps {
 
 /**
  * 个股栏组件：以股票维度展示历史分析记录，每只股票只显示一条。
- * 大盘复盘可作为 MARKET 项参与展示，并按最近分析时间排序。
+ * 大盘复盘不再进个股栏（只保留主页页眉入口），`MARKET` 条目会在这里被剔除。
  */
 export const StockBar: React.FC<StockBarProps> = ({
-  items,
+  items: rawItems,
   isLoading,
   selectedStockCode,
   selectedRecordId,
@@ -285,6 +271,16 @@ export const StockBar: React.FC<StockBarProps> = ({
 }) => {
   const { t } = useUiLanguage();
   const isMarketReview = useCallback((code: string) => code === 'MARKET', []);
+  /**
+   * 大盘复盘不再进个股栏（只保留主页页眉入口）。
+   *
+   * 只在渲染层剔除卡片不够：当前查看的大盘条目仍会以吸顶卡出现，
+   * 待评估等分组也可能把它带进来。这里从数据源直接过滤，保证侧栏只剩个股。
+   */
+  const items = useMemo(
+    () => rawItems.filter((item) => !isMarketReview(item.stockCode || '')),
+    [rawItems, isMarketReview],
+  );
   const [lockedDetails, setLockedDetails] = useState<Map<string, LockedStock>>(new Map());
   // 持仓台账的代码同样可能以不同写法录入；查找统一走规范码索引。
   const lockedByCode = useMemo(
@@ -1779,7 +1775,6 @@ export const StockBar: React.FC<StockBarProps> = ({
       .map((signal) => lookupStockCode(youziItemByCode, signal.code))
       .filter((it): it is StockBarItemType => Boolean(it));
     return {
-      market: dropViewed(sortedItems.filter((item) => isMarketReview(item.stockCode))),
       all: dropViewed(nonMarket),
       holdingsTab: dropViewed(categoryFilteredHoldingBarItems),
       // 持仓面板与页签列表用同一批票：选中分类后不再出现「页签只数当前分类、
@@ -1794,7 +1789,6 @@ export const StockBar: React.FC<StockBarProps> = ({
   }, [
     hoistViewed,
     viewedBarItem,
-    sortedItems,
     categoryFilteredItems,
     categoryFilteredHoldingBarItems,
     tierSegments,
@@ -1802,10 +1796,6 @@ export const StockBar: React.FC<StockBarProps> = ({
     youziItemByCode,
     isMarketReview,
   ]);
-
-  // 大盘复盘卡只在市场级页签（「全部」/「资讯信号」）置顶展示；
-  // 其余页签是个股语义，不渲染，避免挤占列表。
-  const marketTabCards = isMarketTab(effectiveTab) ? listViews.market.map(renderBarItem) : null;
 
   /**
    * 「自选列表可见行」预热（2026-10-16 用户要求）：
@@ -2081,8 +2071,6 @@ export const StockBar: React.FC<StockBarProps> = ({
                   {/* 全部个股选项卡 — 按分组渲染 + 顶部信号摘要 */}
                   {effectiveTab === 'all' && (
                     <div role="tabpanel" id="stock-bar-panel-all" aria-labelledby="stock-bar-tab-all" className="space-y-3">
-                      {/* 大盘复盘置顶：市场级页签（全部 / 资讯信号）才展示 */}
-                      {marketTabCards}
                       {/* 预测信号摘要条 */}
                       {(groupSignalSummary.all.buyWindows > 0 || groupSignalSummary.all.t0Signals > 0 || groupSignalSummary.all.stopWarnings > 0) && (
                         <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-primary/20 bg-primary/[0.04] px-2.5 py-1.5 text-[10px] leading-none">
@@ -2536,10 +2524,10 @@ export const StockBar: React.FC<StockBarProps> = ({
                   aria-labelledby="stock-bar-tab-news"
                   className="space-y-3"
                 >
-                  {/* 大盘复盘置顶：资讯信号属市场级信息流，与大盘复盘同源。
-                      面板用 space-y-3（与「全部」页签同一节奏）：卡片间与「卡片 → 资讯列表」都是 12px；
-                      没有大盘卡时这里只有资讯列表一个子元素，不会产生额外留白。 */}
-                  {marketTabCards}
+                  {/*
+                    大盘复盘不再进个股栏：这里只保留资讯列表。
+                    面板用 space-y-3（与「全部」页签同一节奏），没有大盘卡时不会产生额外留白。
+                  */}
                   <NewsSignalList
                     stocks={newsStocks}
                     meta={newsMeta}

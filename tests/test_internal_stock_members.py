@@ -121,3 +121,51 @@ def test_stock_member_bridge_lists_and_resets_registered_users(
     with StockPlatformDatabase.get_instance().session() as session:
         attempt = session.query(PlatformLoginAttempt).first()
         assert attempt is None
+
+
+def test_stock_member_bridge_updates_max_sessions(
+    stock_member_client: TestClient,
+) -> None:
+    users = PlatformUserService()
+    admin = users.bootstrap(username="stockadmin", password="password123")
+    member = users.create_user(
+        actor=admin,
+        username="stockmember",
+        password="oldpassword123",
+        role="viewer",
+        display_name="Stock Member",
+    )
+    headers = {internal_stock_members.BRIDGE_TOKEN_HEADER: BRIDGE_TOKEN}
+    url = f"/api/v1/internal/platform/users/{int(member.id)}/max-sessions"
+
+    response = stock_member_client.patch(url, headers=headers, json={"max_sessions": 3})
+    assert response.status_code == 200
+    assert response.json() == {"user_id": int(member.id), "max_sessions": 3}
+
+    rows = stock_member_client.get(
+        "/api/v1/internal/platform/users",
+        headers=headers,
+    ).json()
+    member_row = next(item for item in rows if item["id"] == int(member.id))
+    assert member_row["max_sessions"] == 3
+
+    from api.v1.endpoints.platform_auth import _account_max_sessions
+
+    refreshed = users.get_user(int(member.id))
+    assert refreshed is not None
+    assert _account_max_sessions(refreshed) == 3
+
+    response = stock_member_client.patch(url, headers=headers, json={"max_sessions": 20})
+    assert response.status_code == 200
+    assert response.json()["max_sessions"] == 20
+
+    response = stock_member_client.patch(url, headers=headers, json={"max_sessions": 21})
+    assert response.status_code == 400
+    assert response.json()["detail"]["error"] == "invalid_max_sessions"
+
+    response = stock_member_client.patch(
+        "/api/v1/internal/platform/users/999999/max-sessions",
+        headers=headers,
+        json={"max_sessions": 2},
+    )
+    assert response.status_code == 404

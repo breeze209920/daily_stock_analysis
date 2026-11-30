@@ -241,7 +241,8 @@ def test_forecast_reuses_precomputed_engine_signal() -> None:
     assert "动作 买入" not in body["ai_judgment"]
 
 
-def test_forecast_falls_back_to_deterministic() -> None:
+def test_forecast_does_not_fall_back_when_kronos_unavailable() -> None:
+    """默认口径为 Kronos 时，依赖缺失必须直接失败，不得静默改用本地引擎。"""
     if create_app is None:  # pragma: no cover
         return
     app = create_app()
@@ -252,6 +253,59 @@ def test_forecast_falls_back_to_deterministic() -> None:
             "src.services.kronos.service.forecast_service.forecast_klines",
             return_value=_missing_dep_error(),
         ),
+        patch(
+            "src.services.kronos.deterministic.deterministic_forecast",
+            side_effect=AssertionError("严格 Kronos 口径不得降级到本地引擎"),
+        ) as deterministic,
+    ):
+        resp = client.post("/api/v1/analysis/forecast", json={
+            "stock_code": "600519",
+            "lookback": 120,
+            "pred_len": 5,
+        })
+    deterministic.assert_not_called()
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["success"] is False
+    assert "requirements-ml" in body["error"]
+
+
+def test_forecast_kronos_error_is_preserved() -> None:
+    if create_app is None:  # pragma: no cover
+        return
+    app = create_app()
+    client = TestClient(app)
+
+    with (
+        patch(
+            "src.services.kronos.service.forecast_service.forecast_klines",
+            return_value={"success": False, "stock_code": "600519", "error": "无法获取历史数据"},
+        ),
+        patch(
+            "src.services.kronos.deterministic.deterministic_forecast",
+            side_effect=AssertionError("严格 Kronos 口径不得降级到本地引擎"),
+        ),
+    ):
+        resp = client.post("/api/v1/analysis/forecast", json={"stock_code": "600519"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is False
+    assert "无法获取历史数据" in body["error"]
+
+
+def test_forecast_engine_mode_uses_deterministic(monkeypatch: pytest.MonkeyPatch) -> None:
+    """系统设置选择 engine 时，详情页直接走本地引擎，不触发 Kronos。"""
+    if create_app is None:  # pragma: no cover
+        return
+    monkeypatch.setenv("FORECAST_ENGINE_MODE", "engine")
+    app = create_app()
+    client = TestClient(app)
+
+    with (
+        patch(
+            "src.services.kronos.service.forecast_service.forecast_klines",
+            side_effect=AssertionError("engine 口径不应触发 Kronos 推理"),
+        ) as infer,
         patch(
             "src.services.kronos.deterministic.deterministic_forecast",
             return_value=_sample_deterministic_result(),
@@ -262,43 +316,16 @@ def test_forecast_falls_back_to_deterministic() -> None:
             "lookback": 120,
             "pred_len": 5,
         })
+    infer.assert_not_called()
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["success"] is True
     assert body["model_type"] == "engine-v3"
     assert body["engine_tier"] == "engine"
-    assert "requirements-ml" in body["degraded_reason"]
-    assert body["summary"]["last_close"] == 100.5
-    assert body["predicted_data"][0]["reliable_horizon"] is True
-    # 降级文案透传（LLM 不可用时不被覆盖为空）
-    assert "降级" in body["ai_judgment"]
-
-
-def test_forecast_fallback_failure_preserves_error() -> None:
-    if create_app is None:  # pragma: no cover
-        return
-    app = create_app()
-    client = TestClient(app)
-
-    with (
-        patch(
-            "src.services.kronos.service.forecast_service.forecast_klines",
-            return_value=_missing_dep_error(),
-        ),
-        patch(
-            "src.services.kronos.deterministic.deterministic_forecast",
-            return_value={"success": False, "stock_code": "600519", "error": "无法获取历史数据"},
-        ),
-    ):
-        resp = client.post("/api/v1/analysis/forecast", json={"stock_code": "600519"})
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["success"] is False
-    assert "无法获取历史数据" in body["error"]
 
 
 def test_forecast_fast_only_skips_kronos_inference() -> None:
-    """浏览态（fast_only）不得触发 Kronos 推理，也不得进 LLM 判定。
+    """浏览态（fast_only）不得触发 Kronos 推理，也不得静默改用引擎口径。
 
     回归：接口此前没有 fast_only 字段，前端传的 fast_only 被 Pydantic 静默忽略，
     浏览态同样跑全量推理 + 首次模型加载，弱机器或并发分析时面板必报
@@ -316,8 +343,8 @@ def test_forecast_fast_only_skips_kronos_inference() -> None:
         ) as infer,
         patch(
             "src.services.kronos.deterministic.deterministic_forecast",
-            return_value=_sample_deterministic_result(),
-        ),
+            side_effect=AssertionError("Kronos 口径下 fast_only 不得降级引擎"),
+        ) as deterministic,
         patch(
             "api.v1.endpoints.analysis._generate_ai_judgment",
             side_effect=AssertionError("浏览态不应进 LLM 判定"),
@@ -330,19 +357,17 @@ def test_forecast_fast_only_skips_kronos_inference() -> None:
             "fast_only": True,
         })
     infer.assert_not_called()
+    deterministic.assert_not_called()
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["success"] is True
-    assert body["model_type"] == "engine-v3"
-    assert body["engine_tier"] == "engine"
-    # 主动跳过 ≠ 缺依赖：不能把「Kronos 模型依赖缺失」的降级文案当结论透给用户
-    assert "Kronos 模型依赖缺失" not in (body["ai_judgment"] or "")
-    assert "浏览态" in (body["ai_judgment"] or "")
-    assert "requirements-ml" not in (body.get("degraded_reason") or "")
+    assert body["success"] is False
+    assert "浏览态快速预览已跳过" in body["error"]
 
 
 @pytest.mark.network
-def test_forecast_ai_judgment_generated_via_analyzer_backend() -> None:
+def test_forecast_ai_judgment_generated_via_analyzer_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """回归：AI 综合趋势判定通过 GeminiAnalyzer 后端生成（修复 create_generation_backend 缺 config 参数）。
 
     此前 `create_generation_backend(get_config())` 参数错位（config 传入 backend_id，
@@ -351,6 +376,7 @@ def test_forecast_ai_judgment_generated_via_analyzer_backend() -> None:
     """
     if create_app is None:  # pragma: no cover
         return
+    monkeypatch.setenv("FORECAST_ENGINE_MODE", "engine")
     app = create_app()
     client = TestClient(app)
 
