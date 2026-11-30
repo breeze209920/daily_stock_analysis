@@ -1,6 +1,17 @@
 # -*- coding: utf-8 -*-
 """
 Shared stock code utilities.
+
+层级约定（审计 M10）：
+
+- 本模块（``normalize_code``/``is_code_like``）是**服务层唯一标准入口**：
+  先验证交易所与代码的一致性再剥离前后缀，无效输入返回 ``None``。
+- ``data_provider.base`` 只提供底层原语（``canonical_stock_code``/
+  ``is_bse_code``）与数据源层的**格式剥离器** ``normalize_stock_code``
+  （盲剥离、无效输入原样透传、HK 码输出带前缀形式）。
+- 两者语义差异（无效输入、SH/SZ 错配拒绝、HK 规范形式）已固化为行为
+  对比基线：``tests/test_stock_code_normalization_compare.py``。
+  迁移调用方前必须明确需要哪种语义，不得假设两者可互换。
 """
 
 from __future__ import annotations

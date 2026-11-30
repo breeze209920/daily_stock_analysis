@@ -256,6 +256,14 @@ def normalize_stock_code(stock_code: str) -> str:
     """
     Normalize stock code by stripping exchange prefixes/suffixes.
 
+    层级定位（审计 M10）：本函数是**数据源层的格式剥离原语**，不是服务层
+    标准入口——它盲剥离前缀/后缀（只校验位数，不校验交易所与代码一致性，
+    如 SH000001 会被剥成 000001），无效输入原样透传，HK 码输出带前缀形式。
+    服务层需要"校验 + 规范化"语义时请用
+    ``src/services/stock_code_utils.normalize_code``（无效输入返回 None、
+    HK 码输出 5 位裸数字）。两者差异基线见
+    ``tests/test_stock_code_normalization_compare.py``，不可假设可互换。
+
     Accepted formats and their normalized results:
     - '600519'      -> '600519'   (already clean)
     - 'SH600519'    -> '600519'   (strip SH prefix)
