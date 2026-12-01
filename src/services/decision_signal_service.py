@@ -558,13 +558,13 @@ class DecisionSignalService:
         if value.tzinfo is not None:
             return to_utc_naive_datetime(value)
 
-        local_tz = datetime.now().astimezone().tzinfo
-        if local_tz is None or local_tz.utcoffset(value) is None:
-            return to_utc_naive_datetime(value)
-
         try:
-            return value.replace(tzinfo=local_tz).astimezone(timezone.utc).replace(tzinfo=None)
-        except (OverflowError, OSError):
+            # 上游移植（2026-12-01 D6b，#2595）：naive 历史时间戳是服务器本地
+            # 时间。用"报告时刻的 UTC 偏移"换算——原实现取**当前**时刻的
+            # tzinfo（value.replace(tzinfo=local_tz)），跨夏令时边界会把历史
+            # 信号的 created_at 平移 1 小时。
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        except (OverflowError, OSError, ValueError):
             return to_utc_naive_datetime(value)
 
     def _invalidate_history_backfill_if_superseded(self, signal_id: int) -> None:
