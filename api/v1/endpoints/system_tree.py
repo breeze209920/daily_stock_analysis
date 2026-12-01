@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -109,13 +110,7 @@ def _load_deploy_info() -> Dict[str, Any]:
         return {}
 
 
-@router.get("", response_model=SystemTreeResponse, tags=["System"])
-@router.get("/", response_model=SystemTreeResponse, include_in_schema=False)
-async def system_tree(
-    path: str = Query("", description="相对项目根的子目录，如 src/services"),
-    hash: bool = Query(False, description="是否计算文件 md5（供本地核对一致性）"),
-    limit: int = Query(500, ge=1, le=2000, description="单目录最多返回条目数"),
-) -> SystemTreeResponse:
+def _build_system_tree(path: str, with_hash: bool, limit: int) -> SystemTreeResponse:
     target = _safe_resolve(path)
     if target is None:
         raise HTTPException(status_code=400, detail={"error": "invalid_path", "message": "路径越出项目根目录"})
@@ -147,7 +142,7 @@ async def system_tree(
             path=rel,
             size=size,
             mtime=_mtime(child),
-            md5=(None if is_dir else _md5(child)) if hash else None,
+            md5=(None if is_dir else _md5(child)) if with_hash else None,
         ))
         if len(entries) >= limit:
             break
@@ -158,3 +153,17 @@ async def system_tree(
         version=_load_deploy_info(),
         entries=entries,
     )
+
+
+@router.get("", response_model=SystemTreeResponse, tags=["System"])
+@router.get("/", response_model=SystemTreeResponse, include_in_schema=False)
+async def system_tree(
+    path: str = Query("", description="相对项目根的子目录，如 src/services"),
+    hash: bool = Query(False, description="是否计算文件 md5（供本地核对一致性）"),
+    limit: int = Query(500, ge=1, le=2000, description="单目录最多返回条目数"),
+) -> SystemTreeResponse:
+    # 全局核查 2026-12-01 P3：hash=1 时对单目录最多 2000 个文件逐个同步
+    # 分块读全量计算 md5——大目录下事件循环冻数秒至数十秒（部署核对场景
+    # 正是大目录 + hash=1）。整个构建过程（枚举 + stat + md5）丢线程池，
+    # HTTPException 会正常透传回事件循环由 FastAPI 处理。
+    return await asyncio.to_thread(_build_system_tree, path, hash, limit)

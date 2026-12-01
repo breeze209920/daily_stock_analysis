@@ -706,7 +706,10 @@ async def platform_membership_notice(
             status_code=401,
             detail={"error": "unauthorized", "message": "Valid platform session required"},
         )
-    return _load_membership_notice()
+    # 全局核查 2026-12-01 P2：_load_published_notice 里是同步 httpx.Client
+    # （timeout=6.0）远程拉取——本端点被前端轮询，授权中心不可达时每次轮询
+    # 都把事件循环冻 6s。与 heartbeat 端点同款，整体丢线程池执行。
+    return await asyncio.to_thread(_load_membership_notice)
 
 
 @router.get("/authorization-notice", response_model=PlatformMembershipNoticeResponse)
@@ -719,7 +722,8 @@ async def platform_authorization_notice(
             status_code=401,
             detail={"error": "unauthorized", "message": "Valid platform session required"},
         )
-    return _load_authorization_notice()
+    # 全局核查 2026-12-01 P2：同 membership 端点——同步 httpx 轮询阻塞事件循环。
+    return await asyncio.to_thread(_load_authorization_notice)
 
 
 @router.get("/authorization", response_model=PlatformAuthorizationDetailResponse)
@@ -1374,8 +1378,9 @@ async def platform_upload_contacts(request: Request) -> dict:
     if not cleaned:
         return {"inserted": 0, "updated": 0, "skipped": len(items)}
 
-    from src.stock_platform.database import StockPlatformDatabase
     from sqlalchemy import or_
+
+    from src.stock_platform.database import StockPlatformDatabase
 
     db = StockPlatformDatabase.get_instance()
     inserted = 0
