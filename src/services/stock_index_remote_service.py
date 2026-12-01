@@ -15,6 +15,8 @@ from typing import Any, Optional
 
 import requests
 
+from data_provider.realtime_types import CircuitBreaker
+
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -29,9 +31,16 @@ DEFAULT_STOCK_INDEX_REMOTE_MAX_FAILURES = 3
 SUPPORTED_STOCK_INDEX_MARKETS = {"CN", "HK", "US", "BSE", "JP", "KR"}
 
 _REMOTE_REFRESH_LOCK = Lock()
-_REMOTE_FAILURE_LOCK = Lock()
-_REMOTE_CONSECUTIVE_FAILURES = 0
-_REMOTE_SUPPRESS_UNTIL = 0.0
+
+# 全局核查 2026-12-01 R2：熔断状态收敛到共享 CircuitBreaker（原为模块级
+# 计数 + 抑制时间戳）。语义差异：冷却到期后进入半开、放行单次探测（原版
+# 清零直接放行），并带指数退避（48h → 最长 ×4）。ttl_hours 决定冷却时长，
+# 与原口径一致（settings_from_config 固定 DEFAULT_TTL_HOURS）。
+_REMOTE_CIRCUIT_SOURCE = "stock-index-remote"
+_REMOTE_CIRCUIT_BREAKER = CircuitBreaker(
+    failure_threshold=DEFAULT_STOCK_INDEX_REMOTE_MAX_FAILURES,
+    cooldown_seconds=float(max(DEFAULT_STOCK_INDEX_REMOTE_TTL_HOURS, 1)) * 3600.0,
+)
 
 
 @dataclass(frozen=True)
@@ -181,31 +190,19 @@ def _clear_backend_stock_index_cache() -> None:
 
 
 def _reset_remote_failure_state() -> None:
-    global _REMOTE_CONSECUTIVE_FAILURES, _REMOTE_SUPPRESS_UNTIL
-    with _REMOTE_FAILURE_LOCK:
-        _REMOTE_CONSECUTIVE_FAILURES = 0
-        _REMOTE_SUPPRESS_UNTIL = 0.0
+    _REMOTE_CIRCUIT_BREAKER.reset(_REMOTE_CIRCUIT_SOURCE)
 
 
 def _remote_refresh_suppressed(now: float) -> bool:
-    global _REMOTE_CONSECUTIVE_FAILURES, _REMOTE_SUPPRESS_UNTIL
-    with _REMOTE_FAILURE_LOCK:
-        if _REMOTE_CONSECUTIVE_FAILURES < DEFAULT_STOCK_INDEX_REMOTE_MAX_FAILURES:
-            return False
-        if now < _REMOTE_SUPPRESS_UNTIL:
-            return True
-        _REMOTE_CONSECUTIVE_FAILURES = 0
-        _REMOTE_SUPPRESS_UNTIL = 0.0
-        return False
+    # ``now`` 参数保留以兼容既有调用形状；判定与计时由共享熔断器内部完成
+    return not _REMOTE_CIRCUIT_BREAKER.is_available(_REMOTE_CIRCUIT_SOURCE)
 
 
 def _record_remote_failure(now: float, ttl_hours: int) -> int:
-    global _REMOTE_CONSECUTIVE_FAILURES, _REMOTE_SUPPRESS_UNTIL
-    with _REMOTE_FAILURE_LOCK:
-        _REMOTE_CONSECUTIVE_FAILURES += 1
-        if _REMOTE_CONSECUTIVE_FAILURES >= DEFAULT_STOCK_INDEX_REMOTE_MAX_FAILURES:
-            _REMOTE_SUPPRESS_UNTIL = now + max(ttl_hours, 1) * 3600
-        return _REMOTE_CONSECUTIVE_FAILURES
+    # ``ttl_hours`` 已在共享熔断器构造时固化为冷却时长；返回累计失败数供日志
+    _REMOTE_CIRCUIT_BREAKER.record_failure(_REMOTE_CIRCUIT_SOURCE)
+    snapshot = _REMOTE_CIRCUIT_BREAKER.get_snapshot().get(_REMOTE_CIRCUIT_SOURCE) or {}
+    return int(snapshot.get("failures", 0))
 
 
 def refresh_remote_stock_index_cache(settings: RemoteStockIndexSettings) -> RemoteStockIndexResult:

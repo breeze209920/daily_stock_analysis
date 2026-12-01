@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from data_provider.realtime_types import CircuitBreaker
 from src.services import stock_index_remote_service as service
 
 
@@ -137,15 +138,25 @@ def test_refresh_remote_stock_index_cache_suppresses_after_repeated_failures(tmp
 
 
 def test_refresh_remote_stock_index_cache_retries_after_failure_window(tmp_path: Path) -> None:
+    """冷却窗口过后应重新尝试刷新（R2：熔断收敛到共享 CircuitBreaker，
+    计时随其内部时钟——测试改用注入时钟的实例控制窗口）。"""
     cache_path = tmp_path / "stocks.index.json"
     settings = service.RemoteStockIndexSettings(cache_path=cache_path, ttl_hours=1)
 
-    with patch.object(service.time, "time", return_value=1_000.0), \
+    clock = {"now": 1_000.0}
+    breaker = CircuitBreaker(
+        failure_threshold=service.DEFAULT_STOCK_INDEX_REMOTE_MAX_FAILURES,
+        cooldown_seconds=3600.0,
+        clock=lambda: clock["now"],
+    )
+
+    with patch.object(service, "_REMOTE_CIRCUIT_BREAKER", breaker), \
          patch.object(service.requests, "get", side_effect=TimeoutError("timeout")):
         for _ in range(service.DEFAULT_STOCK_INDEX_REMOTE_MAX_FAILURES):
             service.refresh_remote_stock_index_cache(settings)
 
-    with patch.object(service.time, "time", return_value=4_601.0), \
+    clock["now"] = 4_601.0
+    with patch.object(service, "_REMOTE_CIRCUIT_BREAKER", breaker), \
          patch.object(service.requests, "get", return_value=_response(_stock_index_payload())) as get:
         result = service.refresh_remote_stock_index_cache(settings)
 

@@ -33,6 +33,7 @@ from tenacity import (
 )
 
 from data_provider.base import is_bse_code
+from data_provider.realtime_types import CircuitBreaker
 from data_provider.us_index_mapping import is_us_index_code
 from src.config import (
     NEWS_STRATEGY_WINDOWS,
@@ -1255,49 +1256,37 @@ class MiniMaxSearchProvider(BaseSearchProvider):
 
     API_ENDPOINT = "https://api.minimaxi.com/v1/coding_plan/search"
 
-    # Circuit-breaker settings
+    # Circuit-breaker settings（全局核查 2026-12-01 R2：原为内嵌简易计数，
+    # 现接入共享 CircuitBreaker——获得半开单探测与指数退避，消除语义漂移）
     _CB_FAILURE_THRESHOLD = 3
     _CB_COOLDOWN_SECONDS = 300  # 5 minutes
+    _CB_SOURCE = "minimax-search"
 
     def __init__(self, api_keys: List[str]):
         super().__init__(api_keys, "MiniMax")
-        # Circuit breaker state
-        self._consecutive_failures = 0
-        self._circuit_open_until: float = 0.0
+        self._circuit_breaker = CircuitBreaker(
+            failure_threshold=self._CB_FAILURE_THRESHOLD,
+            cooldown_seconds=self._CB_COOLDOWN_SECONDS,
+        )
 
     @property
     def is_available(self) -> bool:
         """Check availability considering circuit breaker state."""
-        with self._state_lock:
-            if not self._api_keys:
-                return False
-            if self._consecutive_failures >= self._CB_FAILURE_THRESHOLD:
-                if time.time() < self._circuit_open_until:
-                    return False
-                # Cooldown expired -> half-open, allow one probe
-            return True
+        if not self._api_keys:
+            return False
+        return self._circuit_breaker.is_available(self._CB_SOURCE)
 
     def _record_success(self, key: str) -> None:
         with self._state_lock:
             super()._record_success(key)
             # Reset circuit breaker on success
-            self._consecutive_failures = 0
-            self._circuit_open_until = 0.0
+            self._circuit_breaker.record_success(self._CB_SOURCE)
 
     def _record_error(self, key: str) -> None:
-        warning_message = None
         with self._state_lock:
             super()._record_error(key)
-            self._consecutive_failures += 1
-            if self._consecutive_failures >= self._CB_FAILURE_THRESHOLD:
-                self._circuit_open_until = time.time() + self._CB_COOLDOWN_SECONDS
-                warning_message = (
-                    f"[MiniMax] Circuit breaker OPEN – "
-                    f"{self._consecutive_failures} consecutive failures, "
-                    f"cooldown {self._CB_COOLDOWN_SECONDS}s"
-                )
-        if warning_message:
-            logger.warning(warning_message)
+            # 连续失败达到阈值时由共享熔断器记日志并进入熔断（半开探测严格单发）
+            self._circuit_breaker.record_failure(self._CB_SOURCE)
 
     # ------------------------------------------------------------------
     # Time-range helpers

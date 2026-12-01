@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from threading import RLock
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -318,11 +318,15 @@ class CircuitBreaker:
         failure_threshold: int = 3,       # 连续失败次数阈值
         cooldown_seconds: float = 300.0,  # 冷却时间（秒），默认5分钟
         half_open_max_calls: int = 1,     # 半开状态最大尝试次数
-        state_file: Optional[str] = None  # 可选：把熔断状态持久化到该文件，跨进程重启保留
+        state_file: Optional[str] = None,  # 可选：把熔断状态持久化到该文件，跨进程重启保留
+        clock: Optional[Callable[[], float]] = None,  # 可选：注入时钟（测试用）；默认墙钟
     ):
         self.failure_threshold = failure_threshold
         self.cooldown_seconds = cooldown_seconds
         self.half_open_max_calls = half_open_max_calls
+        # 全局核查 2026-12-01 R2：统一收敛共享熔断原语时吸收 monitor_agents
+        # 版的可注入时钟设计——持久化语义需要墙钟，故默认仍为 time.time()。
+        self._clock = clock if clock is not None else time.time
 
         # 各数据源状态 {source_name: {state, failures, last_failure_time, half_open_calls}}
         self._states: Dict[str, Dict[str, Any]] = {}
@@ -373,7 +377,7 @@ class CircuitBreaker:
         if not isinstance(payload, dict):
             return
 
-        now = time.time()
+        now = self._clock()
         restored = 0
         for source, info in payload.items():
             if not isinstance(info, dict):
@@ -439,7 +443,7 @@ class CircuitBreaker:
         with self._lock:
             self._ensure_state_loaded_locked()
             state = self._get_state_locked(source)
-            current_time = time.time()
+            current_time = self._clock()
 
             if state['state'] == self.CLOSED:
                 return True
@@ -489,7 +493,7 @@ class CircuitBreaker:
             if state['state'] == self.HALF_OPEN:
                 state['state'] = self.OPEN
                 state['half_open_calls'] = 0
-                state['last_failure_time'] = time.time()
+                state['last_failure_time'] = self._clock()
                 logger.info(f"[熔断器] {source} 半开探测结果不确定，重新进入冷却")
                 self._persist_state_locked()
 
@@ -515,7 +519,7 @@ class CircuitBreaker:
         with self._lock:
             self._ensure_state_loaded_locked()
             state = self._get_state_locked(source)
-            current_time = time.time()
+            current_time = self._clock()
 
             state['failures'] += 1
             state['last_failure_time'] = current_time
