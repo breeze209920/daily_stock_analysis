@@ -561,12 +561,18 @@ def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame
 
     for attempt in range(3):
         try:
-            from data_provider.base import DataFetcherManager
-            manager = DataFetcherManager()
-            end_date = datetime.now().strftime("%Y-%m-%d")
-            start_dt = datetime.now() - timedelta(days=int(days * _LOOKBACK_MULTIPLIER))
-            start_date = start_dt.strftime("%Y-%m-%d")
-            result = manager.get_daily_data(stock_code, start_date=start_date, end_date=end_date)
+            # 全局核查 2026-12-01 P4：原每请求（含每次重试）构造 DataFetcherManager，
+            # 实测 ~69ms/次纯 CPU；换用进程级复用池（与 trend_forecast/dividend
+            # 服务同款），重试共用同一实例。
+            from data_provider.base import acquire_data_manager, release_data_manager
+            manager = acquire_data_manager()
+            try:
+                end_date = datetime.now().strftime("%Y-%m-%d")
+                start_dt = datetime.now() - timedelta(days=int(days * _LOOKBACK_MULTIPLIER))
+                start_date = start_dt.strftime("%Y-%m-%d")
+                result = manager.get_daily_data(stock_code, start_date=start_date, end_date=end_date)
+            finally:
+                release_data_manager(manager)
             if isinstance(result, tuple):
                 df, src = result
                 source = src if src else getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
@@ -800,9 +806,13 @@ def _load_report_annotations(stock_code: str) -> Dict[str, Dict]:
 
 def _get_stock_name(stock_code: str) -> Optional[str]:
     try:
-        from data_provider.base import DataFetcherManager
-        mgr = DataFetcherManager()
-        return mgr.get_stock_name(stock_code)
+        # 全局核查 2026-12-01 P4：换复用池（同 _fetch_daily_bars）
+        from data_provider.base import acquire_data_manager, release_data_manager
+        mgr = acquire_data_manager()
+        try:
+            return mgr.get_stock_name(stock_code)
+        finally:
+            release_data_manager(mgr)
     except Exception as exc:  # 审计 H3：补降级留痕  # noqa: BLE001
         logger.debug("[KLine] 获取股票名称失败 %s: %s", stock_code, exc)
         return None
