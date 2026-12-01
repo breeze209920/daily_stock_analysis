@@ -4,20 +4,15 @@
 平台适配器模块
 ===================================
 
-包含各平台的 Webhook 处理和消息解析逻辑。
+仅包含 Stream 模式（WebSocket 长连接）适配器，无需公网 IP 与 Webhook 回调：
+- 钉钉 Stream（dingtalk_stream.py）
+- 飞书 Stream（feishu_stream.py）
 
-支持两种接入模式：
-1. Webhook 模式：需要公网 IP，配置回调 URL
-2. Stream 模式：无需公网 IP，通过 WebSocket 长连接（钉钉、飞书支持）
+历史注记（全局核查 2026-12-01 R1）：原 Webhook 回调模式（handler.py +
+platforms/dingtalk.py + platforms/base.py + WebhookResponse）从未被任何
+路由挂载（api/ 下 0 引用），已整体删除；Stream 适配器不继承原 BotPlatform
+基类，消息回推经 src/notification.py 的 sessionWebhook/Stream reply 实现。
 """
-
-from bot.platforms.base import BotPlatform
-from bot.platforms.dingtalk import DingtalkPlatform
-
-# 所有可用平台（Webhook 模式）
-ALL_PLATFORMS = {
-    'dingtalk': DingtalkPlatform,
-}
 
 # 钉钉 Stream 模式（可选）
 try:
@@ -62,9 +57,6 @@ except ImportError:
         return False
 
 __all__ = [
-    'BotPlatform',
-    'DingtalkPlatform',
-    'ALL_PLATFORMS',
     # 钉钉 Stream 模式
     'DingtalkStreamClient',
     'DingtalkStreamHandler',

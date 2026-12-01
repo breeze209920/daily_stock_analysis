@@ -7,14 +7,11 @@ flowchart TB
     subgraph Platforms [外部平台]
         FS[飞书]
         DT[钉钉]
-        WC[企业微信（开发中）]
-        TG[Telegram（开发中）]
         More[更多平台...]
     end
 
     subgraph BotModule [bot/ 模块]
-        WH[Webhook Server]
-        Adapters[平台适配器]
+        Stream[Stream 适配器]
         Dispatcher[命令分发器]
         Commands[命令处理器]
     end
@@ -25,24 +22,22 @@ flowchart TB
         NS[NotificationService]
     end
 
-    FS -->|POST /bot/feishu| WH
-    DT -->|POST /bot/dingtalk| WH
-    WC -->|POST /bot/wecom| WH
-    TG -->|POST /bot/telegram| WH
+    FS -->|WebSocket 长连接| Stream
+    DT -->|WebSocket 长连接| Stream
 
-    WH --> Adapters
-    Adapters -->|统一消息格式| Dispatcher
+    Stream -->|统一消息格式| Dispatcher
     Dispatcher --> Commands
     Commands --> AS
     Commands --> MA
     Commands --> NS
 ```
 
-> 上图是**设计目标**，不是当前实现。当前情况：只有钉钉有 Webhook 适配器与处理器
-> （`DingtalkPlatform` / `handle_dingtalk_webhook`）；飞书走 Stream 客户端
-> （`feishu_stream.py`）；企业微信、Telegram 没有适配器也没有处理器；
-> Discord 入站适配器已删除（只保留出站推送）。并且本仓库**没有**把 `/bot/*`
-> 路由挂进 FastAPI，需要由部署方自行挂载。现状表见 [bot-command_EN.md](bot-command_EN.md)。
+> 接入方式为 **Stream 模式（WebSocket 长连接）**，无需公网 IP、无需配置
+> Webhook 回调 URL：飞书（`feishu_stream.py`）、钉钉（`dingtalk_stream.py`）。
+> 历史注记（全局核查 2026-12-01 R1）：原 Webhook 回调模式（`handler.py`、
+> `platforms/dingtalk.py`、`platforms/base.py`、`WebhookResponse`）从未被
+> 路由挂载，已整体删除。企业微信、Telegram、Discord 入站均不支持
+> （Discord 仅出站推送，见 `docs/bot/discord-bot-config.md`）。
 
 
 
@@ -98,33 +93,13 @@ class BotResponse:
     at_user: bool = True    # 是否@发送者
 ```
 
-### 3.2 平台适配器基类 (`bot/platforms/base.py`)
+### 3.2 Stream 平台适配器（`bot/platforms/`）
 
-```python
-class BotPlatform(ABC):
-    """平台适配器抽象基类"""
-    
-    @property
-    @abstractmethod
-    def platform_name(self) -> str:
-        """平台标识名称"""
-        pass
-    
-    @abstractmethod
-    def verify_request(self, headers: Dict, body: bytes) -> bool:
-        """验证请求签名（安全校验）"""
-        pass
-    
-    @abstractmethod
-    def parse_message(self, data: Dict) -> Optional[BotMessage]:
-        """解析平台消息为统一格式"""
-        pass
-    
-    @abstractmethod
-    def format_response(self, response: BotResponse) -> Dict:
-        """将统一响应转换为平台格式"""
-        pass
-```
+原 Webhook 适配器基类 `bot/platforms/base.py`（`BotPlatform`）已随 Webhook
+模式一并删除（历史注记见"一、整体设计"）。现行适配器为 Stream 模式客户端：
+参考 `dingtalk_stream.py` / `feishu_stream.py`——各自基于平台官方 Stream SDK
+建立 WebSocket 长连接、解析消息为 `BotMessage`、经 `NotificationService`
+回推结果。
 
 ### 3.3 命令基类 (`bot/commands/base.py`)
 
@@ -228,17 +203,18 @@ class CommandDispatcher:
 - Gemini OpenAI 兼容说明：<https://ai.google.dev/gemini-api/docs/openai>
 - Ollama API 文档：<https://github.com/ollama/ollama/blob/main/docs/api.md>
 
-## 六、Webhook 路由
+## 六、接入方式（Stream 模式）
 
-在 [api/v1/router.py](../api/v1/router.py) 中注册路由：
+机器人通过各平台官方 Stream SDK 建立 **WebSocket 长连接**接收命令，结果经
+会话（钉钉 sessionWebhook / 飞书 Stream reply）或通知渠道回推：
 
 ```python
-# Webhook 路由
-/bot/feishu      # POST - 飞书事件回调
-/bot/dingtalk    # POST - 钉钉事件回调
-/bot/wecom       # POST - 企业微信事件回调 （开发中）
-/bot/telegram    # POST - Telegram 更新回调 （开发中）
+# 由 main.py 启动时自动拉起（bot/platforms/__init__.py）
+start_dingtalk_stream_background()
+start_feishu_stream_background()
 ```
+
+无需公网 IP，无需在平台侧配置 Webhook 回调 URL。
 
 ## 配置
 
@@ -271,10 +247,12 @@ telegram_webhook_secret: str           # 新增：Webhook 密钥
 ## 扩展说明
 ### 怎样新增一个通知平台
 
-1. 在 `bot/platforms/` 创建新文件
-2. 继承 `BotPlatform` 基类
-3. 实现 `verify_request`, `parse_message`, `format_response`
-4. 在路由中注册 Webhook 端点
+1. 参考 `bot/platforms/dingtalk_stream.py` 或 `feishu_stream.py`，基于该平台
+   官方 Stream SDK 新建适配器（WebSocket 长连接，无需 Webhook 回调）
+2. 解析消息为统一的 `BotMessage`，经 `bot/dispatcher.py` 分发命令
+3. 回复结果走 `NotificationService` 的会话回推（钉钉 sessionWebhook /
+   飞书 Stream reply）或既有通知渠道
+4. 在 `bot/platforms/__init__.py` 提供启动函数并接入 `main.py`
 
 ### 怎样新增新增命令
 

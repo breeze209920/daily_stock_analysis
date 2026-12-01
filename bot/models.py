@@ -10,7 +10,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 
 class ChatType(str, Enum):
@@ -145,35 +145,3 @@ class BotResponse:
     def error_response(cls, message: str) -> 'BotResponse':
         """创建错误响应"""
         return cls(text=f"❌ 错误：{message}", markdown=False, at_user=True)
-
-
-@dataclass
-class WebhookResponse:
-    """
-    Webhook 响应模型
-    
-    平台适配器返回此模型，包含 HTTP 响应内容。
-    
-    Attributes:
-        status_code: HTTP 状态码
-        body: 响应体（字典，将被 JSON 序列化）
-        headers: 额外的响应头
-    """
-    status_code: int = 200
-    body: Dict[str, Any] = field(default_factory=dict)
-    headers: Dict[str, str] = field(default_factory=dict)
-
-    @classmethod
-    def success(cls, body: Optional[Dict] = None) -> 'WebhookResponse':
-        """创建成功响应"""
-        return cls(status_code=200, body=body or {})
-
-    @classmethod
-    def challenge(cls, challenge: str) -> 'WebhookResponse':
-        """创建验证响应（用于平台 URL 验证）"""
-        return cls(status_code=200, body={"challenge": challenge})
-
-    @classmethod
-    def error(cls, message: str, status_code: int = 400) -> 'WebhookResponse':
-        """创建错误响应"""
-        return cls(status_code=status_code, body={"error": message})

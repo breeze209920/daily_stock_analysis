@@ -1,8 +1,8 @@
 # Bot Integration Guide
 
-This document covers the bot module architecture, supported commands, webhook routes, and how to configure platform integrations.
+This document covers the bot module architecture, supported commands, and how to configure platform integrations.
 
-> **Glossary:** "Enterprise bot" in this context means a chatbot that receives commands via webhook from a messaging platform (Feishu / DingTalk / WeChat Work / Telegram) and calls the analysis pipeline to reply inline.
+> **Glossary:** "Enterprise bot" in this context means a chatbot that receives commands from a messaging platform (Feishu / DingTalk) over a Stream WebSocket connection and calls the analysis pipeline to reply inline.
 
 ---
 
@@ -13,14 +13,11 @@ flowchart TB
     subgraph Platforms [Messaging Platforms]
         FS[Feishu]
         DT[DingTalk]
-        WC[WeChat Work]
-        TG[Telegram]
         More[More platforms...]
     end
 
     subgraph BotModule [bot/ module]
-        WH[Webhook Server]
-        Adapters[Platform Adapters]
+        Stream[Stream Adapters]
         Dispatcher[Command Dispatcher]
         Commands[Command Handlers]
     end
@@ -31,20 +28,26 @@ flowchart TB
         NS[NotificationService]
     end
 
-    FS -->|POST /bot/feishu| WH
-    DT -->|POST /bot/dingtalk| WH
-    WC -->|POST /bot/wecom| WH
-    TG -->|POST /bot/telegram| WH
+    FS -->|WebSocket connection| Stream
+    DT -->|WebSocket connection| Stream
 
-    WH --> Adapters
-    Adapters -->|Unified message format| Dispatcher
+    Stream -->|Unified message format| Dispatcher
     Dispatcher --> Commands
     Commands --> AS
     Commands --> MA
     Commands --> NS
 ```
 
+> Integration is **Stream mode (WebSocket long connection)** - no public IP and
+> no webhook callback URL required: Feishu (`feishu_stream.py`), DingTalk
+> (`dingtalk_stream.py`). Historical note (integrity review 2026-12-01 R1): the
+> original webhook callback mode (`handler.py`, `platforms/dingtalk.py`,
+> `platforms/base.py`, `WebhookResponse`) was never mounted by any route and
+> has been removed. WeChat Work, Telegram and Discord inbound are not
+> supported (Discord is outbound push only, see `docs/bot/discord-bot-config.md`).
+
 ---
+
 
 ## 2. Directory Structure
 
@@ -98,29 +101,14 @@ class BotResponse:
     at_user: bool = True    # Whether to @-mention the sender
 ```
 
-### 3.2 Platform Adapter Base (`bot/platforms/base.py`)
+### 3.2 Stream Platform Adapter (`bot/platforms/`)
 
-```python
-class BotPlatform(ABC):
-    @property
-    @abstractmethod
-    def platform_name(self) -> str: ...
-
-    @abstractmethod
-    def verify_request(self, headers: Dict, body: bytes) -> bool:
-        """Verify request signature (security check)"""
-        ...
-
-    @abstractmethod
-    def parse_message(self, data: Dict) -> Optional[BotMessage]:
-        """Parse platform message into unified format"""
-        ...
-
-    @abstractmethod
-    def format_response(self, response: BotResponse, message: BotMessage) -> WebhookResponse:
-        """Convert unified response to platform format"""
-        ...
-```
+The original webhook adapter base `bot/platforms/base.py` (`BotPlatform`) was
+removed together with the webhook mode (historical note in section 1). Current
+adapters are Stream-mode clients: see `dingtalk_stream.py` /
+`feishu_stream.py` - each establishes a WebSocket long connection via the
+platform's official Stream SDK, parses messages into `BotMessage`, and pushes
+results back through `NotificationService`.
 
 ### 3.3 Command Base Class (`bot/commands/base.py`)
 
@@ -195,27 +183,16 @@ class BotCommand(ABC):
 
 Handler functions for each platform live in `bot/handler.py`.
 These routes are **not yet wired** into the FastAPI application — you must mount them manually.
-Only DingTalk has both an adapter and a handler; the other rows below are not supported.
+Supported integrations (Stream mode, started automatically by `main.py` via
+`bot/platforms/__init__.py`):
 
-| Route | Method | Status | Notes |
-|-------|--------|--------|-------|
-| `/bot/dingtalk` | POST | **Ready** | `DingtalkPlatform` is registered in `ALL_PLATFORMS`; handler is `handle_dingtalk_webhook` |
-| `/bot/feishu` | POST | Stream only | Use `feishu_stream.py`; no Webhook adapter and no Webhook handler |
-| `/bot/wecom` | POST | Not supported | No platform adapter and no handler |
-| `/bot/telegram` | POST | Not supported | No platform adapter and no handler |
-| `/bot/discord` | POST | Not supported | Inbound adapter removed; Discord is outbound push only (see `docs/bot/discord-bot-config.md`) |
-
-To mount the DingTalk webhook in your FastAPI app:
-
-```python
-from bot.handler import handle_dingtalk_webhook
-
-@app.post("/bot/dingtalk")
-async def dingtalk_webhook(request: Request):
-    headers = dict(request.headers)
-    body = await request.body()
-    return handle_dingtalk_webhook(headers, body)
-```
+| Platform | Adapter | Notes |
+|----------|---------|-------|
+| DingTalk | `dingtalk_stream.py` | Official Stream SDK; replies via sessionWebhook |
+| Feishu | `feishu_stream.py` | Official lark-oapi SDK; replies via Stream reply client |
+| WeChat Work | - | Not supported |
+| Telegram | - | Not supported |
+| Discord | - | Inbound removed; outbound push only (see `docs/bot/discord-bot-config.md`) |
 
 ---
 
@@ -253,9 +230,15 @@ TELEGRAM_WEBHOOK_SECRET=      # Webhook secret token
 
 ### Adding a new platform adapter
 
-1. Create a new file in `bot/platforms/`.
-2. Subclass `BotPlatform` and implement `verify_request`, `parse_message`, `format_response`.
-3. Mount the webhook route directly in your FastAPI app (for example in `api/app.py`) instead of `api/v1/router.py`, so the callback path stays `/bot/<platform>` rather than `/api/v1/bot/<platform>`.
+1. Model it on `bot/platforms/dingtalk_stream.py` or `feishu_stream.py`: build
+   a Stream-mode adapter on the platform's official Stream SDK (WebSocket long
+   connection, no webhook callback needed).
+2. Parse incoming messages into the unified `BotMessage` and dispatch commands
+   via `bot/dispatcher.py`.
+3. Push replies through `NotificationService` session delivery (DingTalk
+   sessionWebhook / Feishu Stream reply) or existing notification channels.
+4. Provide a start function in `bot/platforms/__init__.py` and wire it into
+   `main.py`.
 
 ### Adding a new command
 

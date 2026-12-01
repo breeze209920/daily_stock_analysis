@@ -5,23 +5,18 @@
 ===================================
 
 通过 @机器人 或发送命令触发股票分析等功能。
-支持飞书、钉钉、企业微信、Telegram 等多平台。
+支持飞书、钉钉（Stream 长连接模式，无需公网 IP）。
 
 模块结构：
 - models.py: 统一的消息/响应模型
 - dispatcher.py: 命令分发器
 - commands/: 命令处理器
-- platforms/: 平台适配器
-- handler.py: Webhook 处理器
+- platforms/: Stream 模式适配器（dingtalk_stream / feishu_stream）
 
 使用方式：
-1. 配置环境变量（各平台的 Token 等）
-2. 启动 WebUI 服务
-3. 在各平台配置 Webhook URL：
-   - 飞书: http://your-server/bot/feishu
-   - 钉钉: http://your-server/bot/dingtalk
-   - 企业微信: http://your-server/bot/wecom
-   - Telegram: http://your-server/bot/telegram
+1. 配置环境变量（各平台的 App Token 等）
+2. 启动 WebUI 服务（main.py --schedule / 直接启动），Stream 适配器随
+   服务自动拉起 WebSocket 长连接，无需公网 IP 或 Webhook 回调 URL
 
 支持的命令：
 - /analyze <股票代码>  - 分析指定股票
@@ -32,13 +27,12 @@
 """
 
 from bot.dispatcher import CommandDispatcher, get_dispatcher
-from bot.models import BotMessage, BotResponse, ChatType, WebhookResponse
+from bot.models import BotMessage, BotResponse, ChatType
 
 __all__ = [
     'BotMessage',
     'BotResponse',
     'ChatType',
-    'WebhookResponse',
     'CommandDispatcher',
     'get_dispatcher',
 ]
