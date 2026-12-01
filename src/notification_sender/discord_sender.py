@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 
 DISCORD_MAX_CONTENT_LENGTH = 2000
+# 审计 M11：重试口径与共享原语 _retry.send_with_retry 一致（3 次、2^n 退避、
+# ConnectionError/Timeout/429/5xx 重试）。有意未委托：Discord 限流响应的
+# retry_after 位于 JSON body（_get_retry_after_seconds 优先读 body），原语的
+# retry_after_header 参数仅支持响应头，硬套会丢失 body 优先语义。
 DISCORD_MAX_RETRIES = 3
 DISCORD_CHUNK_SLEEP_SECONDS = 1
 

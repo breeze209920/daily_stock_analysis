@@ -7,13 +7,13 @@ Telegram 发送提醒服务
 2. 通过 Telegram Bot API 发送 图片消息
 """
 import logging
-import time
 from typing import Optional
 
 import requests
 
 from src.config import Config
 from src.formatters import chunk_markdown_preserving_blocks, format_telegram_markdown
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +106,13 @@ class TelegramSender:
         *,
         timeout_seconds: Optional[float] = None,
     ) -> bool:
-        """Send a single Telegram message with exponential backoff retry (Fixes #287)"""
+        """Send a single Telegram message with transport-layer retry (Fixes #287).
+
+        审计 M11 收口：重试逻辑委托共享原语 ``send_with_retry``（本渠道的既有
+        指数退避策略即该原语的口径原型：ConnectionError/Timeout/429/5xx 重试，
+        429 尊重 Retry-After）。原语返回最终 Response；业务级失败（200+ok=false、
+        429 耗尽、5xx 耗尽、其他非 200）由本方法做 Markdown 降级与日志判定。
+        """
         # Convert Markdown to Telegram-compatible format
         telegram_text = format_telegram_markdown(text)
 
@@ -120,61 +126,45 @@ class TelegramSender:
         if message_thread_id:
             payload['message_thread_id'] = message_thread_id
 
-        max_retries = 3
-        for attempt in range(1, max_retries + 1):
+        response = send_with_retry(
+            lambda: requests.post(api_url, json=payload, timeout=timeout_seconds or 10),
+            retry_after_header='Retry-After',
+            describe="Telegram",
+        )
+        if response is None:
+            # 传输层失败重试耗尽（ConnectionError/Timeout）
+            return False
+
+        if response.status_code == 200:
             try:
-                response = requests.post(api_url, json=payload, timeout=timeout_seconds or 10)
-            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
-                if attempt < max_retries:
-                    delay = 2 ** attempt  # 2s, 4s
-                    logger.warning(f"Telegram request failed (attempt {attempt}/{max_retries}): {e}, "
-                                   f"retrying in {delay}s...")
-                    time.sleep(delay)
-                    continue
-                else:
-                    logger.error(f"Telegram request failed after {max_retries} attempts: {e}")
-                    return False
-
-            if response.status_code == 200:
                 result = response.json()
-                if result.get('ok'):
-                    logger.info("Telegram 消息发送成功")
-                    return True
-                else:
-                    error_desc = result.get('description', '未知错误')
-                    logger.error(f"Telegram 返回错误: {error_desc}")
-
-                    # If Markdown parsing failed, fall back to plain text
-                    if self._should_fallback_to_plain_text(error_desc=error_desc):
-                        if self._send_plain_text_fallback(api_url, payload, text, timeout_seconds=timeout_seconds):
-                            return True
-
-                    return False
-            elif response.status_code == 429:
-                # Rate limited — respect Retry-After header
-                retry_after = int(response.headers.get('Retry-After', 2 ** attempt))
-                if attempt < max_retries:
-                    logger.warning(f"Telegram rate limited, retrying in {retry_after}s "
-                                   f"(attempt {attempt}/{max_retries})...")
-                    time.sleep(retry_after)
-                    continue
-                else:
-                    logger.error(f"Telegram rate limited after {max_retries} attempts")
-                    return False
-            else:
-                if attempt < max_retries and response.status_code >= 500:
-                    delay = 2 ** attempt
-                    logger.warning(f"Telegram server error HTTP {response.status_code} "
-                                   f"(attempt {attempt}/{max_retries}), retrying in {delay}s...")
-                    time.sleep(delay)
-                    continue
-                if self._should_fallback_to_plain_text(response_text=response.text):
-                    if self._send_plain_text_fallback(api_url, payload, text, timeout_seconds=timeout_seconds):
-                        return True
-                logger.error(f"Telegram 请求失败: HTTP {response.status_code}")
-                logger.error(f"响应内容: {response.text}")
+            except ValueError:
+                logger.error("Telegram 返回非 JSON 响应")
                 return False
+            if result.get('ok'):
+                logger.info("Telegram 消息发送成功")
+                return True
 
+            error_desc = result.get('description', '未知错误')
+            logger.error(f"Telegram 返回错误: {error_desc}")
+            # If Markdown parsing failed, fall back to plain text
+            if self._should_fallback_to_plain_text(error_desc=error_desc):
+                if self._send_plain_text_fallback(api_url, payload, text, timeout_seconds=timeout_seconds):
+                    return True
+            return False
+
+        if response.status_code == 429:
+            # 原语已按 Retry-After 重试至耗尽，此处仅记录
+            logger.error("Telegram rate limited after retries")
+            return False
+
+        # 5xx 耗尽或其他非 200：尝试 Markdown 降级
+        if self._should_fallback_to_plain_text(response_text=response.text):
+            if self._send_plain_text_fallback(api_url, payload, text, timeout_seconds=timeout_seconds):
+                return True
+
+        logger.error(f"Telegram 请求失败: HTTP {response.status_code}")
+        logger.error(f"响应内容: {response.text}")
         return False
 
     @staticmethod
@@ -265,7 +255,14 @@ class TelegramSender:
             if message_thread_id:
                 data['message_thread_id'] = message_thread_id
             files = {"photo": ("report.png", image_bytes, "image/png")}
-            response = requests.post(api_url, data=data, files=files, timeout=30)
+            # 审计 M11 收口：图片发送此前单发（瞬时抖动即丢图），与文本链路同口径重试
+            response = send_with_retry(
+                lambda: requests.post(api_url, data=data, files=files, timeout=30),
+                describe="Telegram photo",
+            )
+            if response is None:
+                logger.error("Telegram 图片发送失败: 传输层错误（重试耗尽）")
+                return False
             if response.status_code == 200 and response.json().get('ok'):
                 logger.info("Telegram 图片发送成功")
                 return True

@@ -26,6 +26,7 @@ from src.formatters import (
     chunk_content_by_max_bytes,
     format_feishu_markdown,
 )
+from src.notification_sender._retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -457,17 +458,21 @@ class FeishuSender:
         def _post_payload(payload: Dict[str, Any]) -> bool:
             request_payload = dict(payload)
             request_payload.update(security_fields)
-            try:
-                response = requests.post(
+            # 审计 M11 收口：webhook 路径此前单发（网络异常即丢消息），接入共享
+            # 传输层重试原语；业务级错误（code!=0）仍由下方判定，不重试。
+            # App Bot 路径走 lark-oapi SDK（自建 _APP_SEND_RETRIES 循环，非
+            # requests 调用，原语不适用），口径与原语一致（3 次、1s/2s/4s 退避）。
+            response = send_with_retry(
+                lambda: requests.post(
                     self._feishu_url,
                     json=request_payload,
                     timeout=timeout_seconds or _WEBHOOK_SEND_TIMEOUT_SECONDS,
                     verify=self._webhook_verify_ssl,
-                )
-            except (requests.exceptions.ConnectionError,
-                     requests.exceptions.Timeout,
-                     requests.exceptions.RequestException) as e:
-                logger.error("飞书 Webhook 网络请求异常: %s", e)
+                ),
+                describe="飞书 Webhook",
+            )
+            if response is None:
+                logger.error("飞书 Webhook 传输层失败（重试耗尽）")
                 return False
             if response.status_code == 200:
                 try:
