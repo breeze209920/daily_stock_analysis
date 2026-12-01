@@ -51,6 +51,10 @@ def _get_service():
 
 
 def _normalize_codes(codes: Optional[str], limit: int = MAX_CODES) -> List[str]:
+    # 审计 M10：这是逗号分隔**列表解析器**（split/去重/上限截断），非单码规范化；
+    # limit 是本 endpoint 的资源预算（MAX_CODES），与 value_assessment 的 200
+    # 各自有意。不做单码校验委托（stock_code_utils 是校验语义，会拒绝裸代码
+    # 之外的输入形态，不适用于此处"尽力而为"的列表解析）。
     seen: List[str] = []
     for raw in str(codes or "").split(","):
         code = raw.strip().upper()

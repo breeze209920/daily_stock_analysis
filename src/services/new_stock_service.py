@@ -300,7 +300,10 @@ def _import_akshare() -> Any:
 
 
 def _normalize_listing_code(value: Any) -> Optional[str]:
-    """把交易所名录代码规整为 6 位数字字符串，非股票代码返回 None。"""
+    """把交易所名录代码规整为 6 位数字字符串，非股票代码返回 None。
+
+    审计 M10：新股名录码可能不足 6 位需 zfill（其余实现无此语义），领域专用，有意独立。
+    """
     raw = str(value if value is not None else "").strip()
     if "." in raw:
         raw = raw.split(".", 1)[0]

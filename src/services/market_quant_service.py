@@ -181,12 +181,13 @@ def _is_a_share_code(code: str) -> bool:
 
 
 def _normalize_code(code: str) -> str:
-    value = str(code or "").strip().upper()
-    if len(value) == 8 and value[:2] in {"SH", "SZ", "BJ"}:
-        value = value[2:]
-    if value.endswith((".SH", ".SZ", ".BJ")):
-        value = value.split(".", 1)[0]
-    return value
+    # 审计 M10：委托数据源层宽松剥离原语。A 股输入域内（'600519'/'600519.SH'/
+    # 'SH600519' 等）与原实现输出完全等价（等价性矩阵已实证并固化在
+    # tests/test_stock_code_normalization_compare.py），差异仅在 A 股域外的
+    # 边缘形态（.SS/JP/KR/TW 尾缀），量化快照输入域不涉及。
+    from data_provider.base import normalize_stock_code as _strip_exchange
+
+    return _strip_exchange(str(code or "").strip().upper())
 
 
 def _next_trading_day(after: date, max_steps: int = 12) -> date:

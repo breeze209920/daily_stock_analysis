@@ -530,6 +530,10 @@ class AsyncDataSourceAdapter(ABC):
     def _normalize_ts_code(self, code: str) -> str:
         """
         标准化股票代码为 ts_code 格式 (如 000001.SZ)
+
+        审计 M10：tushare 领域格式族（000001.SH/SZ/BJ），与通用单码规范化
+        （stock_code_utils 校验语义 / data_provider.base 剥离语义）目标格式不同，
+        有意独立；行为基线见 tests/test_bse_code_mapping.py。
         """
         code = str(code).strip().upper()
 

@@ -145,6 +145,9 @@ def build_canonical_code(code: str, market: str) -> str:
     """
     Generate canonical stock code based on code and market.
 
+    审计 M10：离线索引构建脚本，产出带市场前缀的索引自有格式（SH/SZ/BJ 前缀键），
+    与运行时规范化三族语义均不同，有意独立。
+
     A-shares need to distinguish between SH/SZ/BJ, cannot rely solely on the general CN -> SH mapping.
     """
     if market == 'CN' and code.isdigit() and len(code) == 6:

@@ -276,6 +276,9 @@ def normalize_stock_name_for_index(name: str, market: str) -> str:
     """
     Normalize stock names before writing the long-lived autocomplete index.
 
+    审计 M10：**股票名称**规范化（XD/XR/DR/N/C 前缀清洗），与代码规范化无关，
+    非收敛对象。
+
     For A-shares (including BSE), ``XD``/``XR``/``DR`` are
     ex-dividend/ex-rights trading-day prefixes. They should not be stored in
     the official static index because they can become stale almost immediately.

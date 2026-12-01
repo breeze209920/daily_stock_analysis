@@ -111,12 +111,11 @@ def _load_local_text(fallback_name: str) -> Optional[str]:
 
 
 def _normalize_code(value: Any) -> str:
-    code = str(value or "").strip().upper()
-    if code.endswith((".SH", ".SZ", ".BJ")):
-        code = code.split(".", 1)[0]
-    if len(code) == 8 and code[:2] in {"SH", "SZ", "BJ"}:
-        code = code[2:]
-    return code
+    # 审计 M10：委托数据源层宽松剥离原语（与 market_quant_service._normalize_code
+    # 同语义同输入域，A 股域内等价已实证，见对比基线测试）。
+    from data_provider.base import normalize_stock_code as _strip_exchange
+
+    return _strip_exchange(str(value or "").strip().upper())
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:

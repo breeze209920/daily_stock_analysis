@@ -50,7 +50,11 @@ def hierarchy_path() -> Path:
 
 
 def _normalize_code(raw: Any) -> str:
-    """把 ``600519`` / ``600519.SH`` / ``sh600519`` 统一成裸 6 位代码。"""
+    """把 ``600519`` / ``600519.SH`` / ``sh600519`` 统一成裸 6 位代码。
+
+    审计 M10：行业板块映射键——从可能含噪声的文本中提取数字并 zfill 6 位，
+    宽容提取语义（与校验/剥离两族均不同），有意独立。
+    """
     digits = "".join(ch for ch in str(raw or "") if ch.isdigit())
     if not digits:
         return ""

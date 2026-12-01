@@ -87,11 +87,13 @@ def _safe_datetime(value: Any) -> Optional[datetime]:
 
 
 def _normalize_code(raw: Any) -> str:
-    s = _safe_str(raw).upper()
-    if "." in s:
-        s = s.split(".", 1)[0]
-    s = re.sub(r"^(SH|SZ|BJ)", "", s)
-    return s
+    # 审计 M10：委托同层剥离原语。所有调用点均为"同一函数双侧归一化后比较"
+    # （target 与 DataFrame 列共用本函数），行为变更一致应用，匹配结果不变。
+    # 已审查差异：'SH.600519' 类异常形态旧实现返回空串、新实现返回 '600519'
+    # （方向更正确）；A 股域内其余输入等价，见对比基线测试。
+    from data_provider.base import normalize_stock_code as _strip_exchange
+
+    return _strip_exchange(_safe_str(raw).upper())
 
 
 def _pick_by_keywords(row: pd.Series, keywords: List[str]) -> Optional[Any]:

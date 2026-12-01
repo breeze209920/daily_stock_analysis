@@ -103,6 +103,10 @@ def _verify_image_magic_bytes(image_bytes: bytes, mime_type: str) -> None:
 
 def _normalize_code(raw: str) -> Optional[str]:
     """Normalize and validate a single stock code. A-shares & HK: 5-6 digits; US: 1-5 letters."""
+    # 审计 M10：OCR 图片提取域专用校验——输入是视觉识别文本（裸 5-6 位数字、
+    # US ticker、.SH/.SZ/.SS/.BJ 尾缀），无效返回 None（严格拒绝语义）。
+    # 不委托 stock_code_utils（其支持交易所前缀剥离与 JP/KR/TW 保留，超出
+    # OCR 输入域；行为差异见 tests/test_stock_code_normalization_compare.py）。
     s = raw.strip().upper()
     if not s:
         return None

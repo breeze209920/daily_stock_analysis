@@ -128,7 +128,10 @@ def _get_supplementary_data_for_node(state: StockAnalysisState, node_type: str) 
 def _normalize_ts_code(code: str) -> str:
     """
     标准化股票代码为 Tushare 格式
-    
+
+    审计 M10：tushare 领域格式族，与通用单码规范化目标格式不同，有意独立；
+    行为基线见 tests/test_bse_code_mapping.py。
+
     Examples:
         "002131" -> "002131.SZ"
         "600519" -> "600519.SH"

@@ -375,6 +375,9 @@ _EXCHANGE_SUFFIXES = (".SH", ".SZ", ".BJ", ".SS")
 def _canonical_code(raw: Any) -> str:
     """统一台账代码口径：6 位股票代码去掉交易所后缀（600623.SH → 600623）。
 
+    审计 M10：kronos 台账领域键（剥尾缀但保留指数前缀式），行为基线见
+    tests/test_next_day_ledger_code_normalization.py，有意独立。
+
     保留前缀式代码（如指数 SH000001）原样，避免与个股代码（000001）混淆。
     不同调用方传入的代码格式不一致时，会导致同一只股票在同一目标日留下多条台账，
     这里的归一化让「首次盘后留存、后续不覆盖」的判定真正生效。
@@ -1018,13 +1021,13 @@ def _apply_band_calibration(
         return summary
 
     try:
+        from src.services.kronos.service import _snap_to_tick, _tick_size_for
+        from src.services.ohlc_forecast import price_limit_pct_for
         from src.services.quant.jiayi_composite_score import (
             _amplitude_bucket_ks,
             _band_mode,
             apply_point_calibration,
         )
-        from src.services.kronos.service import _snap_to_tick, _tick_size_for
-        from src.services.ohlc_forecast import price_limit_pct_for
     except Exception as exc:  # noqa: BLE001 - 校准不可用时不改价，按未加宽落库
         logger.info("[NDL] %s 分档加宽不可用，按未加宽落库: %s", code, exc)
         return summary
@@ -1087,8 +1090,8 @@ def _apply_close_mode(
     避免破坏 OHLC 物理一致性。
     """
     try:
-        from src.services.quant.jiayi_composite_score import _close_blend_k, _close_mode
         from src.services.kronos.service import _snap_to_tick, _tick_size_for
+        from src.services.quant.jiayi_composite_score import _close_blend_k, _close_mode
     except Exception as exc:  # noqa: BLE001 - 口径不可用时不改价
         logger.info("[NDL] %s 收盘口径不可用，按模型收盘落库: %s", code, exc)
         return summary

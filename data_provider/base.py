@@ -489,6 +489,9 @@ def canonical_stock_code(code: str) -> str:
     """
     Return the canonical (uppercase) form of a stock code.
 
+    审计 M10：display/storage 层大小写规范化原语（仅 upper），与剥离/校验
+    两族语义均不同，有意独立（Issue #355）。
+
     This is a display/storage layer concern, distinct from normalize_stock_code
     which strips exchange prefixes. Apply at system input boundaries to ensure
     consistent case across BOT, WEB UI, API, and CLI paths (Issue #355).

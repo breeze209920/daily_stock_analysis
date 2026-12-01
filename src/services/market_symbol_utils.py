@@ -86,7 +86,11 @@ def is_tw_suffix_symbol(stock_code: str) -> bool:
 
 
 def normalize_suffix_market_symbol(stock_code: str) -> Optional[str]:
-    """Normalize supported suffix-only symbols to upper-case Yahoo form."""
+    """Normalize supported suffix-only symbols to upper-case Yahoo form.
+
+    审计 M10：这是 ``stock_code_utils`` 的底层依赖（后缀市场判定原语），
+    被其 normalize_code 直接调用，属合理分层而非重复实现。
+    """
 
     parts = split_suffix_symbol(stock_code)
     if parts is None:

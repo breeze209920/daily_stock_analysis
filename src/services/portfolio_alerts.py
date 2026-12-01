@@ -379,6 +379,8 @@ def _dedupe_symbols(symbols: Iterable[Any]) -> List[str]:
 
 
 def _normalize_symbol(value: Any) -> str:
+    # 审计 M10：委托 PortfolioService 的存储格式规范化（组合/持仓领域格式），
+    # 非独立实现。
     return PortfolioService._normalize_symbol(str(value or ""))
 
 

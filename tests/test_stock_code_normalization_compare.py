@@ -115,5 +115,37 @@ class TestDivergenceHongKongCanonicalForm(unittest.TestCase):
         self.assertEqual(utils_normalize("00700"), "00700")
 
 
+class TestDelegatedLooseStripImplementations(unittest.TestCase):
+    """M10 收口：委托 data_provider.base 剥离原语的实现保持 A 股域等价。
+
+    以下实现已委托（或在输入域内与）``base_normalize`` 等价，本测试固化
+    委托后的行为，防止后续实现回退或漂移：
+
+    - ``market_quant_service._normalize_code``（量化快照域）
+    - ``youzi_analysis_service._normalize_code``（游资名单域）
+    - ``data_provider.fundamental_adapter._normalize_code``（基本面域）
+    """
+
+    A_SHARE_CASES = [
+        "600519", "600519.SH", "000001.SZ", "920748.BJ",
+        "SH600519", "SZ000001", "BJ920748", "sh600519",
+        "000001", "430047", "920493",
+    ]
+
+    def _delegates(self):
+        from data_provider.fundamental_adapter import _normalize_code as fund_norm
+        from src.services.market_quant_service import _normalize_code as quant_norm
+        from src.services.youzi_analysis_service import _normalize_code as youzi_norm
+
+        return [("fundamental_adapter", fund_norm), ("market_quant", quant_norm), ("youzi", youzi_norm)]
+
+    def test_a_share_domain_equivalence(self):
+        for raw in self.A_SHARE_CASES:
+            expected = base_normalize(raw)
+            for name, fn in self._delegates():
+                with self.subTest(raw=raw, impl=name):
+                    self.assertEqual(fn(raw), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

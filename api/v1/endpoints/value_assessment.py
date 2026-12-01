@@ -34,6 +34,8 @@ class ValueAssessmentRefreshRequest(BaseModel):
 
 
 def _normalize_codes(codes: str) -> List[str]:
+    # 审计 M10：列表解析器（split/去重/上限 200 为本 endpoint 资源预算，有意），
+    # 非单码规范化，不委托 stock_code_utils（校验语义会拒绝列表解析的宽容需求）。
     seen: List[str] = []
     for raw in codes.split(","):
         code = raw.strip().upper()
