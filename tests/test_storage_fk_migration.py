@@ -174,7 +174,7 @@ def _count(db: DatabaseManager, table: str) -> int:
 def test_fresh_db_fk_ondelete_matches_orm(tmp_path) -> None:
     """新库由 create_all 直接生成，10 条 FK 的 on_delete 必须与 ORM 声明一致。"""
     DatabaseManager._instance = None
-    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'fresh.db'}")
+    DatabaseManager(db_url=f"sqlite:///{tmp_path / 'fresh.db'}")
     try:
         for child, parent, col, expected in EXPECTED_FKS:
             actual = _fk_on_delete(str(tmp_path / "fresh.db"), child, parent, col)
