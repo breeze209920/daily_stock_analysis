@@ -1021,6 +1021,12 @@ class DataFetcherManager:
     # 共用 key 会让两边互相拖死：日线某次失败 → 分钟端点被整体跳过；
     # 分钟高频失败 → 把本来正常的日线源也熔断。
     _minute_source_health = CircuitBreaker(failure_threshold=3, cooldown_seconds=300.0)
+    # 辅助接口健康度（审计 M13）：股票名称/所属板块/指数行情/市场统计/各类排行
+    # 等辅助链路的降级循环此前无熔断——慢源每次超时都拖一轮降级链。与
+    # daily/minute 隔离的第三个 breaker，键为 aux:<fetcher>（fetcher 级即可，
+    # 辅助接口无市场维度）。只对 RateLimitError/DataSourceUnavailableError 记
+    # 失败：普通异常多为"单股无数据/解析失败"，熔断整个源会误伤。
+    _aux_source_health = CircuitBreaker(failure_threshold=3, cooldown_seconds=300.0)
     # 按源限速用的令牌桶（key = daily_data:<market>:<fetcher>，value = 下一个可用时间戳）
     _daily_source_slot_lock = RLock()
     _daily_source_next_slot: Dict[str, float] = {}
@@ -1300,6 +1306,27 @@ class DataFetcherManager:
         return f"minute_data:{market}:{fetcher.name}"
 
     @classmethod
+    def _aux_health_key(cls, fetcher: BaseFetcher) -> str:
+        return f"aux:{fetcher.name}"
+
+    @classmethod
+    def _aux_source_available(cls, fetcher: BaseFetcher) -> bool:
+        breaker = cls._aux_source_health
+        key = cls._aux_health_key(fetcher)
+        if breaker.is_available(key):
+            return True
+        logger.info("[数据源健康度] 跳过短期熔断的数据源: %s", fetcher.name)
+        return False
+
+    @classmethod
+    def _note_aux_source_success(cls, fetcher: BaseFetcher) -> None:
+        cls._aux_source_health.record_success(cls._aux_health_key(fetcher))
+
+    @classmethod
+    def _note_aux_source_failure(cls, fetcher: BaseFetcher, error: str) -> None:
+        cls._aux_source_health.record_failure(cls._aux_health_key(fetcher), error=error)
+
+    @classmethod
     def _throttle_daily_source(cls, fetcher: BaseFetcher, market: str) -> None:
         """按源限速：同一数据源两次取数至少间隔 ``_DAILY_SOURCE_MIN_INTERVAL_SECONDS``。
 
@@ -1441,6 +1468,7 @@ class DataFetcherManager:
         """Reset daily source health state for tests/admin diagnostics."""
         cls._daily_source_health.reset()
         cls._bulk_daily_source_health.reset()
+        cls._aux_source_health.reset()
 
     def _get_cached_stock_name(self, stock_code: str) -> Optional[str]:
         self._ensure_concurrency_guards()
@@ -3631,12 +3659,20 @@ class DataFetcherManager:
                 continue
             if not self._is_fetcher_available(fetcher, capability="stock_name"):
                 continue
+            if not self._aux_source_available(fetcher):
+                continue
             try:
                 name = self._call_fetcher_method(fetcher, 'get_stock_name', stock_code)
                 if is_meaningful_stock_name(name, stock_code):
+                    self._note_aux_source_success(fetcher)
                     self._cache_stock_name(stock_code, name)
                     logger.info(f"[股票名称] 从 {fetcher.name} 获取: {stock_code} -> {name}")
                     return name
+            except (RateLimitError, DataSourceUnavailableError) as e:
+                # 审计 M13：源级故障（限流/不可用）记入辅助链路熔断
+                self._note_aux_source_failure(fetcher, str(e))
+                logger.debug(f"[股票名称] {fetcher.name} 获取失败: {e}")
+                continue
             except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug(f"[股票名称] {fetcher.name} 获取失败: {e}")
                 continue
@@ -3665,6 +3701,8 @@ class DataFetcherManager:
                 if index + 1 < len(candidate_fetchers)
                 else None
             )
+            if not self._aux_source_available(fetcher):
+                continue
             start = time.time()
             try:
                 record_provider_run_started(
@@ -3675,6 +3713,7 @@ class DataFetcherManager:
                 raw_data = fetcher.get_belong_board(stock_code)
                 boards = self._normalize_belong_boards(raw_data)
                 if boards:
+                    self._note_aux_source_success(fetcher)
                     record_provider_run(
                         data_type="belong_boards",
                         provider=fetcher.name,
@@ -3696,6 +3735,22 @@ class DataFetcherManager:
                     fallback_to=fallback_to,
                     record_count=0,
                 )
+            except (RateLimitError, DataSourceUnavailableError) as e:
+                # 审计 M13：源级故障记入辅助链路熔断
+                self._note_aux_source_failure(fetcher, str(e))
+                error_type, error_reason = summarize_exception(e)
+                record_provider_run(
+                    data_type="belong_boards",
+                    provider=fetcher.name,
+                    operation="get_belong_board",
+                    success=False,
+                    latency_ms=int((time.time() - start) * 1000),
+                    error_type=error_type,
+                    error_message=error_reason,
+                    fallback_to=fallback_to,
+                )
+                logger.debug(f"[{fetcher.name}] 获取所属板块失败: {e}")
+                continue
             except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_type, error_reason = summarize_exception(e)
                 record_provider_run(
@@ -3768,9 +3823,12 @@ class DataFetcherManager:
                 continue
             if not self._is_fetcher_available(fetcher, capability="stock_list"):
                 continue
+            if not self._aux_source_available(fetcher):
+                continue
             try:
                 stock_list = self._call_fetcher_method(fetcher, 'get_stock_list')
                 if stock_list is not None and not stock_list.empty:
+                    self._note_aux_source_success(fetcher)
                     cache_updates: Dict[str, str] = {}
                     for _, row in stock_list.iterrows():
                         code = row.get('code')
@@ -3789,6 +3847,11 @@ class DataFetcherManager:
                         break
 
                     logger.info(f"[股票名称] 从 {fetcher.name} 批量获取完成，剩余 {len(missing_codes)} 个待查")
+            except (RateLimitError, DataSourceUnavailableError) as e:
+                # 审计 M13：源级故障记入辅助链路熔断
+                self._note_aux_source_failure(fetcher, str(e))
+                logger.debug(f"[股票名称] {fetcher.name} 批量获取失败: {e}")
+                continue
             except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug(f"[股票名称] {fetcher.name} 批量获取失败: {e}")
                 continue
@@ -3885,12 +3948,20 @@ class DataFetcherManager:
             for fetcher in self._fetchers:
                 if region == "cn" and fetcher.name == "TickFlowFetcher":
                     continue
+                if not self._aux_source_available(fetcher):
+                    continue
                 try:
                     fetched = fetcher.get_main_indices(region=region)
                     if fetched:
+                        self._note_aux_source_success(fetcher)
                         data = fetched
                         logger.info(f"[{fetcher.name}] 获取指数行情成功")
                         break
+                except (RateLimitError, DataSourceUnavailableError) as e:
+                    # 审计 M13：源级故障记入辅助链路熔断
+                    self._note_aux_source_failure(fetcher, str(e))
+                    logger.warning(f"[{fetcher.name}] 获取指数行情失败: {e}")
+                    continue
                 except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     logger.warning(f"[{fetcher.name}] 获取指数行情失败: {e}")
                     continue
@@ -4013,11 +4084,14 @@ class DataFetcherManager:
             for fetcher in self._fetchers:
                 if fetcher.name == "TickFlowFetcher":
                     continue
+                if not self._aux_source_available(fetcher):
+                    continue
                 started_at = time.monotonic()
                 try:
                     data = fetcher.get_market_stats()
                     elapsed = time.monotonic() - started_at
                     if data:
+                        self._note_aux_source_success(fetcher)
                         logger.info(
                             "[MarketStats] component=market_stats action=provider_success "
                             "purpose=%s provider=%s elapsed=%.2fs",
@@ -4033,6 +4107,19 @@ class DataFetcherManager:
                         fetcher.name,
                         elapsed,
                     )
+                except (RateLimitError, DataSourceUnavailableError) as e:
+                    # 审计 M13：源级故障记入辅助链路熔断
+                    self._note_aux_source_failure(fetcher, str(e))
+                    elapsed = time.monotonic() - started_at
+                    logger.warning(
+                        "[MarketStats] component=market_stats action=provider_failed "
+                        "purpose=%s provider=%s elapsed=%.2fs error=%s",
+                        purpose,
+                        fetcher.name,
+                        elapsed,
+                        e,
+                    )
+                    continue
                 except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                     elapsed = time.monotonic() - started_at
                     logger.warning(
@@ -5147,12 +5234,15 @@ class DataFetcherManager:
             for fetcher in self._fetchers:
                 if not hasattr(fetcher, 'get_sector_rankings'):
                     continue
+                if not self._aux_source_available(fetcher):
+                    continue
 
                 start = time.time()
                 try:
                     data = fetcher.get_sector_rankings(n)
                     duration_ms = int((time.time() - start) * 1000)
                     if data and data[0] is not None and data[1] is not None:
+                        self._note_aux_source_success(fetcher)
                         source_chain.append(
                             {
                                 "provider": fetcher.name,
@@ -5172,6 +5262,21 @@ class DataFetcherManager:
                             "error": last_error,
                         }
                     )
+                except (RateLimitError, DataSourceUnavailableError) as e:
+                    # 审计 M13：源级故障记入辅助链路熔断
+                    self._note_aux_source_failure(fetcher, str(e))
+                    error_type, error_reason = summarize_exception(e)
+                    last_error = f"{fetcher.name} ({error_type}) {error_reason}"
+                    duration_ms = int((time.time() - start) * 1000)
+                    source_chain.append(
+                        {
+                            "provider": fetcher.name,
+                            "result": "failed",
+                            "duration_ms": duration_ms,
+                            "error": error_reason,
+                        }
+                    )
+                    logger.warning(f"[{fetcher.name}] 获取板块排行失败: {error_reason}")
                 except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                     error_type, error_reason = summarize_exception(e)
                     last_error = f"{fetcher.name} ({error_type}) {error_reason}"
@@ -5227,14 +5332,23 @@ class DataFetcherManager:
             top: List[Dict] = []
             bottom: List[Dict] = []
             for fetcher in self._get_fetchers_snapshot():
+                if not self._aux_source_available(fetcher):
+                    continue
                 try:
                     data = fetcher.get_concept_rankings(normalized_n)
                     if data and (data[0] or data[1]):
+                        self._note_aux_source_success(fetcher)
                         top = data[0] or []
                         bottom = data[1] or []
                         logger.info(f"[{fetcher.name}] 获取概念排行成功")
                         break
                     last_error = f"{fetcher.name}返回空结果"
+                except (RateLimitError, DataSourceUnavailableError) as e:
+                    # 审计 M13：源级故障记入辅助链路熔断
+                    self._note_aux_source_failure(fetcher, str(e))
+                    error_type, error_reason = summarize_exception(e)
+                    last_error = f"{fetcher.name} ({error_type}) {error_reason}"
+                    logger.warning(f"[{fetcher.name}] 获取概念排行失败: {error_reason}")
                 except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                     error_type, error_reason = summarize_exception(e)
                     last_error = f"{fetcher.name} ({error_type}) {error_reason}"
@@ -5283,14 +5397,23 @@ class DataFetcherManager:
             top: List[Dict] = []
             bottom: List[Dict] = []
             for fetcher in self._get_fetchers_snapshot():
+                if not self._aux_source_available(fetcher):
+                    continue
                 try:
                     data = fetcher.get_region_rankings(normalized_n)
                     if data and (data[0] or data[1]):
+                        self._note_aux_source_success(fetcher)
                         top = data[0] or []
                         bottom = data[1] or []
                         logger.info(f"[{fetcher.name}] 获取地域板块排行成功")
                         break
                     last_error = f"{fetcher.name}返回空结果"
+                except (RateLimitError, DataSourceUnavailableError) as e:
+                    # 审计 M13：源级故障记入辅助链路熔断
+                    self._note_aux_source_failure(fetcher, str(e))
+                    error_type, error_reason = summarize_exception(e)
+                    last_error = f"{fetcher.name} ({error_type}) {error_reason}"
+                    logger.warning(f"[{fetcher.name}] 获取地域板块排行失败: {error_reason}")
                 except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                     error_type, error_reason = summarize_exception(e)
                     last_error = f"{fetcher.name} ({error_type}) {error_reason}"
@@ -5317,12 +5440,21 @@ class DataFetcherManager:
         """获取市场人气股榜（自动切换数据源）。"""
         last_error = ""
         for fetcher in self._fetchers:
+            if not self._aux_source_available(fetcher):
+                continue
             try:
                 data = fetcher.get_hot_stocks(n)
                 if data:
+                    self._note_aux_source_success(fetcher)
                     logger.info(f"[{fetcher.name}] 获取人气股成功")
                     return data[:n]
                 last_error = f"{fetcher.name}返回空结果"
+            except (RateLimitError, DataSourceUnavailableError) as e:
+                # 审计 M13：源级故障记入辅助链路熔断
+                self._note_aux_source_failure(fetcher, str(e))
+                error_type, error_reason = summarize_exception(e)
+                last_error = f"{fetcher.name} ({error_type}) {error_reason}"
+                logger.warning(f"[{fetcher.name}] 获取人气股失败: {error_reason}")
             except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_type, error_reason = summarize_exception(e)
                 last_error = f"{fetcher.name} ({error_type}) {error_reason}"
@@ -5339,12 +5471,21 @@ class DataFetcherManager:
         """获取涨停池与连板梯队（自动切换数据源）。"""
         last_error = ""
         for fetcher in self._fetchers:
+            if not self._aux_source_available(fetcher):
+                continue
             try:
                 data = fetcher.get_limit_up_pool(date=date, n=n)
                 if data:
+                    self._note_aux_source_success(fetcher)
                     logger.info(f"[{fetcher.name}] 获取涨停池成功")
                     return data[:n]
                 last_error = f"{fetcher.name}返回空结果"
+            except (RateLimitError, DataSourceUnavailableError) as e:
+                # 审计 M13：源级故障记入辅助链路熔断
+                self._note_aux_source_failure(fetcher, str(e))
+                error_type, error_reason = summarize_exception(e)
+                last_error = f"{fetcher.name} ({error_type}) {error_reason}"
+                logger.warning(f"[{fetcher.name}] 获取涨停池失败: {error_reason}")
             except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
                 error_type, error_reason = summarize_exception(e)
                 last_error = f"{fetcher.name} ({error_type}) {error_reason}"
