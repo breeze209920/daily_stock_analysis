@@ -87,6 +87,13 @@ class _SynchronousThread(_NoopThread):
 
 
 class RuntimeSchedulerServiceTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        # 防御：lifespan 用例读 pop_runtime_scheduler_handoff()，任何残留
+        # handoff（suppress_start=True）都会静默跳过 reconcile 断言。
+        from src.services.runtime_scheduler import pop_runtime_scheduler_handoff
+
+        pop_runtime_scheduler_handoff()
+
     def test_run_analysis_args_include_workers(self) -> None:
         config = SimpleNamespace(
             schedule_enabled=True,

@@ -90,6 +90,12 @@ class MainScheduleModeTestCase(unittest.TestCase):
         root_logger.setLevel(self._original_root_level)
         os.chdir(self.original_cwd)
         Config.reset_instance()
+        # serve 模式测试经 main() 写入同进程 handoff（M9 交接），不清会污染
+        # 后续读取 api.app 启动行为的测试（审计遗留：test_runtime_scheduler
+        # 的 lifespan 用例因残留 handoff.suppress_start 跳过 reconcile）。
+        from src.services.runtime_scheduler import pop_runtime_scheduler_handoff
+
+        pop_runtime_scheduler_handoff()
         self.env_patch.stop()
         for key in _MAIN_IMPORT_ENV_ADDITIONS:
             os.environ.pop(key, None)
