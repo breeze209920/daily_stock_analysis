@@ -1,17 +1,12 @@
 import asyncio
 import json
 import logging
+import threading
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
 from bson import ObjectId
-from pydantic import BaseModel
-
-
-class CustomScreenRequest(BaseModel):
-    query: str = None
-
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -23,6 +18,11 @@ from api.v1.schemas.screening import (
     ScreeningPromptUpdate,
 )
 from src.agent_core.managers.mongo_manager import get_mongo_manager
+
+
+class CustomScreenRequest(BaseModel):
+    query: str = None
+
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -764,20 +764,37 @@ async def save_quant_config(payload: Dict[str, Any]):
     return {"status": "success", "message": "Quant config saved globally."}
 
 
+# 自定义筛选单飞守卫：原实现在 async handler 里同步 subprocess.run（分钟级
+# 筛选流水线），全程阻塞事件循环——期间全站 async 端点/WS/SSE 停摆（全局
+# 核查 2026-12-01 P1）。改为后台线程执行、立即返回；锁同时充当并发去重
+# （原实现的阻塞恰好天然串行化，改后台后必须显式单飞）。
+_CUSTOM_SCREEN_LOCK = threading.Lock()
+
+
 @router.post("/custom_screen")
 async def trigger_custom_screen(req: CustomScreenRequest = None):
     import os
     import subprocess
+
     script_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), 'src', 'services', 'daily_wencai_screen.py')
-    try:
-        cmd = ["python3", script_path]
-        if req and req.query:
-            cmd.append(req.query)
-        subprocess.run(cmd, check=True)
-        return {"status": "success"}
-    except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
-        logger.warning("自定义筛选执行失败: %s", e, exc_info=True)
-        return {"status": "error", "message": str(e)}
+    if not _CUSTOM_SCREEN_LOCK.acquire(blocking=False):
+        return {"status": "running", "message": "已有筛选任务在后台执行，稍后刷新即可获取结果"}
+
+    cmd = ["python3", script_path]
+    if req and req.query:
+        cmd.append(req.query)
+
+    def _run_screen() -> None:
+        try:
+            subprocess.run(cmd, check=True, timeout=1800)
+            logger.info("自定义筛选后台执行完成")
+        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
+            logger.warning("自定义筛选执行失败: %s", e, exc_info=True)
+        finally:
+            _CUSTOM_SCREEN_LOCK.release()
+
+    threading.Thread(target=_run_screen, daemon=True, name="custom-screen").start()
+    return {"status": "started", "message": "筛选已在后台执行，稍后通过 GET /custom_screen 获取结果"}
 
 @router.get("/custom_screen")
 

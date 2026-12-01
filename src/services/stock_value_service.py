@@ -465,6 +465,20 @@ _GLOBAL_RUNNING: bool = False
 _GLOBAL_PROGRESS: Dict[str, Any] = {}   # {"done": int, "total": int, "session": str}
 
 
+def force_reset_running() -> Dict[str, Any]:
+    """运维入口：复位评估运行状态（全局核查 2026-12-01 P7）。
+
+    批量评估经 API 的 fire-and-forget 任务执行，任务若在 ``_running = True``
+    之后、try 保护之前意外终止（或早期版本无异常观察），``/progress`` 会
+    永远显示"运行中"。此函数供强制释放端点调用。
+    """
+    global _GLOBAL_RUNNING, _GLOBAL_PROGRESS
+    was_running = _GLOBAL_RUNNING
+    _GLOBAL_RUNNING = False
+    _GLOBAL_PROGRESS = {}
+    return {"was_running": was_running}
+
+
 class StockValueService:
     """个股价值时效评估服务。"""
 

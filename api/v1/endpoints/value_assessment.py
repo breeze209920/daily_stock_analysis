@@ -6,6 +6,7 @@
 - POST /stocks/value-assessments/refresh  立即触发评估（异步后台执行）
 - GET  /stocks/value-assessments/progress 评估实时进度（触发后轮询用）
 - GET  /stocks/value-assessments/history  单只评估历史（评级迁移趋势）
+- DELETE /stocks/value-assessments/running 强制复位运行状态（异常卡死时运维用）
 """
 
 import asyncio
@@ -102,11 +103,57 @@ async def refresh_value_assessments(payload: ValueAssessmentRefreshRequest):
     codes = payload.codes or None
     session = payload.session or None
     force = payload.force
-    asyncio.create_task(service.assess_bar_stocks(session=session, codes=codes, force=force))
+    # 全局核查 2026-12-01 P7：create_task 只持弱引用——任务可能被 GC，
+    # 且丢弃返回值意味着任务早期异常无人观察（is_running 可能永久卡死）。
+    # 强引用持有 + done_callback 观察异常。
+    task = asyncio.create_task(
+        service.assess_bar_stocks(session=session, codes=codes, force=force)
+    )
+    _BG_ASSESS_TASKS.add(task)
+    task.add_done_callback(_observe_assess_task)
     return {
         "status": "accepted",
         "message": "价值评估已在后台启动，请轮询 /progress 查看进度",
         "force": force,
+    }
+
+
+# 后台评估任务的强引用集（asyncio 只持弱引用，不持会被 GC）
+_BG_ASSESS_TASKS: set = set()
+
+
+def _observe_assess_task(task: "asyncio.Task") -> None:
+    """任务收尾：释放强引用；异常（含服务早于 try 保护失败的）必须留痕。"""
+    _BG_ASSESS_TASKS.discard(task)
+    if task.cancelled():
+        logger.warning("[ValueAssessment] 后台评估任务被取消")
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.error(
+            "[ValueAssessment] 后台评估任务异常退出（若 is_running 卡死可用 "
+            "DELETE /value-assessments/running 强制复位）: %s",
+            exc,
+            exc_info=exc,
+        )
+
+
+@router.delete("/value-assessments/running")
+async def force_release_assessment_running():
+    """强制复位评估运行状态（紧急解锁用，对齐 market-review 的 force-release）。
+
+    场景：后台评估任务异常退出但 ``_GLOBAL_RUNNING`` 未复位（/progress 永远
+    显示运行中）时，调用此接口复位。正常运行中的评估不应调用（不会中断正在
+    跑的协程，但会让守卫失效导致并发双跑）。
+    """
+    from src.services.stock_value_service import force_reset_running
+
+    result = force_reset_running()
+    logger.warning("[ValueAssessment] force-release: was_running=%s", result["was_running"])
+    return {
+        "status": "released",
+        "was_running": result["was_running"],
+        "message": "价值评估运行状态已强制复位",
     }
 
 
