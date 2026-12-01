@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [性能] **`/kline` 换用进程级 manager 复用池（全局核查 2026-12-01 P4）**：`_fetch_daily_bars` 原每请求且**每次重试**都构造 `DataFetcherManager`（实测 ~69ms/次纯 CPU，重建约 10 个数据源适配器），`_get_stock_name` 又各自构造一个。统一换 `acquire_data_manager()/release_data_manager()`（与趋势预测/红利机会服务同款，重试在 try/finally 内共用同一实例）。
 - [性能] **两个 HIGH 级事件循环阻塞修复（全局核查 2026-12-01 P2/P3）**：① `platform` 的 membership/authorization-notice 轮询端点内是同步 `httpx.Client`（6s 超时）拉远程公告——授权中心不可达时**每次轮询冻事件循环 6 秒**，改经 `asyncio.to_thread` 执行（与 heartbeat 端点同款）；② `/system/tree` 的 `hash=1` 在 async handler 里对单目录最多 2000 个文件**同步分块读全量算 MD5**（部署核对正是大目录+hash 场景），同样改线程池执行。两处均保持响应形状与异常语义不变。
 - [重构] **熔断层收敛到共享熔断原语（全局核查 2026-12-01 R2）**：审计发现的 5 套健康追踪实现经侦察修正——共享基准本就存在（`data_provider/realtime_types.CircuitBreaker`：全状态机/指数退避/可选持久化/专项测试），无需新造。为其加可注入时钟（默认墙钟，向后兼容）；`search_service` MiniMax 与 `stock_index_remote` 的内嵌简易计数接入共享实例，各自补上缺失的**半开单探测**语义并消除漂移（指数退避使反复失败的冷却最长 ×4）；`monitor_agents/policy`（语义等价有独立测试）与 `event_cluster`（async 轮级中止特化）有意保留独立实现；`kronos/engine_policy` 与 `agent_core/collector` 经确认不是熔断器（前者还是无生产调用方的遗留件，去留待决策）。
 - [重构] **删除从未接线的 bot Webhook 入站模式（全局核查 2026-12-01 R1，净删 907 行）**：`bot/handler.py`、`bot/platforms/dingtalk.py`、`bot/platforms/base.py`（`BotPlatform` 基类）、`WebhookResponse` 模型、`ALL_PLATFORMS` 注册及 webhook 用例整体移除——api/ 下从未挂载任何 `/bot/*` 路由，飞书/企微/Telegram/Discord 入站均无适配器。钉钉/飞书 **Stream 模式不受影响**（sessionWebhook 会话回推在 `notification.py` 自包含）；各通知渠道 webhook（`WECHAT_WEBHOOK_URL` 等）为无关特性，不受影响。`docs/bot-command.md`/`_EN.md` 架构图、路由表与扩展指南改写为 Stream 语义并附历史注记。
