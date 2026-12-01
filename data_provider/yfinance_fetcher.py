@@ -18,7 +18,7 @@ import csv
 import logging
 import math
 import numbers
-from datetime import datetime
+from datetime import date
 from io import StringIO
 from typing import Any, Dict, List, Optional, Union
 from urllib.error import HTTPError, URLError
@@ -624,7 +624,20 @@ class YfinanceFetcher(BaseFetcher):
             logger.warning(f"[Stooq] 无法获取 {symbol} 的行情数据")
             return None
 
-        def _fetch_prev_close() -> Optional[float]:
+        def _parse_quote_date(quote_date_text: str) -> Optional[date]:
+            # 上游移植（2026-12-01 D4c，#2658）：quote CSV 的日期可能是
+            # YYYYMMDD 或 YYYY-MM-DD。
+            if len(quote_date_text) == 8 and quote_date_text.isdigit():
+                quote_date_text = f"{quote_date_text[:4]}-{quote_date_text[4:6]}-{quote_date_text[6:]}"
+            try:
+                return date.fromisoformat(quote_date_text)
+            except ValueError:
+                return None
+
+        def _fetch_prev_close(quote_date: date) -> Optional[float]:
+            # 上游移植（2026-12-01 D4c，#2658）：昨收必须取 quote_date 之前
+            # 最近一个交易日——原实现取"倒数第二行"，行情 CSV 落后于日线
+            # 历史时会把涨跌幅算到错误基准上。
             history_url = f"https://stooq.com/q/d/l/?s={stooq_symbol}&i=d"
             history_request = Request(
                 history_url,
@@ -657,27 +670,26 @@ class YfinanceFetcher(BaseFetcher):
                 date_index = header_tokens.index("date")
                 close_index = header_tokens.index("close")
 
-                daily_rows: list[tuple[datetime, float]] = []
+                previous_date = None
+                previous_close_text = None
                 for row in reader:
-                    if not row:
-                        continue
-                    date_text = row[date_index].strip() if len(row) > date_index else ""
-                    close_text = row[close_index].strip() if len(row) > close_index else ""
-                    if not date_text or not close_text:
+                    if len(row) <= date_index:
                         continue
                     try:
-                        dt = datetime.strptime(date_text, "%Y-%m-%d")
-                        close_val = float(close_text)
-                    except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
-                        logger.debug("日线行解析失败（跳过该行）")
+                        session_date = date.fromisoformat(row[date_index].strip())
+                    except ValueError:
                         continue
-                    daily_rows.append((dt, close_val))
+                    if session_date < quote_date and (previous_date is None or session_date > previous_date):
+                        previous_date = session_date
+                        previous_close_text = row[close_index] if len(row) > close_index else None
 
-                if len(daily_rows) < 2:
-                    return None
-
-                daily_rows.sort(key=lambda item: item[0])
-                return daily_rows[-2][1]
+                try:
+                    close = float(previous_close_text) if previous_close_text not in (None, "") else None
+                except (TypeError, ValueError):
+                    close = None
+                if close is not None and math.isfinite(close) and close > 0:
+                    return close
+                return None
             except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug("历史日线获取失败（返回 None）")
                 return None
@@ -689,7 +701,9 @@ class YfinanceFetcher(BaseFetcher):
                 raise ValueError(f"unexpected Stooq payload: {payload}")
 
             normalized_first_row = [cell.strip() for cell in first_row]
-            header_tokens = {cell.lower() for cell in normalized_first_row if cell}
+            # 上游移植（D4c）：headerless 时首行可能是 Date,Time 开头的
+            # date-first 形式，需要保序列表而非集合判定。
+            header_tokens = [cell.lower() for cell in normalized_first_row]
             has_header = 'open' in header_tokens and 'close' in header_tokens
             row = next(reader, None) if has_header else first_row
             if row is None:
@@ -712,11 +726,19 @@ class YfinanceFetcher(BaseFetcher):
             price = float(normalized_row[price_index])
             volume = int(float(normalized_row[volume_index]))
 
-            prev_close = _fetch_prev_close()
+            # 上游移植（D4c）：从行情行里取 quote 日期，昨收以它为基准回溯。
+            quote_date_text = (
+                dict(zip(header_tokens, normalized_row, strict=False)).get("date", "") if has_header else normalized_row[1]
+            )
+            quote_date = _parse_quote_date(quote_date_text)
+            if quote_date is None and not has_header and len(normalized_row) == 7:
+                # 七列行情可能以 Date,Time 开头（date-first，无 Symbol 列）
+                quote_date = _parse_quote_date(normalized_row[0])
+            prev_close = _fetch_prev_close(quote_date) if quote_date is not None else None
             change_amount = None
             change_pct = None
             amplitude = None
-            if prev_close is not None and prev_close > 0:
+            if prev_close is not None:
                 change_amount = price - prev_close
                 change_pct = (change_amount / prev_close) * 100
                 amplitude = ((high - low) / prev_close) * 100
