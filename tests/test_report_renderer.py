@@ -354,3 +354,21 @@ class TestReportRenderer(unittest.TestCase):
         out = render("markdown", [], summary_only=True)
         self.assertIsNotNone(out)
         self.assertIn("0", out)
+
+    def test_render_rejects_path_traversal_platform(self) -> None:
+        """上游移植（2026-12-01 D1，#2626）：platform 含路径分隔符/点号返回 None。"""
+        r = _make_result()
+        self.assertIsNone(render("../README", [r]))
+        self.assertIsNone(render("markdown/../../etc", [r]))
+        self.assertIsNone(render("", [r]))
+
+    def test_md_cell_sanitizes_multiline_and_pipes(self) -> None:
+        """上游移植（2026-12-01 D1，#2626）：多行文本压平、未转义管道转义、数值 0 保留。"""
+        from src.services.report_renderer import _md_cell, _single_line
+
+        self.assertEqual(_md_cell("稳健\n带|竖线"), "稳健 带\\|竖线")
+        self.assertEqual(_md_cell(0), "0")
+        self.assertEqual(_md_cell(""), "N/A")
+        self.assertEqual(_md_cell(None), "N/A")
+        self.assertEqual(_md_cell("a\\|b"), "a\\|b")  # 已转义不二次转义
+        self.assertEqual(_single_line("x\ny"), "x y")
