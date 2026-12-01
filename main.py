@@ -864,7 +864,11 @@ def main() -> int:
             try:
                 from src.notification import NotificationService
                 ns = NotificationService(config)
-                ns.send_text(f"📊 {trade_date} 价值评估日报\n\n" + md[:2000])
+                # 全局核查 2026-12-01：原 ns.send_text(...) 调用了不存在的
+                # 方法（NotificationService 仅 send/send_with_results/
+                # send_to_context），AttributeError 被 except 捕获且只记
+                # debug——日报推送一直静默失败。改用主通道 send()。
+                ns.send(f"📊 {trade_date} 价值评估日报\n\n" + md[:2000])
                 logger.info("[价值评估] 日报已推送至通知渠道")
             except Exception as _e:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
                 logger.debug("[价值评估] 通知推送跳过：%s", _e)

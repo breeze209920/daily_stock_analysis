@@ -255,6 +255,11 @@ def test_runner_self_heals_missing_ledger_and_audits(monkeypatch):
     import src.services.kronos.next_day_ledger as ndl_mod
 
     monkeypatch.setattr(ndl_mod, "_record_time", lambda value=None: NOW)
+    # 全局核查 2026-12-01：record_forecast 写入后触发 30 天滚动清理，其
+    # _today() 是独立时钟函数——真实日期越过 NOW+30 天后（12-01 起），
+    # cutoff 晚于夹具 as_of，刚补写的行会被立即清掉，rows 恒为 0。
+    # 同步冻结 _today，让保留窗口与夹具日历一致。
+    monkeypatch.setattr(ndl_mod, "_today", lambda: NOW.date())
     _write_artifact(2)
 
     record = acceptance.run_acceptance("market_ledger", trigger="test")
