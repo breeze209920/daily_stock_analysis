@@ -8,6 +8,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable, Optional
 
+# 审计 M18：EquityDataError 桥接进 data_provider 主异常体系——原独立继承
+# RuntimeError，manager/服务层的 ``except DataFetchError`` 降级链与
+# note_daily_source_failure 健康度判定均无法识别 equity 源故障。多继承后
+# 两个体系的 catch 语义均命中（equity 内部捕获不变，retryable/code 结构
+# 字段保留）。data_provider.base 不反向依赖 equity，无循环 import。
+from ..base import DataFetchError
+
 
 @dataclass(frozen=True)
 class EquityBar:
@@ -74,7 +81,7 @@ class EquityQuote:
         }
 
 
-class EquityDataError(RuntimeError):
+class EquityDataError(DataFetchError, RuntimeError):
     def __init__(
         self,
         code: str,

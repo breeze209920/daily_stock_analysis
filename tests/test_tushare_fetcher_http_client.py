@@ -20,11 +20,51 @@ except ValueError:
 if not json_repair_available and "json_repair" not in sys.modules:
     sys.modules["json_repair"] = MagicMock()
 
+from data_provider.base import (
+    DataFetchError,
+    DataSourceUnavailableError,
+    RateLimitError,
+)
 from data_provider.tushare_fetcher import TushareFetcher, _TushareHttpClient
 
 
 class TestTushareHttpClient(unittest.TestCase):
     """Ensure the lightweight HTTP client preserves Tushare Pro request semantics."""
+
+    def test_query_http_error_maps_to_structured_exceptions(self) -> None:
+        """审计 M18：裸 Exception → 结构化异常（429→RateLimit，其他→Unavailable）。"""
+        client = _TushareHttpClient(token="demo-token", timeout=15)
+
+        with patch(
+            "data_provider.tushare_fetcher.requests.post",
+            return_value=MagicMock(status_code=429, text=""),
+        ):
+            with self.assertRaises(RateLimitError) as ctx:
+                client.daily(ts_code="600519.SH")
+        self.assertIn("HTTP 429", str(ctx.exception))
+
+        with patch(
+            "data_provider.tushare_fetcher.requests.post",
+            return_value=MagicMock(status_code=503, text=""),
+        ):
+            with self.assertRaises(DataSourceUnavailableError):
+                client.daily(ts_code="600519.SH")
+
+    def test_query_business_error_is_data_fetch_error(self) -> None:
+        """业务级错误（code!=0）不进入熔断/重试判定，但归入主异常体系。"""
+        client = _TushareHttpClient(token="bad-token", timeout=15)
+        response = MagicMock(
+            status_code=200,
+            text=json.dumps({"code": 40101, "msg": "token无效"}),
+        )
+
+        with patch("data_provider.tushare_fetcher.requests.post", return_value=response):
+            with self.assertRaises(DataFetchError) as ctx:
+                client.daily(ts_code="600519.SH")
+        self.assertEqual(str(ctx.exception), "token无效")
+        # 明确排除子类：业务错误不是限流也不是源不可用
+        self.assertNotIsInstance(ctx.exception, RateLimitError)
+        self.assertNotIsInstance(ctx.exception, DataSourceUnavailableError)
 
     def test_query_posts_to_official_pro_endpoint(self) -> None:
         client = _TushareHttpClient(token="demo-token", timeout=15)

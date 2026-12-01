@@ -39,6 +39,7 @@ from .base import (
     STANDARD_COLUMNS,
     BaseFetcher,
     DataFetchError,
+    DataSourceUnavailableError,
     RateLimitError,
     _is_hk_market,
     is_bse_code,
@@ -100,11 +101,17 @@ class _TushareHttpClient:
         }
         res = requests.post(self._api_url, json=req_params, timeout=self._timeout)
         if res.status_code != 200:
-            raise Exception(f"Tushare API HTTP {res.status_code}")
+            # 审计 M18：原裸 Exception 让健康度熔断体系（RateLimit/Unavailable
+            # 判定）与按类型降级链均无法识别源级故障；现按 HTTP 语义映射。
+            if res.status_code == 429:
+                raise RateLimitError(f"Tushare API HTTP {res.status_code}")
+            raise DataSourceUnavailableError(f"Tushare API HTTP {res.status_code}")
 
         result = _json.loads(res.text)
         if result.get("code") != 0:
-            raise Exception(result.get("msg") or f"Tushare API error code {result.get('code')}")
+            # 业务级错误（token 无效/权限不足/积分不足等）不熔断、不重试判定，
+            # 归入主异常体系基类供统一降级日志。
+            raise DataFetchError(result.get("msg") or f"Tushare API error code {result.get('code')}")
 
         data = result.get("data") or {}
         columns = data.get("fields") or []
