@@ -19,6 +19,11 @@ ensure_litellm_stub()
 _ENV_BEFORE_MAIN_IMPORT = dict(os.environ)
 import main
 from src.config import Config
+from src.core.analysis_orchestration import (
+    _compute_trading_day_filter,
+    _prime_daily_market_context,
+    _resolve_daily_market_context_target_date,
+)
 
 _MAIN_IMPORT_ENV_ADDITIONS = frozenset(set(os.environ) - set(_ENV_BEFORE_MAIN_IMPORT))
 _MAIN_IMPORT_ENV_OVERRIDES = {
@@ -160,15 +165,15 @@ class MainScheduleModeTestCase(unittest.TestCase):
             side_effect=resolve_effective_date,
         ):
             self.assertEqual(
-                main._resolve_daily_market_context_target_date("jp", current_time),
+                _resolve_daily_market_context_target_date("jp", current_time),
                 date(2026, 5, 7),
             )
             self.assertEqual(
-                main._resolve_daily_market_context_target_date("kr", current_time),
+                _resolve_daily_market_context_target_date("kr", current_time),
                 date(2026, 5, 7),
             )
             self.assertEqual(
-                main._resolve_daily_market_context_target_date("jp,kr", current_time),
+                _resolve_daily_market_context_target_date("jp,kr", current_time),
                 date(2026, 5, 7),
             )
 
@@ -196,7 +201,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             "src.core.trading_calendar.get_market_for_stock",
             side_effect=lambda code: {"cn-stock": "cn", "jp-stock": "jp", "kr-stock": "kr", "us-stock": "us"}.get(code),
         ), patch("src.core.trading_calendar.get_open_markets_today", return_value={"jp", "kr"}):
-            filtered_codes, effective_region, should_skip_all = main._compute_trading_day_filter(
+            filtered_codes, effective_region, should_skip_all = _compute_trading_day_filter(
                 config,
                 args,
                 stock_codes,
@@ -1057,7 +1062,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
         lock_token = try_acquire_market_review_lock(config)
         self.assertIsNotNone(lock_token)
         try:
-            with patch.object(main, "_refresh_stock_index_cache_for_analysis", side_effect=refresh_index) as refresh, \
+            with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis", side_effect=refresh_index) as refresh, \
                  patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
                  patch("src.core.market_review.run_market_review") as run_market_review:
                 main.run_full_analysis(config, args, [])
@@ -1089,10 +1094,10 @@ class MainScheduleModeTestCase(unittest.TestCase):
             pipeline_kwargs.update(kwargs)
             return pipeline
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn", False)), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
-             patch("main._prime_daily_market_context") as prime_context, \
+             patch("src.core.analysis_orchestration._prime_daily_market_context") as prime_context, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, [])
 
@@ -1120,11 +1125,11 @@ class MainScheduleModeTestCase(unittest.TestCase):
             pipeline_kwargs.update(kwargs)
             return pipeline
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn", False)), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
-             patch("main._prime_daily_market_context", side_effect=[("", ""), ("缓存摘要", "完整复盘")]) as prime_context, \
-             patch("main._run_market_review_with_shared_lock", return_value=SimpleNamespace(report="大盘复盘")) as run_with_lock:
+             patch("src.core.analysis_orchestration._prime_daily_market_context", side_effect=[("", ""), ("缓存摘要", "完整复盘")]) as prime_context, \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock", return_value=SimpleNamespace(report="大盘复盘")) as run_with_lock:
             main.run_full_analysis(config, args, [])
 
         self.assertTrue(pipeline_kwargs["daily_market_context_enabled"])
@@ -1159,12 +1164,12 @@ class MainScheduleModeTestCase(unittest.TestCase):
             reference_times.append(current_time)
             return target_date
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn", False)), \
-             patch("main._resolve_daily_market_context_target_date", side_effect=resolve_target_date), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)), \
+             patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", side_effect=resolve_target_date), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
-             patch("main._prime_daily_market_context", return_value=("大盘退潮，高风险，建议观望，仓位上限30%。", "完整复盘正文")) as prime_context, \
-             patch("main._run_market_review_with_shared_lock") as run_with_lock, \
+             patch("src.core.analysis_orchestration._prime_daily_market_context", return_value=("大盘退潮，高风险，建议观望，仓位上限30%。", "完整复盘正文")) as prime_context, \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock") as run_with_lock, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, [])
 
@@ -1208,11 +1213,11 @@ class MainScheduleModeTestCase(unittest.TestCase):
 
         with patch("src.core.trading_calendar.get_effective_trading_date", return_value=target_date) as get_date:
             self.assertEqual(
-                main._resolve_daily_market_context_target_date("jp", current_time),
+                _resolve_daily_market_context_target_date("jp", current_time),
                 target_date,
             )
             self.assertEqual(
-                main._resolve_daily_market_context_target_date("kr", current_time),
+                _resolve_daily_market_context_target_date("kr", current_time),
                 target_date,
             )
 
@@ -1245,12 +1250,12 @@ class MainScheduleModeTestCase(unittest.TestCase):
             pipeline_kwargs.update(kwargs)
             return pipeline
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn,us", False)), \
-             patch("main._resolve_daily_market_context_target_date", return_value=target_date), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn,us", False)), \
+             patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", return_value=target_date), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
-             patch("main._prime_daily_market_context", return_value=("A股缓存摘要", "")) as prime_context, \
-             patch("main._run_market_review_with_shared_lock", return_value="多市场复盘") as run_with_lock, \
+             patch("src.core.analysis_orchestration._prime_daily_market_context", return_value=("A股缓存摘要", "")) as prime_context, \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock", return_value="多市场复盘") as run_with_lock, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, [])
 
@@ -1307,7 +1312,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             "src.services.daily_market_context.DailyMarketContextService",
             return_value=service,
         ) as service_cls:
-            summary, full_report = main._prime_daily_market_context(
+            summary, full_report = _prime_daily_market_context(
                 config,
                 pipeline=pipeline,
                 region="cn",
@@ -1356,7 +1361,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             "src.services.daily_market_context.DailyMarketContextService",
             return_value=service,
         ):
-            summary, full_report = main._prime_daily_market_context(
+            summary, full_report = _prime_daily_market_context(
                 config,
                 pipeline=pipeline,
                 region="cn",
@@ -1397,12 +1402,12 @@ class MainScheduleModeTestCase(unittest.TestCase):
             events.append("market-review")
             return SimpleNamespace(report="完整复盘")
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn", False)), \
-             patch("main._resolve_daily_market_context_target_date", return_value=target_date), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)), \
+             patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", return_value=target_date), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
-             patch("main._prime_daily_market_context", return_value=("", "")) as prime_context, \
-             patch("main._run_market_review_with_shared_lock", side_effect=run_with_lock) as run_with_lock_mock, \
+             patch("src.core.analysis_orchestration._prime_daily_market_context", return_value=("", "")) as prime_context, \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock", side_effect=run_with_lock) as run_with_lock_mock, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, [])
 
@@ -1464,15 +1469,15 @@ class MainScheduleModeTestCase(unittest.TestCase):
             return pipeline
 
         runtime_context = ("本轮运行时复盘摘要", "## 本轮运行时完整复盘")
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn", False)), \
-             patch("main._resolve_daily_market_context_target_date", return_value=target_date), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)), \
+             patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", return_value=target_date), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
              patch(
-                 "main._prime_daily_market_context",
+                 "src.core.analysis_orchestration._prime_daily_market_context",
                  side_effect=[("", ""), ("", ""), runtime_context],
              ) as prime_context, \
-             patch("main._run_market_review_with_shared_lock") as run_with_lock, \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock") as run_with_lock, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, [])
 
@@ -1533,15 +1538,15 @@ class MainScheduleModeTestCase(unittest.TestCase):
 
         runtime_context = ("本轮运行时复盘摘要", "## 本轮运行时完整复盘")
         with (
-            patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh,
-            patch("main._compute_trading_day_filter", return_value=([], "cn", False)),
-            patch("main._resolve_daily_market_context_target_date", return_value=target_date),
+            patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh,
+            patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)),
+            patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", return_value=target_date),
             patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline),
             patch(
-                "main._prime_daily_market_context",
+                "src.core.analysis_orchestration._prime_daily_market_context",
                 side_effect=[("", ""), ("", ""), runtime_context],
             ) as prime_context,
-            patch("main._run_market_review_with_shared_lock") as run_with_lock,
+            patch("src.core.analysis_orchestration._run_market_review_with_shared_lock") as run_with_lock,
             patch("src.core.market_review.run_market_review") as run_market_review,
         ):
             main.run_full_analysis(config, args, [])
@@ -1579,15 +1584,15 @@ class MainScheduleModeTestCase(unittest.TestCase):
             pipeline_kwargs.update(kwargs)
             return pipeline
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn", False)), \
-             patch("main._resolve_daily_market_context_target_date", return_value=target_date), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)), \
+             patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", return_value=target_date), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
              patch(
-                "main._prime_daily_market_context",
+                "src.core.analysis_orchestration._prime_daily_market_context",
                 return_value=("大盘退潮，高风险，建议观望。", "## 完整大盘复盘\n市场结构偏弱，建议保守。"),
              ) as prime_context, \
-             patch("main._run_market_review_with_shared_lock") as run_with_lock, \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock") as run_with_lock, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, [])
 
@@ -1647,12 +1652,12 @@ class MainScheduleModeTestCase(unittest.TestCase):
             events.append("market-review")
             return SimpleNamespace(report="完整复盘")
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn", False)), \
-             patch("main._resolve_daily_market_context_target_date", return_value=target_date), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)), \
+             patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", return_value=target_date), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
-             patch("main._prime_daily_market_context", return_value=("", "")) as prime_context, \
-             patch("main._run_market_review_with_shared_lock", side_effect=run_with_lock) as run_with_lock_mock, \
+             patch("src.core.analysis_orchestration._prime_daily_market_context", return_value=("", "")) as prime_context, \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock", side_effect=run_with_lock) as run_with_lock_mock, \
              patch("time.sleep") as sleep, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, [])
@@ -1728,18 +1733,18 @@ class MainScheduleModeTestCase(unittest.TestCase):
             pipeline_kwargs.update(kwargs)
             return pipeline
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis") as refresh, \
-             patch("main._compute_trading_day_filter", return_value=([], "cn", False)), \
-             patch("main._resolve_daily_market_context_target_date", return_value=target_date), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis") as refresh, \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=([], "cn", False)), \
+             patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", return_value=target_date), \
              patch("src.core.pipeline.StockAnalysisPipeline", side_effect=build_pipeline), \
              patch(
-                "main._prime_daily_market_context",
+                "src.core.analysis_orchestration._prime_daily_market_context",
                 return_value=(
                     "大盘退潮，高风险，建议观望。",
                     "## 完整大盘复盘\n市场结构偏弱，建议保守。",
                 ),
              ) as prime_context, \
-             patch("main._run_market_review_with_shared_lock") as run_with_lock, \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock") as run_with_lock, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, [])
 
@@ -1827,7 +1832,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
         regional_service.get_context.return_value = context
 
         with patch("src.services.daily_market_context.DailyMarketContextService", return_value=regional_service) as service_cls:
-            summary, full_report = main._prime_daily_market_context(
+            summary, full_report = _prime_daily_market_context(
                 config,
                 pipeline=pipeline,
                 region="cn,us",
@@ -1870,12 +1875,12 @@ class MainScheduleModeTestCase(unittest.TestCase):
         pipeline = MagicMock()
         pipeline.run.return_value = []
 
-        with patch.object(main, "_refresh_stock_index_cache_for_analysis"), \
-             patch.object(main, "_compute_trading_day_filter", return_value=(["600519"], "cn", False)), \
-             patch("main._resolve_daily_market_context_target_date", return_value=target_date), \
+        with patch("src.core.analysis_orchestration._refresh_stock_index_cache_for_analysis"), \
+             patch("src.core.analysis_orchestration._compute_trading_day_filter", return_value=(["600519"], "cn", False)), \
+             patch("src.core.analysis_orchestration._resolve_daily_market_context_target_date", return_value=target_date), \
              patch("src.core.pipeline.StockAnalysisPipeline", return_value=pipeline), \
-             patch("main._prime_daily_market_context", return_value=("", "")), \
-             patch("main._run_market_review_with_shared_lock", return_value="market report") as run_with_lock, \
+             patch("src.core.analysis_orchestration._prime_daily_market_context", return_value=("", "")), \
+             patch("src.core.analysis_orchestration._run_market_review_with_shared_lock", return_value="market report") as run_with_lock, \
              patch("src.core.market_review.run_market_review") as run_market_review:
             main.run_full_analysis(config, args, ["600519"])
 

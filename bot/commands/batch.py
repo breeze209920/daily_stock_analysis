@@ -9,7 +9,6 @@
 
 import logging
 import threading
-import uuid
 from typing import List
 
 from bot.commands.base import BotCommand
@@ -99,29 +98,44 @@ class BatchCommand(BotCommand):
         )
 
     def _run_batch_analysis(self, stock_list: List[str], message: BotMessage) -> None:
-        """后台执行批量分析"""
+        """后台执行批量分析（审计 M17：与 CLI/定时共用统一编排语义）。
+
+        此前直接构造裸 pipeline.run——缺交易日门控（节假日 bot 触发照样全量
+        跑、浪费 LLM 费用）、缺大盘复盘/通知合并/daily context/飞书文档/
+        自动回测与盘后对账。现经 ``analysis_orchestration.run_full_analysis``
+        编排（bot 通过不反向依赖 main 的中性模块，M14 分层结论保持）。
+        """
         try:
+            import argparse
+
             from src.config import get_config
-            from src.core.pipeline import StockAnalysisPipeline
+            from src.core.analysis_orchestration import run_full_analysis
 
             config = get_config()
 
-            # 创建分析管道
-            pipeline = StockAnalysisPipeline(
-                config=config,
-                source_message=message,
-                query_id=uuid.uuid4().hex,
-                query_source="bot"
-            )
-
-            # 执行分析（会自动推送汇总报告）
-            results = pipeline.run(
-                stock_codes=stock_list,
+            # 与 CLI 默认语义对齐：bot 批量同样受交易日门控（强制执行能力
+            # 留给后续 bot 命令参数，如 /batch --force）；workers=None 保持
+            # pipeline 自身默认并发（与原 bot 行为一致，避免反爬限流）。
+            bot_args = argparse.Namespace(
                 dry_run=False,
-                send_notification=True
+                no_notify=False,
+                no_market_review=False,
+                single_notify=False,
+                force_run=False,
+                no_context_snapshot=False,
+                schedule=False,
+                workers=None,
             )
 
-            logger.info(f"[BatchCommand] 批量分析完成，成功 {len(results)} 只")
+            run_full_analysis(
+                config,
+                bot_args,
+                stock_codes=stock_list,
+                query_source="bot",
+                source_message=message,
+            )
+
+            logger.info("[BatchCommand] 批量分析完成")
 
         except Exception as e:
             logger.error(f"[BatchCommand] 批量分析失败: {e}")
