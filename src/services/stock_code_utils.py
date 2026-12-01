@@ -148,6 +148,40 @@ def normalize_code(raw: str) -> Optional[str]:
     return None
 
 
+def cn_exchange_market(raw: str) -> Optional[str]:
+    """Return ``"cn"`` when the code carries a valid SH/SZ/BJ exchange marker, else None.
+
+    上游移植（2026-12-01 D2，#2606）：带沪深京交易所标记的 A 股（``600519.SH`` /
+    ``SH600519`` / ``000001.SZ`` / ``BJ920748``）必须参与 CN 交易日过滤——
+    ``get_market_for_stock`` 对这些形态返回 None（fail-open），CN 假日照跑。
+    无效标记（``00700.SH`` / ``600519.BJ`` / ``SH00700`` / ``BJ600519``）保持
+    fail-open（返回 None），由日经数据校验继续上报。纯 6 位数字由
+    ``get_market_for_stock`` 直接判定，不经此函数。
+    """
+    text = (raw or "").strip().upper()
+    if not text:
+        return None
+    for suffix in (".SH", ".SZ", ".BJ", ".SS"):
+        if text.endswith(suffix):
+            base = text[: -len(suffix)].strip()
+            if _valid_exchange_code(suffix.lstrip("."), base, _SUFFIX_DIGIT_LENS[suffix]):
+                return "cn"
+            return None
+    for prefix in ("SH", "SZ", "BJ", "SS"):
+        dotted = f"{prefix}."
+        if text.startswith(dotted):
+            base = text[len(dotted):]
+            if _valid_exchange_code(prefix, base, _PREFIX_DIGIT_LENS[prefix]):
+                return "cn"
+            return None
+        if text.startswith(prefix):
+            base = text[len(prefix):]
+            if _valid_exchange_code(prefix, base, _PREFIX_DIGIT_LENS[prefix]):
+                return "cn"
+            return None
+    return None
+
+
 def resolve_index_stock_code_for_analysis(raw: str) -> str:
     """Resolve bare JP/KR candidates via stock index and keep suffix forms.
 

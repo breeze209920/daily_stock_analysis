@@ -51,6 +51,13 @@ def _compute_trading_day_filter(
     filtered_codes = []
     for code in stock_codes:
         mkt = get_market_for_stock(code)
+        if mkt is None:
+            # 上游移植（2026-12-01 D2，#2606）：STOCK_LIST 里的带交易所标记
+            # A 股（600519.SH / SH600519 / sz000001）未经规范化会落到
+            # fail-open，CN 假日照跑；经严格校验映射为 cn 参与过滤，无效
+            # 标记（00700.SH 等）仍 fail-open。
+            from src.services.stock_code_utils import cn_exchange_market
+            mkt = cn_exchange_market(code)
         if mkt in open_markets or mkt is None:
             filtered_codes.append(code)
 
