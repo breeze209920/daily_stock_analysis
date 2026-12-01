@@ -1,4 +1,17 @@
-"""Configuration file manager with atomic read/write behavior."""
+"""Configuration file manager with atomic read/write behavior.
+
+边界说明（审计 M19c）：
+- 本模块是 `.env` 文件的**原子读写网关**（写入侧权威，无进程内缓存——
+  每次调用直接读文件）。运行时配置读取不经过这里；进程内读取走
+  `src.config.get_config()`（主通道）。
+- 与 `src/agent_core/legacy_config/manager.py` 的 `ConfigManager` **同名不同物**：
+  那个管理 `agent_config/*.yaml`（collector/report 等结构化调优参数），
+  本模块只管 `.env` 键值文件。
+- `.env` 被本模块写入后，热重载由 `system_config_service.update()` 与
+  `main._reload_runtime_config()` 触发；这两处均会调用
+  `src.agent_core.settings.reset_settings_cache()` 使 agent_core
+  子配置缓存失效（审计 M19b）。
+"""
 
 from __future__ import annotations
 

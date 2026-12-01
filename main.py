@@ -1155,6 +1155,9 @@ def _reload_runtime_config() -> Config:
     """Reload config from the latest persisted `.env` values for scheduled runs."""
     _reload_env_file_values_preserving_overrides()
     Config.reset_instance()
+    from src.agent_core.settings import reset_settings_cache
+
+    reset_settings_cache()  # 审计 M19b：agent_core 子配置缓存同步失效
     return get_config()
 
 

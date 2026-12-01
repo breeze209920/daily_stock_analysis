@@ -300,8 +300,10 @@ class SystemConfigService:
     def _reload_runtime_singletons() -> None:
         """Reset runtime singleton services after config reload."""
         from src.agent.tools.data_tools import reset_fetcher_manager
+        from src.agent_core.settings import reset_settings_cache
         from src.search_service import reset_search_service
 
+        reset_settings_cache()  # 审计 M19b：agent_core 子配置缓存同步失效
         reset_fetcher_manager()
         reset_search_service()
 

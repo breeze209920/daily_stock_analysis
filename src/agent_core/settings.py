@@ -1,8 +1,19 @@
 """
-全局配置管理
+全局配置管理（agent_core 子系统配置，审计 M19d 边界说明）
 
 所有 Manager 在初始化时必须从此处读取配置。
 使用 Pydantic Settings 实现环境变量自动绑定。
+
+边界（M19d）：
+- 本模块是 **agent_core 子系统**（多节点进程：web/data_sync/inference/listener/mcp）
+  的环境绑定配置，服务对象是各 Manager/Node。
+- 应用全局配置读取走 `src.config.get_config()`（主通道，141 处引用）；
+  两者不宜混用：全局业务开关/阈值在主通道，子系统连接与节点参数在此。
+- 子配置经 lru_cache 缓存（`_get_*_settings`）；`.env` 热重载后必须调用
+  `reset_settings_cache()` 失效缓存，否则 Manager 读到旧值（M19b）。
+- 结构化调优参数（collector/report 等深层配置）走
+  `src.agent_core.legacy_config.config_manager`（YAML: agent_config/*.yaml），
+  与本模块无缓存联动（YAML 非热重载对象）。
 
 环境变量命名规则:
   - Redis: REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, ...
@@ -599,6 +610,37 @@ def _get_rpc_settings() -> RPCSettings:
 def get_settings() -> Settings:
     """获取全局配置单例"""
     return Settings()
+
+
+# 参与热重载失效的全部 lru_cache 子配置获取函数。
+# system_config_service / main._reload_runtime_config 重载 .env 后必须调用
+# reset_settings_cache()，否则 agent_core 各 Manager 读取的仍是旧值。
+_SETTINGS_CACHE_FUNCS = (
+    _get_redis_settings,
+    _get_mongo_settings,
+    _get_milvus_settings,
+    _get_tushare_settings,
+    _get_llm_settings,
+    _get_obs_settings,
+    _get_node_settings,
+    _get_web_settings,
+    _get_data_sync_settings,
+    _get_listener_settings,
+    _get_notification_settings,
+    _get_rpc_settings,
+    get_settings,
+)
+
+
+def reset_settings_cache() -> None:
+    """Invalidate every cached sub-settings instance (audit M19b).
+
+    Called by the authoritative config-reload entry points after `.env`
+    changes; the next attribute access on `settings` rebinds from the
+    current environment.
+    """
+    for fn in _SETTINGS_CACHE_FUNCS:
+        fn.cache_clear()
 
 
 # ==================== 全局配置实例 ====================
