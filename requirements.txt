@@ -80,7 +80,7 @@ bcrypt
 cryptography>=42.0.0
 
 # Database & Cache & Vector Store
-# (redis 已在上方 Data processing 声明 redis>=5.0.1，此处不再重复)
+# (redis is already declared above under Data processing as redis>=5.0.1; not repeated here)
 motor>=3.3.0
 pymongo>=4.6.0
 pymilvus[lite]>=2.3.0

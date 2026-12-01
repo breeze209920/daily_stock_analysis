@@ -20,6 +20,11 @@ from src.services.kronos import next_day_ledger as ledger
 def _use_tmp_ledger(monkeypatch, tmp_path):
     path = tmp_path / "ledger.db"
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+    # 全局核查 2026-12-01：窗口/滚动清理共用 _today() 时钟——真实日期越过
+    # 夹具日期 +30 天后（12-01 起），repair_verified/list_recent/prune 把
+    # 10 月夹具行全部判到窗口外或直接清掉。统一冻结窗口基准日；个别用例
+    # 可随后覆盖为自己的基准。
+    monkeypatch.setattr(ledger, "_today", lambda: date(2026, 10, 31))
     return path
 
 

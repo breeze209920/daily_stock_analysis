@@ -47,6 +47,13 @@ def _seed(path: Path, count: int) -> None:
 
 def test_load_samples_reads_the_ledger_it_is_given(monkeypatch, tmp_path):
     """``db_path`` 必须决定读哪个库，不能被环境里的另一个台账覆盖。"""
+    from datetime import date
+
+    from src.services.kronos import next_day_ledger as ledger_mod
+
+    # 全局核查 2026-12-01：load_samples 按 _today() 计算 30 天窗口，真实
+    # 日期越过夹具 as_of（2026-10-29）+30 天后样本全部落窗口外。冻结窗口。
+    monkeypatch.setattr(ledger_mod, "_today", lambda: date(2026, 11, 1))
     prod_like = tmp_path / "prod.db"
     local_stale = tmp_path / "local.db"
     _seed(prod_like, 2)

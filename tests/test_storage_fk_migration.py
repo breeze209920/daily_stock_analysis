@@ -342,8 +342,16 @@ class _FakeInspector:
 
 
 def _new_db_without_init() -> DatabaseManager:
-    """构造未运行 ``__init__`` 的 ``DatabaseManager``，便于单独验证某个方法。"""
-    return DatabaseManager.__new__(DatabaseManager)
+    """构造未运行 ``__init__`` 的 ``DatabaseManager``，便于单独验证某个方法。
+
+    全局核查 2026-12-01：原用 ``DatabaseManager.__new__``——它是单例
+    metaclass，返回的是全局 ``cls._instance``。测试随后把无 ``dispose`` 的
+    ``_FakeEngine`` 塞进单例 ``_engine`` 且不恢复，全量套件中后续任何触发
+    ``_dispose()`` 的测试（weight_calibration/ui_text/trend_evaluation/
+    update_signal_stats/tracked_prediction 等 61 项）全部 AttributeError。
+    ``object.__new__`` 绕过单例拿到真正独立的未初始化实例。
+    """
+    return object.__new__(DatabaseManager)
 
 
 def test_ddl_compile_emits_declared_on_delete_all_dialects() -> None:
