@@ -3080,6 +3080,10 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 break
         # 如果循环结束 needs_rebuild 仍是 True 且没有找到这个 FK，说明 FK 完全不存在 → 重建
         # 如果循环里 break 过但 needs_rebuild 仍是 True，说明 FK 存在但 on_delete ≠ CASCADE → 重建
+        if not needs_rebuild:
+            # FK 已存在且为 CASCADE，无需重建。否则每次数据库初始化都会白重建整张表
+            # （DROP + CREATE + COPY + RENAME），违背本节幂等意图。
+            return
 
         logger.info(
             "Rebuilding backtest_results to add ON DELETE CASCADE on analysis_history FK"
