@@ -109,8 +109,12 @@ export const computeWatermarkLayout = (
 };
 
 /**
- * 单个水印的宽度：flex 布局下按密度均分一行；grid 布局已由模板列控制，
- * 这里保留返回值用于兼容既有调用与测试断言。
+ * 单个水印的宽度：旧版 flex 布局下按密度均分一行；现在铺满时容器是 grid，
+ * 列宽由 `gridTemplateColumns` 控制，这里只保留 flexBasis 兼容既有调用与测试断言。
+ *
+ * 注意：不能再加 `maxWidth`。grid 项上的 maxWidth 会把文字盒压到 1/密度 宽，
+ * 再配合 `whitespace-nowrap` 与容器的 overflow-hidden，长名称（前缀 + 个股名 + 代号）
+ * 会被居中裁掉尾部，表现为「名称显示不完整」。
  */
 export const buildWatermarkItemWidthStyle = (settings: ConsoleWatermarkSettings): React.CSSProperties => {
   if (!settings.repeat) {
@@ -120,7 +124,6 @@ export const buildWatermarkItemWidthStyle = (settings: ConsoleWatermarkSettings)
   const gapCost = (settings.gapX * (columns - 1)) / columns;
   return {
     flex: `0 0 calc(${100 / columns}% - ${gapCost}px)`,
-    maxWidth: `calc(${100 / columns}% - ${gapCost}px)`,
   };
 };
 

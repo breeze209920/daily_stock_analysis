@@ -188,6 +188,8 @@ def build_ohlc_forecast(
     target: str = "next_session",
     market_bars: Optional[Iterable[Any]] = None,
     market_code: str = "",
+    reference_change_pct: Optional[float] = None,
+    reference_weight: float = 0.0,
 ) -> Dict[str, Any]:
     """生成下一交易日 OHLC 四价预测。
 
@@ -200,6 +202,9 @@ def build_ohlc_forecast(
         market_bars: 大盘指数日线（如上证指数），作为个股波动 / 动量的核心锚；
             缺省或不足 2 根时完全按个股自身口径计算，行为与未接入时一致。
         market_code: 大盘指数代码，仅用于回执里的来源标注。
+        reference_change_pct: 外部模型（如 Kronos 台账）对同一目标日的收盘涨跌幅参考（%）。
+        reference_weight: 模型参考在收盘漂移中的混合权重（0~0.6）；为 0 或参考缺失时
+            完全走「动量 + 推理倾向」原口径，行为与未接入时一致。
 
     Returns:
         含四价、涨跌幅、区间、置信度、推理倾向与输入指标的字典；
@@ -260,6 +265,20 @@ def build_ohlc_forecast(
         }
 
     raw_drift = 0.35 * momentum + 0.65 * tilt["total_tilt_pct"]
+    # 模型参考通道：Kronos 等外部模型的收盘涨跌幅按固定权重与集成漂移混合，
+    # 让「多单元集成」与「时序模型」互相校准，而不是各说各话。
+    weight = max(0.0, min(0.6, float(reference_weight or 0.0)))
+    reference_pct = _num(reference_change_pct)
+    reference_info: Dict[str, Any] = {"applied": False, "weight": round(weight, 4)}
+    if reference_pct is not None and weight > 0:
+        bounded_reference = max(-0.6 * limit_pct, min(0.6 * limit_pct, reference_pct))
+        raw_drift = (1 - weight) * raw_drift + weight * bounded_reference
+        reference_info = {
+            "applied": True,
+            "weight": round(weight, 4),
+            "change_pct": round(reference_pct, 4),
+            "bounded_change_pct": round(bounded_reference, 4),
+        }
     drift_pct = max(-0.6 * limit_pct, min(0.6 * limit_pct, raw_drift))
 
     last_body_pct = (last["close"] - last["open"]) / max(last["open"], 0.01) * 100
@@ -329,6 +348,7 @@ def build_ohlc_forecast(
         "method": "reasoning-ohlc-calibration-v1",
         "reasoning": tilt,
         "market": market_info,
+        "model_reference": reference_info,
         "inputs": {
             "atr_pct": round(atr_pct, 3),
             "momentum_pct": round(momentum, 3),

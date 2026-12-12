@@ -21,6 +21,7 @@ from api.v1.endpoints import (
     auth,
     backtest_experiments,
     call_auction,
+    capital_accumulation,
     crawler,
     dashboard,
     decision_signals,
@@ -71,6 +72,7 @@ from api.v1.endpoints import (
     system_tree,
     system_version,
     tracked_prediction,
+    trading_monitor,
     trend_eval,
     ui_text,
     usage,
@@ -261,6 +263,16 @@ router.include_router(
     trend_eval.router,
     prefix="/trend-eval",
     tags=["Trend Eval"],
+)
+router.include_router(
+    trading_monitor.router,
+    prefix="/trading-monitor",
+    tags=["Trading Monitor"],
+)
+router.include_router(
+    capital_accumulation.router,
+    prefix="/capital-accumulation",
+    tags=["Capital Accumulation"],
 )
 router.include_router(
     tracked_prediction.router, prefix="/predictions/track", tags=["prediction"]

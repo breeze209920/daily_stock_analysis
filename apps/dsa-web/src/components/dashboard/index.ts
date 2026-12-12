@@ -10,6 +10,7 @@ export { T0WatchlistPanel } from './T0WatchlistPanel';
 export { LatestScreeningPanel } from './LatestScreeningPanel';
 export { PreMarketAnalysisPanel } from './PreMarketAnalysisPanel';
 export { FourPriceRankPanel } from './FourPriceRankPanel';
+export { TradingMonitorPanel } from './TradingMonitorPanel';
 export { SystemControlCenter } from './SystemControlCenter';
 export { MarketReviewDashboard } from './MarketReviewDashboard';
 export { MarketQuantPanel } from './MarketQuantPanel';

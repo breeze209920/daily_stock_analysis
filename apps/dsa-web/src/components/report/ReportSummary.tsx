@@ -282,6 +282,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
           <React.Suspense fallback={<div className="h-24 animate-pulse rounded-lg bg-background/60" />}>
           <PredictionPanel
             stockCode={meta.stockCode} 
+            stockName={meta.stockName}
             initialData={kronosPrediction}
             onPriceUpdate={handlePriceUpdate}
             onForecastUpdate={handleForecastUpdate}

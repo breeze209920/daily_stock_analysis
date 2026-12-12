@@ -87,12 +87,14 @@ async function fetchTechnicalDataBatch(codes: string[]): Promise<TechnicalDataMa
         const maxRetries = 1;
         while (retryCount <= maxRetries) {
           try {
+            // 个股栏批量技术数据属后台请求：low 优先级，避免几十上百只的批量拉取
+            // 把用户正在打开的 K 线图/抽屉请求堵在队列后面。
             const data = await klineApi.getMultiPeriodKLine(code, {
               periods: ['day'],
               withAnnotations: false,
               fast: true,
               fullHistory: true,
-            });
+            }, { priority: 'low' });
             const dayPeriod = data.periods.find((p) => p.period === 'day');
             const bars = dayPeriod?.bars ?? [];
             const strategy = bars.length > 0 ? calcMA5Strategy(bars) : null;

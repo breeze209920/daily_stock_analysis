@@ -69,6 +69,7 @@ describe('个股栏技术数据：按只缓存', () => {
     expect(getMultiPeriodKLineMock).toHaveBeenLastCalledWith(
       '301041',
       expect.objectContaining({ periods: ['day'], fast: true }),
+      { priority: 'low' },
     );
   });
 

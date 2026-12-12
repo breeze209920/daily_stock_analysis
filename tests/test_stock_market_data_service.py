@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Regression tests for live quote injection into stock analysis data."""
 
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -10,8 +10,10 @@ import pandas as pd
 
 from src.services.stock_market_data_service import (
     StockMarketDataService,
+    merge_realtime_bar,
     merge_realtime_quote_into_frame,
     merge_realtime_quote_into_records,
+    realtime_bar_from_quote,
 )
 
 
@@ -100,6 +102,88 @@ def test_realtime_quote_is_not_injected_outside_trading_session() -> None:
 
     assert injected is False
     assert len(merged) == 1
+
+
+def test_realtime_bar_from_quote_ignores_session_gate_and_uses_quote_trade_date() -> None:
+    quote = SimpleNamespace(
+        price=49.82,
+        prev_close=45.29,
+        change_pct=None,
+        open=47.07,
+        high=49.82,
+        low=46.5,
+        volume=0,
+        amount=0,
+        trade_date="2026-09-18",
+    )
+
+    bar = realtime_bar_from_quote(quote)
+
+    assert bar is not None
+    assert bar["date"] == date(2026, 9, 18)
+    assert bar["trade_date"] == "20260918"
+    assert bar["open"] == 47.07
+    assert round(bar["pct_chg"], 2) == 10.0
+
+
+def test_merge_realtime_bar_patches_same_day_and_appends_newer_day() -> None:
+    bars = [{
+        "date": "2026-09-18",
+        "open": 47.0,
+        "high": 47.5,
+        "low": 46.0,
+        "close": 48.2,
+        "volume": 100,
+        "amount": 1000.0,
+        "pct_chg": 1.0,
+    }]
+    same_day = {
+        "date": date(2026, 9, 18),
+        "open": 40.0,
+        "high": 49.0,
+        "low": 45.0,
+        "close": 48.8,
+        "volume": 200,
+        "amount": 2000.0,
+        "pct_chg": 2.0,
+    }
+
+    assert merge_realtime_bar(bars, same_day) is True
+    intraday = bars[-1]
+    assert intraday["open"] == 47.0  # 开盘价不被盘中行情改写
+    assert intraday["high"] == 49.0  # 高点取当日极值
+    assert intraday["low"] == 45.0
+    assert intraday["close"] == 48.8
+    assert intraday["volume"] == 200
+
+    next_day = {
+        "date": date(2026, 9, 21),
+        "open": 49.0,
+        "high": 50.0,
+        "low": 48.5,
+        "close": 49.9,
+        "volume": 300,
+        "amount": 3000.0,
+        "pct_chg": 2.25,
+    }
+    assert merge_realtime_bar(bars, next_day) is True
+    assert bars[-1]["date"] == "2026-09-21"
+    assert len(bars) == 2
+
+    older = {
+        "date": date(2026, 9, 17),
+        "open": 1.0,
+        "high": 1.0,
+        "low": 1.0,
+        "close": 1.0,
+        "volume": 1,
+        "amount": 1.0,
+        "pct_chg": 0.0,
+    }
+    assert merge_realtime_bar(bars, older) is False
+    newer = {**next_day, "date": date(2026, 9, 22)}
+    assert merge_realtime_bar(bars, newer, append_missing=False) is False
+    assert len(bars) == 2
 
 
 def test_fetch_snapshot_uses_bulk_breaker_retry_after_primary_failure() -> None:

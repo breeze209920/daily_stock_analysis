@@ -2825,6 +2825,8 @@ describe('HomePage', () => {
     expect(items).toHaveLength(12);
     // 每份宽度按 3 列均分并扣掉间距占位
     expect(items[0].style.flexBasis).toContain('33.33');
+    // grid 布局下不能再给单项设 maxWidth，否则长名称（前缀 + 个股名 + 代号）会被裁掉尾部
+    expect(items[0].style.maxWidth).toBe('');
     // 不规则 + 大小错落：确定性散列让每份的位移/缩放各不相同
     const transforms = items.map((item) => item.style.transform);
     expect(new Set(transforms).size).toBeGreaterThan(1);

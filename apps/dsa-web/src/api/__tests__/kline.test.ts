@@ -79,6 +79,41 @@ describe('klineApi', () => {
     expect(get).toHaveBeenCalledTimes(10);
   });
 
+  it('serves foreground kline requests before queued low-priority bulk work', async () => {
+    const calls: string[] = [];
+    const releases: Array<() => void> = [];
+    get.mockImplementation((url: string) => {
+      calls.push(url);
+      return new Promise((resolve) => {
+        releases.push(() => resolve({ data: { stock_code: 'x', periods: [], generated_at: 'x' } }));
+      });
+    });
+
+    // 占满 6 个槽位，模拟个股栏批量技术数据在后台排队
+    const filling = Array.from({ length: 6 }, (_, i) =>
+      klineApi.getMultiPeriodKLine(`prio-fill-${i}`, {}, { priority: 'low' }));
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(calls).toHaveLength(6);
+
+    // 队列顺序：后台请求先到，前台请求后到
+    const queuedLow = klineApi.getMultiPeriodKLine('prio-low', {}, { priority: 'low' });
+    const queuedHigh = klineApi.getMultiPeriodKLine('prio-high', {}, { priority: 'high' });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(calls).toHaveLength(6);
+
+    // 释放一个槽位：前台请求应插队先拿到，后台请求继续等待
+    releases.shift()!();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(calls).toContain('/api/v1/kline/prio-high');
+    expect(calls).not.toContain('/api/v1/kline/prio-low');
+
+    while (releases.length > 0) {
+      releases.shift()!();
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+    }
+    await Promise.all([...filling, queuedLow, queuedHigh]);
+  });
+
   it('passes custom periods and withAnnotations=false', async () => {
     get.mockResolvedValueOnce({ data: { stock_code: '000001', periods: [], generated_at: 'x' } });
 

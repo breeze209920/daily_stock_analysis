@@ -77,6 +77,22 @@ def load_market_rows(code: str) -> Tuple[List[Dict[str, Any]], str]:
     return (rows, market_code) if rows else ([], market_code)
 
 
+def optional_kronos_reference(code: str) -> Optional[Dict[str, Any]]:
+    """读取 Kronos 最新可用台账四价，作为 OHLC 集成的「模型参考通道」。
+
+    只读台账、不触发模型推理；无留存或读取失败返回 None，由 OhlcAgent 自行降级。
+    时效性（目标日必须晚于最新 K 线）与锚点一致性在 OhlcAgent 侧校验。
+    """
+    try:
+        from src.services.kronos.next_day_ledger import latest_forecast_full
+
+        payload = latest_forecast_full(code)
+    except Exception as exc:  # noqa: BLE001 - 模型参考是增强项，失败不影响集成
+        logger.debug("[monitor-agents] Kronos 台账参考读取失败: %s", exc)
+        return None
+    return dict(payload) if isinstance(payload, dict) else None
+
+
 def optional_ledger_calibration(code: str) -> Optional[Dict[str, Any]]:
     """读取 Kronos 台账偏差，折算推理倾向阻尼；无样本或读取失败返回 None。"""
     try:

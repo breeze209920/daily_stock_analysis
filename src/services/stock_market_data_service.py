@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from src.services.daily_bar_store import BASE_DAILY_COLUMNS, parse_daily_date
+
 logger = logging.getLogger(__name__)
 
 
@@ -63,6 +65,58 @@ def _quote_value(quote: Any, name: str, default: Any = None) -> Any:
     return getattr(quote, name, default)
 
 
+def realtime_bar_from_quote(quote: Any, *, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    """Convert a realtime quote into one daily-bar shaped record, without session gating.
+
+    ``quote_to_realtime_bar`` 会按交易时段门控（收盘后 / 非交易日直接返回 ``None``）；
+    K 线与主力吸筹只需要「行情有效即覆盖当日」，因此把构造逻辑拆出来共用。
+    字段兼容 ``open``/``open_price`` 与 ``prev_close``/``pre_close`` 两套命名。
+    """
+    price = _safe_float(_quote_value(quote, "price"))
+    if price <= 0:
+        return None
+
+    trade_day = parse_daily_date(_quote_value(quote, "trade_date"))
+    if trade_day is None:
+        trade_day = (now or datetime.now(ZoneInfo("Asia/Shanghai"))).date()
+
+    pre_close = _quote_value(quote, "pre_close")
+    if pre_close is None:
+        pre_close = _quote_value(quote, "prev_close")
+    pre_close = _safe_float(pre_close)
+    raw_change_pct = _quote_value(quote, "change_pct")
+    if raw_change_pct is None and pre_close > 0:
+        raw_change_pct = (price / pre_close - 1) * 100
+    # NaN 与缺失统一按「涨跌幅未知」处理，避免把缺失写成 0%
+    pct_chg: Optional[float] = None
+    if raw_change_pct is not None and raw_change_pct == raw_change_pct:
+        pct_chg = _safe_float(raw_change_pct)
+
+    open_price = _quote_value(quote, "open")
+    if open_price is None:
+        open_price = _quote_value(quote, "open_price")
+    open_price = _safe_float(open_price, price) or price
+    high = _safe_float(_quote_value(quote, "high"), price) or price
+    low = _safe_float(_quote_value(quote, "low"), price) or price
+    volume = _safe_float(_quote_value(quote, "volume"))
+
+    return {
+        "date": trade_day,
+        "trade_date": trade_day.strftime("%Y%m%d"),
+        "open": open_price,
+        "high": high,
+        "low": low,
+        "close": price,
+        "volume": volume,
+        "vol": volume,
+        "amount": _safe_float(_quote_value(quote, "amount")),
+        "pct_chg": pct_chg,
+        "turnover_rate": _quote_value(quote, "turnover_rate"),
+        "volume_ratio": _quote_value(quote, "volume_ratio"),
+        "data_origin": "realtime",
+    }
+
+
 def quote_to_realtime_bar(
     quote: Any,
     *,
@@ -72,38 +126,74 @@ def quote_to_realtime_bar(
     """Convert a valid realtime quote into one daily-bar shaped record."""
     if quote is None or not _is_live_session(market, now=now):
         return None
-    price = _safe_float(_quote_value(quote, "price"))
-    if price <= 0:
+    current = now or datetime.now(ZoneInfo("Asia/Shanghai"))
+    bar = realtime_bar_from_quote(quote, now=current)
+    if bar is None:
         return None
+    # 交易时段内的行情固定落在当前交易日，不采用行情自带的 trade_date
+    bar["date"] = current.date()
+    bar["trade_date"] = bar["date"].strftime("%Y%m%d")
+    bar["pct_chg"] = _safe_float(bar["pct_chg"])
+    return bar
 
-    pre_close = _safe_float(_quote_value(quote, "pre_close"))
-    change_pct = _quote_value(quote, "change_pct")
-    if change_pct is None and pre_close > 0:
-        change_pct = (price / pre_close - 1) * 100
-    current_date = (now or datetime.now(ZoneInfo("Asia/Shanghai"))).date()
-    open_price = _safe_float(_quote_value(quote, "open_price"), price) or price
-    high = _safe_float(_quote_value(quote, "high"), price) or price
-    low = _safe_float(_quote_value(quote, "low"), price) or price
-    volume = _safe_float(_quote_value(quote, "volume"))
-    amount = _safe_float(_quote_value(quote, "amount"))
-    turnover_rate = _quote_value(quote, "turnover_rate")
-    volume_ratio = _quote_value(quote, "volume_ratio")
 
-    return {
-        "date": current_date,
-        "trade_date": current_date.strftime("%Y%m%d"),
-        "open": open_price,
-        "high": high,
-        "low": low,
-        "close": price,
-        "volume": volume,
-        "vol": volume,
-        "amount": amount,
-        "pct_chg": _safe_float(change_pct),
-        "turnover_rate": turnover_rate,
-        "volume_ratio": volume_ratio,
-        "data_origin": "realtime",
-    }
+def realtime_bar_patch(
+    bar: Dict[str, Any],
+    *,
+    previous_high: Any = None,
+    previous_low: Any = None,
+) -> Dict[str, Any]:
+    """返回用实时行情覆盖当日那根日线时应写入的字段。
+
+    只改收盘 / 最高 / 最低 / 量额 / 涨跌幅，不动开盘价与历史；
+    高低取当日极值，避免盘中行情只覆盖部分时段时把高点改低。
+    """
+    patch: Dict[str, Any] = {"close": bar["close"]}
+    high = bar.get("high")
+    if high is not None:
+        previous = _safe_float(previous_high, high) or high
+        patch["high"] = max(previous, high)
+    low = bar.get("low")
+    if low is not None:
+        previous = _safe_float(previous_low, low) or low
+        patch["low"] = min(previous, low)
+    for field in ("volume", "amount"):
+        if bar.get(field):
+            patch[field] = bar[field]
+    if bar.get("pct_chg") is not None:
+        patch["pct_chg"] = bar["pct_chg"]
+    return patch
+
+
+def merge_realtime_bar(
+    bars: List[Dict[str, Any]],
+    bar: Dict[str, Any],
+    *,
+    append_missing: bool = True,
+) -> bool:
+    """把一根实时行情日线并入按日期升序的日线列表（就地修改），返回是否命中。
+
+    同一交易日只覆盖收盘 / 高低极值 / 量额 / 涨跌幅；``append_missing`` 为 True 时，
+    行情交易日比最后一根更晚则追加一根新日线，否则保持原样。
+    """
+    if not bars:
+        return False
+    last = bars[-1]
+    last_day = parse_daily_date(last.get("date"))
+    bar_day = parse_daily_date(bar.get("date"))
+    if last_day is None or bar_day is None or bar_day < last_day:
+        return False
+    if bar_day == last_day:
+        last.update(
+            realtime_bar_patch(bar, previous_high=last.get("high"), previous_low=last.get("low"))
+        )
+        return True
+    if not append_missing:
+        return False
+    appended = {column: bar.get(column) for column in BASE_DAILY_COLUMNS}
+    appended["date"] = bar_day.strftime("%Y-%m-%d")
+    bars.append(appended)
+    return True
 
 
 def merge_realtime_quote_into_frame(

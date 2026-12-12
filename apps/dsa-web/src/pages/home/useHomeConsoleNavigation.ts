@@ -33,6 +33,7 @@ const CONSOLE_TABS: Array<{ id: string; label: string; shortLabel: string }> = [
   { id: 'intraday', label: '分钟预测', shortLabel: '📈分钟' },
   { id: 'multi-monitor', label: '多股盯盘', shortLabel: '👁盯盘' },
   { id: 'four-price-rank', label: '四价强弱榜', shortLabel: '📊强弱' },
+  { id: 'trading-monitor', label: '交易监控', shortLabel: '⚡监控' },
   { id: 'follow', label: '跟随交易', shortLabel: '🔁跟随' },
   { id: 'industry', label: '行业势力图', shortLabel: '🏭行业' },
   { id: 'screening', label: '选股成果', shortLabel: '🎯选股' },

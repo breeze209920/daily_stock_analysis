@@ -195,7 +195,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
             {showForecast && (
               <div className="border-t border-primary/15 px-2 py-3 sm:px-3">
                 <Suspense fallback={<div className="h-20 animate-pulse rounded-lg bg-background/60" />}>
-                  <PredictionPanel stockCode={stockCode} />
+                  <PredictionPanel stockCode={stockCode} stockName={stockName || resolvedName || undefined} />
                 </Suspense>
               </div>
             )}

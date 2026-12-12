@@ -89,6 +89,7 @@ class MonitorAgentPipeline:
         market_code: Optional[str] = None,
         source: str = "",
         calibration: Optional[Mapping[str, Any]] = None,
+        kronos_reference: Optional[Mapping[str, Any]] = None,
     ) -> AgentContext:
         raw_bars = list(bars) if bars is not None else None
         resolved_source = source
@@ -99,6 +100,10 @@ class MonitorAgentPipeline:
             tasks["market"] = lambda: sources.load_market_rows(code)
         if calibration is None:
             tasks["calibration"] = lambda: sources.optional_ledger_calibration(code)
+        if kronos_reference is None and raw_bars is None:
+            # 只在真实取数链路自动读台账；显式注入 bars 的调试/测试场景保持离线确定性，
+            # 需要混合时通过 kronos_reference 显式传入。
+            tasks["kronos_reference"] = lambda: sources.optional_kronos_reference(code)
         loaded = _run_tasks(tasks, self.config.parallel)
 
         if raw_bars is None:
@@ -112,10 +117,14 @@ class MonitorAgentPipeline:
             market_code_value = market_code or ""
         if calibration is None:
             calibration = loaded["calibration"]
+        if kronos_reference is None:
+            kronos_reference = loaded.get("kronos_reference")
 
         extras: Dict[str, Any] = {}
         if calibration:
             extras["calibration"] = dict(calibration)
+        if kronos_reference:
+            extras["kronos_reference"] = dict(kronos_reference)
         return AgentContext(
             code=code,
             bars=normalize_bars(raw_bars),
@@ -178,6 +187,7 @@ class MonitorAgentPipeline:
         market_code: Optional[str] = None,
         only: Optional[str] = None,
         calibration: Optional[Mapping[str, Any]] = None,
+        kronos_reference: Optional[Mapping[str, Any]] = None,
     ) -> Dict[str, Any]:
         started = time.perf_counter()
         ctx = self.build_context(
@@ -186,6 +196,7 @@ class MonitorAgentPipeline:
             market_bars=market_bars,
             market_code=market_code,
             calibration=calibration,
+            kronos_reference=kronos_reference,
         )
         if only is not None and self.registry.get(only) is None:
             raise KeyError(only)

@@ -65,6 +65,44 @@ function scoreText(score: number | null): string {
   return score == null ? '—' : score.toFixed(0);
 }
 
+interface OhlcContribution {
+  key: string;
+  label: string;
+  weight_share: number;
+  drift_pct: number;
+}
+
+/** 从 OHLC 优化器回执里取「各方向单元对收盘漂移的贡献（%）」，旧回执没有该字段时返回空表。 */
+function ohlcContributionMap(run: MonitorAgentRun | null): Map<string, OhlcContribution> {
+  const map = new Map<string, OhlcContribution>();
+  const optimizer = (run?.ohlc as { optimizer?: { contributions?: OhlcContribution[] } } | null)
+    ?.optimizer;
+  for (const item of optimizer?.contributions ?? []) {
+    if (item && typeof item.key === 'string' && typeof item.drift_pct === 'number') {
+      map.set(item.key, item);
+    }
+  }
+  return map;
+}
+
+function driftText(value: number): string {
+  return `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
+}
+
+interface KronosReference {
+  applied: boolean;
+  weight: number;
+  change_pct?: number;
+  target_date?: string;
+}
+
+/** OHLC 优化器里的 Kronos 模型参考：仅在真正参与混合时展示，过期/缺留存不刷屏。 */
+function kronosReference(run: MonitorAgentRun | null): KronosReference | null {
+  const reference = (run?.ohlc as { optimizer?: { kronos_reference?: KronosReference } } | null)
+    ?.optimizer?.kronos_reference;
+  return reference && reference.applied ? reference : null;
+}
+
 function describe(output: MonitorAgentOutput | null): string {
   if (!output) return '暂无结果';
   const parts = [STATUS_LABEL[output.status]];
@@ -178,6 +216,8 @@ export function AgentSkillConsole({
 }: AgentSkillConsoleProps) {
   const [open, setOpen] = useState(false);
   const agents: MonitorAgentOutput[] = run?.agents ?? [];
+  const contributions = ohlcContributionMap(run);
+  const kronos = kronosReference(run);
   const summary = run?.summary ?? null;
   const overall = summary?.overall ?? 'unavailable';
   const overallLabel = disabled ? '已整体停用' : OVERALL_LABEL[overall];
@@ -246,10 +286,11 @@ export function AgentSkillConsole({
             {agents.map((agent) => {
               const descriptor = run?.registry.find((item) => item.key === agent.key);
               const enabled = descriptor?.enabled ?? agent.status !== 'skipped';
+              const contribution = contributions.get(agent.key);
               return (
                 <div
                   key={agent.key}
-                  className="flex items-center gap-1 rounded-md border border-border/60 bg-background/60 px-1.5 py-1"
+                  className="flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-background/60 px-1.5 py-1"
                 >
                   <button
                     type="button"
@@ -276,8 +317,24 @@ export function AgentSkillConsole({
                         : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {enabled ? uiText('auto.components.1579') : uiText('auto.components.1580')}
+                    {enabled ? '点击停用' : '点击启用'}
                   </button>
+                  {contribution ? (
+                    <div
+                      className="w-full pl-3 font-mono text-[9px] text-muted-foreground"
+                      title={`票权占比 ${(contribution.weight_share * 100).toFixed(1)}%，对收盘漂移（65% 倾向通道）的贡献`}
+                    >
+                      票权 {(contribution.weight_share * 100).toFixed(0)}% · 对OHLC {driftText(contribution.drift_pct)}
+                    </div>
+                  ) : null}
+                  {agent.key === 'ohlc' && kronos ? (
+                    <div
+                      className="w-full pl-3 font-mono text-[9px] text-muted-foreground"
+                      title={`Kronos 台账目标日 ${kronos.target_date ?? '--'}，按 ${(kronos.weight * 100).toFixed(0)}% 权重与多单元集成漂移混合`}
+                    >
+                      Kronos 校准 {driftText(kronos.change_pct ?? 0)} · 权重 {(kronos.weight * 100).toFixed(0)}%
+                    </div>
+                  ) : null}
                 </div>
               );
             })}

@@ -469,7 +469,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
               {showForecast && (
                 <div className="mt-3 border-t border-border/50 pt-3">
                   <Suspense fallback={<div className="h-20 animate-pulse rounded-lg bg-background/60" />}>
-                    <PredictionPanel stockCode={stockCode} />
+                    <PredictionPanel stockCode={stockCode} stockName={report.meta.stockName} />
                   </Suspense>
                 </div>
               )}

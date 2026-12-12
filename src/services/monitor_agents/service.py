@@ -43,7 +43,10 @@ def invalidate_cache() -> None:
 def run(code: str, *, refresh: bool = False, **kwargs: Any) -> Dict[str, Any]:
     """执行完整链路；``bars`` 等显式参数用于测试或独立调试，不进入缓存。"""
     key_code = code.strip().upper()
-    injected = any(kwargs.get(name) is not None for name in ("bars", "market_bars", "calibration"))
+    injected = any(
+        kwargs.get(name) is not None
+        for name in ("bars", "market_bars", "calibration", "kronos_reference")
+    )
     if not injected and not refresh:
         cache_key = _cache_key(key_code)
         with _cache_lock:

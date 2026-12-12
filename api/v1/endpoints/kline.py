@@ -19,10 +19,8 @@
 import logging
 import math
 import re
-import sqlite3
 import time
 from datetime import datetime, timedelta
-from pathlib import Path as FilePath
 from threading import Event, RLock, Thread
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -40,6 +38,13 @@ from api.v1.schemas.kline import (
     RealtimeQuoteResponse,
     TechnicalScore,
 )
+from src.services.daily_bar_store import (
+    is_daily_stale,
+    load_local_daily_rows,
+    merge_daily_rows,
+    parse_daily_date,
+)
+from src.services.stock_market_data_service import realtime_bar_from_quote, realtime_bar_patch
 from src.utils.indicators import macd, wilder_rsi
 
 logger = logging.getLogger(__name__)
@@ -392,32 +397,51 @@ _FAST_REFRESHING: set[str] = set()
 
 def _load_local_daily_bars(stock_code: str, limit: int = 240) -> Optional[pd.DataFrame]:
     """Load already-persisted daily bars for instant first paint."""
-    db_path = FilePath(__file__).resolve().parents[3] / "data" / "stock_analysis.db"
-    if not db_path.is_file():
+    rows = load_local_daily_rows(stock_code, max(20, limit))
+    if not rows:
         return None
     try:
-        connection = sqlite3.connect(str(db_path), timeout=1.0)
-        try:
-            frame = pd.read_sql_query(
-                """
-                SELECT date, open, high, low, close, volume, amount, pct_chg
-                FROM stock_daily
-                WHERE code = ?
-                ORDER BY date DESC
-                LIMIT ?
-                """,
-                connection,
-                params=(stock_code, max(20, limit)),
-            )
-        finally:
-            connection.close()
-        if frame is None or frame.empty:
-            return None
+        frame = pd.DataFrame(rows)
         frame["date"] = pd.to_datetime(frame["date"])
         return frame.sort_values("date").reset_index(drop=True)
     except Exception as exc:  # noqa: BLE001
         logger.debug("[KLine] local fast cache missed %s: %s", stock_code, exc)
         return None
+
+
+def _merge_recent_daily_bars(code: str, local_df: pd.DataFrame, days: int) -> Tuple[pd.DataFrame, bool]:
+    """本地全量日线若停更，则与上游近端日线合并，返回 (合并后数据, 是否合并)。
+
+    只补「本地最后一天之后」的近端数据，保留本地更长的历史，不用上游短周期数据覆盖。
+    上游取数失败时原样返回本地数据，不影响接口可用性。
+    """
+    if local_df is None or local_df.empty or "date" not in local_df.columns:
+        return local_df, False
+    last_date = parse_daily_date(local_df.iloc[-1]["date"])
+    if last_date is None or not is_daily_stale(last_date):
+        return local_df, False
+
+    fresh_df = _cache_get(f"kline:{code}:day")
+    if fresh_df is None or fresh_df.empty:
+        try:
+            fresh_df, _ = _fetch_bars_single_flight(code, "day", max(days, _PERIOD_DAYS["day"]))
+        except Exception as exc:  # noqa: BLE001 - 补拉失败时保持本地数据可用
+            logger.debug("[KLine] full history tail refresh failed %s: %s", code, exc)
+            return local_df, False
+    if fresh_df is None or fresh_df.empty or "date" not in fresh_df.columns:
+        return local_df, False
+    fresh_last = parse_daily_date(fresh_df.iloc[-1]["date"])
+    if fresh_last is None or fresh_last <= last_date:
+        return local_df, False
+
+    merged = pd.DataFrame(merge_daily_rows(local_df.to_dict("records"), fresh_df.to_dict("records")))
+    merged["date"] = pd.to_datetime(merged["date"])
+    merged = merged.sort_values("date").reset_index(drop=True)
+    logger.info(
+        "[KLine] full history refreshed tail %s: %s -> %s",
+        code, last_date, fresh_last,
+    )
+    return merged, True
 
 
 def _schedule_fast_daily_refresh(stock_code: str, days: int) -> None:
@@ -1039,6 +1063,12 @@ def get_multi_period_kline(
                 df = _load_local_daily_bars(code, _DAY_FULL_HISTORY_LIMIT)
                 source = "local_sqlite_full" if df is not None and not df.empty else "error"
                 if df is not None and not df.empty:
+                    # stock_daily 由分析任务落库，个股可能停更数日；全量历史路径若只读本地
+                    # 会让 K 线日期停在停更日（预测台账图“日期停在上月”的根因）。
+                    # 这里仅在本地明显落后时补拉上游近端日线，保留本地更长的历史。
+                    df, merged_tail = _merge_recent_daily_bars(code, df, days)
+                    if merged_tail:
+                        source = "local_sqlite_full+remote_tail"
                     df = _enrich_df_with_indicators(df)
                     _cache_set(cache_key, df)
             # 指数不走个股日线落库表（stock_daily 里没有指数序列），直接打指数通道
@@ -1071,25 +1101,17 @@ def get_multi_period_kline(
             latest_price = _safe_float(last_row.get("close"))
             latest_change_pct = _safe_float(last_row.get("pct_chg"))
 
-        # 合并实时行情到当天的 K 线
-        if rt_quote and not df.empty and rt_quote.price is not None:
-            last_date_str = pd.to_datetime(df.iloc[-1]['date']).strftime('%Y-%m-%d')
-            rt_date_str = rt_quote.trade_date or datetime.now().strftime('%Y-%m-%d')
-            
-            # 如果是日线，且日期相同，更新最新价格
-            if period == 'day' and last_date_str == rt_date_str:
-                df.at[df.index[-1], 'close'] = rt_quote.price
-                if rt_quote.high is not None:
-                    df.at[df.index[-1], 'high'] = max(df.iloc[-1]['high'], rt_quote.high)
-                if rt_quote.low is not None:
-                    df.at[df.index[-1], 'low'] = min(df.iloc[-1]['low'], rt_quote.low)
-                if rt_quote.volume is not None:
-                    df.at[df.index[-1], 'volume'] = rt_quote.volume
-                if rt_quote.amount is not None:
-                    df.at[df.index[-1], 'amount'] = rt_quote.amount
-                if rt_quote.change_pct is not None:
-                    df.at[df.index[-1], 'pct_chg'] = rt_quote.change_pct
-                
+        # 合并实时行情到当天的 K 线（仅日线，且只覆盖当日那一根）
+        if period == 'day' and rt_quote is not None and not df.empty:
+            rt_bar = realtime_bar_from_quote(rt_quote)
+            if rt_bar is not None and parse_daily_date(df.iloc[-1]['date']) == rt_bar['date']:
+                patch = realtime_bar_patch(
+                    rt_bar,
+                    previous_high=df.iloc[-1]['high'],
+                    previous_low=df.iloc[-1]['low'],
+                )
+                for column, value in patch.items():
+                    df.at[df.index[-1], column] = value
                 # 重新计算指标
                 df = _enrich_df_with_indicators(df)
 

@@ -76,9 +76,18 @@ layer 3                          validator
 3. **精度阻尼**：读取 Kronos 次日台账近 30 天 MAE / MAPE 统计（至少 10 条已验证样本），
    按 `damping = max(0.6, min(1.0, 1 - (mape_mean_pct - 1) * 0.08))` 收缩相对 50 的偏移：
    `score' = 50 + (score - 50) × damping`。历史偏差越大，倾向越向中性收敛，避免连续同向误判放大抖动。
-4. **校验**：`pass` / `warn` / `reject` 三档。`reject` 时整体状态为 `blocked`，`warn` 不等同于降级；
+4. **Kronos 模型参考混合**：读取该标的最新可用台账四价（只读、不触发模型推理），
+   仅当「目标日晚于最新 K 线」且「锚点收盘与最新收盘偏差 ≤ 0.5%」时，把模型收盘涨跌幅按
+   25% 权重与集成漂移混合：`drift = 0.75 × (0.35 × 动量 + 0.65 × 倾向) + 0.25 × 模型涨跌幅`。
+   过期预测、锚点不一致、无留存一律跳过，回退纯集成口径；回执见
+   `ohlc.optimizer.kronos_reference` 与 `ohlc.model_reference`。
+   至此 Kronos 与多单元集成形成双向校准：**模型预测值 + 模型历史精度**都参与集成四价。
+5. **逐单元贡献透明化**：`ohlc.optimizer.contributions` 按「票权占比 → 评分倾向 → 0.65 漂移通道」
+   折算每个方向单元对收盘漂移的贡献（%），控制台单元卡片直接展示；
+   动作 / 周线倾斜与 35% 动量通道不归属单一方向单元，不作拆分。
+6. **校验**：`pass` / `warn` / `reject` 三档。`reject` 时整体状态为 `blocked`，`warn` 不等同于降级；
    只有 `error` / `timeout` / `tripped` 才计入 `degraded`。校验的告警阈值：单边振幅 > 1.5%、置信度 < 0.35、四价顺序不自洽等。
-5. **一致性合并**：`merge.check_consistency` 跨单元检查多空票权对立、契约违例、共识与四价背离、
+7. **一致性合并**：`merge.check_consistency` 跨单元检查多空票权对立、契约违例、共识与四价背离、
    一致度过低与质量门拦截，结果写入 `payload.consistency`（含 `conflict_ratio` / `conflicts` / `resolved_conflicts`）；
    `merge.finalize` 再产出统一消费面 `payload.final`（状态 / 方向 / 分数 / 四价 / 质量 / 一致性摘要），
    原有顶层字段全部保留，`schema_version` 升为 2。

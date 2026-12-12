@@ -56,6 +56,11 @@ export const FourPriceRankPanel = lazyHomePanel(() =>
     default: m.FourPriceRankPanel,
   })), { minHeight: 240 });
 
+export const TradingMonitorPanel = lazyHomePanel(() =>
+  import('../../components/dashboard/TradingMonitorPanel').then((m) => ({
+    default: m.TradingMonitorPanel,
+  })), { minHeight: 240 });
+
 export const AllGoodZhuangPanel = lazyHomePanel(() =>
   import('../../components/dashboard/AllGoodZhuangPanel').then((m) => ({
     default: m.AllGoodZhuangPanel,

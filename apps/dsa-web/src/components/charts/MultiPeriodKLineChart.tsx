@@ -7,6 +7,7 @@ import {
   type SeriesMarker, type HistogramData,
 } from 'lightweight-charts';
 import type { KLineBar, KLinePeriodData, KLinePeriod, ChipDistributionInfo } from '../../api/kline';
+import type { AccumulationZone } from '../../api/capitalAccumulation';
 import { calcMA5Strategy } from '../../utils/ma5Strategy';
 import { calcTaoTSignals } from '../../utils/taoTSignals';
 import { calcCES } from '../../utils/compositeSignal';
@@ -35,6 +36,7 @@ import {
   LIGHT_CHART,
   MA_CONFIG,
   PERIOD_LABELS,
+  PREDICTION_DAILY_VISIBLE_HISTORY_BARS,
   buildFunnelData,
   buildIntradaySeriesData,
   buildVolumeData,
@@ -97,6 +99,18 @@ const detachSeriesMarkers = (holder: { current: SeriesMarkersHandle | null }): v
   holder.current = null;
 };
 
+/** 主力吸筹区间专属配色（与 B/S、MA5 标记区分开）：弱/中/强 三档 */
+const ACCUMULATION_GRADE_COLORS: Record<string, string> = {
+  weak: '#38bdf8',
+  medium: '#8b5cf6',
+  strong: '#d946ef',
+};
+const ACCUMULATION_GRADE_LABELS: Record<string, string> = {
+  weak: '弱',
+  medium: '中',
+  strong: '强',
+};
+
 export interface MultiPeriodKLineChartProps {
   stockCode: string;
   stockName?: string;
@@ -140,6 +154,8 @@ export interface MultiPeriodKLineChartProps {
   showCrosshairSync?: boolean;
   /** 预测模式：做T信号（B买/S卖），用于分时/日线图上标注买卖点 */
   t0Signals?: T0TradeSignal[];
+  /** 预测模式：主力吸筹区间（仅日线），用于在 K 线上标注吸筹时段与强度 */
+  accumulationZones?: AccumulationZone[];
   /** 预测模式：做T口诀标记（默认 false） */
   showTaoT?: boolean;
   /** 预测模式：预测天数（顶部标尺标题，不依赖实际K线根数） */
@@ -154,6 +170,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   historicalData, predictedData = [], showMA = true, showPrediction = true, showFunnel = true,
   showMACD = true, showRSI = true, showKDJ = false, showBOLL = false, showCrosshairSync = true,
   t0Signals = [] as T0TradeSignal[], showTaoT: showTaoTProp = false, predLen = 0, cnColorMode = true,
+  accumulationZones,
 }) => {
   // 预测模式：PredictionPanel 提供 historicalData 时进入（多周期抽屉不受影响）
   const isPredictionMode = historicalData !== undefined || predictedData.length > 0;
@@ -1345,8 +1362,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       }
     } else if (pendingFutureSlots === 0) {
       // 无预留槽位时才退化为自适应；有预留槽位交由下方初始范围接管，
-      // 避免先贴住当天再跳一次造成闪烁
-      chart.timeScale().fitContent();
+      // 避免先贴住当天再跳一次造成闪烁。
+      // 日K关闭预测图层后同样保持「最近 60 根」常规视图，避免一次铺满全部历史导致K线过密。
+      if (selectedPeriod === 'day' && histData.length > 0) {
+        chart.timeScale().setVisibleLogicalRange(
+          getPredictionDefaultVisibleRange(
+            histData.length,
+            0,
+            PREDICTION_DAILY_VISIBLE_HISTORY_BARS,
+          ) as any,
+        );
+      } else {
+        chart.timeScale().fitContent();
+      }
     }
 
     // ── 初始可视范围 ─────────────────────────────────────────────────────
@@ -1366,6 +1394,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       const initialRange = getPredictionDefaultVisibleRange(
         histData.length,
         predictedData.length + pendingFutureSlots,
+        selectedPeriod === 'day' ? PREDICTION_DAILY_VISIBLE_HISTORY_BARS : undefined,
       );
       const setInitialZoom = () => {
         chart.timeScale().setVisibleLogicalRange(initialRange as any);
@@ -1897,6 +1926,34 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           allMarkers.push(...buildMa5Markers(histData, (date) => date as any));
         }
 
+        // 主力吸筹区间：专属配色圆点铺满区间，仅首日带文字（强度 + 持续天数），
+        // 与 B/S、MA5 标记区分开；只画与当前可见历史重叠的最近若干区间。
+        if (selectedPeriod !== '1min' && accumulationZones && accumulationZones.length > 0) {
+          const rangeStart = barDisplayKey(histData[0] ?? {});
+          const rangeEnd = barDisplayKey(histData[histData.length - 1] ?? {});
+          accumulationZones.slice(-6).forEach((zone) => {
+            if (!zone.startDate || !zone.endDate) return;
+            if (zone.endDate < rangeStart || zone.startDate > rangeEnd) return;
+            const color = ACCUMULATION_GRADE_COLORS[zone.grade] ?? ACCUMULATION_GRADE_COLORS.weak;
+            let isFirstBar = true;
+            histData.forEach((bar: any) => {
+              const key = barDisplayKey(bar);
+              if (key < zone.startDate || key > zone.endDate) return;
+              allMarkers.push({
+                time: bar.time ?? bar.date,
+                position: 'belowBar' as const,
+                shape: 'circle' as const,
+                color,
+                text: isFirstBar
+                  ? `吸筹${ACCUMULATION_GRADE_LABELS[zone.grade] ?? ''} ${zone.durationDays}日`
+                  : '',
+                size: isFirstBar ? 1.3 : 0.6,
+              });
+              isFirstBar = false;
+            });
+          });
+        }
+
         if (showTaoTProp) {
           const taoTSigs = calcTaoTSignals(histData as any);
           const TAOT_ENTRY_COLOR = '#10d9a0';
@@ -2066,7 +2123,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       console.warn('Realtime update to series failed silently', err);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historicalData, predictedData, predReady, isPredictionMode, predLen, showMA, showBOLL, showMACD, showRSI, showKDJ, showPrediction, showFunnel, showTaoTProp, t0Signals, predHasVolume, predColors.up, predColors.down, predColors.predUp, predColors.predDown, predColors.predVolume, selectedPeriod]);
+  }, [historicalData, predictedData, predReady, isPredictionMode, predLen, showMA, showBOLL, showMACD, showRSI, showKDJ, showPrediction, showFunnel, showTaoTProp, t0Signals, accumulationZones, predHasVolume, predColors.up, predColors.down, predColors.predUp, predColors.predDown, predColors.predVolume, selectedPeriod]);
 
   // 3. 预测模式默认视窗：异步数据到位、切换股票或预测周期后，
   // 自动覆盖最近历史K线 + 当天 + 完整 N 日预测；行情刷新不重置用户手动缩放。
@@ -2105,6 +2162,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     const range = getPredictionDefaultVisibleRange(
       predHistData.length,
       predictedData.length + pendingSlots,
+      selectedPeriod === 'day' ? PREDICTION_DAILY_VISIBLE_HISTORY_BARS : undefined,
     );
     const applyDefaultRange = () => {
       const charts = [
@@ -2224,12 +2282,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           <div className="relative">
             <div ref={mainRef} style={{ width: '100%', height: predMainHeight }} />
 
-            {/* 股票名称水印，位于产标 (TV Logo) 右侧 */}
+            {/* 股票名称水印，位于产标 (TV Logo) 右侧：中文名称 + 代号同时展示 */}
             {(stockName || stockCode) && (
               <div
-                className="absolute bottom-[32px] left-[65px] pointer-events-none z-10 text-muted-text/30 font-bold text-base sm:text-lg select-none uppercase tracking-wider"
+                className="absolute bottom-[30px] left-[64px] z-10 pointer-events-none select-none flex items-baseline gap-1.5 rounded-md border border-border/25 bg-card/50 px-2 py-1 backdrop-blur-sm"
               >
-                {stockName || stockCode}
+                {stockName && stockName !== stockCode && (
+                  <span className="text-[13px] font-bold leading-none text-foreground/85">{stockName}</span>
+                )}
+                <span className="text-[10px] font-mono leading-none text-muted-text/80">{stockCode}</span>
               </div>
             )}
 

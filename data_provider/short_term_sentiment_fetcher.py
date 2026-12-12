@@ -107,7 +107,23 @@ class ShortTermSentimentFetcher:
             return pd.DataFrame()
         date = date or _latest_trading_date()
         logger.info("抓取涨停板池 date=%s", date)
-        return _safe_fetch(ak.stock_zt_pool_em, date=date)
+        frame = _safe_fetch(ak.stock_zt_pool_em, date=date)
+        if frame.empty:
+            frame = self._zzshare_limit_up_fallback(date)
+        return frame
+
+    def _zzshare_limit_up_fallback(self, date: str) -> pd.DataFrame:
+        """akshare 涨停池为空时的可选兜底（zzshare），失败仍返回空表。"""
+        try:
+            from .zzshare_review_fetcher import fetch_limit_up_pool
+
+            frame = fetch_limit_up_pool(date)
+        except Exception as exc:  # noqa: BLE001 - 兜底失败不影响主链路
+            logger.debug("short_term_fetcher: zzshare 涨停池兜底失败: %s", exc)
+            return pd.DataFrame()
+        if not frame.empty:
+            logger.info("short_term_fetcher: akshare 涨停池为空，zzshare 兜底 %d 只", len(frame))
+        return frame
 
     def fetch_limit_down_pool(self, date: Optional[str] = None) -> pd.DataFrame:
         """今日跌停板池 — 含连续跌停数、开板次数。"""

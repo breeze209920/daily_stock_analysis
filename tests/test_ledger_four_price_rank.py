@@ -1036,13 +1036,15 @@ def _stats_ledger(tmp_path, monkeypatch):
 
 
 def test_rank_returns_market_distribution_and_board_aggregate(tmp_path, monkeypatch):
-    """全市场分布必须与名次同源：涨跌家数、中位/分位、榜单中位都用当前 basis。"""
+    """全市场分布必须与名次同源：中位/分位与榜单中位跟随 basis，涨跌家数恒按前收→收。"""
     _stats_ledger(tmp_path, monkeypatch)
 
     out = rank_mod.rank(limit=2, basis="prev_close")
     stats = out["stats"]
 
     assert stats["basis"] == "prev_close"
+    # 涨跌家数口径恒定，不随排序 basis 变化；显式下发避免前端误读成"综合强度涨跌"
+    assert stats["breadth_basis"] == "prev_close"
     assert stats["n"] == 4 == out["ranked_size"]
     assert (stats["up"], stats["down"], stats["flat"]) == (2, 2, 0)
     assert stats["median_pct"] == pytest.approx(0.0, abs=1e-9)
@@ -1076,6 +1078,7 @@ def test_rank_stats_follow_basis_and_ignore_display_limit(tmp_path, monkeypatch)
     # 开→收：600011 +4.76%、600012 +5%、600013 −1.04%、600014 0%
     assert stats["basis"] == "open_to_close"
     # 涨跌家数固定按前收→收（+10/+5/−5/−10），不随排序口径变化
+    assert stats["breadth_basis"] == "prev_close"
     assert (stats["up"], stats["down"], stats["flat"]) == (2, 2, 0)
     # 中位/分位则切到开→收：[−1.04, 0, 4.76, 5] → 中位 2.38
     assert stats["median_pct"] == pytest.approx(2.38, abs=0.01)

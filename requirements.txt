@@ -19,6 +19,8 @@ pytdx>=1.72
 baostock>=0.8.0
 yfinance>=0.2.0
 tickflow>=0.1.24
+# 可选增强源：实时批量快照 / 涨停复盘 / 同花顺热股；未安装时相关增强自动跳过
+zzshare>=0.4.19
 
 # Feishu & Discord & DingTalk
 lark-oapi>=1.0.0

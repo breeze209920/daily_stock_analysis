@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pandas as pd
 
 from api.v1.endpoints import kline as kline_endpoint
@@ -110,7 +112,8 @@ def test_kline_full_history_returns_full_local_daily_without_truncation(monkeypa
     kline_endpoint._kline_cache.clear()
     frame = pd.DataFrame(
         {
-            "date": pd.date_range("2021-01-01", periods=1500, freq="B"),
+            # 以「今天」为终点构造本地历史，避免触发全量历史的近端补拉（该行为另有单测覆盖）
+            "date": pd.bdate_range(end=pd.Timestamp(datetime.now().date()), periods=1500),
             "open": [10.0] * 1500,
             "high": [10.5] * 1500,
             "low": [9.5] * 1500,

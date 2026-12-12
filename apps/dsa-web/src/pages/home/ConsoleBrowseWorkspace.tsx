@@ -99,7 +99,7 @@ export const ConsoleBrowseWorkspace: React.FC<ConsoleBrowseWorkspaceProps> = ({
 
       <div className="mt-2">
         <Suspense fallback={<HomePanelSkeleton minHeight={260} />}>
-          <PredictionPanel stockCode={stockCode} quickOnly />
+          <PredictionPanel stockCode={stockCode} stockName={stockName} quickOnly />
         </Suspense>
       </div>
     </section>

@@ -3046,7 +3046,7 @@ export function AgentTradingScene({
                       : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  {focusedEnabled ? uiText('auto.components.1579') : uiText('auto.components.1580')}
+                  {focusedEnabled ? '点击停用' : '点击启用'}
                 </button>
               </span>
             </div>

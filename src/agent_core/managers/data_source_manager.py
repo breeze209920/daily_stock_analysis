@@ -162,7 +162,11 @@ class DataSourceManager(BaseManager):
             adapters = [preferred] + [a for a in adapters if a.name != preferred_source]
 
         for adapter in adapters:
-            if not await adapter.is_available():
+            try:
+                if not await adapter.is_available():
+                    continue
+            except Exception as e:  # noqa: BLE001 - 单个适配器可用性检查失败不中断降级链
+                self.logger.warning(f"{adapter.name}.is_available failed: {e}")
                 continue
 
             method = getattr(adapter, method_name, None)
@@ -602,17 +606,45 @@ class DataSourceManager(BaseManager):
 
     # ==================== 连板数据（复盘用） ====================
 
+    async def _zzshare_review(self, method_name: str, **kwargs) -> Tuple[Any, Optional[str]]:
+        """复盘类数据在全部适配器返回空后的可选补充源（zzshare），失败返回 (None, None)。"""
+        try:
+            import asyncio
+
+            from data_provider import zzshare_review_fetcher as zzshare_review
+
+            if not zzshare_review.is_enabled():
+                return None, None
+            if method_name == "get_limit_step":
+                fetch = lambda: zzshare_review.fetch_limit_step(kwargs.get("trade_date"))  # noqa: E731
+            elif method_name == "get_ths_hot":
+                fetch = lambda: zzshare_review.fetch_ths_hot(kwargs.get("trade_date"), 100)  # noqa: E731
+            else:
+                return None, None
+            result = await asyncio.to_thread(fetch)
+            if result:
+                self.logger.info("zzshare 兜底 %s 成功（%d 条）", method_name, len(result))
+                return result, "zzshare"
+        except Exception as exc:  # noqa: BLE001 - 补充源失败不影响既有降级链
+            self.logger.debug("zzshare 兜底 %s 失败: %s", method_name, exc)
+        return None, None
+
     async def get_limit_step(
         self,
         trade_date: str,
         preferred_source: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
         """获取连板天梯"""
-        return await self._get_with_fallback(
+        data, source = await self._get_with_fallback(
             "get_limit_step",
             preferred_source=preferred_source,
             trade_date=trade_date,
         )
+        if not data:
+            fallback, fb_source = await self._zzshare_review("get_limit_step", trade_date=trade_date)
+            if fallback:
+                return fallback, fb_source
+        return data, source
 
     async def get_limit_cpt_list(
         self,
@@ -661,12 +693,17 @@ class DataSourceManager(BaseManager):
         preferred_source: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
         """获取同花顺热股排行"""
-        return await self._get_with_fallback(
+        data, source = await self._get_with_fallback(
             "get_ths_hot",
             preferred_source=preferred_source,
             trade_date=trade_date,
             ts_code=ts_code,
         )
+        if not data:
+            fallback, fb_source = await self._zzshare_review("get_ths_hot", trade_date=trade_date)
+            if fallback:
+                return fallback, fb_source
+        return data, source
 
 # 全局单例
 data_source_manager = DataSourceManager()

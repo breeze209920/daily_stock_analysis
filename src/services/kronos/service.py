@@ -2042,7 +2042,13 @@ def _prepare_history_df(
     try:
         from src.services.data_preprocessing import StandardDataCleaner
 
-        df = StandardDataCleaner.process(df, max_allowed_missing_days=3)
+        # 传入市场，让连续性检查按交易所日历排除节假日休市，避免长假被误报成断层。
+        df = StandardDataCleaner.process(
+            df,
+            max_allowed_missing_days=3,
+            market=resolve_market_for_timestamps(stock_code),
+            symbol=stock_code,
+        )
     except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.error("[DataCleaner] 数据清洗失败: %s", e)
         # 清洗失败不阻断预测流程，继续使用原 DataFrame

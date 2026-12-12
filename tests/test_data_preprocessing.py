@@ -3,8 +3,12 @@
 
 from __future__ import annotations
 
-import pandas as pd
+import logging
 
+import pandas as pd
+import pytest
+
+from src.services import data_preprocessing
 from src.services.data_preprocessing import StandardDataCleaner
 
 
@@ -65,3 +69,39 @@ class TestCheckContinuity:
         # 不应抛异常，流程继续
         out = StandardDataCleaner.process(df, max_allowed_missing_days=3)
         assert len(out) == 6
+
+    @pytest.fixture(autouse=True)
+    def _reset_warning_dedup(self):
+        data_preprocessing._warned_gap_keys.clear()
+        yield
+        data_preprocessing._warned_gap_keys.clear()
+
+    def test_weekend_gap_is_not_flagged(self, caplog) -> None:
+        # 周五 + 下周一：自然日跨度 3 天，但缺失交易日为 0
+        dates = [pd.Timestamp("2026-06-05"), pd.Timestamp("2026-06-08")]
+        df = _make_df([100.0, 101.0], dates=dates)
+        with caplog.at_level(logging.DEBUG, logger="src.services.data_preprocessing"):
+            StandardDataCleaner.process(df, market="cn", symbol="600519")
+        assert "时间断层" not in caplog.text
+
+    def test_cn_holiday_gap_is_not_flagged(self, caplog) -> None:
+        pytest.importorskip("exchange_calendars")
+        # 2026 国庆休市：9/30 之后最近交易日为 10/9，缺失交易日为 0
+        dates = [pd.Timestamp("2026-09-29"), pd.Timestamp("2026-09-30"), pd.Timestamp("2026-10-09")]
+        df = _make_df([100.0, 101.0, 102.0], dates=dates)
+        with caplog.at_level(logging.DEBUG, logger="src.services.data_preprocessing"):
+            StandardDataCleaner.process(df, market="cn", symbol="600519")
+        assert "时间断层" not in caplog.text
+
+    def test_real_gap_is_reported_once(self, caplog) -> None:
+        pytest.importorskip("exchange_calendars")
+        # 6/1 → 6/30 之间缺失约 19 个交易日，属于真实断层
+        dates = [pd.Timestamp("2026-06-01"), pd.Timestamp("2026-06-30")]
+        for symbol in ("600519", "000001"):
+            df = _make_df([100.0, 101.0], dates=dates)
+            with caplog.at_level(logging.WARNING, logger="src.services.data_preprocessing"):
+                StandardDataCleaner.process(df, market="cn", symbol=symbol)
+        warnings = [r for r in caplog.records if "时间断层" in r.getMessage() and r.levelno == logging.WARNING]
+        # 同一种断层组合只告警一次，第二只股票降级为 debug
+        assert len(warnings) == 1
+        assert "600519" in warnings[0].getMessage()

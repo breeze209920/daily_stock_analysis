@@ -395,6 +395,12 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     : '';
   /** 综合口径的分布是 0~100 分，不是涨跌幅：带 % 会把"百分位"误读成"收益"。 */
   const statsIsComposite = stats?.basis === 'composite';
+  /**
+   * 涨/跌/平的口径由后端固定为「前收→收」的次日预测方向，不随排序 basis 变化。
+   * 综合强度视图下两者并列，必须在行内标出来，否则会被读成"综合强度口径的涨跌"。
+   */
+  const statsBreadthLabel = stats?.breadthBasis === 'prev_close' || !stats?.breadthBasis ? '前收→收' : '';
+  const showBreadthHint = !!stats && stats.breadthBasis !== stats.basis;
   const formatStat = (value: number | null | undefined) => (
     statsIsComposite
       ? (value == null || !Number.isFinite(value) ? '--' : value.toFixed(1))
@@ -1042,6 +1048,11 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               <div>
                 {`档位构成：引擎 ${stats.tierCounts?.engine ?? 0} / 面板 ${stats.tierCounts?.kronos ?? 0} / 随机 ${stats.tierCounts?.random ?? 0} / 兜底 ${stats.tierCounts?.fallback ?? 0}`}
               </div>
+              {showBreadthHint ? (
+                <div className="text-muted-text/85">
+                  {`涨/跌/平 固定按「${statsBreadthLabel}」的次日预测方向统计（平 = 预测收盘价等于昨收），与上方 ${statsBasisLabel} 排序口径无关`}
+                </div>
+              ) : null}
               <div>
                 {`榜单聚合（TOP${stats.topN}）：涨榜中位 ${formatPct(stats.gainersMedianPct)}（均值 ${formatPct(stats.gainersMeanPct)}）· 跌榜中位 ${formatPct(stats.losersMedianPct)}（均值 ${formatPct(stats.losersMeanPct)}）`}
               </div>
@@ -1068,6 +1079,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               <span className="text-success">{`跌 ${stats.down}`}</span>
               {' / '}
               <span>{`平 ${stats.flat}`}</span>
+              {showBreadthHint ? (
+                <span className="text-muted-text/70">{`（${statsBreadthLabel}）`}</span>
+              ) : null}
             </span>
             <span>{`${statsBasisLabel}中位 ${formatStat(stats.medianPct)}`}</span>
             <span className="hidden sm:inline">

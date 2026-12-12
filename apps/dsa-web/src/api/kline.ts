@@ -161,22 +161,42 @@ const CLIENT_CACHE_TTL = 10_000; // 10s 内存极速缓存
 // 首屏会为自选池里的每只股票各拉一条 K 线，无限并发会把 2 核后端打成排队，
 // 进而让同页其它请求（含鉴权引导）一起变慢甚至超时。这里做进程内并发闸门：
 // 超出上限的请求排队等待，而不是同时打到服务端。
+//
+// 2026-12-02 线上日志：首页/监控面板一分钟内会排入数百个 /api/v1/kline（个股栏批量
+// 技术数据 + 卡片预取），FIFO 排队时新打开的 K 线图/抽屉要等完前面的批量请求才开始，
+// 表现为「K 线模块加载很慢」。因此拆成前台/后台两级队列：K 线图、抽屉等用户可见的
+// 请求走 high，批量技术与静默预取走 low，前台永远先拿到槽位。
 const KLINE_MAX_CONCURRENT = 6;
+type KlinePriority = 'high' | 'low';
 let klineActiveRequests = 0;
-const klineWaiters: Array<() => void> = [];
+const klineWaiters: Record<KlinePriority, Array<() => void>> = { high: [], low: [] };
 
-const withKlineSlot = async <T,>(task: () => Promise<T>): Promise<T> => {
-  if (klineActiveRequests >= KLINE_MAX_CONCURRENT) {
-    await new Promise<void>((resolve) => {
-      klineWaiters.push(resolve);
-    });
+const releaseKlineSlot = () => {
+  // 槽位直接移交排队者，避免「先减计数再唤醒」的间隙被新请求插走造成超并发
+  const next = klineWaiters.high.shift() ?? klineWaiters.low.shift();
+  if (next) {
+    next();
+  } else {
+    klineActiveRequests -= 1;
   }
-  klineActiveRequests += 1;
+};
+
+const acquireKlineSlot = async (priority: KlinePriority): Promise<void> => {
+  if (klineActiveRequests < KLINE_MAX_CONCURRENT) {
+    klineActiveRequests += 1;
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    klineWaiters[priority].push(resolve);
+  });
+};
+
+const withKlineSlot = async <T,>(task: () => Promise<T>, priority: KlinePriority = 'high'): Promise<T> => {
+  await acquireKlineSlot(priority);
   try {
     return await task();
   } finally {
-    klineActiveRequests -= 1;
-    klineWaiters.shift()?.();
+    releaseKlineSlot();
   }
 };
 
@@ -198,11 +218,14 @@ export const klineApi = {
 
   /**
    * 获取个股多周期 K 线数据（含技术指标与历史 AI 分析分值节点）
+   *
+   * priority='low' 用于批量技术数据、静默预取等后台请求：它们会排在用户正在看的
+   * K 线图/抽屉请求之后，避免首屏批量请求把前台图表堵住。
    */
   getMultiPeriodKLine: async (
     stockCode: string,
     params: GetKLineParams = {},
-    options: { skipCache?: boolean } = {},
+    options: { skipCache?: boolean; priority?: KlinePriority } = {},
   ): Promise<MultiPeriodKLineResponse> => {
     const { periods = ['day', 'week'], withAnnotations = true, fast = false, fullHistory = false } = params;
     const cacheKey = `${stockCode}:${[...periods].sort().join(',')}:${withAnnotations}:${fast}:${fullHistory}`;
@@ -227,7 +250,7 @@ export const klineApi = {
         timeout: 20_000,
         silent: true,
       },
-    ));
+    ), options.priority ?? 'high');
 
     const data = toCamelCase<MultiPeriodKLineResponse>(response.data as unknown as Record<string, unknown>);
     // 递归转换 periods 内部数据
@@ -246,10 +269,12 @@ export const klineApi = {
 
   /**
    * 静默预加载 K 线数据（悬停卡片/加载列表时提前触发，实现"秒点秒看"）
+   *
+   * 预取属于后台流量：走 low 优先级，不能挤占用户正在等待的 K 线图请求。
    */
   prefetchMultiPeriodKLine: (stockCode: string, params: GetKLineParams = {}): void => {
     if (!stockCode) return;
-    klineApi.getMultiPeriodKLine(stockCode, params).catch(() => { /* 静默忽略预加载失败 */ });
+    klineApi.getMultiPeriodKLine(stockCode, params, { priority: 'low' }).catch(() => { /* 静默忽略预加载失败 */ });
   },
 
   /**

@@ -99,6 +99,8 @@ MIN_COHORT_ABS = 4000
 #: 全市场口径门槛：默认目标日合并后的样本量必须达到全市场 universe 的该比例，
 #: 否则视为「盘中监控小批次」，回退到最近一个达到全市场覆盖的目标日。
 UNIVERSE_MIN_RATIO = 0.90
+#: 全市场覆盖「ok」阈值：合并样本 / universe 达到该比例才算铺满（与 warn 门槛区分开）。
+UNIVERSE_OK_RATIO = 0.98
 COHORT_MOM_WARN_RATIO = 0.9
 FRESH_OK_HOURS = 36.0
 FRESH_WARN_HOURS = 72.0
@@ -547,13 +549,13 @@ def _self_check(
     if universe_size > 0:
         ratio = combined / universe_size
         pct = f"{ratio * 100:.2f}%"
-        if ratio >= 0.98:
+        if ratio >= UNIVERSE_OK_RATIO:
             add("universe", "全市场覆盖", "ok",
                 f"全市场 {universe_size} 只，榜单合并后 {combined} 只（{pct}）")
         elif ratio >= UNIVERSE_MIN_RATIO:
             add("universe", "全市场覆盖", "warn",
                 f"全市场 {universe_size} 只，榜单合并后 {combined} 只（{pct}），"
-                f"低于 98% 已覆盖阈值")
+                f"低于 {int(UNIVERSE_OK_RATIO * 100)}% 已覆盖阈值")
         else:
             add("universe", "全市场覆盖", "fail",
                 f"全市场 {universe_size} 只，榜单合并后仅 {combined} 只（{pct}），"
@@ -1099,8 +1101,11 @@ def _aggregate_stats(
     这里与排序共用 ``rankable`` / ``sort_key``，保证「名次、分布、榜单聚合」三者同源。
 
     聚合口径：
-      · 涨/跌/平 固定按「前收→收」统计——低→收 天然恒正（低点必低于收盘），
-        用它算会得到「涨 100% / 跌 0」的假宽度；
+      · 涨/跌/平 固定按「前收→收」（``expected_pct``）统计，与调用方传入的
+        ``basis`` 无关——低→收 天然恒正（低点必低于收盘），用它算会得到
+        「涨 100% / 跌 0」的假宽度；因此结果里显式回传 ``breadth_basis``，
+        避免前端把「综合强度中位」和「前收→收 涨跌家数」读成同一口径；
+        ``flat`` 是预测收盘价等于昨收（四舍五入后 0.00%），不是占位值；
       · ``median/mean/p10/p90`` 按当前排序口径；
       · ``low_to_close_median_pct`` / ``fill_prob_median`` / ``amplitude_median_pct`` 是
         与 basis 无关的旁路读数，用于判断「今天低点整体挂得深不深、区间宽不宽」；
@@ -1177,6 +1182,8 @@ def _aggregate_stats(
     return {
         "basis": basis,
         "n": n,
+        # 涨跌家数的口径是恒定的，不随排序 basis 变化；显式下发避免前端靠猜。
+        "breadth_basis": "prev_close",
         "up": up,
         "down": down,
         "flat": flat,

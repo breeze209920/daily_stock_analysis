@@ -730,6 +730,14 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[AlertWorker] 后台评测启动失败: %s", exc)
 
+    # --- 交易数据监控：LC + 实际/预测 OHLC 偏差三级提醒（默认关闭，交易时段内轮询）---
+    try:
+        from src.services.trading_monitor import start_trading_monitor
+
+        app.state.trading_monitor_thread = start_trading_monitor()
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[TradingMonitor] 监控线程启动失败: %s", exc)
+
     # --- 开盘前综合研判（MARKET REVIEW）已移出 API 进程 ---
     # 原先在这里起 `MarketReviewService().start_background_scheduler()`，由 API 进程内的
     # 守护线程在交易日 08:05-09:30（含 09:30 后的 catch-up）执行大盘复盘。该复盘会调用

@@ -81,7 +81,7 @@ export function useKLineExplore(options: UseKLineExploreOptions): UseKLineExplor
     }
     let mounted = true;
     // 日线取全量历史：让抽屉/历史页直接拿到 stock_daily 2021 至今，
-    // 图表默认可视范围已调为 1500 根，首屏铺满后用户仍可滚轮放大细看。
+    // 图表首屏默认只展示最近 60 根（预测模式同理），更早历史可用滚轮缩放查看。
     const fastParams = { periods: ['1min', 'day'] as KLinePeriod[], withAnnotations: false, fast: true, fullHistory: true };
     const fullParams = { periods: ['1min', 'day'] as KLinePeriod[], withAnnotations: true, fast: false, fullHistory: true };
     const cachedFull = klineApi.getCachedMultiPeriodKLine?.(stockCode, fullParams);

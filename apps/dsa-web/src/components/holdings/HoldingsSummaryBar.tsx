@@ -7,6 +7,17 @@ import { PositionQuickActions } from './PositionQuickActions';
 import { HoldingAlertBanner } from './HoldingAlertBanner';
 import { alertRowClass, fmtCompactMoney, fmtPct, fmtPrice, fmtQty, pctToneClass } from './formatters';
 import { uiText } from '../../i18n/translate';
+import { portfolioApi } from '../../api/portfolio';
+import { toApiErrorMessage } from '../../api/error';
+import { RealHoldingTradeDialog, type RealTradeMode } from './RealHoldingTradeDialog';
+import { RealHoldingCashDialog } from './RealHoldingCashDialog';
+
+function todayStr(): string {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
 
 export interface HoldingsSummaryBarProps {
   overview: HoldingsOverview;
@@ -62,6 +73,35 @@ function GroupMetrics({ summary }: { summary: HoldingsSummary }) {
   );
 }
 
+/** 真实持仓行的快捷动作：portfolio 背书 → 平仓/做T/增仓；未导入 → 导入 */
+function RealHoldingRowActions({
+  holding,
+  onTrade,
+  onImport,
+  importBusy,
+}: {
+  holding: HoldingView;
+  onTrade: (mode: RealTradeMode, holding: HoldingView) => void;
+  onImport: (holding: HoldingView) => void;
+  importBusy: boolean;
+}) {
+  if (holding.pendingImport) {
+    return (
+      <Button variant="outline" size="xsm" onClick={() => onImport(holding)} isLoading={importBusy} title="把这条标记买入导入为 portfolio 持仓">
+        导入
+      </Button>
+    );
+  }
+  if (!holding.portfolioBacked) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <Button variant="outline" size="xsm" onClick={() => onTrade('close', holding)}>平仓</Button>
+      <Button variant="outline" size="xsm" onClick={() => onTrade('t0', holding)}>做T</Button>
+      <Button variant="outline" size="xsm" onClick={() => onTrade('add', holding)}>增仓</Button>
+    </div>
+  );
+}
+
 /**
  * 持仓汇总条：四个盯盘模块共用。
  * 「我的持仓」按来源拆成两段——模拟账户仓位与持仓盯盘里标记的真实买入，
@@ -77,7 +117,26 @@ export function HoldingsSummaryBar({
   onSelectStock,
 }: HoldingsSummaryBarProps) {
   const [open, setOpen] = useState(defaultOpen);
-  const { holdings, realHoldings, summary, realSummary, accountId, positions, account, refresh, loading } = overview;
+  const {
+    holdings,
+    realHoldings,
+    summary,
+    realSummary,
+    accountId,
+    positions,
+    account,
+    refresh,
+    loading,
+    realAccount,
+    realAccountId,
+    realAccountReady,
+  } = overview;
+
+  const [tradeState, setTradeState] = useState<{ mode: RealTradeMode; holding: HoldingView | null } | null>(null);
+  const [cashOpen, setCashOpen] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const groups = [
     {
@@ -94,16 +153,64 @@ export function HoldingsSummaryBar({
       badgeClass: 'bg-warning/10 text-warning',
       items: realHoldings,
       groupSummary: realSummary,
-      // 真实持仓来自持仓盯盘，没有模拟下单入口，只做展示与阈值预警
-      allowActions: false,
+      // 真实持仓走 portfolio 手工记账，行内提供 平仓/做T/增仓/导入
+      allowActions: true,
     },
-  ].filter((group) => group.groupSummary.count > 0);
+  ].filter((group) => group.groupSummary.count > 0 || (group.key === 'real' && realAccount != null));
 
   const totalCount = summary.count + realSummary.count;
-  if (totalCount === 0) return null;
+  // 无任何持仓、也无真实账户时不渲染；有真实账户（仅现金）时保留面板以便资金管理
+  if (totalCount === 0 && !realAccount) return null;
 
   const totalAlertCount = summary.alertCount + realSummary.alertCount;
   const availableCash = account?.cashAvailable ?? 0;
+  const realCash = realAccount?.totalCash ?? 0;
+  const pendingImportCount = realHoldings.filter((item) => item.pendingImport).length;
+
+  const openTrade = (mode: RealTradeMode, holding: HoldingView | null) => {
+    setActionError(null);
+    setTradeState({ mode, holding });
+  };
+
+  const createRealAccount = async () => {
+    setCreateBusy(true);
+    setActionError(null);
+    try {
+      await portfolioApi.createAccount({ name: '真实持仓账户', market: 'cn', baseCurrency: 'CNY' });
+      await refresh();
+    } catch (err) {
+      setActionError(toApiErrorMessage(err, '创建真实账户失败'));
+    } finally {
+      setCreateBusy(false);
+    }
+  };
+
+  const importHolding = async (holding: HoldingView) => {
+    if (!realAccountId) {
+      setActionError('请先创建真实账户，再导入标记买入');
+      return;
+    }
+    setImportBusy(true);
+    setActionError(null);
+    try {
+      const price = holding.avgCost > 0 ? holding.avgCost : holding.price;
+      await portfolioApi.createTrade({
+        accountId: realAccountId,
+        symbol: holding.portfolioSymbol ?? holding.code,
+        tradeDate: todayStr(),
+        side: 'buy',
+        quantity: holding.quantity,
+        price: price > 0 ? price : 0,
+        market: (holding.portfolioMarket as 'cn') ?? 'cn',
+        note: `导入标记买入 ${holding.name || holding.code}`,
+      });
+      await refresh();
+    } catch (err) {
+      setActionError(toApiErrorMessage(err, `导入 ${holding.name || holding.code} 失败`));
+    } finally {
+      setImportBusy(false);
+    }
+  };
 
   return (
     <section className={cn('rounded-xl border border-border/70 bg-card/70', className)}>
@@ -158,7 +265,50 @@ export function HoldingsSummaryBar({
             <span className="font-mono text-[10px] text-muted-text">{group.groupSummary.count} {uiText('auto.components.292')}</span>
             <GroupMetrics summary={group.groupSummary} />
             {group.key === 'real' ? (
-              <span className="text-[10px] text-muted-text">{uiText('auto.components.2714')}</span>
+              <>
+                {realAccount ? (
+                  <>
+                    <span className="text-[11px] text-muted-text">总资金 <span className="font-mono tabular-nums text-foreground">{fmtCompactMoney(realAccount.totalEquity)}</span></span>
+                    <span className="text-[11px] text-muted-text">可用现金 <span className="font-mono tabular-nums text-foreground">{fmtCompactMoney(realCash)}</span></span>
+                    <span className="text-[11px] text-muted-text">
+                      已实现{' '}
+                      <span className={cn('font-mono tabular-nums', realAccount.realizedPnl >= 0 ? 'text-emerald-400' : 'text-danger')}>
+                        {realAccount.realizedPnl >= 0 ? '+' : ''}
+                        {fmtCompactMoney(realAccount.realizedPnl)}
+                      </span>
+                    </span>
+                  </>
+                ) : null}
+                <span className="ml-auto flex items-center gap-1.5">
+                  {!realAccountReady ? (
+                    <Button variant="primary" size="xsm" onClick={() => void createRealAccount()} isLoading={createBusy}>
+                      创建账户
+                    </Button>
+                  ) : (
+                    <>
+                      <Button variant="outline" size="xsm" onClick={() => setCashOpen(true)}>
+                        资金管理
+                      </Button>
+                      <Button variant="outline" size="xsm" onClick={() => openTrade('new', null)}>
+                        新增持仓
+                      </Button>
+                      {pendingImportCount > 0 ? (
+                        <Button
+                          variant="outline"
+                          size="xsm"
+                          onClick={() => {
+                            const first = realHoldings.find((h) => h.pendingImport);
+                            if (first) void importHolding(first);
+                          }}
+                          isLoading={importBusy}
+                        >
+                          导入标记买入（{pendingImportCount}）
+                        </Button>
+                      ) : null}
+                    </>
+                  )}
+                </span>
+              </>
             ) : null}
           </div>
 
@@ -197,7 +347,7 @@ export function HoldingsSummaryBar({
                   <div className="col-span-2 flex flex-wrap items-center gap-1 sm:col-span-1 sm:justify-end">
                     <ThresholdChip label={uiText('auto.components.2715')} value={holding.stopLoss} state={holding.stopState} />
                     <ThresholdChip label={uiText('auto.components.2716')} value={holding.takeProfit} state={holding.takeState} />
-                    {group.allowActions ? (
+                    {group.key === 'sim' && group.allowActions ? (
                       <PositionQuickActions
                         compact
                         className="flex flex-wrap items-center gap-1"
@@ -207,6 +357,13 @@ export function HoldingsSummaryBar({
                         availableCash={availableCash}
                         onChanged={() => void refresh()}
                       />
+                    ) : group.key === 'real' ? (
+                      <RealHoldingRowActions
+                        holding={holding}
+                        onTrade={openTrade}
+                        onImport={(h) => void importHolding(h)}
+                        importBusy={importBusy}
+                      />
                     ) : null}
                   </div>
                 </li>
@@ -215,6 +372,26 @@ export function HoldingsSummaryBar({
           ) : null}
         </div>
       ))}
+
+      {actionError ? (
+        <div className="border-t border-danger/30 bg-danger/5 px-3 py-2 text-[11px] text-danger">{actionError}</div>
+      ) : null}
+
+      <RealHoldingTradeDialog
+        open={tradeState != null}
+        accountId={realAccountId}
+        holding={tradeState?.holding ?? null}
+        mode={tradeState?.mode ?? 'add'}
+        onClose={() => setTradeState(null)}
+        onDone={() => void refresh()}
+      />
+      <RealHoldingCashDialog
+        open={cashOpen}
+        accountId={realAccountId}
+        currentCash={realCash}
+        onClose={() => setCashOpen(false)}
+        onDone={() => void refresh()}
+      />
     </section>
   );
 }

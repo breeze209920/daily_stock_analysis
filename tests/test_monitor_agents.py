@@ -90,6 +90,78 @@ class TestPipeline:
         assert forecast["optimizer"]["consensus_bias"] in {"bullish", "bearish", "neutral"}
         assert payload["validation"]["verdict"] in {"pass", "warn"}
 
+    def test_ohlc_optimizer_exposes_per_unit_drift_contributions(self) -> None:
+        pipeline = MonitorAgentPipeline()
+        payload = pipeline.run("SH000001", bars=_bars(), market_bars=[], calibration={})
+        optimizer = payload["ohlc"]["optimizer"]
+        contributions = optimizer["contributions"]
+        assert len(contributions) == 7
+        assert sum(item["weight_share"] for item in contributions) == pytest.approx(1.0, abs=1e-3)
+        # 逐票贡献之和 = 评分倾向经 0.65 漂移通道后的总贡献，与 forecast.reasoning 对齐
+        score_tilt = payload["ohlc"]["reasoning"]["score_tilt_pct"]
+        assert sum(item["drift_pct"] for item in contributions) == pytest.approx(
+            score_tilt * 0.65, abs=1e-3
+        )
+        for item in contributions:
+            assert set(item) >= {"key", "label", "weight_share", "tilt_pct", "drift_pct"}
+
+    def test_kronos_reference_blends_into_close_drift(self) -> None:
+        pipeline = MonitorAgentPipeline()
+        bars = _bars()
+        baseline = pipeline.run("SH000001", bars=bars, market_bars=[], calibration={})
+        anchor = bars[-1]["close"]
+        reference = {
+            "target_date": "2027-01-05",
+            "as_of_date": bars[-1]["date"],
+            "prev_close": anchor,
+            "close": anchor * 1.03,
+            "source": "kronos",
+        }
+        blended = pipeline.run(
+            "SH000001", bars=bars, market_bars=[], calibration={}, kronos_reference=reference,
+        )
+        info = blended["ohlc"]["optimizer"]["kronos_reference"]
+        assert info["applied"] is True
+        assert info["change_pct"] == pytest.approx(3.0, abs=1e-3)
+        assert blended["ohlc"]["model_reference"]["applied"] is True
+        # 模型看多 3% → 混合后收盘漂移不小于纯集成基线
+        assert blended["ohlc"]["close"] >= baseline["ohlc"]["close"]
+        assert blended["ohlc"]["valid"] is True
+
+    def test_stale_kronos_reference_is_ignored(self) -> None:
+        pipeline = MonitorAgentPipeline()
+        bars = _bars()
+        baseline = pipeline.run("SH000001", bars=bars, market_bars=[], calibration={})
+        anchor = bars[-1]["close"]
+        stale = {
+            "target_date": bars[-1]["date"],  # 目标日未晚于最新 K 线 → 过期
+            "prev_close": anchor,
+            "close": anchor * 1.03,
+        }
+        payload = pipeline.run(
+            "SH000001", bars=bars, market_bars=[], calibration={}, kronos_reference=stale,
+        )
+        info = payload["ohlc"]["optimizer"]["kronos_reference"]
+        assert info["applied"] is False
+        assert payload["ohlc"]["model_reference"]["applied"] is False
+        assert payload["ohlc"]["close"] == baseline["ohlc"]["close"]
+
+    def test_mismatched_anchor_kronos_reference_is_ignored(self) -> None:
+        pipeline = MonitorAgentPipeline()
+        bars = _bars()
+        anchor = bars[-1]["close"]
+        reference = {
+            "target_date": "2027-01-05",
+            "prev_close": anchor * 0.9,  # 锚点与最新收盘差 10%，视为陈旧预测
+            "close": anchor * 0.9 * 1.03,
+        }
+        payload = pipeline.run(
+            "SH000001", bars=bars, market_bars=[], calibration={}, kronos_reference=reference,
+        )
+        assert payload["ohlc"]["optimizer"]["kronos_reference"]["applied"] is False
+        assert payload["ohlc"]["model_reference"]["applied"] is False
+
+
     def test_disabled_agent_is_skipped_and_consensus_renormalizes(self) -> None:
         pipeline = MonitorAgentPipeline()
         original = REGISTRY.is_enabled("market")

@@ -23,6 +23,7 @@ import {
   SectorHeatmap,
   SimFollowPanel,
   T0WatchlistPanel,
+  TradingMonitorPanel,
   prefetchIndustryForceGalaxyPanel,
   prefetchMarketForceMapPanel,
 } from './lazyHomePanels';
@@ -213,6 +214,12 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
       <ModuleCollapse name="four-price-rank" visible={activeConsoleTab === 'four-price-rank'}>
         <div className="mb-2 transition-all duration-300 ease-in-out">
           <FourPriceRankPanel onSelectStock={onSelectStock} />
+        </div>
+      </ModuleCollapse>
+
+      <ModuleCollapse name="trading-monitor" visible={activeConsoleTab === 'trading-monitor'}>
+        <div className="mb-2 transition-all duration-300 ease-in-out">
+          <TradingMonitorPanel onSelectStock={onSelectStock} />
         </div>
       </ModuleCollapse>
 

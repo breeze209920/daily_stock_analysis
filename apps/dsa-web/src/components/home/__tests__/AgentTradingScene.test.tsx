@@ -106,7 +106,18 @@ const monitorMocks = vi.hoisted(() => {
         votes: [],
         riskFlags: [],
       },
-      ohlc: { open: 3300, high: 3350, low: 3280, close: 3330 },
+      ohlc: {
+        open: 3300,
+        high: 3350,
+        low: 3280,
+        close: 3330,
+        optimizer: {
+          contributions: [
+            { key: 'market', label: '大盘', weight_share: 0.2, drift_pct: 0.08 },
+          ],
+          kronos_reference: { applied: true, weight: 0.25, change_pct: 1.2, target_date: '2026-10-29' },
+        },
+      },
       validation: { verdict: 'pass' as const, issues: [], warnings: [], checks: {} },
       summary: {
         total: 10,
@@ -309,7 +320,14 @@ describe('AgentTradingScene', () => {
     await waitFor(() => expect(header).toHaveTextContent('10/10 正常'));
     fireEvent.click(header);
 
-    fireEvent.click(screen.getByRole('button', { name: '大盘已启用，点击停用' }));
+    // 按钮展示操作而非状态，避免被误读为「全部停用」
+    const toggleButton = screen.getByRole('button', { name: '大盘已启用，点击停用' });
+    expect(toggleButton).toHaveTextContent('点击停用');
+    // 方向单元展示对 OHLC 收盘漂移的定量贡献
+    expect(screen.getByText(/票权 20% · 对OHLC \+0\.08%/)).toBeInTheDocument();
+    // OHLC 单元展示 Kronos 模型参考的混合校准信息
+    expect(screen.getByText(/Kronos 校准 \+1\.20% · 权重 25%/)).toBeInTheDocument();
+    fireEvent.click(toggleButton);
 
     await waitFor(() => {
       expect(monitorMocks.toggle).toHaveBeenCalledWith('market', false);

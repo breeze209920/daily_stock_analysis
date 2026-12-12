@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from src.services import dashboard_features
 from src.services.ohlc_forecast import (
     build_ohlc_forecast,
@@ -61,6 +63,32 @@ class TestOhlcForecast:
         bearish = build_ohlc_forecast(bars, {"score": 10, "action": "strong_sell", "weekly_trend": "down"}, code="600519")
         assert bullish["close"] > bearish["close"]
         assert bullish["confidence"]["level"] in ("高", "中", "低")
+
+    def test_model_reference_blends_close_drift(self) -> None:
+        bars = _daily()
+        solo = build_ohlc_forecast(bars, {"score": 50}, code="600519")
+        assert solo["model_reference"]["applied"] is False
+        bullish = build_ohlc_forecast(
+            bars, {"score": 50}, code="600519",
+            reference_change_pct=4.0, reference_weight=0.25,
+        )
+        assert bullish["model_reference"]["applied"] is True
+        assert bullish["model_reference"]["change_pct"] == 4.0
+        # 漂移 = 0.75 × 集成漂移 + 0.25 × 4%
+        expected = 0.75 * solo["inputs"]["drift_pct"] + 0.25 * 4.0
+        assert bullish["inputs"]["drift_pct"] == pytest.approx(expected, abs=0.01)
+        assert bullish["close"] > solo["close"]
+        assert bullish["valid"] is True
+
+    def test_model_reference_weight_zero_keeps_legacy_behavior(self) -> None:
+        bars = _daily()
+        solo = build_ohlc_forecast(bars, {"score": 50}, code="600519")
+        reference = build_ohlc_forecast(
+            bars, {"score": 50}, code="600519",
+            reference_change_pct=4.0, reference_weight=0.0,
+        )
+        assert reference["model_reference"]["applied"] is False
+        assert reference["close"] == solo["close"]
 
     def test_price_limit_by_board(self) -> None:
         assert price_limit_pct_for("600519") == 10.0

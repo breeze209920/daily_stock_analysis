@@ -18,12 +18,13 @@
 | 场景 | 已接入源 | 默认使用方式 | 失败处理 |
 | --- | --- | --- | --- |
 | A 股日线 / 技术面 | Efinance、Tencent、AkShare、Tushare、Pytdx、Baostock、YFinance | `DataFetcherManager` 按优先级尝试；配置 `TUSHARE_TOKEN` 后 Tushare 自动进入候选源 | 单源失败后尝试下一个源；连续失败会短期熔断该源 |
-| A 股实时行情 | Tencent、AkShare Sina、Efinance、AkShare EM、Tushare | `REALTIME_SOURCE_PRIORITY` 控制顺序，默认偏向 Tencent / Sina 这类轻量源 | 失败源记录 `fallback_from`，成功源继续返回 |
+| A 股实时行情 | Tencent、AkShare Sina、Efinance、AkShare EM、Tushare、zzshare（可选增强） | `REALTIME_SOURCE_PRIORITY` 控制顺序，默认偏向 Tencent / Sina 这类轻量源；把 `zzshare` 加入优先级后，批量预取先走 zzshare rt_k 多代码合并请求（需 `pip install zzshare`，`ZZSHARE_TOKEN` 可选提额） | 失败源记录 `fallback_from`，成功源继续返回；zzshare 缺失/失败自动回退腾讯批量与逐只链路 |
 | A 股大盘复盘 | TickFlow、AkShare、Tushare、Efinance | 配置 `TICKFLOW_API_KEY` 后，主指数和市场宽度优先尝试 TickFlow | TickFlow 权限不足或失败时回退 AkShare / Tushare / Efinance 链路 |
 | AlphaSift 选股快照 | Tushare、Sina、Efinance、AkShare EM、EastMoney Datacenter | 有 `TUSHARE_TOKEN` 时自动把 `tushare` 放入快照优先级；否则使用免费源链路 | AlphaSift 维护 source health；DSA 状态接口透出 snapshot/daily health |
 | AlphaSift 日线补特征 | DSA `DataFetcherManager` | AlphaSift 调用 DSA provider context，优先复用 DSA 日线与缓存链路 | DSA 链路失败后才回到 AlphaSift 原始日线源 |
 | AlphaSift 热点题材 | DSA EastMoney provider、AlphaSift hotspot、last-good cache | 未指定 provider 时默认使用 DSA EastMoney provider | 实时失败时回退热点缓存；无缓存时返回稳定空态和可读错误 |
 | 港股 / 美股 | Longbridge、YFinance、AkShare、Tushare、Finnhub、AlphaVantage、Stooq | 配置 Longbridge 凭证后参与港美股日线/实时兜底；YFinance 保持基础兜底 | Longbridge 冷却或失败时回退 YFinance / 其他可用源 |
+| A 股涨停复盘 / 情绪热度 | 东财 akshare 涨停池、Tushare 连板天梯 / 同花顺热股、zzshare（可选补充） | 主链路结果为空时，自动用 zzshare `uplimit_stocks` / `ths_hot_top` 兜底（需 `pip install zzshare`，`ZZSHARE_REVIEW_ENABLED=0` 可关闭） | zzshare 调用失败静默返回空，不覆盖主链路；涨停接口按盘中快照返回，适配层按代码去重保留最新快照；字段缺省时不虚构行业/炸板等列 |
 
 ## 总体链路图
 

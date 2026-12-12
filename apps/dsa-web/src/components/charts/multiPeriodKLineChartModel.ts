@@ -103,13 +103,21 @@ export function buildVolumeData(
 
 export const INTRADAY_FULL_RANGE = { from: -0.5, to: 240.5 } as const;
 
-// 预测模式下默认可视的历史根数。取足够大的值（大于单只股票 5 年约 1200 根），
-// 让首屏直接铺满本地 stock_daily 的全量历史（2021 至今），用户仍可用滚轮缩放细看。
+// 预测模式下默认可视的历史根数（非日K周期）。取足够大的值，让首屏尽量铺满已有历史，
+// 用户仍可用滚轮缩放细看。
 const PREDICTION_VISIBLE_HISTORY_BARS = 1500;
 
-export function getPredictionDefaultVisibleRange(historicalCount: number, predictedCount: number) {
+// 日K默认可视历史根数：与普通K线「最近 60 根」的常规视图保持一致，
+// 避免首屏一次性铺满全量历史导致K线过密；需要更早历史时仍可用滚轮缩放。
+export const PREDICTION_DAILY_VISIBLE_HISTORY_BARS = 60;
+
+export function getPredictionDefaultVisibleRange(
+  historicalCount: number,
+  predictedCount: number,
+  visibleHistoryBars: number = PREDICTION_VISIBLE_HISTORY_BARS,
+) {
   return {
-    from: Math.max(0, historicalCount - PREDICTION_VISIBLE_HISTORY_BARS),
+    from: Math.max(0, historicalCount - visibleHistoryBars),
     to: historicalCount + predictedCount,
   };
 }

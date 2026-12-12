@@ -171,6 +171,12 @@ export interface FourPriceSelfCheck {
 export interface FourPriceRankStats {
   /** 统计所用排序口径（与 FourPriceRank.basis 一致） */
   basis: FourPriceRankBasis;
+  /**
+   * 涨/跌/平的统计口径，恒为 `prev_close`（次日预测方向），与 `basis` 无关：
+   * 低→收 天然恒正，按它统计会得到「涨 100%」的假宽度。
+   * 旧后端不返回该字段时，前端按 `prev_close` 处理。
+   */
+  breadthBasis?: FourPriceRankBasis;
   /** 参与统计的只数（= rankedSize） */
   n: number;
   /** 涨/跌/平固定按「前收→收」：低→收 天然恒正，按它统计会得到「涨 100%」的假宽度 */
@@ -209,8 +215,9 @@ export interface FourPriceRank {
   /**
    * 全市场分布 + 榜单聚合（后端在**当前 basis 的同一批可排名行**上算好，前端只展示）。
    *
-   * 与名次同源：涨/跌/平、中位/分位、榜单中位都取当前排序口径的字段；低→收中位、
-   * 可成交概率中位、振幅中位是与口径无关的旁路读数，用来判断"低点整体挂得深不深"。
+   * 与名次同源：中位/分位、榜单中位取当前排序口径的字段；涨/跌/平例外，恒按
+   * `breadthBasis`（前收→收）统计。低→收中位、可成交概率中位、振幅中位是与口径
+   * 无关的旁路读数，用来判断"低点整体挂得深不深"。
    */
   stats?: FourPriceRankStats | null;
   /** 当前档位口径：all（全收）/ strict（已剔除兜底、未标档） */

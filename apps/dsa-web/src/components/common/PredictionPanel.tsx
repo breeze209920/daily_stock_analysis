@@ -28,6 +28,8 @@ import { calcMA5Strategy, type MA5StrategyResult } from '../../utils/ma5Strategy
 import { klineApi, type KLinePeriod } from '../../api/kline';
 import { normalizeKLineBars } from '../../utils/klineNormalize';
 import { sendNotification } from '../../utils/notificationUtils';
+import { playBeep } from '../../utils/beep';
+import { getCapitalAccumulation, type CapitalAccumulationAnalysis } from '../../api/capitalAccumulation';
 import { getTodayInShanghai } from '../../utils/format';
 import { loadForecastCache, saveForecastCache } from '../../utils/forecastCache';
 import { alignPredictedPathToProjection } from '../../utils/nextDayProjection';
@@ -77,6 +79,21 @@ export { forecastCacheSession } from './predict/forecastSession';
  * 触控热区（≥44×44）由 index.css 的移动端全局规则兜底，这里只负责排布与视觉。
  */
 const MENU_ITEM_CLASS = 'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-secondary-text transition-colors hover:bg-surface hover:text-foreground';
+
+/** 主力吸筹强度徽标样式：与图表圆点配色保持一致 */
+const ACCUM_GRADE_STYLES: Record<string, string> = {
+  weak: 'border-sky-500/40 bg-sky-500/10 text-sky-400',
+  medium: 'border-violet-500/40 bg-violet-500/10 text-violet-400',
+  strong: 'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-400',
+};
+const ACCUM_GRADE_LABELS: Record<string, string> = { weak: '弱', medium: '中', strong: '强' };
+const ACCUM_VERDICT_LABELS: Record<string, string> = {
+  validated: '验证有效',
+  neutral: '中性',
+  failed: '验证失败',
+  pending: '待验证',
+};
+const ACCUM_ALERT_STORAGE_PREFIX = 'dsa:capital-accum-alert:';
 
 /** 后端快照数据（snake_case 原始格式，用于极速首屏渲染） */
 interface ForecastSnapshotData {
@@ -162,6 +179,8 @@ interface ForecastSnapshotData {
 
 interface PredictionPanelProps {
   stockCode: string;
+  /** 个股中文名称：父级已知时传入，用于 K 线图内「名称 + 代号」标识（浏览态尤其需要）。 */
+  stockName?: string;
   /**
    * 浏览态（未分析个股）只跑本系统确定性引擎：不排 Kronos 重推理、也不在
    * 8s 后静默升级。
@@ -435,6 +454,7 @@ const BACKGROUND_RETRY_DELAYS_MS = [3000, 8000, 15000];
 
 export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   stockCode,
+  stockName,
   quickOnly = false,
   initialData,
   onPriceUpdate,
@@ -536,6 +556,15 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     return () => window.clearTimeout(timer);
   }, [t0Toast]);
 
+  // ── 主力吸筹监测：区间标注 + 早期信号弹窗/声音预警 ─────────────────────
+  const [accumulation, setAccumulation] = useState<CapitalAccumulationAnalysis | null>(null);
+  const [accumToast, setAccumToast] = useState<{ text: string; grade: string } | null>(null);
+  useEffect(() => {
+    if (!accumToast) return;
+    const timer = window.setTimeout(() => setAccumToast(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [accumToast]);
+
   const { notificationsEnabled } = useUIStore();
   const { isT0: isTrackedT0, toggleT0 } = useT0Store();
   const isTracked = isTrackedT0(stockCode);
@@ -598,6 +627,42 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [realtimeQuote?.price, realtimeQuote?.changePct]);
 
+  // 主力吸筹区间：日线面板可见时拉取一次，之后 30s 增量刷新（盘中可感知当日吸筹信号）。
+  // 仅在首次出现某个「起点日期」的信号时弹窗 + 声音，避免刷新重复打扰。
+  useEffect(() => {
+    if (!stockCode) return;
+    let cancelled = false;
+    const load = async (refresh: boolean) => {
+      try {
+        const result = await getCapitalAccumulation(stockCode, {
+          limit: 320,
+          includeRealtime: !isHistoricalSnapshot,
+          refresh,
+        });
+        if (cancelled) return;
+        setAccumulation(result);
+        const signal = result.earlySignal;
+        if (!signal || isHistoricalSnapshot) return;
+        const startDate = signal.zonePreview?.startDate ?? signal.triggerDate;
+        let seen = '';
+        try { seen = localStorage.getItem(`${ACCUM_ALERT_STORAGE_PREFIX}${stockCode}`) ?? ''; } catch { /* ignore */ }
+        if (seen === startDate) return;
+        try { localStorage.setItem(`${ACCUM_ALERT_STORAGE_PREFIX}${stockCode}`, startDate); } catch { /* ignore */ }
+        playBeep({ frequency: 660, endFrequency: 1320, duration: 0.35 });
+        sendNotification(`${stockCode} 主力吸筹预警`, signal.message);
+        setAccumToast({ text: signal.message, grade: signal.zonePreview?.grade ?? 'weak' });
+      } catch {
+        /* 吸筹监测失败不影响预测主流程 */
+      }
+    };
+    load(false);
+    const timer = window.setInterval(() => load(true), 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [stockCode, isHistoricalSnapshot]);
+
   // 获取分时数据
   useEffect(() => {
     if (selectedPeriod === 'day') return;
@@ -643,9 +708,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         .catch(() => { /* 预测响应仍可提供历史 K 线 */ });
     };
     load();
+    // 本地日线可能在分析任务停更时落后：每 5 分钟静默重取一次全量历史，
+    // 让图表日期自动跟上最新交易日，无需手动刷新页面（后端有 5 分钟缓存）。
+    const historyTimer = window.setInterval(() => load(true), 300_000);
     return () => {
       cancelled = true;
       if (revalidateTimer) window.clearTimeout(revalidateTimer);
+      window.clearInterval(historyTimer);
     };
   }, [stockCode]);
 
@@ -1750,9 +1819,80 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           showBOLL={showBOLL}
           showCrosshairSync={true}
           t0Signals={t0ChartSignals}
+          accumulationZones={selectedPeriod === 'day' ? accumulation?.zones : undefined}
           predLen={params.predLen}
-          stockName={data?.stockName || initialData?.stock_name || stockCode}
+          stockName={stockName || data?.stockName || initialData?.stock_name || stockCode}
         />
+
+        {/* 主力吸筹区间摘要：强度分级 / 持续天数 / 回溯验证 / 潜在空间参考 */}
+        {selectedPeriod === 'day' && accumulation && accumulation.dataQuality === 'ok' && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/40 bg-card/40 px-3 py-1.5 text-[11px] leading-tight">
+            <span className="shrink-0 font-medium text-muted-text">主力吸筹</span>
+            {accumulation.earlySignal && (
+              <span className={`shrink-0 rounded border px-1.5 py-0.5 font-bold ${ACCUM_GRADE_STYLES[accumulation.earlySignal.zonePreview?.grade ?? 'weak'] ?? ACCUM_GRADE_STYLES.weak}`}>
+                早期信号 {ACCUM_GRADE_LABELS[accumulation.earlySignal.zonePreview?.grade ?? 'weak'] ?? ''}
+              </span>
+            )}
+            {accumulation.zones.length === 0 ? (
+              <span className="text-muted-text">近 {accumulation.barsUsed} 根日线未识别到吸筹区间</span>
+            ) : (
+              accumulation.zones.slice(-3).map((zone) => (
+                <span key={`${zone.startDate}-${zone.endDate}`} className="inline-flex items-center gap-1">
+                  <span className={`rounded border px-1 py-0.5 font-bold ${ACCUM_GRADE_STYLES[zone.grade] ?? ACCUM_GRADE_STYLES.weak}`}>
+                    {ACCUM_GRADE_LABELS[zone.grade] ?? ''}
+                  </span>
+                  <span className="font-mono text-muted-text">{zone.startDate}→{zone.endDate}</span>
+                  <span className="text-muted-text">{zone.durationDays}日</span>
+                  <span className={
+                    zone.verification.verdict === 'validated'
+                      ? 'text-red-400'
+                      : zone.verification.verdict === 'failed'
+                        ? 'text-green-400'
+                        : 'text-muted-text'
+                  }>
+                    {ACCUM_VERDICT_LABELS[zone.verification.verdict] ?? zone.verification.verdict}
+                    {zone.verification.ret10dPct != null
+                      ? ` ${zone.verification.ret10dPct > 0 ? '+' : ''}${zone.verification.ret10dPct.toFixed(1)}%(10日)`
+                      : ''}
+                  </span>
+                </span>
+              ))
+            )}
+            {accumulation.stats.hitRate != null && (
+              <span className="text-muted-text">
+                历史命中 {Math.round((accumulation.stats.hitRate ?? 0) * 100)}%（{accumulation.stats.validated}/{accumulation.stats.closed}）
+              </span>
+            )}
+            {accumulation.activeZone?.outlook?.targetPriceLow != null && (
+              <span className="text-muted-text">
+                潜在空间参考 {accumulation.activeZone.outlook.targetPriceLow.toFixed(2)}–{accumulation.activeZone.outlook.targetPriceHigh?.toFixed(2)}
+              </span>
+            )}
+            <span className="ml-auto shrink-0 text-muted-text/70">量价代理口径</span>
+          </div>
+        )}
+
+        {/* 主力吸筹早期信号浮窗（与做T浮窗错开位置，8 秒自动消失） */}
+        {accumToast && (
+          <div className="fixed bottom-40 right-3 z-[95] max-w-[300px] rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 px-3 py-2 text-fuchsia-300 shadow-lg backdrop-blur-sm">
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              <TrendingUp className="h-3.5 w-3.5" />
+              <span>主力吸筹预警</span>
+              <span className="rounded border border-fuchsia-500/40 px-1 text-[10px]">
+                {ACCUM_GRADE_LABELS[accumToast.grade] ?? ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAccumToast(null)}
+                className="ml-auto rounded px-1 text-muted-text hover:text-foreground"
+                aria-label="关闭吸筹提醒"
+              >
+                ×
+              </button>
+            </div>
+            <p className="mt-0.5 text-caption leading-snug text-foreground/90">{accumToast.text}</p>
+          </div>
+        )}
 
         {/* 做T到价提醒浮窗（不遮挡K线图，6秒自动消失） */}
         {t0Toast && (
@@ -2412,8 +2552,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         <NextDayForecastHistory
           code={stockCode}
           chartSlot={
-            // 全屏时由 portal 独占渲染画布，内联卡不再重复挂一份
-            !isFullscreen && data?.historicalData && data.historicalData.length > 0
+            // 全屏时由 portal 独占渲染画布，内联卡不再重复挂一份。
+            // 这里只依赖 fast 日线历史即可出图：台账里的历史 K 线本就不需要等 Kronos
+            // 预测响应（初始台账快照可能不带 historicalData，等它会让图表长时间空白）。
+            !isFullscreen && displayHistoricalData.length > 0
               ? renderChartCanvas()
               : null
           }

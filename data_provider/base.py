@@ -221,6 +221,11 @@ def _cn_is_trading_session(now: Optional[datetime] = None) -> bool:
     return 915 <= hm <= 1505
 
 
+def cn_is_trading_session(now: Optional[datetime] = None) -> bool:
+    """公共入口：供服务层复用同一交易时段口径，避免各处各写一份判断。"""
+    return _cn_is_trading_session(now)
+
+
 # === 标准化列名定义 ===
 STANDARD_COLUMNS = ['date', 'open', 'high', 'low', 'close', 'volume', 'amount', 'pct_chg']
 
@@ -2829,13 +2834,15 @@ class DataFetcherManager:
         if not config.enable_realtime_quote:
             return {}
 
-        # 只有当腾讯在实时行情优先级里才走批量，避免绕过用户自定义的数据源顺序
+        # 只有当腾讯/zzshare 在实时行情优先级里才走批量，避免绕过用户自定义的数据源顺序
         priority = [
             source.strip().lower()
             for source in (config.realtime_source_priority or "").split(",")
             if source.strip()
         ]
-        if not any(source in ("tencent", "akshare_qq") for source in priority):
+        use_zzshare = "zzshare" in priority
+        use_tencent = any(source in ("tencent", "akshare_qq") for source in priority)
+        if not use_zzshare and not use_tencent:
             return {}
 
         cn_codes: List[str] = []
@@ -2853,18 +2860,29 @@ class DataFetcherManager:
         if not cn_codes:
             return {}
 
-        try:
-            fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
-            if fetcher is None or not hasattr(fetcher, "get_realtime_quotes_batch"):
-                return {}
-            quotes = fetcher.get_realtime_quotes_batch(cn_codes) or {}
-        except Exception as exc:  # noqa: BLE001 - 批量预取失败必须退回逐只链路
-            logger.debug("[实时行情] 批量预取失败，回退逐只: %s", exc)
-            return {}
+        quotes: Dict[str, Any] = {}
+        if use_zzshare:
+            # zzshare 批量快照：一次请求合并多只，命中部分先行返回，缺失仍走腾讯批量兜底。
+            try:
+                from .zzshare_fetcher import get_realtime_quotes_batch as zzshare_batch
+
+                quotes = zzshare_batch(cn_codes) or {}
+            except Exception as exc:  # noqa: BLE001 - 增强源失败不影响既有链路
+                logger.debug("[实时行情] zzshare 批量预取失败，回退腾讯批量: %s", exc)
+
+        missing_codes = [code for code in cn_codes if code not in quotes]
+        if missing_codes and use_tencent:
+            try:
+                fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
+                if fetcher is not None and hasattr(fetcher, "get_realtime_quotes_batch"):
+                    tencent_quotes = fetcher.get_realtime_quotes_batch(missing_codes) or {}
+                    quotes.update(tencent_quotes)
+            except Exception as exc:  # noqa: BLE001 - 批量预取失败必须退回逐只链路
+                logger.debug("[实时行情] 批量预取失败，回退逐只: %s", exc)
 
         if quotes:
             logger.info(
-                "[实时行情] 批量预取 %d 只（腾讯多 symbol），成功 %d",
+                "[实时行情] 批量预取 %d 只（zzshare/腾讯多 symbol），成功 %d",
                 len(cn_codes),
                 len(quotes),
             )
