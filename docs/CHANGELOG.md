@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [chore] 拆分 `TrendEvaluationService.recalibration_advice()`（原 397 行 / 圈复杂度 117）：按内聚逻辑提取 9 个私有 helper（分桶池化 / 桶构建 / 单调性校验 / 子信号区分度 / 空头覆盖 / 摘要建议 / climax 降级监控 / climax 阈值校准 / 权重提案），主方法仅保留数据查询与编排；跨块的 `advice` 累积列表改为参数按引用传递，7 处局部产出改为显式 return。14 个配置场景（空库/强档失效/区分度/climax 双向/阈值建议/低样本/多记录等）改动前后完整输出快照逐字节一致，针对性测试 28 passed，行为完全不变。
 - [优化] **「我的持仓」集成实时 OHLC 四价预测**：新增 useHoldingsOhlcForecast hook（按持仓代码用单个 SWR + Promise.allSettled 批量取 dashboardApi.getOhlcForecast，去重排序稳定 key，60s 轮询，单只失败/端点停用静默降级，空仓零请求）；新增 HoldingOhlcStrip 组件，在每行显示预测开高低收（收盘涨红跌绿）+ 置信度 + 自洽校验，并可展开一条价格标尺把预测区间/收盘/成本/现价/止损/止盈标在同一轴上。持仓条加可选 ohlcByCode prop（其它共用面板不变），四价榜面板传入并默认展开标尺。新增 hook 单测 4 例 + 面板集成 1 例，共 22 例测试通过；tsc/eslint 0 error，生产构建成功同步 static。
 - [优化] **合并「我的持仓」与「持仓决策」为同一板块**：原两块重复展示同批持仓、占两屏。现把决策徽标与执行详情直接嵌入持仓表格每一行（股票名旁显示动作徽标，行下方展开执行位/止损/目标/理由），删除独立决策板块。给共用的 HoldingsSummaryBar 加可选 decisions prop，仅在四价榜面板传入，其它三个共用面板不受影响；四价榜内持仓条设为默认展开，决策首屏可见。新增/调整 3 例测试断言 + 1 例跳转测试。
 - [修复] **持仓决策区在真实数据下恒不显示的 bug**：原决策层只处理出现在榜单 TOP10 里的持仓，而用户真实持仓（分众传媒/华电国际/福晶科技/康臣医疗等）几乎都不入榜，导致 holdingDecisions 恒为空、决策区从不渲染（刷新/清缓存均无变化）。新增 buildHoldingDecisionFromRankless()：未入榜持仓只用真实持仓风控决策（破位卖出、浮亏>8%减仓、否则持有，标注「未入榜/不可信」，不伪造四价数据），榜单组件改为「入榜用四价 + 未入榜用持仓风控」覆盖全部持仓。新增 3 例单测 + 1 例榜单回归测试（复刻持仓完全不在榜单的场景）。

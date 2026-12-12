@@ -735,6 +735,42 @@ class TrendEvaluationService:
                 "weight_calibration": {},
             }
 
+        bucket_agg, sub_signal_agg, total_directional, total_hit = self._pool_recalibration_rows(rows)
+        baseline_1d, buckets, valid_buckets = self._build_recalibration_buckets(
+            bucket_agg, total_directional, total_hit, min_bucket_samples,
+        )
+        advice: List[str] = []
+        self._check_bucket_monotonicity(valid_buckets, baseline_1d, advice)
+        signals, top_signals, weak_signals = self._rank_signal_distinctness(
+            sub_signal_agg, baseline_1d, min_signal_samples,
+        )
+        short_coverage, short_ratio = self._compute_short_coverage(sub_signal_agg)
+        self._append_summary_advice(advice, top_signals, weak_signals, signals, short_ratio)
+        climax_monitor = self._monitor_climax_downgrade(sub_signal_agg, advice)
+        climax_threshold = self._recalibrate_climax_threshold(
+            rows, sub_signal_agg, min_signal_samples, advice,
+        )
+        weight_calibration, weight_proposal = self._build_weight_proposal(
+            weeks, until_date, min_signal_samples,
+        )
+
+        return {
+            "until": until_date.isoformat(),
+            "weeks": weeks,
+            "baseline_1d": baseline_1d,
+            "buckets": buckets,
+            "strong_bucket": next((b for b in buckets if b["band"] == "80-100"), None),
+            "advice": advice,
+            "top_signals": top_signals,
+            "weak_signals": weak_signals,
+            "short_coverage": short_coverage,
+            "climax_monitor": climax_monitor,
+            "climax_threshold": climax_threshold,
+            "weight_proposal": weight_proposal,
+            "weight_calibration": weight_calibration,
+        }
+
+    def _pool_recalibration_rows(self, rows) -> tuple:
         # 分桶池化（1 日）
         bucket_agg: Dict[str, Dict[str, Any]] = {}
         sub_signal_agg: Dict[str, Dict[str, Any]] = {}
@@ -770,6 +806,9 @@ class TrendEvaluationService:
                 total_directional += int(m.get("directional") or 0)
                 total_hit += int(m.get("hit") or 0)
 
+        return bucket_agg, sub_signal_agg, total_directional, total_hit
+
+    def _build_recalibration_buckets(self, bucket_agg, total_directional, total_hit, min_bucket_samples) -> tuple:
         baseline_1d = round(total_hit / total_directional * 100, 1) if total_directional else None
         buckets = [
             {
@@ -790,8 +829,10 @@ class TrendEvaluationService:
         ]
         valid_buckets = [b for b in buckets if (b["samples"] or 0) >= min_bucket_samples and b["up_rate"] is not None]
 
+        return baseline_1d, buckets, valid_buckets
+
+    def _check_bucket_monotonicity(self, valid_buckets, baseline_1d, advice) -> None:
         # 分桶单调性：看多档应不劣于看空档；记录反转点
-        advice: List[str] = []
         if len(valid_buckets) >= 2 and baseline_1d is not None:
             strong = next((b for b in valid_buckets if b["band"] == "80-100"), None)
             buy_bucket = next((b for b in valid_buckets if b["band"] == "60-79"), None)
@@ -820,6 +861,7 @@ class TrendEvaluationService:
                         f"低于 {valid_buckets[i + 1]['label']}({valid_buckets[i + 1]['up_rate']}%)"
                     )
 
+    def _rank_signal_distinctness(self, sub_signal_agg, baseline_1d, min_signal_samples) -> tuple:
         # 子信号区分度（相对基线 ≥5pp 提升/衰减；climax 相关维度单独监控，不进权重提案）
         _monitor_prefixes = ("climax:", "cflag:", "cret3:", "cpb:", "cstrong:")
         signals = [
@@ -841,6 +883,9 @@ class TrendEvaluationService:
         top_signals = [s for s in signals if (s["delta_pp"] or 0) >= 5.0][:5]
         weak_signals = [s for s in signals if (s["delta_pp"] or 0) <= -5.0][:5]
 
+        return signals, top_signals, weak_signals
+
+    def _compute_short_coverage(self, sub_signal_agg) -> tuple:
         # 空头样本覆盖率（趋势兜底口径）：看空样本过少时提示结合仓位管理使用
         trend_groups = {k: v for k, v in sub_signal_agg.items() if k.startswith("trend:")}
         short_count = sum(
@@ -856,6 +901,9 @@ class TrendEvaluationService:
             "short_ratio": short_ratio,
         }
 
+        return short_coverage, short_ratio
+
+    def _append_summary_advice(self, advice, top_signals, weak_signals, signals, short_ratio) -> None:
         if not advice and top_signals:
             advice.append("评分整体校准良好，可保持当前权重；关注高区分度子信号的放大应用")
         if not top_signals and not weak_signals and signals:
@@ -865,6 +913,7 @@ class TrendEvaluationService:
                 f"看空样本占比仅 {short_ratio}%（趋势兜底口径），空头结论宜配合仓位管理使用，不宜作为独立卖点信号"
             )
 
+    def _monitor_climax_downgrade(self, sub_signal_agg, advice) -> dict:
         # ── 情绪高潮(climax)降级有效性监控（v3.3 校准的持续验证）─────────
         # 台账 sub_signals 含 climax:N（N=高潮旗标数 0-4）；健康强共振(≤1 旗标)
         # 应显著优于情绪高潮(≥2 旗标)——若反超说明 v3.3 降级过度，需放宽阈值。
@@ -915,6 +964,9 @@ class TrendEvaluationService:
                     f"强共振档多数被高潮覆盖，加分项可能过度激进，建议复核"
                 )
 
+        return climax_monitor
+
+    def _recalibrate_climax_threshold(self, rows, sub_signal_agg, min_signal_samples, advice) -> dict:
         # ── climax 阈值滚动再校准（v3.3 阈值 3% / 0.9 的台账验证）──────────
         # 在强共振人群（修正前评分>=80）内：逐旗标对比 0 旗标基线命中率；
         # ret3/%B 分段命中率定位衰减起点，输出阈值调整建议（仅提示、不自动改权）。
@@ -1058,6 +1110,9 @@ class TrendEvaluationService:
             climax_threshold["suggested_ret3_threshold"] = suggested_ret3
             climax_threshold["suggested_pctb_threshold"] = suggested_pctb
 
+        return climax_threshold
+
+    def _build_weight_proposal(self, weeks, until_date, min_signal_samples) -> tuple:
         # ── 滚动窗口权重微调（§5.9 长期路线图）：结构化校准 + 统一口径文案 ──
         # weight_proposal 与 weight_calibration 同源：由滚动台账窗口（weeks*7 自然日）
         # 的维度命中差异驱动，可解释、有界（±1/±2、合计封顶 ±6）、不自动改权。
@@ -1077,21 +1132,7 @@ class TrendEvaluationService:
         if not weight_proposal:
             weight_proposal = ["当前样本未形成显著权重调整提案，保持现有权重，继续积累台账"]
 
-        return {
-            "until": until_date.isoformat(),
-            "weeks": weeks,
-            "baseline_1d": baseline_1d,
-            "buckets": buckets,
-            "strong_bucket": next((b for b in buckets if b["band"] == "80-100"), None),
-            "advice": advice,
-            "top_signals": top_signals,
-            "weak_signals": weak_signals,
-            "short_coverage": short_coverage,
-            "climax_monitor": climax_monitor,
-            "climax_threshold": climax_threshold,
-            "weight_proposal": weight_proposal,
-            "weight_calibration": weight_calibration,
-        }
+        return weight_calibration, weight_proposal
 
     # ------------------------------------------------------------------
     # 后台定时调度（交易日收盘后 15:05-23:59 生成当日台账）
