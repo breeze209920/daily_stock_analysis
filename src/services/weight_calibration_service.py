@@ -79,7 +79,7 @@ def load_calibration(path: Optional[str] = None) -> Dict[str, Dict[str, int]]:
     """读取已落地的权重校准（{1d: {维度: 步进}, 5d: {...}}）；无文件返回空。"""
     p = path or _default_state_file()
     try:
-        with open(p, "r", encoding="utf-8") as fh:
+        with open(p, encoding="utf-8") as fh:
             raw = json.load(fh)
     except (OSError, ValueError):
         return {}

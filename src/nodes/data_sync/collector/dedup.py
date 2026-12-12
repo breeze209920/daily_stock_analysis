@@ -137,7 +137,7 @@ class DeduplicationEngine(StorageBackendMixin):
             return {h: h in existing for h in content_hashes}
         except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             self.logger.error(f"[{trace_id}] Check hash batch error: {e}")
-            return {h: False for h in content_hashes}
+            return dict.fromkeys(content_hashes, False)
 
     # ==================== 标题相似度去重 ====================
 

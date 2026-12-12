@@ -215,6 +215,7 @@ def _format_output(
         in zip(
             df[["timestamps", "open", "high", "low", "close"]].itertuples(index=False, name=None),
             volume_values,
+            strict=True,
         )
     ]
 

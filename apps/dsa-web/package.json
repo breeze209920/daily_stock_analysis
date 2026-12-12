@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:pages": "vite build --config vite.pages.config.ts",
     "lint": "eslint .",
     "test": "vitest run",
     "test:smoke": "playwright test",

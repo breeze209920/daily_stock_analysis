@@ -183,7 +183,7 @@ def _attach_flow_metrics(industries: List[Dict[str, Any]]) -> Dict[str, Any]:
         item["net_flow_yi"] = round(net, 2)
 
     peak = max((abs(v) for v in net_values), default=0.0)
-    for item, net in zip(industries, net_values):
+    for item, net in zip(industries, net_values, strict=True):
         item["flow_strength"] = round(abs(net) / peak, 4) if peak > 0 else 0.0
         amount = float(item.get("amount_yi") or 0.0)
         item["net_flow_ratio"] = round(net / amount, 4) if amount > 0 else 0.0

@@ -592,7 +592,7 @@ class BaseFetcher(ABC):
             raise
         except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
             logger.error(f"[{self.name}] 获取分钟数据失败 {stock_code}: {e}")
-            raise DataFetchError(f"[{self.name}] 分钟数据失败: {str(e)}")
+            raise DataFetchError(f"[{self.name}] 分钟数据失败: {e!s}")
 
 
     def get_main_indices(self, region: str = "cn") -> Optional[List[Dict[str, Any]]]:
@@ -3135,7 +3135,7 @@ class DataFetcherManager:
                         failed_sources.append(source)
 
             except Exception as e:  # noqa: BLE001 - 错误已聚合上报（审计 H3 第四批）
-                error_msg = f"[{source}] 失败: {str(e)}"
+                error_msg = f"[{source}] 失败: {e!s}"
                 error_type, error_reason = summarize_exception(e)
                 record_provider_run(
                     data_type="realtime_quote",
@@ -4751,7 +4751,7 @@ class DataFetcherManager:
         return {
             "market": market,
             "status": "failed",
-            "coverage": {block: "failed" for block in block_names},
+            "coverage": dict.fromkeys(block_names, "failed"),
             "source_chain": [{"provider": "fundamental_pipeline", "result": "failed", "duration_ms": 0}],
             "errors": [reason],
             **blocks,

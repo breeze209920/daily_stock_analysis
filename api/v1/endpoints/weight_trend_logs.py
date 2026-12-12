@@ -51,4 +51,4 @@ def get_weight_trend_logs(
         return WeightTrendLogsResponse(**data)
     except Exception as e:
         logger.error(f"获取全链路权重趋势日志失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"获取权重趋势日志失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"获取权重趋势日志失败: {e!s}")

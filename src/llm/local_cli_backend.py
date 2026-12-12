@@ -1299,7 +1299,7 @@ class LocalCliGenerationBackend(GenerationBackend):
             "mcp": {},
             "plugin": [],
             "instructions": [],
-            "tools": {tool_name: False for tool_name in _OPENCODE_DISABLED_TOOL_NAMES},
+            "tools": dict.fromkeys(_OPENCODE_DISABLED_TOOL_NAMES, False),
         }
         config_path = cwd / "opencode.json"
         config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")

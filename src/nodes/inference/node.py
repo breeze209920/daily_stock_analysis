@@ -24,6 +24,9 @@ from src.agent_core.protocols import (
 
 from .graph import StockAnalysisGraph
 
+# 后台处理任务强引用集：asyncio 只持弱引用，不持会被 GC；done 时释放
+_BG_TASKS: set = set()
+
 
 class InferenceNode(BaseNode):
     """
@@ -110,7 +113,9 @@ class InferenceNode(BaseNode):
                     task = AgentTask(**task_data)
 
                     # 异步处理任务
-                    asyncio.create_task(self._process_task(task))
+                    _bg = asyncio.create_task(self._process_task(task))
+                    _BG_TASKS.add(_bg)
+                    _bg.add_done_callback(_BG_TASKS.discard)
 
             except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"Error in main loop: {e}")

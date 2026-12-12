@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Dict, Mapping
 
 from src.services.monitor_agents.agents.consensus import (
     CONSENSUS_MAX_TILT_PCT,

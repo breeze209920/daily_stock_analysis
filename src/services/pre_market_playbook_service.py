@@ -483,7 +483,7 @@ class PreMarketPlaybookService:
         record = {}
         if p.exists():
             try:
-                with open(p, "r", encoding="utf-8") as f:
+                with open(p, encoding="utf-8") as f:
                     record = json.load(f)
             except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
                 logger.debug("段落记录解析失败（按空字典处理）")
@@ -498,7 +498,7 @@ class PreMarketPlaybookService:
             d = date.fromisoformat(target_date)
             p = self._get_file_path(d)
             if p.exists():
-                with open(p, "r", encoding="utf-8") as f:
+                with open(p, encoding="utf-8") as f:
                     return json.load(f)
         except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
             logger.warning("[PlaybookService] 查询历史指引失败: %s", e)
@@ -519,7 +519,7 @@ class PreMarketPlaybookService:
             files = sorted(self.storage_dir.glob("playbook_*.json"), reverse=True)
             for f in files[:limit]:
                 try:
-                    with open(f, "r", encoding="utf-8") as fp:
+                    with open(f, encoding="utf-8") as fp:
                         data = json.load(fp)
                         results.append({
                             "date": data.get("date", f.stem.replace("playbook_", "")),

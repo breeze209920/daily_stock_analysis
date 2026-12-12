@@ -135,7 +135,7 @@ class ReviewDataCollector(BaseCollector):
                 self.logger.debug(f"  {name}: {count} records")
             except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"Failed to collect {name}: {e}")
-                errors.append(f"{name}: {str(e)}")
+                errors.append(f"{name}: {e!s}")
                 # 记录失败
                 await self._record_failure(f"{trade_date}:{name}", str(e))
 

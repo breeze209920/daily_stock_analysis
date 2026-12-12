@@ -28,6 +28,28 @@ def env_float(
         return default
 
 
+def env_float_bounded(
+    name: str,
+    default: float,
+    *,
+    minimum: float,
+    maximum: float,
+) -> float:
+    """解析环境变量为浮点数并夹到 [minimum, maximum]，非法值与 NaN 回落默认值。
+
+    与 :func:`env_float` 的差别：min/max 为必填关键字参数，且显式拦截 NaN
+    （``float("nan")`` 不落入 ``env_float`` 的 ValueError 分支，会污染下游计算）。
+    语义对齐历史上 kronos / quant 各模块内的私有 ``_env_float`` 副本。
+    """
+    try:
+        value = float(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    if value != value:  # NaN
+        return default
+    return max(minimum, min(maximum, value))
+
+
 def env_int(
     name: str,
     default: int,

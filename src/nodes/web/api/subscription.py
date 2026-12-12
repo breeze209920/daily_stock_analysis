@@ -22,6 +22,16 @@ from src.agent_core.rpc import rpc_manager
 
 from .auth import CurrentUser, require_admin
 
+# 后台通知任务强引用集：asyncio 只持弱引用，不持会被 GC；done 时释放
+_BG_TASKS: set = set()
+
+
+def _schedule_listener_refresh(strategy_type) -> None:
+    """fire-and-forget 通知 Listener 刷新，持有强引用防止被 GC。"""
+    task = asyncio.create_task(_notify_listeners_refresh(strategy_type))
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+
 logger = logging.getLogger("api.subscription")
 
 
@@ -347,7 +357,7 @@ async def update_strategy_params(
     )
 
     # 通知 Listener 节点刷新
-    asyncio.create_task(_notify_listeners_refresh(strategy_type))
+    _schedule_listener_refresh(strategy_type)
 
     # 获取更新后的记录
     updated = await mongo_manager.find_one(
@@ -389,7 +399,7 @@ async def toggle_subscription(
     )
 
     # 通知 Listener 节点刷新
-    asyncio.create_task(_notify_listeners_refresh(strategy_type))
+    _schedule_listener_refresh(strategy_type)
 
     return {
         "strategy_type": strategy_type,
@@ -457,7 +467,7 @@ async def add_stock_to_strategy(
     )
 
     # 通知 Listener 节点刷新
-    asyncio.create_task(_notify_listeners_refresh(strategy_type))
+    _schedule_listener_refresh(strategy_type)
 
     stock_name = stock.get("name", ts_code)
     return AddStockResponse(
@@ -508,7 +518,7 @@ async def remove_stock_from_strategy(
     )
 
     # 通知 Listener 节点刷新
-    asyncio.create_task(_notify_listeners_refresh(strategy_type))
+    _schedule_listener_refresh(strategy_type)
 
     return AddStockResponse(
         success=True,

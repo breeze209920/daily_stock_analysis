@@ -29,12 +29,12 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from src.services.industry_flow_enrichment import (
     _load_sources,
     _members_by_code,
-    _node_metrics,
     _normalize_sector_name,
     _stock_maps,
 )
 from src.services.industry_hierarchy_service import load_hierarchy
 from src.utils.http_compression import encode_payloads
+from src.utils.numbers import loose_float as _num
 
 logger = logging.getLogger(__name__)
 
@@ -63,14 +63,6 @@ def _snapshot_etag(mtime: float, mode: str) -> str:
     浏览器会重新取一次新形态。
     """
     return '"%d-%s"' % (int(mtime * 1000), mode)
-
-
-def _num(value: Any) -> Optional[float]:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if number == number else None
 
 
 def _round(value: Optional[float], digits: int = 3) -> Optional[float]:
@@ -443,7 +435,6 @@ def _industry_buckets(
     sources: Dict[str, Any],
 ) -> Dict[str, Any]:
     level1_members, level2_members, level2_names = _members_by_code(levels)
-    maps = _stock_maps(sources)
     sentiment = sources.get("sentiment") or {}
     step3 = sentiment.get("step3_sector_structure") or {}
     hot_sectors = step3.get("hot_sectors") if isinstance(step3, dict) else []

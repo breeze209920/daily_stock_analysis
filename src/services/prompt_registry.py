@@ -596,7 +596,7 @@ def validate_content(
             errors.append(f"缺少必需变量: {variable}")
 
     if definition.kind == "prompt" and definition.variables:
-        sample = {variable: "" for variable in definition.variables}
+        sample = dict.fromkeys(definition.variables, "")
         try:
             content.format(**sample)
         except Exception as exc:  # noqa: BLE001 - 花括号不成对会让运行时格式化失败

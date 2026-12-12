@@ -46,7 +46,7 @@ import os
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -393,7 +393,6 @@ def main() -> int:
 
     if workers > 1:
         # 并行模式：worker 线程只跑分析，写库验证回主线程
-        budget_lock = threading.Lock()
         budget_exceeded = threading.Event()
 
         def _budget_check() -> bool:

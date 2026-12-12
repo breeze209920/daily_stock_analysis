@@ -170,8 +170,8 @@ class BaseSearchProvider(ABC):
         self._api_keys = api_keys
         self._name = name
         self._key_index = 0
-        self._key_usage: Dict[str, int] = {key: 0 for key in api_keys}
-        self._key_errors: Dict[str, int] = {key: 0 for key in api_keys}
+        self._key_usage: Dict[str, int] = dict.fromkeys(api_keys, 0)
+        self._key_errors: Dict[str, int] = dict.fromkeys(api_keys, 0)
         self._state_lock = threading.RLock()
 
     @property
@@ -204,7 +204,7 @@ class BaseSearchProvider(ABC):
 
             # 所有 key 都有问题，重置错误计数并返回第一个
             logger.warning(f"[{self._name}] 所有 API Key 都有错误记录，重置错误计数")
-            self._key_errors = {k: 0 for k in self._api_keys}
+            self._key_errors = dict.fromkeys(self._api_keys, 0)
             return self._api_keys[0] if self._api_keys else None
 
     def _record_success(self, key: str) -> None:
@@ -978,7 +978,7 @@ class BochaSearchProvider(BaseSearchProvider):
             try:
                 data = response.json()
             except ValueError as e:
-                error_msg = f"响应JSON解析失败: {str(e)}"
+                error_msg = f"响应JSON解析失败: {e!s}"
                 logger.error(f"[Bocha] {error_msg}")
                 return SearchResponse(
                     query=query,
@@ -1044,7 +1044,7 @@ class BochaSearchProvider(BaseSearchProvider):
                 error_message=error_msg
             )
         except requests.exceptions.RequestException as e:
-            error_msg = f"网络请求失败: {str(e)}"
+            error_msg = f"网络请求失败: {e!s}"
             logger.error(f"[Bocha] {error_msg}")
             return SearchResponse(
                 query=query,
@@ -1054,7 +1054,7 @@ class BochaSearchProvider(BaseSearchProvider):
                 error_message=error_msg
             )
         except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
-            error_msg = f"未知错误: {str(e)}"
+            error_msg = f"未知错误: {e!s}"
             logger.error(f"[Bocha] {error_msg}")
             return SearchResponse(
                 query=query,
@@ -1148,7 +1148,7 @@ class AnspireSearchProvider(BaseSearchProvider):
             try:
                 data = response.json()
             except ValueError as e:
-                error_msg = f"响应 JSON 解析失败：{str(e)}"
+                error_msg = f"响应 JSON 解析失败：{e!s}"
                 logger.error(f"[Anspire] {error_msg}")
                 return SearchResponse(
                     query=query,
@@ -1220,7 +1220,7 @@ class AnspireSearchProvider(BaseSearchProvider):
                 error_message=error_msg
             )
         except requests.exceptions.RequestException as e:
-            error_msg = f"网络请求失败：{str(e)}"
+            error_msg = f"网络请求失败：{e!s}"
             logger.error(f"[Anspire] {error_msg}")
             return SearchResponse(
                 query=query,
@@ -1230,7 +1230,7 @@ class AnspireSearchProvider(BaseSearchProvider):
                 error_message=error_msg
             )
         except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
-            error_msg = f"未知错误：{str(e)}"
+            error_msg = f"未知错误：{e!s}"
             logger.error(f"[Anspire] {error_msg}")
             return SearchResponse(
                 query=query,
@@ -1530,7 +1530,7 @@ class BraveSearchProvider(BaseSearchProvider):
             try:
                 data = response.json()
             except ValueError as e:
-                error_msg = f"响应JSON解析失败: {str(e)}"
+                error_msg = f"响应JSON解析失败: {e!s}"
                 logger.error(f"[Brave] {error_msg}")
                 return SearchResponse(
                     query=query,
@@ -1588,7 +1588,7 @@ class BraveSearchProvider(BaseSearchProvider):
                 error_message=error_msg
             )
         except requests.exceptions.RequestException as e:
-            error_msg = f"网络请求失败: {str(e)}"
+            error_msg = f"网络请求失败: {e!s}"
             logger.error(f"[Brave] {error_msg}")
             return SearchResponse(
                 query=query,
@@ -1598,7 +1598,7 @@ class BraveSearchProvider(BaseSearchProvider):
                 error_message=error_msg
             )
         except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
-            error_msg = f"未知错误: {str(e)}"
+            error_msg = f"未知错误: {e!s}"
             logger.error(f"[Brave] {error_msg}")
             return SearchResponse(
                 query=query,

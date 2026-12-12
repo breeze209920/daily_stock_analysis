@@ -108,7 +108,7 @@ def _load_hotspot_cache() -> None:
     try:
         if not _HOTSPOT_CACHE_FILE.exists():
             return
-        with open(_HOTSPOT_CACHE_FILE, "r", encoding="utf-8") as f:
+        with open(_HOTSPOT_CACHE_FILE, encoding="utf-8") as f:
             raw: Dict[str, Any] = json.load(f)
         now = time.time()
         # 过滤 TTL 过期条目

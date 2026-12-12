@@ -15,19 +15,10 @@
 """
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, Optional, Sequence
 
-
-def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
-    try:
-        value = float(os.getenv(name, str(default)) or default)
-    except (TypeError, ValueError):
-        return default
-    if value != value:
-        return default
-    return max(minimum, min(maximum, value))
-
+from src.utils.env import env_float_bounded as _env_float
+from src.utils.numbers import loose_float as _num
 
 # 融合权重：保守起步，回测后再分 regime 拟合（见 docs/CHANGELOG 或后续报告）。
 FUSION_MARKET_WEIGHT = 0.6
@@ -50,14 +41,6 @@ PANEL_ENGINE_DIVERGENCE_TOL_PCT = _env_float(
 PANEL_ENGINE_PULL_LAMBDA = _env_float(
     "JIAYI_FUSION_PULL_LAMBDA", 0.3, minimum=0.0, maximum=1.0
 )
-
-
-def _num(value: Any) -> Optional[float]:
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
-        return None
-    return f if f == f else None  # NaN guard
 
 
 def compute_market_support(dimensions: Optional[Dict[str, Any]]) -> Dict[str, Any]:

@@ -1,0 +1,67 @@
+name: Deploy Web to GitHub Pages
+
+# 纯静态发布：前端读仓库内 public/data-api/*.json（由 scripts/export_static_data.py 导出并提交）。
+# 触发后不依赖任何后端服务；写操作在 Pages 上被前端适配层禁用。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/dsa-web/**'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/dsa-web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/dsa-web
+        run: npm ci
+
+      - name: Verify static data snapshot exists
+        run: |
+          test -f apps/dsa-web/public/data-api/manifest.json || {
+            echo "::error::缺少 data-api 快照。请先运行 python scripts/export_static_data.py 并提交生成的文件。"
+            exit 1
+          }
+          echo "data-api 快照："
+          cat apps/dsa-web/public/data-api/manifest.json
+
+      - name: Build static site
+        working-directory: apps/dsa-web
+        run: npm run build:pages
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: static-pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

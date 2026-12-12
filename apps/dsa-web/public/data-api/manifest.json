@@ -1,0 +1,18 @@
+{
+  "generated_at": "2026-12-12T21:37:16",
+  "source": "data/next_day_four_price_all.json",
+  "source_generated_at": "2026-12-11T21:39:08",
+  "files": [
+    "jiayi-score__four-price-rank.json",
+    "jiayi-score__four-price-rank__basis-composite.json",
+    "jiayi-score__four-price-rank__basis-composite__tier-strict.json",
+    "jiayi-score__four-price-rank__basis-low_to_close.json",
+    "jiayi-score__four-price-rank__basis-low_to_close__tier-strict.json",
+    "jiayi-score__four-price-rank__basis-open_to_close.json",
+    "jiayi-score__four-price-rank__basis-open_to_close__tier-strict.json",
+    "jiayi-score__four-price-rank__basis-prev_close__tier-strict.json",
+    "pool__analysis__stats.json",
+    "manifest.json"
+  ],
+  "notes": "pool__analysis__stats.json 为离线近似值，非权威统计"
+}

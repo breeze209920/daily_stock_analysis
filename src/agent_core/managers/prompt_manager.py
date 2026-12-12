@@ -106,7 +106,7 @@ class PromptManager(BaseManager):
 
     def _load_yaml_file_sync(self, file_path: Path) -> None:
         """同步加载单个 YAML 文件"""
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, encoding="utf-8") as f:
             content = yaml.safe_load(f)
 
         if not content:

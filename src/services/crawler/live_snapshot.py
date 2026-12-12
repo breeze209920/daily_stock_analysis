@@ -17,6 +17,8 @@ import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from src.utils.numbers import loose_float as _num
+
 CONFLICT_THRESHOLD_PCT = float(os.getenv("DSA_CRAWLER_SNAPSHOT_CONFLICT_PCT", "0.5") or 0.5)
 SOURCES = ("sina", "tencent")
 
@@ -58,16 +60,6 @@ def quote_channel_urls(code: str) -> Dict[str, str]:
     if not symbol:
         return {}
     return {source: template.format(symbol=symbol) for source, template in _ENDPOINTS.items()}
-
-
-def _num(value: Any) -> Optional[float]:
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return None
-    if numeric != numeric:
-        return None
-    return numeric
 
 
 def _collect(code: str) -> List[Dict[str, Any]]:

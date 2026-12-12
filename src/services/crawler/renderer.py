@@ -155,7 +155,7 @@ def _playwright_available() -> bool:
 
 def _free_mem_mb() -> Optional[int]:
     try:
-        with open("/proc/meminfo", "r", encoding="utf-8") as handle:
+        with open("/proc/meminfo", encoding="utf-8") as handle:
             for line in handle:
                 if line.startswith("MemAvailable:"):
                     return int(line.split()[1]) // 1024

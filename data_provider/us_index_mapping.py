@@ -105,6 +105,31 @@ def is_us_stock_code(code: str) -> bool:
     return bool(_US_STOCK_PATTERN.match(normalized))
 
 
+def is_us_stock_code_literal(stock_code: str) -> bool:
+    """按字面形态判断是否为美股代码（不排除美股指数）。
+
+    与 :func:`is_us_stock_code` 的区别：本函数只做 ``strip().upper()``
+    后套用同一正则，``SPX`` / ``DJI`` 等指数同样返回 True。供数据源适配层
+    判断「本数据源是否支持该美股代码」使用，保持各 fetcher 原有回退语义。
+
+    Args:
+        stock_code: 股票代码，如 'AAPL', 'BRK.B', 'SPX'
+
+    Returns:
+        True 表示字面形态符合美股代码规则，否则 False
+
+    Examples:
+        >>> is_us_stock_code_literal('aapl')
+        True
+        >>> is_us_stock_code_literal('SPX')  # 指数也返回 True（供 fallback 判断）
+        True
+        >>> is_us_stock_code_literal('600519')
+        False
+    """
+    code = stock_code.strip().upper()
+    return bool(_US_STOCK_PATTERN.match(code))
+
+
 def get_us_index_yf_symbol(code: str) -> tuple:
     """
     获取美股指数的 Yahoo Finance 符号与中文名称。

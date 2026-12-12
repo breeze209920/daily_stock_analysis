@@ -46,8 +46,6 @@ litellm>=1.80.10,!=1.82.7,!=1.82.8,<2.0.0
 tiktoken>=0.8.0,<0.12.0
 openai>=1.10.0
 PyYAML>=6.0.0
-langchain>=0.1.0
-langchain-core>=0.1.0
 langgraph>=0.0.20
 
 # Search engines for stock news
@@ -95,6 +93,8 @@ python-logging-loki>=0.3.1
 grpcio>=1.60.0
 grpcio-tools>=1.60.0
 email-validator>=2.0.0
+
+# Optional ML / ranking / data enhancers
 git+https://github.com/ZhuLinsen/alphasift.git@9f522747caafd3c0b1ddb7e14d5cf44c8580b6cf#egg=alphasift
 scikit-learn>=1.3.0
 xgboost>=1.7.6,<2.0.0

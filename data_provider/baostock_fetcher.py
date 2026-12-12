@@ -18,7 +18,6 @@ BaostockFetcher - 备用数据源 2 (Priority 3)
 import atexit
 import logging
 import os
-import re
 import threading
 import time
 from contextlib import contextmanager
@@ -42,6 +41,7 @@ from .base import (
     is_bse_code,
     normalize_stock_code,
 )
+from .us_index_mapping import is_us_stock_code_literal as _is_us_code
 
 logger = logging.getLogger(__name__)
 
@@ -77,18 +77,6 @@ def _call_with_deadline(func, timeout_seconds: float, what: str, stock_code: str
     if "error" in outcome:
         raise outcome["error"]
     return outcome.get("value")
-
-
-def _is_us_code(stock_code: str) -> bool:
-    """
-    判断代码是否为美股
-
-    美股代码规则：
-    - 1-5个大写字母，如 'AAPL', 'TSLA'
-    - 可能包含 '.'，如 'BRK.B'
-    """
-    code = stock_code.strip().upper()
-    return bool(re.match(r'^[A-Z]{1,5}(\.[A-Z])?$', code))
 
 
 # ----------------------------------------------------------------------

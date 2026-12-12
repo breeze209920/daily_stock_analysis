@@ -107,4 +107,4 @@ class ChatCommand(BotCommand):
         except Exception as e:
             logger.error(f"Chat command failed: {e}")
             logger.exception("Chat error details:")
-            return BotResponse.text_response(f"⚠️ 对话执行出错: {str(e)}")
+            return BotResponse.text_response(f"⚠️ 对话执行出错: {e!s}")

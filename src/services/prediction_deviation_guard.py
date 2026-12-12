@@ -52,6 +52,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.utils.numbers import loose_float as _num
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -148,16 +150,6 @@ _LAST_RUN_DATE: Optional[str] = None
 # ----------------------------------------------------------------------
 # 基础工具
 # ----------------------------------------------------------------------
-def _num(value: Any) -> Optional[float]:
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return None
-    if result != result:  # NaN
-        return None
-    return result
-
-
 def _round(value: Optional[float], digits: int = 3) -> Optional[float]:
     return round(float(value), digits) if value is not None else None
 

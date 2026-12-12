@@ -59,7 +59,7 @@ def _load_cache(date: str) -> Optional[Dict]:
     if age > _CACHE_TTL_SECONDS:
         return None
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug("回顾获取失败（按 None 处理）")

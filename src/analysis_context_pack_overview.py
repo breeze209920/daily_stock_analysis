@@ -43,7 +43,7 @@ def render_analysis_context_pack_overview(
 
         labels = get_analysis_context_pack_block_labels(report_language)
         overview_blocks: List[Dict[str, Any]] = []
-        counts = {status: 0 for status in _ALL_STATUSES}
+        counts = dict.fromkeys(_ALL_STATUSES, 0)
 
         for key in iter_analysis_context_pack_block_keys(blocks):
             block = blocks.get(key)
@@ -137,7 +137,7 @@ def _sanitize_persisted_overview(overview: Mapping[str, Any]) -> Optional[Dict[s
         return None
 
     overview_blocks: List[Dict[str, Any]] = []
-    counts = {status: 0 for status in _ALL_STATUSES}
+    counts = dict.fromkeys(_ALL_STATUSES, 0)
     for block in blocks:
         if not isinstance(block, Mapping):
             return None

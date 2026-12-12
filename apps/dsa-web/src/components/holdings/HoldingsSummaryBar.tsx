@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, RefreshCw, Target as TargetIcon } from 'lucide-react';
 import type { HoldingsOverview, HoldingsSummary, HoldingView } from '../../hooks/useHoldingsOverview';
 import { cn } from '../../utils/cn';
 import { Button } from '../common/Button';
@@ -11,6 +11,30 @@ import { portfolioApi } from '../../api/portfolio';
 import { toApiErrorMessage } from '../../api/error';
 import { RealHoldingTradeDialog, type RealTradeMode } from './RealHoldingTradeDialog';
 import { RealHoldingCashDialog } from './RealHoldingCashDialog';
+import { HoldingOhlcStrip } from './HoldingOhlcStrip';
+import type { OhlcForecast } from '../../api/dashboard';
+import {
+  HOLDING_ACTION_TONE,
+  type HoldingAction,
+  type HoldingDecision,
+} from '../../utils/holdingDecision';
+
+/** 与四价榜行内徽标同一套涨红跌绿配色（加仓红、减/清绿、持有灰、回避琥珀） */
+const DECISION_TONE_CLASS: Record<'danger' | 'success' | 'warning' | 'muted', string> = {
+  danger: 'border-danger/40 bg-danger/10 text-danger',
+  success: 'border-success/40 bg-success/10 text-success',
+  warning: 'border-warning/40 bg-warning/10 text-warning',
+  muted: 'border-border/60 bg-muted/10 text-muted-text',
+};
+
+const DECISION_LABEL: Record<HoldingAction, string> = {
+  add: '回踩加仓',
+  hold: '持有不动',
+  reduce: '减仓避险',
+  sell: '卖出离场',
+  watch: '观察',
+  avoid: '回避',
+};
 
 function todayStr(): string {
   const d = new Date();
@@ -30,6 +54,20 @@ export interface HoldingsSummaryBarProps {
   className?: string;
   /** 点击持仓行股票名/代码 → 中控台切到该股浏览态（2026-11-23 用户反馈） */
   onSelectStock?: (code: string, name?: string) => void;
+  /**
+   * 可选：把四价榜算好的持仓决策嵌进每一行（2026-12-12 合并重叠板块）。
+   * 不传时行为与原来完全一致（T0 面板等共用方不受影响）。
+   */
+  decisions?: HoldingDecision[];
+  /** 决策摘要是否默认展开（执行位/止损/目标/理由） */
+  decisionsDefaultOpen?: boolean;
+  /**
+   * 可选：按股票代码索引的实时 OHLC 四价预测（useHoldingsOhlcForecast 的产出）。
+   * 传入时在每行嵌一条预测条；不传的共用面板行为完全不变。
+   */
+  ohlcByCode?: Map<string, OhlcForecast> | null;
+  /** 四价预测条是否默认展开详细价格标尺 */
+  ohlcDefaultOpen?: boolean;
 }
 
 function ThresholdChip({
@@ -103,6 +141,46 @@ function RealHoldingRowActions({
 }
 
 /**
+ * 行内持仓决策：直接嵌在持仓行下方，与持仓信息同一板块（2026-12-12 合并重叠板块）。
+ * 收起时一行结论（动作 + 档位 + 理由首句）；展开给执行位/止损/目标。
+ */
+function HoldingDecisionDetail({
+  decision,
+  expanded,
+  onToggle,
+}: {
+  decision: HoldingDecision;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const tone = DECISION_TONE_CLASS[HOLDING_ACTION_TONE[decision.action]];
+  return (
+    <div
+      data-testid={`four-price-decision-detail-${decision.code}`}
+      className="col-span-2 mt-0.5 rounded border border-primary/20 bg-primary/[0.03] px-1.5 py-1 sm:col-span-full"
+    >
+      <button type="button" onClick={onToggle} className="flex w-full items-center gap-1 text-left">
+        <TargetIcon className="h-2.5 w-2.5 shrink-0 text-primary" />
+        <span className={cn('rounded border px-1 py-px text-[9px] font-bold', tone)}>{decision.actionLabel}</span>
+        <span className="truncate text-[10px] text-foreground/85">{decision.headline}</span>
+        <span className="ml-auto shrink-0 text-[9px] text-muted-text">{expanded ? '收起' : '展开'}</span>
+      </button>
+      {expanded ? (
+        <div className="mt-1 space-y-0.5">
+          <div className="text-[9px] leading-4 text-muted-text">{decision.reasons.join('；')}</div>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[9px]">
+            <span className="truncate text-secondary-text">{`执行：${decision.entry}`}</span>
+            <span className="truncate text-success">{`止损：${decision.stopLoss?.toFixed(2) ?? '--'}`}</span>
+            <span className="truncate text-danger">{`目标：${decision.targetPrice?.toFixed(2) ?? '--'}`}</span>
+            <span className="truncate text-muted-text">{decision.tierLabel}</span>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * 持仓汇总条：四个盯盘模块共用。
  * 「我的持仓」按来源拆成两段——模拟账户仓位与持仓盯盘里标记的真实买入，
  * 两段各自汇总（不混算），收起时只看汇总，展开后是各自的持仓表。
@@ -115,8 +193,18 @@ export function HoldingsSummaryBar({
   extra,
   className,
   onSelectStock,
+  decisions,
+  decisionsDefaultOpen = false,
+  ohlcByCode,
+  ohlcDefaultOpen = false,
 }: HoldingsSummaryBarProps) {
   const [open, setOpen] = useState(defaultOpen);
+  const [decisionOpen, setDecisionOpen] = useState(decisionsDefaultOpen);
+  const [ohlcOpen, setOhlcOpen] = useState(ohlcDefaultOpen);
+  const decisionByCode = new Map((decisions ?? []).map((d) => [d.code, d]));
+  const actionableCount = (decisions ?? []).filter(
+    (d) => (d.action === 'sell' || d.action === 'reduce') && !d.blocked,
+  ).length;
   const {
     holdings,
     realHoldings,
@@ -227,6 +315,11 @@ export function HoldingsSummaryBar({
           <span className="rounded bg-cyan/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan">
             {totalCount} {uiText('auto.components.292')}
           </span>
+          {decisions && actionableCount > 0 ? (
+            <span data-testid="four-price-actionable-count" className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-bold text-danger">
+              今日需动手 {actionableCount}
+            </span>
+          ) : null}
         </button>
         {totalAlertCount > 0 ? (
           <span className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
@@ -322,14 +415,30 @@ export function HoldingsSummaryBar({
                     alertRowClass(holding.alertState),
                   )}
                 >
-                  <button
-                    type="button"
-                    onClick={() => onSelectStock?.(holding.code, holding.name)}
-                    className="min-w-0 text-left cursor-pointer hover:text-primary transition-colors sm:col-span-1"
-                  >
-                    <div className="truncate text-xs font-medium text-foreground">{holding.name}</div>
+                  <div className="min-w-0 sm:col-span-1">
+                    <button
+                      type="button"
+                      data-testid={`holding-stock-${holding.code}`}
+                      aria-label={`${holding.name} ${holding.code}`}
+                      onClick={() => onSelectStock?.(holding.code, holding.name)}
+                      className="flex w-full min-w-0 items-center gap-1 text-left cursor-pointer hover:text-primary transition-colors"
+                    >
+                      <span className="truncate text-xs font-medium text-foreground">{holding.name}</span>
+                      {decisionByCode.has(holding.code) ? (
+                        <span
+                          data-testid={`holding-decision-badge-${holding.code}`}
+                          className={cn(
+                            'shrink-0 rounded border px-1 py-px text-[9px] font-bold',
+                            DECISION_TONE_CLASS[HOLDING_ACTION_TONE[decisionByCode.get(holding.code)!.action]],
+                            decisionByCode.get(holding.code)!.blocked && 'line-through opacity-60',
+                          )}
+                        >
+                          {DECISION_LABEL[decisionByCode.get(holding.code)!.action]}
+                        </span>
+                      ) : null}
+                    </button>
                     <div className="font-mono text-[10px] text-muted-text">{holding.code}</div>
-                  </button>
+                  </div>
                   <div className="text-right font-mono tabular-nums">
                     <div className="text-foreground">{fmtPrice(holding.avgCost)}</div>
                     <div className="text-[10px] text-muted-text">{fmtPrice(holding.price)}</div>
@@ -366,6 +475,22 @@ export function HoldingsSummaryBar({
                       />
                     ) : null}
                   </div>
+                  {ohlcByCode?.has(holding.code) ? (
+                    <div onClick={() => setOhlcOpen((v) => !v)} className="cursor-pointer">
+                      <HoldingOhlcStrip
+                        forecast={ohlcByCode.get(holding.code)!}
+                        holding={holding}
+                        expanded={ohlcOpen}
+                      />
+                    </div>
+                  ) : null}
+                  {decisionByCode.has(holding.code) ? (
+                    <HoldingDecisionDetail
+                      decision={decisionByCode.get(holding.code)!}
+                      expanded={decisionOpen}
+                      onToggle={() => setDecisionOpen((v) => !v)}
+                    />
+                  ) : null}
                 </li>
               ))}
             </ul>

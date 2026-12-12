@@ -10,6 +10,9 @@ from src.services.kline_service import (
 
 logger = logging.getLogger(__name__)
 
+# 后台 ticker 任务强引用集：asyncio 只持弱引用，不持会被 GC；done 时释放
+_BG_TASKS: set = set()
+
 # 交易时段高频推送间隔（秒），非交易时段低频兜底
 TRADING_PUSH_INTERVAL = 5
 IDLE_PUSH_INTERVAL = 30
@@ -103,4 +106,6 @@ async def market_ticker_loop():
 def start_market_ticker():
     """启动 Market Ticker 后台任务（供旧式入口调用）"""
     loop = asyncio.get_event_loop()
-    loop.create_task(market_ticker_loop())
+    _bg = loop.create_task(market_ticker_loop())
+    _BG_TASKS.add(_bg)
+    _bg.add_done_callback(_BG_TASKS.discard)

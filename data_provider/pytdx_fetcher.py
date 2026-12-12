@@ -16,7 +16,6 @@ PytdxFetcher - 通达信数据源 (Priority 2)
 
 import logging
 import os
-import re
 import time
 from contextlib import contextmanager
 from typing import Any, Dict, Generator, List, Optional, Tuple
@@ -39,6 +38,7 @@ from .base import (
     is_bse_code,
     normalize_stock_code,
 )
+from .us_index_mapping import is_us_stock_code_literal as _is_us_code
 
 logger = logging.getLogger(__name__)
 
@@ -81,18 +81,6 @@ def _parse_hosts_from_env() -> Optional[List[Tuple[str, int]]]:
             logger.warning(f"Invalid PYTDX_HOST/PYTDX_PORT: {host}:{port_str}")
 
     return None
-
-
-def _is_us_code(stock_code: str) -> bool:
-    """
-    判断代码是否为美股
-
-    美股代码规则：
-    - 1-5个大写字母，如 'AAPL', 'TSLA'
-    - 可能包含 '.'，如 'BRK.B'
-    """
-    code = stock_code.strip().upper()
-    return bool(re.match(r'^[A-Z]{1,5}(\.[A-Z])?$', code))
 
 
 class PytdxFetcher(BaseFetcher):

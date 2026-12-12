@@ -326,7 +326,7 @@ class GracefulShutdown:
             if callback is not None:
                 try:
                     callback()
-                except Exception:  # pragma: no cover - 信号处理器内的防御分支
+                except Exception:  # pragma: no cover - 信号处理器内的防御分支  # noqa: BLE001
                     pass
 
     def uninstall_wakeup_fd(self) -> bool:

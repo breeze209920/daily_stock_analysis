@@ -123,7 +123,7 @@ def _load_a_share_codes(index_path: Optional[str] = None) -> List[Dict[str, str]
         path = Path(index_path) if index_path else ROOT / "static" / "stocks.index.json"
         if not path.is_absolute():
             path = ROOT / path
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
 
         result = []
@@ -823,7 +823,7 @@ def _load_cached_picks() -> Optional[Dict[str, Any]]:
     try:
         if not _PICKS_FILE.exists():
             return None
-        with open(_PICKS_FILE, "r", encoding="utf-8") as f:
+        with open(_PICKS_FILE, encoding="utf-8") as f:
             data = json.load(f)
         if data.get("date") != date.today().isoformat():
             return None

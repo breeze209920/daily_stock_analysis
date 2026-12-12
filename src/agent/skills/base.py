@@ -158,7 +158,7 @@ def load_skill_from_yaml(filepath: Union[str, Path]) -> Skill:
     if not filepath.exists():
         raise FileNotFoundError(f"Skill file not found: {filepath}")
 
-    with open(filepath, "r", encoding="utf-8") as f:
+    with open(filepath, encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
     if not isinstance(data, dict):

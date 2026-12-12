@@ -22,6 +22,9 @@ from .factor_selection import PortfolioBacktester
 from .factors import FactorData
 from .performance import PerformanceAnalyzer
 
+# 后台 worker 任务强引用集：asyncio 只持弱引用，不持会被 GC；done 时释放
+_BG_TASKS: set = set()
+
 
 class BacktestNode(BaseNode):
     """
@@ -107,7 +110,9 @@ class BacktestNode(BaseNode):
     def _start_workers(self) -> None:
         """启动工作协程"""
         for i in range(self._worker_count):
-            asyncio.create_task(self._worker_loop(i))
+            _bg = asyncio.create_task(self._worker_loop(i))
+            _BG_TASKS.add(_bg)
+            _bg.add_done_callback(_BG_TASKS.discard)
             self.logger.info(f"Started worker {i}")
 
     async def _worker_loop(self, worker_id: int) -> None:

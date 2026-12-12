@@ -66,7 +66,7 @@ def load_csv_data(csv_path: Path) -> List[Dict[str, Any]]:
     """
     stocks = []
 
-    with open(csv_path, 'r', encoding='utf-8-sig') as f:
+    with open(csv_path, encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
 
         for row in reader:
@@ -129,7 +129,7 @@ def load_tushare_data(data_dir: Path) -> List[Dict[str, Any]]:
         try:
             file_stocks = []
             selected_us_stocks: Dict[str, tuple[Dict[str, Any], int]] = {}
-            with open(csv_file, 'r', encoding='utf-8-sig') as f:
+            with open(csv_file, encoding='utf-8-sig') as f:
                 reader = csv.DictReader(f)
 
                 for row in reader:
@@ -213,7 +213,7 @@ def load_akshare_data(logs_dir: Path) -> List[Dict[str, Any]]:
     print(f"  正在读取 AkShare 数据：{csv_file.name}")
 
     stocks = []
-    with open(csv_file, 'r', encoding='utf-8-sig') as f:
+    with open(csv_file, encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
 
         for row in reader:
@@ -670,7 +670,7 @@ def main():
 
         # 验证文件
         print("\n[5/5] 验证文件...")
-        with open(output_path, 'r', encoding='utf-8') as f:
+        with open(output_path, encoding='utf-8') as f:
             test_data = json.load(f)
             print(f"      验证通过：{len(test_data)} 条记录")
 

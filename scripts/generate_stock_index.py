@@ -293,7 +293,7 @@ def main():
     print(f"文件大小：{file_size / 1024:.2f} KB")
 
     # 验证文件可读
-    with open(output_path, 'r', encoding='utf-8') as f:
+    with open(output_path, encoding='utf-8') as f:
         test_data = json.load(f)
         print(f"验证通过：{len(test_data)} 条记录")
 

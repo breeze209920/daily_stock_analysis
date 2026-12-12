@@ -14,6 +14,7 @@ from us_index_mapping import (
     get_us_index_yf_symbol,
     is_us_index_code,
     is_us_stock_code,
+    is_us_stock_code_literal,
 )
 
 
@@ -134,6 +135,44 @@ class TestIsUsStockCode(unittest.TestCase):
         self.assertFalse(is_us_stock_code(''))
         self.assertFalse(is_us_stock_code(None))
         self.assertFalse(is_us_stock_code('   '))
+
+
+class TestIsUsStockCodeLiteral(unittest.TestCase):
+    """收敛等价性：公共 is_us_stock_code_literal 必须与 4 个 fetcher 原私有实现逐输入一致。
+
+    原私有实现（baostock/efinance/pytdx/tushare 四份字节级相同）：
+        code = stock_code.strip().upper()
+        return bool(re.match(r'^[A-Z]{1,5}(\\.[A-Z])?$', code))
+    关键差异点：不做指数排除——SPX/DJI 判为 True，供数据源 fallback 判断使用。
+    """
+
+    @staticmethod
+    def _legacy_impl(stock_code: str) -> bool:
+        import re
+        code = stock_code.strip().upper()
+        return bool(re.match(r'^[A-Z]{1,5}(\.[A-Z])?$', code))
+
+    def test_equivalent_to_legacy_impl(self):
+        samples = [
+            'AAPL', 'aapl', '  tsla  ', 'TSLA', 'BRK.B', 'brk.b', 'GOOGL',
+            'SPX', 'DJI', 'IXIC', 'NASDAQ',  # 指数：字面版应判 True（与 is_us_stock_code 相反）
+            '600519', '000001', '00700', 'HK00700', 'SH600519',
+            'TOOLONG', 'A', 'AB.CD', 'A1B2', '123', '', '   ', '-', '^GSPC',
+        ]
+        for code in samples:
+            with self.subTest(code=code):
+                self.assertEqual(
+                    is_us_stock_code_literal(code),
+                    self._legacy_impl(code),
+                    f"literal helper diverged from legacy impl for {code!r}",
+                )
+
+    def test_indices_true_unlike_is_us_stock_code(self):
+        """明确锁定与 is_us_stock_code 的语义差异：指数在 literal 版为 True。"""
+        for index_code in ['SPX', 'DJI', 'IXIC']:
+            with self.subTest(code=index_code):
+                self.assertTrue(is_us_stock_code_literal(index_code))
+                self.assertFalse(is_us_stock_code(index_code))
 
 
 class TestGetUsIndexYfSymbol(unittest.TestCase):

@@ -330,7 +330,7 @@ def _build_live_payload(
     quotes = _quote_many(codes)
     items = [
         _build_live_item(row, quotes.get(code), band_warn_pct=band_warn_pct)
-        for row, code in zip(picked, codes)
+        for row, code in zip(picked, codes, strict=True)
     ]
 
     summary = {

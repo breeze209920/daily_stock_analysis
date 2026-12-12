@@ -43,7 +43,7 @@ def get_stock_call_auction(stock_code: str) -> CallAuctionEvaluationItem:
         return CallAuctionEvaluationItem(**res)
     except Exception as e:
         logger.error(f"评估集合竞价失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"评估集合竞价失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"评估集合竞价失败: {e!s}")
 
 
 @router.post(
@@ -60,4 +60,4 @@ def batch_evaluate_call_auction(request: BatchCallAuctionRequest) -> BatchCallAu
         )
     except Exception as e:
         logger.error(f"批量评估集合竞价失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"批量评估集合竞价失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"批量评估集合竞价失败: {e!s}")

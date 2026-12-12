@@ -282,8 +282,6 @@ KPI（n=3，§8 有样本量声明）：
   显式传入档位的脚本与测试，生产链路统一走 `tier="auto"`。
 - **旧开关兼容**：未配置 `FORECAST_ENGINE_MODE` 时，`KRONOS_NEXT_DAY_FOURPRICE_TIER=engine`
   仍可作为回滚开关；一旦配置新键，新键优先。
-- **策略配置**（`engine_policy.py`）：`ALLOWED_ENGINES = ("kronos", "engine")`；
-  `FORECAST_FALLBACK_ENGINE` 不再读取。
 - **不是引擎档的降级层**：`listing-prior`（§10，新股统计先验）仍保留，
   仅用于全量覆盖审计的 `degraded` 区分，不参与引擎优先级与降级判定。
 - **`fast_only`**：选择 `kronos` 时浏览态快速预览不再降级引擎，而是明确提示打开详情页等待完整预测。

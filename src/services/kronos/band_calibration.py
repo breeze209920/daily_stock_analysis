@@ -80,7 +80,7 @@ def _parse_generated_at(value: object) -> Optional[float]:
 
 def _read_snapshot(path: str) -> Tuple[Dict[str, float], Optional[str], bool]:
     """解析标定文件，返回 (校正表, generated_at, 是否过期)。任何异常都退化为空表。"""
-    with open(path, "r", encoding="utf-8") as fh:
+    with open(path, encoding="utf-8") as fh:
         payload = json.load(fh)
     if not isinstance(payload, dict):
         return {}, None, False

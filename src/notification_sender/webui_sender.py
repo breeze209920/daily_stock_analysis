@@ -13,6 +13,10 @@ from src.config import Config
 
 logger = logging.getLogger(__name__)
 
+# 后台广播任务强引用集：asyncio 只持弱引用，不持会被 GC；done 时释放
+_BG_TASKS: set = set()
+
+
 class WebUISender:
     """
     通过内部 WebSocket 广播通知到所有连接的 WebUI 客户端
@@ -41,7 +45,9 @@ class WebUISender:
             
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(coro)
+                _bg = loop.create_task(coro)
+                _BG_TASKS.add(_bg)
+                _bg.add_done_callback(_BG_TASKS.discard)
             except RuntimeError:
                 # No running event loop
                 asyncio.run(coro)

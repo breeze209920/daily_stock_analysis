@@ -193,7 +193,7 @@ def band_of(score: Optional[float], bands: Optional[List[Tuple[float, str]]] = N
 
 
 def _neutral() -> Dict[str, float]:
-    return {name: 50.0 for name in DIMENSIONS}
+    return dict.fromkeys(DIMENSIONS, 50.0)
 
 
 def _score_trend(close: np.ndarray, ma5: np.ndarray, ma10: np.ndarray, ma20: np.ndarray,

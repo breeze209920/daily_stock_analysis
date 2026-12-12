@@ -95,7 +95,7 @@ def _build_legacy_deployments(config) -> List[Dict[str, Any]]:
     if not ordered_models:
         return []
 
-    placeholder_counts = {provider: 0 for provider in _PLACEHOLDER_TO_PROVIDER.values()}
+    placeholder_counts = dict.fromkeys(_PLACEHOLDER_TO_PROVIDER.values(), 0)
     for entry in getattr(config, "llm_model_list", []) or []:
         provider = _PLACEHOLDER_TO_PROVIDER.get(entry.get("model_name"))
         if provider:

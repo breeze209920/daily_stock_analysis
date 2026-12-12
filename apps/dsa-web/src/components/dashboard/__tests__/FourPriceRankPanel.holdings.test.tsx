@@ -16,6 +16,14 @@ vi.mock('../../../hooks/useHoldingsOverview', async () => {
   return { ...actual, useHoldingsOverview: () => overviewRef.current };
 });
 
+/** 实时 OHLC 预测：默认空 map（既有测试不受影响），单独用例可注入 */
+const { ohlcByCodeRef } = vi.hoisted(() => ({
+  ohlcByCodeRef: { current: new Map<string, import('../../../api/dashboard').OhlcForecast>() },
+}));
+vi.mock('../../../hooks/useHoldingsOhlcForecast', () => ({
+  useHoldingsOhlcForecast: () => ({ byCode: ohlcByCodeRef.current, isLoading: false, hasAny: ohlcByCodeRef.current.size > 0 }),
+}));
+
 vi.mock('../../../api/poolAnalysis', () => ({
   poolAnalysisApi: {
     stats: vi.fn().mockResolvedValue({ total: 0, fresh24h: 0 }),
@@ -111,6 +119,7 @@ const item = (over: Record<string, unknown> = {}) => ({
 describe('FourPriceRankPanel 持仓联动', () => {
   beforeEach(() => {
     overviewRef.current = makeOverview();
+    ohlcByCodeRef.current = new Map();
     getFourPriceRankMock.mockReset().mockResolvedValue({
       basis: 'low_to_close',
       targetDate: '2026-10-19',
@@ -147,6 +156,62 @@ describe('FourPriceRankPanel 持仓联动', () => {
     expect(within(losers).getByText('TOP5 内无持仓')).toBeInTheDocument();
   });
 
+  it('持仓行渲染决策徽标 + 决策条，点徽标可跳转个股中控台', async () => {
+    const onSelectStock = vi.fn();
+    // 持仓票 301041 给一个偏空四价：应产出减仓类决策
+    getFourPriceRankMock.mockResolvedValue({
+      basis: 'low_to_close',
+      targetDate: '2026-10-19',
+      asOf: '2026-10-16T17:29:05',
+      cohortSize: 5361,
+      gainers: [item({ stockCode: '301041', stockName: '甲', open: 10.3, high: 10.6, low: 9.5, close: 9.6, expectedPct: -4, probUp: 26 })],
+      losers: [],
+      caliber: '每只票取最新一次写入',
+    });
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <FourPriceRankPanel onSelectStock={onSelectStock} />
+      </SWRConfig>,
+    );
+
+    await screen.findByTestId('four-price-rank-gainers');
+    // 决策徽标直接嵌在持仓行内（不再有独立决策板块）
+    expect(screen.getByTestId('holding-decision-badge-301041')).toBeInTheDocument();
+    expect(screen.queryByTestId('four-price-holding-decisions')).not.toBeInTheDocument();
+    // 决策详情含执行位/止损/目标
+    const detail = screen.getByTestId('four-price-decision-detail-301041');
+    expect(within(detail).getByText(/执行：/)).toBeInTheDocument();
+    expect(within(detail).getByText(/止损：/)).toBeInTheDocument();
+  });
+
+  it('持仓票完全不在榜单 TOP10 时仍显示决策条（修复刷新无变化）', async () => {
+    // 复刻真实 bug：榜单只有 600623/688260，持仓 301041 一只都不命中
+    getFourPriceRankMock.mockResolvedValue({
+      basis: 'low_to_close',
+      targetDate: '2026-10-19',
+      asOf: '2026-10-16T17:29:05',
+      cohortSize: 5361,
+      gainers: [item({ stockCode: '600623', stockName: '华谊集团' })],
+      losers: [item({ stockCode: '688260', stockName: '乙', expectedPct: -8.22 })],
+      caliber: '每只票取最新一次写入',
+    });
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    // 决策徽标 + 详情都嵌在「我的持仓」表格里（与持仓同一板块）
+    expect(screen.getByTestId('holding-decision-badge-301041')).toBeInTheDocument();
+    // 未入榜的决策详情在持仓行内，标记「未入榜」而非伪造四价
+    const detail = screen.getByTestId('four-price-decision-detail-301041');
+    expect(within(detail).getByText('未入榜')).toBeInTheDocument();
+  });
+
+  it('纯空仓时不显示任何持仓决策', async () => {
+    overviewRef.current = { ...makeOverview(), holdings: [], positions: [], realHoldings: [], byCode: new Map(), summary: { count: 0, dayChangePct: null, pnlPct: null, alertCount: 0, marketValue: 0 }, realSummary: { count: 0, dayChangePct: null, pnlPct: null, alertCount: 0, marketValue: 0 } };
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+    expect(screen.queryByTestId('holding-decision-badge-301041')).not.toBeInTheDocument();
+  });
+
   it('展开「我的持仓」后点击个股行 → 把代码与名称透传给 onSelectStock（中控台跳转）', async () => {
     const onSelectStock = vi.fn();
     render(
@@ -156,14 +221,52 @@ describe('FourPriceRankPanel 持仓联动', () => {
     );
 
     await screen.findByTestId('four-price-rank-gainers');
-    // 持仓汇总条默认收起：先点标题展开，再点个股行
-    const headerButton = screen.getByRole('button', { name: /我的持仓/ });
-    fireEvent.click(headerButton);
-
-    const section = headerButton.closest('section') as HTMLElement;
-    expect(section).not.toBeNull();
-    fireEvent.click(within(section).getByRole('button', { name: /301041/ }));
+    // 持仓汇总条在四价榜默认展开，个股行可直接点击
+    fireEvent.click(screen.getByTestId('holding-stock-301041'));
 
     expect(onSelectStock).toHaveBeenCalledWith('301041', '甲');
+  });
+
+  it('持仓行嵌入实时 OHLC 四价预测：显示开高低收 / 置信度 / 成本现价标尺', async () => {
+    ohlcByCodeRef.current = new Map([['301041', {
+      schemaVersion: 1,
+      available: true,
+      code: '301041',
+      target: 'next_session',
+      asOf: '2026-12-12',
+      prevClose: 10.8,
+      open: 10.9,
+      high: 11.6,
+      low: 10.5,
+      close: 11.4,
+      changePct: 5.56,
+      rangePct: 10.18,
+      limitPct: 10,
+      band: { low: 10.2, high: 11.9 },
+      confidence: { level: '中', score: 0.72 },
+      method: 'kronos',
+      reasoning: { score: 72, action: null, weeklyTrend: 'up', scoreTiltPct: 0, actionTiltPct: 0, weeklyTiltPct: 0, totalTiltPct: 0 },
+      inputs: { atrPct: 3.2, momentumPct: 1.5, driftPct: 0, gapPct: 0, wickPct: 0 },
+      valid: true,
+      issues: [],
+    }]]);
+
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const strip = screen.getByTestId('holding-ohlc-301041');
+    expect(strip).toBeInTheDocument();
+    // next_session 已汉化 + 开高低收四个数字都在（收=11.40）
+    expect(within(strip).getByText(/预测 下一交易日/)).toBeInTheDocument();
+    expect(within(strip).getAllByText('11.40').length).toBeGreaterThan(0);
+    expect(within(strip).getByText(/置信 中 72%/)).toBeInTheDocument();
+    expect(within(strip).getByText('✓自洽')).toBeInTheDocument();
+    // 预测收盘 11.40 相对成本 10.00 = +14.00%
+    expect(within(strip).getByText('较成本 +14.00%')).toBeInTheDocument();
+    // 默认展开：价格标尺图例含成本/现价；无止损止盈时不显示横线；涨跌停明确标"停板"
+    expect(within(strip).getByText(/成本10.00/)).toBeInTheDocument();
+    expect(within(strip).getByText(/现价11.00/)).toBeInTheDocument();
+    expect(within(strip).queryByText(/止损--/)).not.toBeInTheDocument();
+    expect(within(strip).getByText(/停板 10.20~11.90/)).toBeInTheDocument();
   });
 });

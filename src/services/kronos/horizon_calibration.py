@@ -99,7 +99,7 @@ def _load() -> Dict[str, Any]:
     if _cache.get("key") == key:
         return dict(_cache.get("payload") or {})
     try:
-        with open(path, "r", encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             payload = json.load(handle)
         if not isinstance(payload, dict):
             raise ValueError("calibration payload is not an object")

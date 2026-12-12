@@ -139,7 +139,7 @@ class PortfolioRiskService:
                 page += 1
 
             risk_items: List[Dict[str, Any]] = []
-            action_counts = {action: 0 for action in DEFENSIVE_DECISION_SIGNAL_ACTIONS}
+            action_counts = dict.fromkeys(DEFENSIVE_DECISION_SIGNAL_ACTIONS, 0)
             seen: set[Tuple[Optional[int], str, str, int]] = set()
             for position in held_positions:
                 signal = latest_by_identity.get((position["market"], position["signal_stock_code"]))
@@ -177,7 +177,7 @@ class PortfolioRiskService:
         return {
             "available": available,
             "total": 0,
-            "actions": {action: 0 for action in DEFENSIVE_DECISION_SIGNAL_ACTIONS},
+            "actions": dict.fromkeys(DEFENSIVE_DECISION_SIGNAL_ACTIONS, 0),
             "items": [],
         }
 

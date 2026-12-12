@@ -121,7 +121,7 @@ class ConfigManager:
 
     def _load_file(self, file_path: Path, module_name: str) -> None:
         """加载单个配置文件"""
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, encoding="utf-8") as f:
             content = yaml.safe_load(f)
 
         if content is None:

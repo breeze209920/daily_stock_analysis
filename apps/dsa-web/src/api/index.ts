@@ -4,6 +4,11 @@ import { getDeviceMachineCode } from '../utils/deviceIdentity';
 import { attachParsedApiError } from './error';
 import { useGlobalAlertStore } from '../stores/globalAlertStore';
 import { uiText } from '../i18n/translate';
+import { createStaticAdapter } from './staticAdapter';
+
+// GitHub Pages 静态部署：VITE_STATIC_DATA=1 时把请求路由到仓库导出的 JSON。
+// 本地开发（5173）与常规构建不受影响，仍是同源 /api → 8000 后端。
+const IS_STATIC_DATA = import.meta.env.VITE_STATIC_DATA === '1';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -14,6 +19,10 @@ const apiClient = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+  // 静态模式下用定制 adapter 接管；adapter 在实例创建时装配，拦截器链保持不变。
+  ...(IS_STATIC_DATA
+    ? { adapter: createStaticAdapter({ base: import.meta.env.BASE_URL || '/' }) }
+    : {}),
 });
 
 apiClient.interceptors.request.use((config) => {

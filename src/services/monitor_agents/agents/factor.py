@@ -45,7 +45,7 @@ def _pearson(left: Sequence[float], right: Sequence[float]) -> Optional[float]:
     ys = list(right[:size])
     mean_x = sum(xs) / size
     mean_y = sum(ys) / size
-    numerator = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
+    numerator = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
     denominator = math.sqrt(sum((x - mean_x) ** 2 for x in xs) * sum((y - mean_y) ** 2 for y in ys))
     if denominator <= 1e-12:
         return None

@@ -1121,7 +1121,6 @@ def start_background_scheduler(*, initial_delay_seconds: float = 120.0) -> Optio
 
 def stop_warmup_scheduler(*, timeout: float = 5.0) -> bool:
     """停止公共池滚动预热线程（供 lifespan shutdown / 测试隔离调用）。"""
-    global _warmup_stop_event
     stop = _warmup_stop_event
     if stop is None:
         return True

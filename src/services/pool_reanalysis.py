@@ -25,7 +25,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional
 
 from src.storage import DatabaseManager, PoolAnalysis, pool_code_key
 
@@ -470,7 +470,7 @@ def report_is_fresh_since(code: str, started_at: Optional[str]) -> bool:
 def _read_lock_pid(lock_path: str) -> Optional[int]:
     """读取锁文件首行的 PID；内容缺失或损坏时返回 None。"""
     try:
-        with open(lock_path, "r", encoding="utf-8", errors="replace") as fh:
+        with open(lock_path, encoding="utf-8", errors="replace") as fh:
             head = fh.read(32).split(" ", 1)[0]
         pid = int(head)
     except (OSError, ValueError):

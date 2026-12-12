@@ -152,3 +152,6 @@ data/jiayi_score/
 
 # 每日盯盘对账/全链路评估由脚本自动生成，按日期落盘，不作为仓库文件合入
 /docs/eval-baseline/
+
+# GitHub Pages 构建产物：由 deploy-pages.yml 在 CI 中重建，不入库
+/static-pages/

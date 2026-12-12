@@ -266,7 +266,7 @@ class MultiSourceCollector(BaseCollector):
 
             except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
                 self.logger.error(f"[{trace_id}] Group '{group}' failed: {e}")
-                total_result["errors"].append(f"{group}: {str(e)}")
+                total_result["errors"].append(f"{group}: {e!s}")
 
         self.logger.info(
             f"[{trace_id}] Collection done: "

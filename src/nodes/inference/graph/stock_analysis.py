@@ -1222,7 +1222,7 @@ async def mcp_search_node(state: StockAnalysisState) -> Dict[str, Any]:
             _log_with_trace(logger, trace_id, "mcp_search",
                             f"Tool call failed: {e}", "warning")
             result = {"error": str(e)}
-            content_summary = f"调用失败: {str(e)}"
+            content_summary = f"调用失败: {e!s}"
             success = False
 
         mcp_tool_calls.append(MCPToolCall(

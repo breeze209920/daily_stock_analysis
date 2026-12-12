@@ -18,6 +18,14 @@ import {
 import { poolAnalysisApi } from '../../api/poolAnalysis';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { useHoldingsOverview, normalizeHoldingCode } from '../../hooks/useHoldingsOverview';
+import { useHoldingsOhlcForecast } from '../../hooks/useHoldingsOhlcForecast';
+import {
+  buildHoldingDecision,
+  buildHoldingDecisionFromRankless,
+  sortHoldingDecisions,
+  HOLDING_ACTION_TONE,
+  type HoldingDecision,
+} from '../../utils/holdingDecision';
 import { HoldingsSummaryBar } from '../holdings/HoldingsSummaryBar';
 import { HoldingBadge } from '../holdings/HoldingBadge';
 import { PositionQuickActions } from '../holdings/PositionQuickActions';
@@ -102,6 +110,14 @@ const GAIN_MODE_BASIS: Record<GainDisplayMode, FourPriceRankBasis> = {
 /** 榜单默认展示条数 / 展开后的条数（排名始终在后端全量样本上完成，这里只截取展示） */
 const DEFAULT_VISIBLE = 5;
 const EXPANDED_VISIBLE = 10;
+
+/** 持仓决策动作的徽标配色（涨红跌绿：加仓红、减/清绿、观察灰、回避琥珀） */
+const DECISION_TONE_CLASS: Record<'danger' | 'success' | 'warning' | 'muted', string> = {
+  danger: 'border-danger/50 bg-danger/10 text-danger',
+  success: 'border-success/50 bg-success/10 text-success',
+  warning: 'border-warning/50 bg-warning/10 text-warning',
+  muted: 'border-border/60 bg-background/50 text-secondary-text',
+};
 
 const formatPct = (value: number | null | undefined) => {
   if (value == null || !Number.isFinite(value)) return '--';
@@ -217,6 +233,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   };
   const holdingsOverview = useHoldingsOverview();
   const { byCode: holdingByCode, accountId, positions, account, refresh: refreshHoldings } = holdingsOverview;
+  /** 每行持仓的实时 OHLC 四价预测：按代码批量取，失败票静默缺失，空仓零请求 */
+  const holdingOhlc = useHoldingsOhlcForecast(Array.from(holdingByCode.keys()));
   /** 「只看持仓」与计数同时覆盖模拟与真实两段 */
   const holdingCount = holdingsOverview.summary.count + holdingsOverview.realSummary.count;
   const availableCash = account?.cashAvailable ?? 0;
@@ -309,6 +327,29 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const gainers = filterHoldings(allGainers).slice(0, visibleCount);
   const losers = filterHoldings(allLosers).slice(0, visibleCount);
   const hasRows = allGainers.length > 0 || allLosers.length > 0;
+
+  /**
+   * 持仓决策：把榜单里命中的持仓行喂给决策层，得到加/减/持/走指令。
+   * 数据源全部现成 —— 四价来自台账行，股数/成本/盈亏来自 useHoldingsOverview，账户资金来自 account。
+   * 覆盖全部真实持仓：入榜的用四价决策，未入榜的用持仓风控决策（否则真实场景决策区恒为空）。
+   */
+  const holdingDecisions = useMemo(() => {
+    const byCode = new Map<string, HoldingDecision>();
+    // ① 榜单命中的持仓：用四价数据做完整决策
+    for (const item of [...allGainers, ...allLosers]) {
+      const code = normalizeHoldingCode(item.stockCode);
+      const holding = holdingByCode.get(code);
+      if (!holding || !code) continue;
+      if (byCode.has(code)) continue;
+      byCode.set(code, buildHoldingDecision(item, holding, { availableCash: account?.cashAvailable ?? null }));
+    }
+    // ② 未入榜的持仓（真实场景的大多数）：只用真实持仓风控给决策，不让决策区恒为空
+    for (const [code, holding] of holdingByCode) {
+      if (!code || byCode.has(code)) continue;
+      byCode.set(code, buildHoldingDecisionFromRankless(holding, { availableCash: account?.cashAvailable ?? null }));
+    }
+    return sortHoldingDecisions([...byCode.values()]);
+  }, [allGainers, allLosers, holdingByCode, account?.cashAvailable]);
   /** 精度门槛文案：后端下发优先；旧后端未返回时用同一套规则兜底（仅展示，不参与判定） */
   const accuracyRule = data?.accuracyRule
     ?? '近 3 期已核对 ≥2 期，准确率（精准+标准）≥2/3，精准率（精准）≥1/2';
@@ -620,6 +661,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     // 低价待核：锚定价过低（<1 元）常见于面值退市风险股或行情错价，只标注不删除
     const lowPriceSuspect = item.anchorClose != null && item.anchorClose < 1;
     const holding = holdingByCode.get(normalizeHoldingCode(item.stockCode)) ?? null;
+    const decision = holding ? holdingDecisions.find((d) => d.code === normalizeHoldingCode(item.stockCode)) ?? null : null;
     return (
       <div key={`${tone}-${item.stockCode}`} className="group relative">
         {/* 单行不换行：名称列 flex-1 自适应收缩（超出省略），右侧价格/概率列 shrink-0 保持完整 */}
@@ -649,6 +691,30 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
                 {tierMeta.label}
               </span>
             </Tooltip>
+            {/* 持仓行的决策动作徽标：不点开就知道今天这只该加/减/持/走。
+                Tooltip 把一句话结论、档位可信度、冻结原因一次说清。 */}
+            {decision ? (
+              <Tooltip content={
+                <div className="max-w-[240px] space-y-0.5">
+                  <div className="font-bold">{decision.headline}</div>
+                  <div>{decision.reasons.join('；')}</div>
+                  <div className="text-muted-text">
+                    {`${decision.tierLabel} · ${decision.reliable ? '数据可信' : '数据仅参考'}${decision.pnlPct !== null ? ` · 浮盈亏 ${decision.pnlPct > 0 ? '+' : ''}${decision.pnlPct.toFixed(1)}%` : ''}`}
+                  </div>
+                </div>
+              }>
+                <span
+                  data-testid={`four-price-decision-${item.stockCode}`}
+                  className={cn(
+                    'shrink-0 rounded border px-1 py-px text-[9px] font-bold',
+                    DECISION_TONE_CLASS[HOLDING_ACTION_TONE[decision.action]],
+                    decision.blocked && 'line-through opacity-70',
+                  )}
+                >
+                  {decision.actionLabel}
+                </span>
+              </Tooltip>
+            ) : null}
             {/* 单口径榜内也标综合分：同一行既能看当前路径涨幅，也能按"跨口径百分位"与别的榜对照。
                 综合榜本身已按综合分排序，右侧会展示完整分值，这里不再重复。 */}
             {gainMode !== 'composite' && item.compositeScore != null ? (
@@ -872,7 +938,17 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         </div>
       </div>
       {/* 持仓汇总：与其它三个面板同一数据源（useHoldingsOverview），展开即是持仓管理表 */}
-      <HoldingsSummaryBar overview={holdingsOverview} className="mt-2" onSelectStock={onSelectStock} />
+      <HoldingsSummaryBar
+        overview={holdingsOverview}
+        className="mt-2"
+        defaultOpen
+        onSelectStock={onSelectStock}
+        decisions={holdingDecisions}
+        decisionsDefaultOpen
+        ohlcByCode={holdingOhlc.byCode}
+        ohlcDefaultOpen
+      />
+
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] text-muted-text">
         <Tooltip content={uiText('auto.components.656')}>
           <span>

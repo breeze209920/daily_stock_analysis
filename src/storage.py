@@ -57,7 +57,6 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import (
     Session,
     declarative_base,
-    defer,
     sessionmaker,
 )
 from sqlalchemy.pool import NullPool, StaticPool

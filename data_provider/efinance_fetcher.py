@@ -23,7 +23,6 @@ EfinanceFetcher - 优先数据源 (Priority 0)
 import logging
 import os
 import random
-import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
@@ -76,6 +75,7 @@ from .realtime_types import (
     safe_float,  # 使用统一的类型转换函数
     safe_int,
 )
+from .us_index_mapping import is_us_stock_code_literal as _is_us_code
 
 
 # 保留旧的类型别名，用于向后兼容
@@ -186,18 +186,6 @@ def _build_eastmoney_etf_secid(stock_code: str) -> str:
     if code.startswith(_ETF_SZ_PREFIXES):
         return f"0.{code}"
     raise DataFetchError(f"无法确定 ETF {stock_code} 的 Eastmoney 市场前缀")
-
-
-def _is_us_code(stock_code: str) -> bool:
-    """
-    判断代码是否为美股
-
-    美股代码规则：
-    - 1-5个大写字母，如 'AAPL', 'TSLA'
-    - 可能包含 '.'，如 'BRK.B'
-    """
-    code = stock_code.strip().upper()
-    return bool(re.match(r'^[A-Z]{1,5}(\.[A-Z])?$', code))
 
 
 # Process-wide shared executor for efinance calls.

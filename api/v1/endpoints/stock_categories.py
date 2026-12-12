@@ -110,7 +110,7 @@ def create_category(request: CreateStockCategoryRequest) -> StockCategoryItem:
         raise HTTPException(status_code=400, detail={"error": "bad_request", "message": str(e)})
     except Exception as e:
         logger.error(f"创建分类失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"创建分类失败: {str(e)}"})
+        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"创建分类失败: {e!s}"})
 
 
 @router.put(
@@ -138,7 +138,7 @@ def update_category(code: str, request: UpdateStockCategoryRequest) -> StockCate
         return StockCategoryItem(**cat)
     except Exception as e:
         logger.error(f"更新分类失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"更新分类失败: {str(e)}"})
+        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"更新分类失败: {e!s}"})
 
 
 @router.delete(
@@ -247,7 +247,7 @@ def set_manual_category(request: ManualStockCategoryRequest) -> StockCategoryTag
         raise HTTPException(status_code=400, detail={"error": "bad_request", "message": str(e)})
     except Exception as e:
         logger.error(f"手动修改分类失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"设置分类失败: {str(e)}"})
+        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"设置分类失败: {e!s}"})
 
 
 @router.post(
@@ -277,7 +277,7 @@ def auto_sync_categories(
         return service.auto_sync_all_stocks(overwrite_manual=overwrite_manual)
     except Exception as e:
         logger.error(f"分类自动同步失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"分类自动同步失败: {str(e)}"})
+        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"分类自动同步失败: {e!s}"})
 
 
 @router.post(
@@ -428,4 +428,4 @@ def import_categories(request: StockCategoryImportRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail={"error": "invalid_data", "message": str(e)})
     except Exception as e:
         logger.error(f"导入分类数据失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"导入失败: {str(e)}"})
+        raise HTTPException(status_code=500, detail={"error": "internal_error", "message": f"导入失败: {e!s}"})

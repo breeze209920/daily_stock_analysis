@@ -406,7 +406,7 @@ def get_watchlist(
         logger.error(f"获取自选队列失败: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail={"error": "internal_error", "message": f"获取自选队列失败: {str(e)}"},
+            detail={"error": "internal_error", "message": f"获取自选队列失败: {e!s}"},
         )
 
 
@@ -445,7 +445,7 @@ def add_to_watchlist(
         logger.error(f"加入自选失败: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail={"error": "internal_error", "message": f"加入自选失败: {str(e)}"},
+            detail={"error": "internal_error", "message": f"加入自选失败: {e!s}"},
         )
 
 
@@ -486,7 +486,7 @@ def remove_from_watchlist(
         logger.error(f"从自选删除失败: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail={"error": "internal_error", "message": f"从自选删除失败: {str(e)}"},
+            detail={"error": "internal_error", "message": f"从自选删除失败: {e!s}"},
         )
 
 
@@ -539,7 +539,7 @@ def get_engine_signals(
         logger.error(f"批量引擎信号计算失败: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail={"error": "internal_error", "message": f"批量引擎信号计算失败: {str(e)}"},
+            detail={"error": "internal_error", "message": f"批量引擎信号计算失败: {e!s}"},
         )
 
 
@@ -583,7 +583,7 @@ def get_trend_forecasts(
         logger.error(f"批量未来 3 天涨幅预测失败: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail={"error": "internal_error", "message": f"批量未来 3 天涨幅预测失败: {str(e)}"},
+            detail={"error": "internal_error", "message": f"批量未来 3 天涨幅预测失败: {e!s}"},
         )
 
 
@@ -627,7 +627,7 @@ def get_dividend_opportunities(
         logger.error(f"批量获取分红红利机会失败: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail={"error": "internal_error", "message": f"批量获取分红红利机会失败: {str(e)}"},
+            detail={"error": "internal_error", "message": f"批量获取分红红利机会失败: {e!s}"},
         )
 
 
@@ -648,7 +648,7 @@ def start_engine_evaluation(
         logger.error(f"启动个股智能评估失败: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail={"error": "internal_error", "message": f"启动个股智能评估失败: {str(e)}"},
+            detail={"error": "internal_error", "message": f"启动个股智能评估失败: {e!s}"},
         )
 
 
@@ -823,7 +823,7 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             status_code=500,
             detail={
                 "error": "internal_error",
-                "message": f"获取实时行情失败: {str(e)}"
+                "message": f"获取实时行情失败: {e!s}"
             }
         )
 
@@ -904,6 +904,6 @@ def get_stock_history(
             status_code=500,
             detail={
                 "error": "internal_error",
-                "message": f"获取历史行情失败: {str(e)}"
+                "message": f"获取历史行情失败: {e!s}"
             }
         )

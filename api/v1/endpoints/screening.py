@@ -19,6 +19,9 @@ from api.v1.schemas.screening import (
 )
 from src.agent_core.managers.mongo_manager import get_mongo_manager
 
+# 后台任务强引用集：asyncio 只持弱引用，不持会被 GC；done 时释放
+_BG_TASKS: set = set()
+
 
 class CustomScreenRequest(BaseModel):
     query: str = None
@@ -666,7 +669,9 @@ async def stream_screening_task_status(task_id: str):
             if current_status in ["completed", "failed", "stopped"]:
                 if current_status == "completed":
                     # 静默、非阻塞自动触发评估回归流水线
-                    asyncio.create_task(evaluate_screening_task(task_id))
+                    _bg = asyncio.create_task(evaluate_screening_task(task_id))
+                    _BG_TASKS.add(_bg)
+                    _bg.add_done_callback(_BG_TASKS.discard)
                 break
 
             await asyncio.sleep(1)
@@ -804,7 +809,7 @@ async def get_custom_screen():
     file_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), 'data', 'custom_screen.json')
     if os.path.exists(file_path):
         try:
-            with open(file_path, 'r', encoding='utf-8') as f:
+            with open(file_path, encoding='utf-8') as f:
                 return json.load(f)
         except Exception as exc:  # 审计 H3：配置文件损坏不得静默变空
             logger.warning("custom_screen.json 解析失败（返回空列表）: %s", exc, exc_info=True)

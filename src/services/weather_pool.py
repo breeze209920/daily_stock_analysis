@@ -380,7 +380,7 @@ def start_weather_pool_scheduler(
     def _loop() -> None:
         # 启动先等一个 tick：避免和进程刚起来那批任务抢资源
         stop.wait(tick_seconds)
-        next_due = {key: 0.0 for key in jobs}
+        next_due = dict.fromkeys(jobs, 0.0)
         while not stop.is_set():
             now = time.time()
             for key, compute in jobs.items():

@@ -864,7 +864,7 @@ class HistoryService:
         except Exception as e:
             logger.error(f"get_markdown_report: failed to rebuild AnalysisResult for {record_id}: {e}", exc_info=True)
             raise MarkdownReportGenerationError(
-                f"Failed to rebuild AnalysisResult: {str(e)}",
+                f"Failed to rebuild AnalysisResult: {e!s}",
                 record_id=record_id
             ) from e
 
@@ -881,7 +881,7 @@ class HistoryService:
         except Exception as e:
             logger.error(f"get_markdown_report: failed to generate markdown for {record_id}: {e}", exc_info=True)
             raise MarkdownReportGenerationError(
-                f"Failed to generate markdown report: {str(e)}",
+                f"Failed to generate markdown report: {e!s}",
                 record_id=record_id
             ) from e
 

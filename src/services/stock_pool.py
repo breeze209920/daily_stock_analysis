@@ -743,7 +743,7 @@ def _read_latest_forecast(code: str) -> Optional[Dict[str, Any]]:
         conn.close()
     if row is None:
         return None
-    forecast = {name: None for name in columns}      # 形状稳定：缺列给 None
+    forecast = dict.fromkeys(columns)      # 形状稳定：缺列给 None
     forecast.update(dict(zip(names, row, strict=False)))
     return forecast
 

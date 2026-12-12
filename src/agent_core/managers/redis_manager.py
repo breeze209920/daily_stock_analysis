@@ -26,6 +26,9 @@ from ..settings import settings
 
 logger = logging.getLogger(__name__)  # 审计 H3 第七批：降级留痕
 
+# 后台监听任务强引用集：asyncio 只持弱引用，不持会被 GC；done 时释放
+_BG_TASKS: set = set()
+
 
 class DistributedLock:
     """
@@ -386,7 +389,9 @@ class RedisManager(BaseManager):
                     data = json.loads(message["data"])
                     callback(data)
 
-        asyncio.create_task(listener())
+        _bg = asyncio.create_task(listener())
+        _BG_TASKS.add(_bg)
+        _bg.add_done_callback(_BG_TASKS.discard)
         return pubsub
 
     # ==================== 节点注册与心跳 ====================

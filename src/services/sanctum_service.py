@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
 from src.repositories.sanctum_repo import SanctumRepository, make_private_session_id
@@ -81,7 +81,6 @@ class SanctumService:
         """扫描消息是否违规。返回 { risk: 'pass'|'warn'|'block', hits: [...] }。"""
         if not text:
             return {"risk": "pass", "hits": []}
-        lower = text.lower()
         hits_blocked = [p for p in RISK_KEYWORDS_BLOCKED if re.search(p, text, re.IGNORECASE)]
         hits_warn = [p for p in RISK_KEYWORDS_WARN if re.search(p, text, re.IGNORECASE)]
         risk = "pass"

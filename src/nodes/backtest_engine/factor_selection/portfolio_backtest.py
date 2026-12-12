@@ -283,21 +283,21 @@ class PortfolioBacktester:
         if method == "equal":
             # 等权重
             weight = 1.0 / n
-            return {s: weight for s in stocks}
+            return dict.fromkeys(stocks, weight)
 
         elif method == "factor_weighted":
             # 因子加权 (得分越高权重越大)
             if factor_df.empty or "composite_score" not in factor_df.columns:
-                return {s: 1.0/n for s in stocks}
+                return dict.fromkeys(stocks, 1.0 / n)
 
             scores = factor_df[factor_df["ts_code"].isin(stocks)].set_index("ts_code")["composite_score"]
             total_score = scores.sum()
 
             if total_score > 0:
                 return (scores / total_score).to_dict()
-            return {s: 1.0/n for s in stocks}
+            return dict.fromkeys(stocks, 1.0 / n)
 
-        return {s: 1.0/n for s in stocks}
+        return dict.fromkeys(stocks, 1.0 / n)
 
     async def _get_prices(
         self,

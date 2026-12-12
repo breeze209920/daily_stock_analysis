@@ -5,7 +5,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     command: >
-      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator polars && python main.py --schedule"
+      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm email-validator polars && python main.py --schedule"
     container_name: stock-analyzer
     env_file:
       - ./.env
@@ -40,7 +40,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     command: >
-      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator polars && python main.py --serve-only --host 0.0.0.0 --port 8000"
+      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm email-validator polars && python main.py --serve-only --host 0.0.0.0 --port 8000"
     container_name: stock-server
     env_file:
       - ./.env

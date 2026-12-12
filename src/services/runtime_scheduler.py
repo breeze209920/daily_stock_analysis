@@ -280,7 +280,7 @@ class RuntimeSchedulerService:
             
             data_file = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'data', 'custom_screen.json')
             if os.path.exists(data_file):
-                with open(data_file, 'r', encoding='utf-8') as f:
+                with open(data_file, encoding='utf-8') as f:
                     data = json.load(f)
                 codes = [s.get("code") for s in data.get("stocks", []) if s.get("code")]
                 if codes:

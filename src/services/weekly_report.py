@@ -139,7 +139,7 @@ def _macd(closes: List[float]) -> Dict[str, Optional[float]]:
     """周线 MACD（12/26/9），柱值为国内行情软件口径 ×2。"""
     if len(closes) < 26:
         return {"dif": None, "dea": None, "hist": None}
-    dif = [fast - slow for fast, slow in zip(_ema(closes, 12), _ema(closes, 26))]
+    dif = [fast - slow for fast, slow in zip(_ema(closes, 12), _ema(closes, 26), strict=True)]
     dea = _ema(dif, 9)
     return {
         "dif": round(dif[-1], 4),

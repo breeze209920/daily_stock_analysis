@@ -249,7 +249,7 @@ def evaluate(samples: List[Dict[str, Any]], ks: Dict[str, float],
 
 def anchor_baseline(samples: List[Dict[str, Any]]) -> Dict[str, Any]:
     """参照线：收盘直接取锚点（昨收），用来判断模型是否真的带来增益。"""
-    return evaluate(samples, {k: 0.0 for k in FIELDS})
+    return evaluate(samples, dict.fromkeys(FIELDS, 0.0))
 
 
 # ── D1~D3 开关 A/B（台账 overlay 口径）────────────────────────────────────────
@@ -307,14 +307,14 @@ def bandwidth_diagnostic(samples: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     labels = ("<2%", "2~4%", "4~6%", ">6%")
     out: List[Dict[str, Any]] = []
     prev = 0.0
-    for edge, label in zip(edges, labels):
+    for edge, label in zip(edges, labels, strict=True):
         rows = []
         for s in samples:
             amp = abs(s["actual"]["high"] - s["actual"]["low"]) / s["anchor"] * 100.0
             if prev <= amp < edge:
                 rows.append(s)
         prev = edge
-        m = evaluate(rows, {k: 1.0 for k in FIELDS}) if rows else None
+        m = evaluate(rows, dict.fromkeys(FIELDS, 1.0)) if rows else None
         out.append({
             "bucket": label,
             "n": len(rows),
@@ -328,7 +328,7 @@ def run_switch_ab(samples: List[Dict[str, Any]], baseline: Dict[str, Any]) -> Li
     """逐组跑开关 A/B，返回每组指标 + 与现状的差值。"""
     results: List[Dict[str, Any]] = []
     for name, cfg in SWITCH_CONFIGS:
-        m = evaluate(samples, {k: 1.0 for k in FIELDS}, apply_fn=partial(_switch_prices, cfg=cfg))
+        m = evaluate(samples, dict.fromkeys(FIELDS, 1.0), apply_fn=partial(_switch_prices, cfg=cfg))
         results.append({
             "name": name,
             "config": cfg,
@@ -409,7 +409,7 @@ def _choose_band(samples: List[Dict[str, Any]], base_ks: Dict[str, float], field
 def fit(samples: List[Dict[str, Any]], close_grid: List[float],
         band_grid: List[float]) -> Dict[str, Any]:
     """逐字段坐标下降：先收盘（决定区间中心），再高、再低（受 OHLC 约束影响）。"""
-    ks = {k: 1.0 for k in FIELDS}
+    ks = dict.fromkeys(FIELDS, 1.0)
     k_close, close_entry = _choose_close(samples, ks, close_grid)
     ks["close"] = k_close
     k_high, high_entry = _choose_band(samples, ks, "high", band_grid)
@@ -440,7 +440,7 @@ def walk_forward(samples: List[Dict[str, Any]], args) -> Dict[str, Any]:
     folds = []
     for name, fit_rows, hold_rows in (("early_to_late", early, late), ("late_to_early", late, early)):
         fitted = fit(fit_rows, args.close_grid, args.band_grid)
-        baseline = evaluate(hold_rows, {k: 1.0 for k in FIELDS})
+        baseline = evaluate(hold_rows, dict.fromkeys(FIELDS, 1.0))
         hold = evaluate(hold_rows, fitted["ks"])
         folds.append({
             "fold": name,
@@ -566,7 +566,7 @@ def build_payload(args, samples: List[Dict[str, Any]], counts: Dict[str, int],
     tier_metrics = {}
     for tier, cnt in tiers.items():
         rows = [s for s in samples if (s["tier"] or "(未标注)") == tier]
-        tier_metrics[tier] = {"n": cnt, "baseline": evaluate(rows, {k: 1.0 for k in FIELDS})}
+        tier_metrics[tier] = {"n": cnt, "baseline": evaluate(rows, dict.fromkeys(FIELDS, 1.0))}
     return {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "ledger": str(args.ledger),
@@ -642,7 +642,7 @@ def main() -> int:
     print("目标日 %s（%d 天）" % (days, len(days)))
     print("")
 
-    baseline = evaluate(samples, {k: 1.0 for k in FIELDS})
+    baseline = evaluate(samples, dict.fromkeys(FIELDS, 1.0))
     anchor = anchor_baseline(samples)
     print_metrics("基线（k=1，现状）", baseline)
     print("锚点参照（收盘=昨收）：MAPE %.3f%% / ≤1%% %.1f%%" % (
@@ -704,7 +704,7 @@ def main() -> int:
     for tier, cnt in sorted({s["tier"]: sum(1 for x in samples if x["tier"] == s["tier"])
                              for s in samples}.items()):
         rows = [s for s in samples if s["tier"] == tier]
-        m = evaluate(rows, {k: 1.0 for k in FIELDS})
+        m = evaluate(rows, dict.fromkeys(FIELDS, 1.0))
         print("%-8s n=%-4d 收盘 MAPE %.3f%% / ≤1%% %.1f%% / 带宽比 %.2fx / 全包 %.1f%%" % (
             tier, cnt, m["close"]["mape_pct"] or 0.0, m["close"]["hit_1pct"] or 0.0,
             m["band"]["width_ratio"] or 0.0, m["band"]["both_contained_pct"] or 0.0))

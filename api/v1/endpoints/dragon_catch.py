@@ -77,7 +77,7 @@ def get_dragon_top3() -> DragonCatchScreenResponse:
         return DragonCatchScreenResponse(**res)
     except Exception as e:
         logger.error(f"获取擒龙 Top3 失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"获取擒龙 Top3 失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"获取擒龙 Top3 失败: {e!s}")
 
 
 @router.post(
@@ -93,4 +93,4 @@ def screen_dragon_custom(request: DragonCatchCustomRequest) -> DragonCatchScreen
         return DragonCatchScreenResponse(**res)
     except Exception as e:
         logger.error(f"执行擒龙自定义选股失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"执行擒龙选股失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"执行擒龙选股失败: {e!s}")

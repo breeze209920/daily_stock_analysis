@@ -39,6 +39,8 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.utils.env import env_float_bounded as _env_float
+
 #: 区间覆盖目标：80% 是「够宽但仍可用于交易决策」的折中，可按配置覆盖。
 DEFAULT_LEVEL = 0.80
 #: σ 保守放大系数默认值：与 ``service._PROB_SIGMA_SCALE`` 同口径（台账实测理论 σ 偏小约 1.84 倍）。
@@ -48,16 +50,6 @@ MIN_FIT_SAMPLES = 20
 
 _CACHE: Dict[str, Any] = {"key": None, "mtime": None, "payload": None}
 _LOCK = threading.Lock()
-
-
-def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
-    try:
-        value = float(os.getenv(name, str(default)) or default)
-    except (TypeError, ValueError):
-        return default
-    if value != value:  # NaN
-        return default
-    return max(minimum, min(maximum, value))
 
 
 def _root_dir() -> Path:

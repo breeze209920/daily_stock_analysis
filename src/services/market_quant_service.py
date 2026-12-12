@@ -151,7 +151,7 @@ def _round(value: Any, digits: int = 4) -> Optional[float]:
 def _load_stock_names(index_path: str) -> Dict[str, str]:
     """加载静态 A 股代码名称表；失败时以代码作为名称。"""
     try:
-        with open(index_path, "r", encoding="utf-8") as handle:
+        with open(index_path, encoding="utf-8") as handle:
             rows = json.load(handle)
         names: Dict[str, str] = {}
         for item in rows:

@@ -378,7 +378,7 @@ class StockAnalysisPipeline:
             return True, None
 
         except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
-            error_msg = f"获取/保存数据失败: {str(e)}"
+            error_msg = f"获取/保存数据失败: {e!s}"
             logger.error(f"{stock_name}({code}) {error_msg}", exc_info=True)
             return False, error_msg
 

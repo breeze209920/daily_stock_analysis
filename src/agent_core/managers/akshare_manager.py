@@ -197,7 +197,7 @@ class AKShareManager(BaseManager):
 
                 except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
                     result["error_count"] += 1
-                    result["errors"].append(f"{symbol}: {str(e)}")
+                    result["errors"].append(f"{symbol}: {e!s}")
                     self.logger.error(f"❌ {symbol} news failed: {e}")
 
                     # 失败后休眠更长时间

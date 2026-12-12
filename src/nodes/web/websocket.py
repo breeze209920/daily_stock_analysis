@@ -30,6 +30,8 @@ router = APIRouter()
 _CRAWLER_TASKS: Dict[str, "asyncio.Task"] = {}
 # id(websocket) -> 天气推送任务（跟随连接生命周期）
 _WEATHER_TASKS: Dict[int, "asyncio.Task"] = {}
+# 其他 fire-and-forget 任务强引用集（asyncio 只持弱引用，不持会被 GC）
+_BG_TASKS: set = set()
 # 推理中枢协议版本：hello / hello_ack 握手使用
 _REASONING_PROTOCOL = 1
 
@@ -484,7 +486,9 @@ async def websocket_endpoint(
                 if code:
                     manager.subscribe_crawler(user_id, code)
                     await websocket.send_json({"type": "crawler_subscribed", "code": code})
-                    asyncio.create_task(dispatch_crawler(code))
+                    _bg = asyncio.create_task(dispatch_crawler(code))
+                    _BG_TASKS.add(_bg)
+                    _bg.add_done_callback(_BG_TASKS.discard)
 
             elif msg_type == "unsubscribe_crawler":
                 code = str(message.get("code") or "").strip()

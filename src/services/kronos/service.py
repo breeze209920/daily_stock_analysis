@@ -25,18 +25,9 @@ import pandas as pd
 
 from src.core.price_limit import clip_interval_to_price_limits
 from src.utils.duckdb_read import open_duckdb_readonly
+from src.utils.env import env_float_bounded as _env_float
 
 logger = logging.getLogger(__name__)
-
-
-def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
-    try:
-        value = float(os.getenv(name, str(default)) or default)
-    except (TypeError, ValueError):
-        return default
-    if value != value:
-        return default
-    return max(minimum, min(maximum, value))
 
 
 def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
@@ -816,6 +807,7 @@ def _format_historical_data(df: pd.DataFrame) -> List[Dict[str, Any]]:
         in zip(
             df[["timestamps", "open", "high", "low", "close"]].itertuples(index=False, name=None),
             volume_values,
+            strict=True,
         )
     ]
 
@@ -2088,7 +2080,7 @@ def _prepare_history_df(
                 if _price is not None and float(_price) > 0:
                     _price = float(_price)
                     _volume = _anchor_bar_volume(df, _quote)
-                    _bar: Dict[str, Any] = {col: np.nan for col in df.columns}
+                    _bar: Dict[str, Any] = dict.fromkeys(df.columns, np.nan)
                     _bar["timestamps"] = pd.Timestamp(_rt_today)
                     _bar["open"] = float(getattr(_quote, "open_price", None) or _price)
                     _bar["high"] = float(getattr(_quote, "high", None) or _price)

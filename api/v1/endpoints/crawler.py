@@ -380,6 +380,7 @@ def build_ohlc_payload(
     for (ts, open_value, high_value, low_value, close_value), volume_value in zip(
         tail[["timestamps", "open", "high", "low", "close"]].itertuples(index=False, name=None),
         volume_series,
+        strict=True,
     ):
         bars.append(
             {

@@ -50,6 +50,7 @@ from .base import (
     normalize_stock_code,
 )
 from .realtime_types import ChipDistribution, UnifiedRealtimeQuote
+from .us_index_mapping import is_us_stock_code_literal as _is_us_code
 
 logger = logging.getLogger(__name__)
 
@@ -72,18 +73,6 @@ def _is_etf_code(stock_code: str) -> bool:
     """
     code = normalize_stock_code(stock_code)
     return code.startswith(_ETF_ALL_PREFIXES) and len(code) == 6
-
-
-def _is_us_code(stock_code: str) -> bool:
-    """
-    判断代码是否为美股
-
-    美股代码规则：
-    - 1-5个大写字母，如 'AAPL', 'TSLA'
-    - 可能包含 '.'，如 'BRK.B'
-    """
-    code = stock_code.strip().upper()
-    return bool(re.match(r'^[A-Z]{1,5}(\.[A-Z])?$', code))
 
 
 class _TushareHttpClient:

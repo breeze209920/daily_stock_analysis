@@ -250,7 +250,7 @@ class AgentMemory:
             Dict mapping skill_id → weight (normalized so mean ≈ 1.0)
         """
         if not self.enabled or not use_backtest:
-            return {sid: 1.0 for sid in skill_ids}
+            return dict.fromkeys(skill_ids, 1.0)
 
         raw_weights: Dict[str, float] = {}
         for sid in skill_ids:
@@ -267,7 +267,7 @@ class AgentMemory:
             if mean_w > 0:
                 return {sid: w / mean_w for sid, w in raw_weights.items()}
 
-        return {sid: 1.0 for sid in skill_ids}
+        return dict.fromkeys(skill_ids, 1.0)
 
     def compute_strategy_weights(
         self,

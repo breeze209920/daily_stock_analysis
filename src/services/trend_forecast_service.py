@@ -432,7 +432,7 @@ class TrendForecastService:
             return {
                 "stock_code": code,
                 "available": False,
-                "error": f"预测计算异常: {str(e)}",
+                "error": f"预测计算异常: {e!s}",
                 "predicted_change_pct_3d": 0.0,
                 "up_probability": 50.0,
                 "forecast_trend": "震荡",

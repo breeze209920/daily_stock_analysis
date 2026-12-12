@@ -55,6 +55,7 @@ from zoneinfo import ZoneInfo
 
 from src.services.kronos.anchor_guard import anchor_guard_enabled, check_anchor
 from src.utils.duckdb_read import open_duckdb_readonly
+from src.utils.env import env_float_bounded as _env_float
 
 logger = logging.getLogger("KronosNextDayLedger")
 
@@ -63,16 +64,6 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
     try:
         value = int(os.getenv(name, str(default)) or default)
     except (TypeError, ValueError):
-        return default
-    return max(minimum, min(maximum, value))
-
-
-def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
-    try:
-        value = float(os.getenv(name, str(default)) or default)
-    except (TypeError, ValueError):
-        return default
-    if value != value:
         return default
     return max(minimum, min(maximum, value))
 
@@ -913,7 +904,7 @@ def validate_ledger(
     校验结果同时落 ``ledger_meta``（``last_validation_at`` / ``last_validation_summary``），
     参数建议只是建议值，不自动改写代码或环境变量——与调优脚本的既定口径一致。
     """
-    statuses: Dict[str, int] = {status: 0 for status in VALIDATION_STATUSES}
+    statuses: Dict[str, int] = dict.fromkeys(VALIDATION_STATUSES, 0)
     desired: Dict[int, str] = {}
     param_rows: List[Dict[str, Any]] = []
     total = 0
