@@ -2975,6 +2975,15 @@ class Config:
         """
         issues: List[ConfigIssue] = []
 
+        self._collect_basic_llm_issues(issues)
+        available_router_model_set = self._collect_llm_route_issues(issues)
+        self._collect_notification_issues(issues)
+        self._collect_vision_key_issues(issues, available_router_model_set)
+
+        return issues
+
+    def _collect_basic_llm_issues(self, issues: List[ConfigIssue]) -> None:
+        """Collect stock-list, backend selection and LLM availability issues."""
         # --- Stock list ---
         if not self.stock_list:
             issues.append(ConfigIssue(
@@ -3155,6 +3164,8 @@ class Config:
                 field="LITELLM_MODEL",
             ))
 
+    def _collect_llm_route_issues(self, issues: List[ConfigIssue]) -> set[str]:
+        """Collect LLM route/alias validation issues; return declared routes."""
         available_router_models = get_configured_llm_models(self.llm_model_list)
         available_router_model_set = set(available_router_models)
 
@@ -3346,6 +3357,10 @@ class Config:
                 field="AGENT_LITELLM_MODEL",
             ))
 
+        return available_router_model_set
+
+    def _collect_notification_issues(self, issues: List[ConfigIssue]) -> None:
+        """Collect search-engine and notification-channel issues."""
         # --- Search engine (informational only) ---
         if not self.has_search_capability_enabled():
             issues.append(ConfigIssue(
@@ -3542,6 +3557,10 @@ class Config:
                 field="OPENAI_VISION_MODEL",
             ))
 
+    def _collect_vision_key_issues(
+        self, issues: List[ConfigIssue], available_router_model_set: set[str]
+    ) -> None:
+        """Collect Vision-model API-key availability issues."""
         # --- Vision key availability ---
         # Only warn when user explicitly set VISION_MODEL (or OPENAI_VISION_MODEL alias).
         # Skipped when vision_model is empty (Vision not intentionally configured).
@@ -3581,7 +3600,7 @@ class Config:
             # If the model is defined in the LLM channels/router, it inherently has a key configured
             # (or it wouldn't be in available_router_model_set).
             # We must only rely on the available_router_model_set if we have router models.
-            # (Note: available_router_model_set is defined earlier in validate_structured)
+            # available_router_model_set is passed in from the route-validation helper.
             _is_in_router = False
             if 'available_router_model_set' in locals() and self.vision_model:
                 _is_in_router = _matches_exact_route(self.vision_model, available_router_model_set)
@@ -3600,8 +3619,6 @@ class Config:
                     ),
                     field="VISION_MODEL",
                 ))
-
-        return issues
 
     def validate(self) -> List[str]:
         """Return validation messages as plain strings (backward-compatible).

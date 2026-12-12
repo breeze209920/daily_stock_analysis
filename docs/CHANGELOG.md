@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [chore] 拆分配置校验屎山函数 `Config.validate_structured()`（原 642 行 / 圈复杂度 158）：按内聚逻辑提取 4 个私有 helper（`_collect_basic_llm_issues` / `_collect_llm_route_issues` / `_collect_notification_issues` / `_collect_vision_key_issues`），主方法仅保留编排与 `issues` 汇总；跨段的 `generation_backend`、`available_router_model_set` 改为显式局部传递（后者由路由 helper 返回、vision helper 接收，消除对 `locals()` 隐式检查的依赖）。445 个配置场景 / 976 条 issue 的改动前后输出快照逐字节一致，针对性测试 233 passed，行为完全不变。
 - [改进] 日线读取与实时行情合并收口到公共实现：新增 `src/services/daily_bar_store.py`（本地 `stock_daily` 读取、3 天停更判定、上游近端尾部合并），K 线全量历史接口与主力吸筹数据层改为复用同一份 SQL 与阈值；`src/services/stock_market_data_service.py` 新增不做交易时段门控的 `realtime_bar_from_quote` 与 `realtime_bar_patch` / `merge_realtime_bar`，替换吸筹数据层的行情合并与 K 线内联覆盖逻辑（开盘价与历史不变，仅同日覆盖收盘/高低极值/量额）；`src/utils/numbers.py` 统一 `optional_float` / `pct_change`，主力吸筹与盘中监测不再各自实现。行为保持不变，补充 `realtime_bar_from_quote` / `merge_realtime_bar` 单测。
 - [改进] 清理主力吸筹、交易监控与守护脚本中的重复实现与无效配置：环境变量解析统一到 `src/utils/env.py`，交易时段判定复用 `data_provider.base.cn_is_trading_session`，`min_bars` 贯通到数据层，监控状态改为基于空状态复用；移除未参与判定的 `DEV_CONFIRM_PCT`/`DEV_STRONG_PCT`（API `thresholds` 不再返回这两个字段），自启安装日志路径支持 `SERVER_GUARD_LOG_FILE`。
 - [新功能] **服务守护开机自启**：新增 `scripts/install_server_guard_task.py`，可把 `run_server_guard.py` 注册为 Windows 计划任务（当前用户登录自启 / `--onstart` 开机 SYSTEM 自启）或「启动」文件夹自启，支持卸载与 `--dry-run`；守护新增 `SERVER_GUARD_LOG_FILE`，守护与子进程日志统一落 `logs/server_guard.log`。
