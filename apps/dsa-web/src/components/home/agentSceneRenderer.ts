@@ -1561,12 +1561,12 @@ function drawPerson(ctx: CanvasRenderingContext2D, t: number): void {
   ctx.fillStyle = sf('chair');
   roundRect(ctx, 196, 292, 258, 246, 26);
   ctx.fill();
-  ctx.fillStyle = sf('fabricB');
-  roundRect(ctx, 258, 290, 128, 30, 15);
-  ctx.fill();
+  // 椅背顶端只留一道淡弧：独立头枕会像一条黑杠横过人物后颈
   ctx.strokeStyle = sf('chairHi');
   ctx.lineWidth = 1.4;
-  roundRect(ctx, 258, 290, 128, 30, 15);
+  ctx.beginPath();
+  ctx.moveTo(214, 302);
+  ctx.quadraticCurveTo(322, 286, 430, 302);
   ctx.stroke();
   ctx.save();
   roundRect(ctx, 206, 300, 238, 230, 22);
