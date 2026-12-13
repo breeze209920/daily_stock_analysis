@@ -1,23 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useRobotStore } from '../../stores/robotStore';
-import { useSpiderSettingsStore } from '../../stores/spiderSettingsStore';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
-import { useCrawlerStore } from '../../stores/crawlerStore';
 import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
 import {
   Activity,
   Bot,
-  Bug,
   ChevronUp,
-  Gauge,
-  HeartPulse,
   History,
   RefreshCw,
-  RotateCcw,
   Search,
-  SlidersHorizontal,
-  Target,
   Trash2,
   X,
   Zap,
@@ -43,19 +35,12 @@ export const RobotFloatingWidget: React.FC = () => {
     marketMood,
     activeTaskCount
   } = useRobotStore();
-  const spiderConfig = useSpiderSettingsStore((state) => state.config);
-  const updateSpiderConfig = useSpiderSettingsStore((state) => state.updateConfig);
-  const resetSpiderConfig = useSpiderSettingsStore((state) => state.resetConfig);
   const setWidgetExpanded = useRobotStore((state) => state.setWidgetExpanded);
-  const activeStock = useCrawlerStore((state) => state.activeStock);
-  const pageProgressByCode = useCrawlerStore((state) => state.pageProgressByCode);
-  // 移动端横排补位：蜘蛛浮标关闭时本浮标顶到最右
+  // 移动端横排补位：助手浮标在横排中的位置
   const mobileDockRight = useMobileDockRightClass('robot');
-  const activeSnapshot = activeStock ? pageProgressByCode[activeStock] : null;
   const navigate = useNavigate();
   const [isCollapsed, setIsCollapsed] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
-  const [showCoreDebug, setShowCoreDebug] = useState(false);
   const [quickInput, setQuickInput] = useState('');
 
   useEffect(() => {
@@ -77,7 +62,7 @@ export const RobotFloatingWidget: React.FC = () => {
     return unsubscribe;
   }, [setRobotStatus, addMessageToHistory]);
 
-  // 展开态广播给右下角其它浮标（蜘蛛按钮据此让位，避免被本面板遮住）
+  // 展开态广播给右下角其它浮标（据此让位，避免被本面板遮住）
   useEffect(() => {
     setWidgetExpanded(!isCollapsed);
   }, [isCollapsed, setWidgetExpanded]);
@@ -98,8 +83,8 @@ export const RobotFloatingWidget: React.FC = () => {
       className={clsx(
         "fixed z-[100] flex flex-col gap-2 transition-all",
         isCollapsed && "max-lg:hidden",
-        // 移动端（<lg）：右下角浮标改为底部横排（蜘蛛 / 助手 / 权重 / 今日优选 / T+0），
-        // 统一贴底 4.5rem。助手固定排第 2 位；蜘蛛关闭时补到最右（right-6），避免横排右侧留空。
+        // 移动端（<lg）：右下角浮标改为底部横排（助手 / 权重 / 今日优选 / T+0），
+        // 统一贴底 4.5rem。助手排在最右；关闭时后续浮标补位，避免横排右侧留空。
         // 桌面端（lg）：保持右侧竖列，助手在 T+0 浮标上方（7.75rem / 展开 8rem）。
         // 展开态高度上限必须「连底部偏移一起」算进 85vh，否则面板顶部会被顶出屏幕；
         // 故 max-height = 85vh - 底部偏移 - safe-area，配 overflow-y-auto 让超高内容可滚动。
@@ -227,127 +212,6 @@ export const RobotFloatingWidget: React.FC = () => {
               </motion.div>
             )}
           </div>
-
-          <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 px-2.5 py-2">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Bug className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">{uiText('auto.components.1977')}</div>
-                  <div className="text-[9px] text-slate-500 dark:text-slate-400">
-                    {uiText('auto.components.1978')}
-                  </div>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  data-testid="robot-core-debug-toggle"
-                  aria-expanded={showCoreDebug}
-                  onClick={() => setShowCoreDebug((current) => !current)}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-sky-500/20 text-sky-600 hover:bg-sky-500/10 dark:text-sky-400"
-                  aria-label={uiText('auto.components.1979')}
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                </button>
-                <span
-                  data-testid="crawler-autonomous-status"
-                  className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-400"
-                >
-                  {uiText('auto.components.1980')}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {showCoreDebug ? (
-            <motion.div
-              data-testid="robot-core-debug-panel"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              className="overflow-hidden rounded-lg border border-border/70 bg-background/70"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className="flex items-center justify-between border-b border-border/60 px-2.5 py-1.5">
-                <span className="text-[10px] font-semibold text-foreground">{uiText('auto.components.1979')}</span>
-                <button
-                  type="button"
-                  onClick={resetSpiderConfig}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] text-muted-text hover:bg-muted hover:text-foreground"
-                  aria-label={uiText('auto.components.1981')}
-                >
-                  <RotateCcw className="h-2.5 w-2.5" />
-                  {uiText('auto.components.531')}
-                </button>
-              </div>
-              <div className="space-y-2 p-2.5">
-                <label className="grid grid-cols-[4.5rem_1fr_2.5rem] items-center gap-1.5 text-[9px] text-muted-text">
-                  <span className="inline-flex items-center gap-1">
-                    <Gauge className="h-3 w-3 text-sky-500" />
-                    {uiText('auto.components.1982')}
-                  </span>
-                  <input
-                    type="range"
-                    min="16"
-                    max="150"
-                    step="2"
-                    value={spiderConfig.crawlSpeed}
-                    aria-label={uiText('auto.components.1983')}
-                    onChange={(event) => updateSpiderConfig({ crawlSpeed: Number(event.target.value) })}
-                    className="w-full accent-sky-500"
-                  />
-                  <span className="text-right font-mono text-foreground">{spiderConfig.crawlSpeed.toFixed(0)}</span>
-                </label>
-                <label className="grid grid-cols-[4.5rem_1fr_2.5rem] items-center gap-1.5 text-[9px] text-muted-text">
-                  <span className="inline-flex items-center gap-1">
-                    <Target className="h-3 w-3 text-fuchsia-500" />
-                    {uiText('auto.components.1984')}
-                  </span>
-                  <input
-                    type="range"
-                    min="0.1"
-                    max="1"
-                    step="0.05"
-                    value={spiderConfig.graspSensitivity}
-                    aria-label={uiText('auto.components.1985')}
-                    onChange={(event) => updateSpiderConfig({ graspSensitivity: Number(event.target.value) })}
-                    className="w-full accent-fuchsia-500"
-                  />
-                  <span className="text-right font-mono text-foreground">
-                    {(spiderConfig.graspSensitivity * 100).toFixed(0)}
-                  </span>
-                </label>
-                <label className="grid grid-cols-[4.5rem_1fr_2.5rem] items-center gap-1.5 text-[9px] text-muted-text">
-                  <span className="inline-flex items-center gap-1">
-                    <HeartPulse className="h-3 w-3 text-rose-500" />
-                    {uiText('auto.components.1986')}
-                  </span>
-                  <input
-                    type="range"
-                    min="36"
-                    max="144"
-                    step="2"
-                    value={spiderConfig.heartbeatBpm}
-                    aria-label={uiText('auto.components.1987')}
-                    onChange={(event) => updateSpiderConfig({ heartbeatBpm: Number(event.target.value) })}
-                    className="w-full accent-rose-500"
-                  />
-                  <span className="text-right font-mono text-foreground">{spiderConfig.heartbeatBpm.toFixed(0)}</span>
-                </label>
-                <div
-                  data-testid="robot-core-auto-status"
-                  className="flex items-center justify-between border-t border-border/60 pt-1.5 font-mono text-[9px] text-muted-text"
-                >
-                  <span className="inline-flex items-center gap-1">
-                    <Activity className="h-2.5 w-2.5 text-emerald-500" />
-                    {uiText('auto.components.1988')} {Math.round((activeSnapshot?.progress ?? 0) * 100)}%
-                  </span>
-                  <span>{uiText('auto.components.1989')} {activeSnapshot?.itemCount ?? 0} {uiText('auto.components.192')}</span>
-                </div>
-              </div>
-            </motion.div>
-          ) : null}
 
           {/* Quick Actions */}
           <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">

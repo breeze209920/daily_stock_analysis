@@ -35,8 +35,6 @@ class WSClient {
   private subscribedCodes: Set<string> = new Set();
   /** 中控台当前聚焦个股：重连后要补发，否则快通道静默降级成普通订阅 */
   private focusCode: string | null = null;
-  private crawlerCodes: Set<string> = new Set();
-  private crawlerEnabled: boolean | null = null;
   /** 未连上时暂存的出站消息，连上后按序补发（否则慢网下第一条订阅就丢了） */
   private outbox: string[] = [];
 
@@ -127,12 +125,6 @@ class WSClient {
         if (this.focusCode) {
           this.transmit({ type: 'focus_stock', code: this.focusCode });
         }
-        if (this.crawlerEnabled !== null) {
-          this.transmit({ type: 'crawler_control', enabled: this.crawlerEnabled });
-        }
-        this.crawlerCodes.forEach((code) => {
-          this.transmit({ type: 'subscribe_crawler', code });
-        });
         this.flushOutbox();
       };
 
@@ -213,16 +205,6 @@ class WSClient {
     }
     if (message?.type === 'focus_stock') {
       this.focusCode = String(message.code || '') || null;
-    }
-    if (message?.type === 'crawler_control') {
-      this.crawlerEnabled = Boolean(message.enabled);
-      if (!this.crawlerEnabled) this.crawlerCodes.clear();
-    }
-    if (message?.type === 'subscribe_crawler' && message.code) {
-      this.crawlerCodes.add(String(message.code));
-    }
-    if (message?.type === 'unsubscribe_crawler' && message.code) {
-      this.crawlerCodes.delete(String(message.code));
     }
 
     if (this.transmit(message)) return;

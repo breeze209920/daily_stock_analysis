@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>scene preview</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; }
+    body { background: #060c18; display: flex; align-items: center; justify-content: center; }
+    canvas { display: block; width: 1280px; height: 560px; }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="1280" height="560"></canvas>
+  <script type="module">
+    import {
+      applySceneTheme, buildGradients, buildDemoCandles, drawScene, paintVignette,
+    } from '/src/components/home/agentSceneRenderer.ts';
+    import { HUB_ROUTES } from '/src/components/home/hubRoutes.ts';
+
+    const params = new URLSearchParams(location.search);
+    const light = params.get('theme') === 'light';
+    const body = document.body;
+    body.style.background = light ? '#eef4fa' : '#060c18';
+
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+    applySceneTheme(light);
+    const grads = buildGradients(ctx);
+
+    const statuses = {};
+    const latencyMs = {};
+    for (const route of HUB_ROUTES) {
+      statuses[route.key] = route.probe ? 'ok' : 'registered';
+      latencyMs[route.key] = 12;
+    }
+    const input = {
+      t: Number(params.get('t') ?? 3.4),
+      data: {
+        code: 'SH000001', name: '上证指数', subtitle: '1D · 预览',
+        live: false, sourceLabel: '预览 · PREVIEW',
+        candles: buildDemoCandles(96), forecast: null,
+      },
+      ambient: {
+        operator: '甲', tier: '授权用户', binding: '设备 A-01', link: 'online',
+        weather: { label: '晴', temperature: 22, posture: '平稳' }, weatherDisabled: false,
+      },
+      agents: null,
+      routes: {
+        statuses, latencyMs,
+        summary: {
+          total: HUB_ROUTES.length, probed: HUB_ROUTES.length, online: HUB_ROUTES.length,
+          degraded: 0, offline: 0, ratio: 1, hasResult: true,
+        },
+        checkedAt: Date.now(), loading: false, staticMode: false,
+      },
+      view: params.get('view') === 'agents' ? 'agents' : 'routes',
+      focus: 3,
+      flash: 0.35,
+    };
+
+    drawScene(ctx, grads, input);
+    paintVignette(ctx, canvas);
+    document.title = 'scene-ready';
+  </script>
+</body>
+</html>

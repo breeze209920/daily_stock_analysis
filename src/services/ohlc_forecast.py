@@ -4,11 +4,14 @@
 本模块只做**纯计算**，不取数、不落库，便于单测与复用：
 
 1. ``build_ohlc_forecast``：把「智能体推理研判结果」（评分 / 动作 / 周线趋势）
-   与最近日线 OHLC 融合，产出下一交易日的开、高、低、收四价；
+   **与最近日线的技术因子**（均线 / 布林 / 量能 / K 线形态 / 趋势，见
+   ``src.services.ohlc_factors``）融合，产出下一交易日的开、高、低、收四价；
 2. ``validate_ohlc``：硬约束校验（高 ≥ max(开,收)、低 ≤ min(开,收)、价格为正、
    不越过涨跌停）；
-3. ``verify_forecast``：预测四价 vs 真实四价的逐字段偏差、方向命中与定级；
-4. ``summarize_deviation``：多期偏差汇总（MAPE / 命中率 / 方向 / 定级分布）。
+3. ``verify_forecast``：预测四价 vs 真实四价的逐字段偏差、方向命中与定级
+   （方向优先取独立的 ``direction`` 信号层，见 ``src.services.ohlc_direction``）；
+4. ``summarize_deviation``：多期偏差汇总（MAPE / 命中率 / 方向 / 定级分布），
+   并给出方向覆盖率与「恒定看涨/看跌」基线，避免单一命中率掩盖能力问题。
 
 所有对外字段沿用大屏 OHLC 契约：``date`` + ``open/high/low/close/volume``。
 """
@@ -68,7 +71,11 @@ def _field(bar: Any, key: str) -> Optional[float]:
 
 
 def _normalize_bars(bars: Optional[Iterable[Any]]) -> List[Dict[str, float]]:
-    """抽取有效的 OHLC 四价行；缺任一价格直接丢弃。"""
+    """抽取有效的 OHLCV 行；缺任一价格直接丢弃，成交量缺失按 0（不伪造）。
+
+    保留 ``volume`` 是为了让技术因子层能算量能类因子；缺量的历史输入仍按
+    中性量能退化，四价口径不受影响。
+    """
     normalized: List[Dict[str, float]] = []
     for bar in bars or []:
         open_ = _field(bar, "open")
@@ -77,7 +84,11 @@ def _normalize_bars(bars: Optional[Iterable[Any]]) -> List[Dict[str, float]]:
         close = _field(bar, "close")
         if None in (open_, high, low, close) or close <= 0:
             continue
-        normalized.append({"open": open_, "high": high, "low": low, "close": close})
+        volume = _field(bar, "volume")
+        normalized.append({
+            "open": open_, "high": high, "low": low, "close": close,
+            "volume": max(0.0, volume or 0.0),
+        })
     return normalized
 
 
@@ -190,6 +201,8 @@ def build_ohlc_forecast(
     market_code: str = "",
     reference_change_pct: Optional[float] = None,
     reference_weight: float = 0.0,
+    factor_mode: str = "on",
+    direction_mode: str = "on",
 ) -> Dict[str, Any]:
     """生成下一交易日 OHLC 四价预测。
 
@@ -205,6 +218,10 @@ def build_ohlc_forecast(
         reference_change_pct: 外部模型（如 Kronos 台账）对同一目标日的收盘涨跌幅参考（%）。
         reference_weight: 模型参考在收盘漂移中的混合权重（0~0.6）；为 0 或参考缺失时
             完全走「动量 + 推理倾向」原口径，行为与未接入时一致。
+        factor_mode: ``"on"``（默认）用传统技术因子抑制动量/推理外推过冲并调制
+            影线与置信度；``"off"`` 则逐字段退回 v1 旧口径，用于 A/B 与回滚。
+        direction_mode: ``"on"``（默认）附一份独立的次日方向信号（状态校准 +
+            置信分层，不改四价）；``"off"`` 则退回「从四价反推方向」的旧行为。
 
     Returns:
         含四价、涨跌幅、区间、置信度、推理倾向与输入指标的字典；
@@ -238,6 +255,30 @@ def build_ohlc_forecast(
     momentum = _momentum_pct(normalized)
     tilt = _reasoning_tilt(reasoning)
 
+    # ── 技术因子层（均线 / 布林 / 量能 / K线形态 / 趋势）──────────────────
+    # 目的：v1 把「动量 + 推理倾向」线性外推成收盘漂移，walk-forward 显示这会
+    # 系统性过冲（收盘 MAPE 劣于「照抄昨日」）。因子给出「漂移衰减 + 均值回归
+    # 拉力 + 影线缩放 + 置信度修正」，全部有界，且 factor_mode="off" 可完整回退。
+    from src.services.ohlc_factors import compute_technical_factors
+
+    neutral_bias = {
+        "mean_reversion_pct": 0.0, "drift_damping": 1.0,
+        "wick_scale": 1.0, "confidence_delta": 0.0,
+        "support": None, "resistance": None,
+    }
+    factor_mode = str(factor_mode or "on").strip().lower()
+    factors: Dict[str, Any] = {"available": False, "bias": dict(neutral_bias)}
+    if factor_mode != "off":
+        computed = compute_technical_factors(normalized)
+        factors = computed
+        bias = {**neutral_bias, **(computed.get("bias") or {})}
+    else:
+        bias = dict(neutral_bias)
+    factor_damping = float(bias["drift_damping"])
+    mean_reversion_pct = float(bias["mean_reversion_pct"])
+    wick_scale = float(bias["wick_scale"])
+    confidence_delta = float(bias["confidence_delta"])
+
     # 大盘指数 OHLC 是个股 OHLC 的核心锚：把指数自身的振幅与动量按固定权重混入，
     # 再走同一套「推理倾向 + 涨跌停 + 四价自洽」口径。指数缺数据时不改任何数值。
     market_info: Dict[str, Any] = {"available": False, "code": market_code or None}
@@ -264,7 +305,10 @@ def build_ohlc_forecast(
             "weight": weight,
         }
 
-    raw_drift = 0.35 * momentum + 0.65 * tilt["total_tilt_pct"]
+    # v1 原口径是 (0.35*动量 + 0.65*推理倾向) 的线性外推；v2 用因子对该外推做
+    # 有界衰减，再叠加均值回归拉力（中性行情恒为 0），抑制方向性过冲。
+    base_drift = (0.35 * momentum + 0.65 * tilt["total_tilt_pct"]) * factor_damping
+    raw_drift = base_drift + mean_reversion_pct
     # 模型参考通道：Kronos 等外部模型的收盘涨跌幅按固定权重与集成漂移混合，
     # 让「多单元集成」与「时序模型」互相校准，而不是各说各话。
     weight = max(0.0, min(0.6, float(reference_weight or 0.0)))
@@ -289,9 +333,16 @@ def build_ohlc_forecast(
 
     open_ = prev_close * (1 + gap_pct / 100.0)
     close = prev_close * (1 + drift_pct / 100.0)
-    wick_pct = max(0.18 * atr_pct, 0.35 * abs(drift_pct))
-    high = max(open_, close) * (1 + wick_pct / 100.0)
-    low = min(open_, close) * (1 - wick_pct / 100.0)
+    # 影线幅度由 ATR / 漂移决定，再用布林收口开口与波动率缩放；上下影线按
+    # 最近一根 K 线的实际影线比例做轻微非对称，避免永远对称外扩。
+    wick_pct = max(0.18 * atr_pct, 0.35 * abs(drift_pct)) * wick_scale
+    upper_wick = max(0.0, float((factors.get("candle") or {}).get("upper_wick_pct") or 0.0))
+    lower_wick = max(0.0, float((factors.get("candle") or {}).get("lower_wick_pct") or 0.0))
+    wick_total = upper_wick + lower_wick
+    upper_share = upper_wick / wick_total if wick_total > 0 else 0.5
+    upper_share = max(0.3, min(0.7, upper_share))
+    high = max(open_, close) * (1 + wick_pct * (2.0 * upper_share) / 100.0)
+    low = min(open_, close) * (1 - wick_pct * (2.0 * (1.0 - upper_share)) / 100.0)
 
     # 涨跌停硬约束 + 两位小数后重新保持四价顺序
     upper = prev_close * (1 + limit_pct / 100.0)
@@ -312,7 +363,9 @@ def build_ohlc_forecast(
 
     # 置信度：动量与推理同向 → 高；一方中性 → 中；明显背离 → 低
     agreement = _agreement(momentum, tilt["total_tilt_pct"])
-    confidence_score = round(max(0.15, min(0.95, 0.45 + 0.35 * agreement - 0.01 * atr_pct)), 3)
+    confidence_score = round(
+        max(0.15, min(0.95, 0.45 + 0.35 * agreement - 0.01 * atr_pct + confidence_delta)), 3
+    )
     if confidence_score >= 0.68:
         confidence_level = "高"
     elif confidence_score >= 0.45:
@@ -345,10 +398,23 @@ def build_ohlc_forecast(
             "level": confidence_level,
             "score": confidence_score,
         },
-        "method": "reasoning-ohlc-calibration-v1",
+        "method": (
+            "reasoning-ohlc-calibration-v2-factors" if factor_mode != "off"
+            else "reasoning-ohlc-calibration-v1"
+        ),
         "reasoning": tilt,
         "market": market_info,
         "model_reference": reference_info,
+        # 因子快照与本次实际生效的调整量：供前端核对、台账审计、walk-forward A/B 使用。
+        "factors": factors,
+        "factor_adjustment": {
+            "mode": "on" if factor_mode != "off" else "off",
+            "drift_damping": round(factor_damping, 3),
+            "mean_reversion_pct": round(mean_reversion_pct, 4),
+            "wick_scale": round(wick_scale, 3),
+            "confidence_delta": round(confidence_delta, 3),
+            "base_drift_pct": round(base_drift, 4),
+        },
         "inputs": {
             "atr_pct": round(atr_pct, 3),
             "momentum_pct": round(momentum, 3),
@@ -357,6 +423,12 @@ def build_ohlc_forecast(
             "wick_pct": round(wick_pct, 3),
         },
     }
+    # 方向信号层与四价精度解耦：四价仍按 MAPE 最优口径收敛，方向单独给出
+    # 校准结论、置信度与「不建议按方向行动」标记，避免用价格精度冒充方向能力。
+    from src.services.ohlc_direction import build_direction_signal
+
+    result["direction"] = build_direction_signal(result, mode=direction_mode)
+
     issues = validate_ohlc({**result, "prev_close": prev_close}, price_limit_pct=limit_pct)
     result["valid"] = not issues
     result["issues"] = issues
@@ -408,12 +480,36 @@ def verify_forecast(
     max_field = max(values, key=values.get)
     max_dev = values[max_field]
     prev_close = _num(forecast.get("prev_close"))
+
+    predicted_change_pct = (
+        (float(rows["close"]["pred"]) / prev_close - 1) * 100 if prev_close and prev_close > 0 else None
+    )
+    actual_change_pct = (
+        (float(rows["close"]["actual"]) / prev_close - 1) * 100 if prev_close and prev_close > 0 else None
+    )
+
+    # 方向优先取独立的 direction 信号层；旧回执（无 direction）沿用四价反推，
+    # 保证历史台账与 naive 基线仍能按原口径校验。
+    direction = forecast.get("direction") or {}
+    direction_source = "direction_signal" if direction.get("available") else "four_price"
+    abstain = bool(direction.get("abstain"))
+    label = direction.get("label") if direction_source == "direction_signal" else None
+    if label not in ("up", "down", "neutral"):
+        label = None
+
     direction_ok: Optional[bool] = None
-    if prev_close and prev_close > 0:
-        predicted_dir = (float(rows["close"]["pred"]) / prev_close - 1) > 0
-        actual_dir = (float(rows["close"]["actual"]) / prev_close - 1) > 0
-        if abs(float(rows["close"]["actual"]) / prev_close - 1) * 100 >= 0.2:
-            direction_ok = predicted_dir == actual_dir
+    if actual_change_pct is not None and abs(actual_change_pct) >= 0.2 and not abstain:
+        actual_dir = actual_change_pct > 0
+        if label == "up":
+            predicted_dir = True
+        elif label == "down":
+            predicted_dir = False
+        else:
+            predicted_dir = (
+                float(rows["close"]["pred"]) / prev_close - 1 > 0
+                if prev_close and prev_close > 0 else False
+            )
+        direction_ok = predicted_dir == actual_dir
 
     grade = _grade(max_dev, direction_ok)
     return {
@@ -423,6 +519,12 @@ def verify_forecast(
         "max_dev_pct": round(max_dev, 3),
         "grade": grade,
         "direction_ok": direction_ok,
+        "direction_source": direction_source,
+        "direction_label": label or ("neutral" if abstain else None),
+        "direction_abstain": abstain,
+        "confidence_level": (direction.get("confidence") or {}).get("level"),
+        "predicted_change_pct": round(predicted_change_pct, 3) if predicted_change_pct is not None else None,
+        "actual_change_pct": round(actual_change_pct, 3) if actual_change_pct is not None else None,
     }
 
 
@@ -449,19 +551,44 @@ def summarize_deviation(results: Optional[Iterable[Mapping[str, Any]]]) -> Dict[
             "fields": {},
             "direction_hit_rate_pct": None,
             "mape_mean_pct": None,
+            "direction_diagnostics": {
+                "effective_days": 0, "covered": 0, "abstained": 0,
+                "coverage_pct": None, "always_up_hit_rate_pct": None,
+                "always_down_hit_rate_pct": None,
+                "hit_rate_by_confidence": {}, "hit_rate_by_source": {},
+            },
         }
 
     grades: Dict[str, int] = {}
     field_hits: Dict[str, List[float]] = {key: [] for key in ("open", "high", "low", "close")}
     close_ape: List[float] = []
     direction_pool: List[bool] = []
+    # 方向能力诊断：有效方向日总数 / 弃权数 / 恒定基线 / 置信分层
+    effective_direction_days = 0
+    abstained = 0
+    baseline_up = baseline_down = 0
+    by_confidence: Dict[str, List[bool]] = {}
+    by_source: Dict[str, List[bool]] = {}
     for row in rows:
         grades[row["grade"]] = grades.get(row["grade"], 0) + 1
         for key, field in row["fields"].items():
             field_hits[key].append(float(field["abs_dev_pct"]))
         close_ape.append(float(row["fields"]["close"]["abs_dev_pct"]))
+        actual_change = row.get("actual_change_pct")
+        if actual_change is not None and abs(float(actual_change)) >= 0.2:
+            effective_direction_days += 1
+            up = float(actual_change) > 0
+            baseline_up += int(up)
+            baseline_down += int(not up)
+        if row.get("direction_abstain"):
+            abstained += 1
         if row.get("direction_ok") is not None:
-            direction_pool.append(bool(row["direction_ok"]))
+            value = bool(row["direction_ok"])
+            direction_pool.append(value)
+            level = str(row.get("confidence_level") or "未分层")
+            by_confidence.setdefault(level, []).append(value)
+            source = str(row.get("direction_source") or "four_price")
+            by_source.setdefault(source, []).append(value)
 
     fields = {}
     for key, values in field_hits.items():
@@ -485,4 +612,25 @@ def summarize_deviation(results: Optional[Iterable[Mapping[str, Any]]]) -> Dict[
         "mape_mean_pct": round(sum(close_ape) / len(close_ape), 3) if close_ape else None,
         "direction_hit_rate_pct": round(sum(direction_pool) / len(direction_pool) * 100, 2)
         if direction_pool else None,
+        # 单一命中率会掩盖「能力弱时该观望」：覆盖率与恒定基线一起给出，
+        # 让 51% 这类数字能被正确解读（本样本中「恒定看跌」基线达 52.91%）。
+        "direction_diagnostics": {
+            "effective_days": effective_direction_days,
+            "covered": len(direction_pool),
+            "abstained": abstained,
+            "coverage_pct": round(len(direction_pool) / effective_direction_days * 100, 2)
+            if effective_direction_days else None,
+            "always_up_hit_rate_pct": round(baseline_up / effective_direction_days * 100, 2)
+            if effective_direction_days else None,
+            "always_down_hit_rate_pct": round(baseline_down / effective_direction_days * 100, 2)
+            if effective_direction_days else None,
+            "hit_rate_by_confidence": {
+                key: round(sum(values) / len(values) * 100, 2)
+                for key, values in by_confidence.items()
+            },
+            "hit_rate_by_source": {
+                key: round(sum(values) / len(values) * 100, 2)
+                for key, values in by_source.items()
+            },
+        },
     }

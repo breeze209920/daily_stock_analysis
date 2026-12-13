@@ -50,6 +50,23 @@ const sourceLabel = (source?: JiayiPrediction['source']): string => (
   source === 'panel' ? 'Kronos 面板' : source === 'engine' ? '本地引擎' : '未知口径'
 );
 
+/**
+ * 两行四价是否完全相同（同源）。公共池评分快照里的四价常是详情页早先生成的那份，
+ * source 缺失时会显示成「未知口径兜底」，被误当作第二套独立模型渲染出两行相同数字。
+ * 完全相同则对照无信息量，退化为单行，去掉「两套独立模型」的自相矛盾说明。
+ */
+export const fourPricesEqual = (a?: FourPrices | null, b?: FourPrices | null): boolean => {
+  if (!a || !b) return false;
+  const near = (x: number | null | undefined, y: number | null | undefined) => (
+    x == null && y == null
+      ? true
+      : typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)
+        ? Math.abs(x - y) < 0.005
+        : false
+  );
+  return near(a.open, b.open) && near(a.high, b.high) && near(a.low, b.low) && near(a.close, b.close);
+};
+
 const fmtPrice = (value?: number | null): string => (
   typeof value === 'number' && Number.isFinite(value) ? value.toFixed(2) : '--'
 );
@@ -461,8 +478,12 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
   // 本卡四价不是 Kronos 面板口径（即本地引擎兜底）时，并排给出 Kronos 四价供对照。
   // 若条目自带「面板 ↔ 引擎相互辅助」融合（含两侧原始四价），则无条件渲染三行对照表。
   const fusedInfo = item.fusedPrediction ?? null;
+  // 同源兜底（两行四价完全相同）时对照无意义：退化为单行，避免「两套独立模型」与相同数字自相矛盾。
+  const sameSourceFourPrices = !fusedInfo
+    && fourPricesEqual(kronosPrediction, item.prediction);
   const showKronosCompare =
-    fusedInfo != null || (kronosPrediction != null && item.prediction?.source !== 'panel');
+    !sameSourceFourPrices
+    && (fusedInfo != null || (kronosPrediction != null && item.prediction?.source !== 'panel'));
 
   if (compact) {
     return (

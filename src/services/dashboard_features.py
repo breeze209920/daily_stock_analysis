@@ -10,7 +10,6 @@
 环境变量：
 
 - ``DSA_WEATHER_ENABLED``      大盘天气 / 次日预报（默认 ``true``）
-- ``DSA_CRAWLER_ENABLED``      蜘蛛爬虫（沿用 ``crawler._enabled``，默认 ``true``）
 - ``DSA_WEEKLY_REPORT_ENABLED`` 个股周报（默认 ``true``）
 - ``DSA_OHLC_FORECAST_ENABLED`` OHLC 四价预测（默认 ``true``）
 """
@@ -39,23 +38,12 @@ def ohlc_forecast_enabled() -> bool:
     return parse_env_bool(os.getenv(_FORECAST_ENV), default=True)
 
 
-def crawler_enabled() -> bool:
-    """爬虫开关复用 ``api.v1.endpoints.crawler`` 的既有判定，避免出现两套语义。"""
-    try:
-        from api.v1.endpoints.crawler import _enabled
-
-        return bool(_enabled())
-    except Exception:  # noqa: BLE001 - 判定失败按可用处理，保持页面可用
-        return True
-
-
 def capabilities() -> dict:
-    """大屏能力清单：前端据此决定天气/爬虫/周报面板是否渲染与订阅。"""
+    """大屏能力清单：前端据此决定天气/周报面板是否渲染与订阅。"""
     return {
         "schema_version": 1,
         "ohlc_schema_version": 1,
         "weather_enabled": weather_enabled(),
-        "crawler_enabled": crawler_enabled(),
         "weekly_report_enabled": weekly_report_enabled(),
         "ohlc_forecast_enabled": ohlc_forecast_enabled(),
         "themes": ["dark", "light"],

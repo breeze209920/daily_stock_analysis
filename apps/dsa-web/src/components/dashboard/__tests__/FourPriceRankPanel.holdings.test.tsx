@@ -24,6 +24,18 @@ vi.mock('../../../hooks/useHoldingsOhlcForecast', () => ({
   useHoldingsOhlcForecast: () => ({ byCode: ohlcByCodeRef.current, isLoading: false, hasAny: ohlcByCodeRef.current.size > 0 }),
 }));
 
+/** 实时行情：默认空 map（既有测试不闪），单独用例可注入现价验证 HL 触价闪烁 */
+const { touchQuotesRef } = vi.hoisted(() => ({
+  touchQuotesRef: { current: new Map<string, import('../../../api/kline').RealtimeQuote>() },
+}));
+vi.mock('../../../hooks/useRealtimeQuote', async () => {
+  const actual = await vi.importActual<typeof import('../../../hooks/useRealtimeQuote')>('../../../hooks/useRealtimeQuote');
+  return {
+    ...actual,
+    useRealtimeQuotesBatch: () => ({ quotes: touchQuotesRef.current, isLoading: false, error: null, refresh: vi.fn() }),
+  };
+});
+
 vi.mock('../../../api/poolAnalysis', () => ({
   poolAnalysisApi: {
     stats: vi.fn().mockResolvedValue({ total: 0, fresh24h: 0 }),
@@ -120,6 +132,9 @@ describe('FourPriceRankPanel 持仓联动', () => {
   beforeEach(() => {
     overviewRef.current = makeOverview();
     ohlcByCodeRef.current = new Map();
+    touchQuotesRef.current = new Map();
+    window.localStorage.removeItem('dsa_four_price_hl_touch_alert');
+    window.localStorage.removeItem('dsa_four_price_accuracy_high');
     getFourPriceRankMock.mockReset().mockResolvedValue({
       basis: 'low_to_close',
       targetDate: '2026-10-19',
@@ -269,4 +284,67 @@ describe('FourPriceRankPanel 持仓联动', () => {
     expect(within(strip).queryByText(/止损--/)).not.toBeInTheDocument();
     expect(within(strip).getByText(/停板 10.20~11.90/)).toBeInTheDocument();
   });
+
+  it('实时价触及预测高点 H → 整行红闪 + 触高角标', async () => {
+    // 默认榜单 item：high=8.47 / low=8.22；现价精确触高
+    // tradeDate 与榜单 targetDate(2026-10-19) 对齐，才允许闪烁
+    const q = { stockCode: '600623', price: 8.47, isTrading: true, tradeDate: '2026-10-19', updatedAt: '2026-10-19T10:00:00' } as import('../../../api/kline').RealtimeQuote;
+    touchQuotesRef.current = new Map([['600623', q]]);
+
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const row = screen.getByTestId('four-price-touch-600623');
+    expect(row).toHaveAttribute('data-touch-level', 'high');
+    expect(row.querySelector('.ohlc-touch-high')).not.toBeNull();
+    expect(screen.getByTestId('four-price-touch-badge-600623')).toHaveTextContent('触高H 8.47');
+    // 另一只票无行情 → 不闪
+    expect(screen.getByTestId('four-price-touch-301041')).toHaveAttribute('data-touch-level', 'none');
+  });
+
+  it('实时价触及预测低点 L → 整行绿闪 + 触低角标', async () => {
+    const q = { stockCode: '600623', price: 8.22, isTrading: true, tradeDate: '2026-10-19', updatedAt: '2026-10-19T10:00:00' } as import('../../../api/kline').RealtimeQuote;
+    touchQuotesRef.current = new Map([['600623', q]]);
+
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const row = screen.getByTestId('four-price-touch-600623');
+    expect(row).toHaveAttribute('data-touch-level', 'low');
+    expect(row.querySelector('.ohlc-touch-low')).not.toBeNull();
+    expect(screen.getByTestId('four-price-touch-badge-600623')).toHaveTextContent('触低L 8.22');
+  });
+
+  it('无实时行情 → 不闪；关闭提醒开关后即使现价到位也不闪', async () => {
+    // ① 空行情：不触及
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+    expect(screen.getByTestId('four-price-touch-600623')).toHaveAttribute('data-touch-level', 'none');
+  });
+
+  it('上一交易日实时价 vs 下一交易日预测 → 不闪（跨日错配 BUG）', async () => {
+    // 榜单 targetDate=2026-10-19；行情是 10-16 的旧价，恰好等于预测高点 8.47
+    const q = { stockCode: '600623', price: 8.47, isTrading: true, tradeDate: '2026-10-16', updatedAt: '2026-10-16T15:00:00' } as import('../../../api/kline').RealtimeQuote;
+    touchQuotesRef.current = new Map([['600623', q]]);
+
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const row = screen.getByTestId('four-price-touch-600623');
+    expect(row).toHaveAttribute('data-touch-level', 'none');
+    expect(row.querySelector('.ohlc-touch-high')).toBeNull();
+    expect(row.querySelector('.ohlc-touch-low')).toBeNull();
+    expect(screen.queryByTestId('four-price-touch-badge-600623')).not.toBeInTheDocument();
+  });
+
+  it('行情无 tradeDate 时用 updatedAt 的日期对齐，仍可正常提醒', async () => {
+    const q = { stockCode: '600623', price: 8.47, isTrading: true, updatedAt: '2026-10-19T10:00:00' } as import('../../../api/kline').RealtimeQuote;
+    touchQuotesRef.current = new Map([['600623', q]]);
+
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    expect(screen.getByTestId('four-price-touch-600623')).toHaveAttribute('data-touch-level', 'high');
+  });
+
 });

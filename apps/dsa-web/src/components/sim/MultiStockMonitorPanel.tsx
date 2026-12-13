@@ -29,6 +29,7 @@ import {
   SlidersHorizontal,
   Star,
   Table2,
+  TrendingUp,
   Unlock,
   X,
 } from 'lucide-react';
@@ -43,7 +44,9 @@ import { cn } from '../../utils/cn';
 import type { SimPosition } from '../../types/sim';
 import { useRealtimeQuotesBatch } from '../../hooks';
 import { useHoldingsOverview } from '../../hooks/useHoldingsOverview';
+import { useMonitorAccumulation } from '../../hooks/useMonitorAccumulation';
 import { HoldingBadge } from '../holdings/HoldingBadge';
+import { AccumulationBuyPrepCard } from '../holdings/AccumulationBuyPrepCard';
 import { PositionQuickActions } from '../holdings/PositionQuickActions';
 import { fmtPrice as fmtHoldingPrice } from '../holdings/formatters';
 import { useInViewport } from '../../hooks/useInViewport';
@@ -78,6 +81,16 @@ import {
   type MonitorQuoteSnapshot,
   type MonitorTriggeredAlert,
 } from '../../utils/multiStockMonitorAlerts';
+import {
+  buildAccumulationBuyPlan,
+  type AccumulationBuyPlan,
+} from '../../utils/accumulationBuyPlan';
+import {
+  buildMonitorAccumulationMap,
+  evaluateAccumulationAlerts,
+  type MonitorAccumulationAlert,
+  type MonitorAccumulationSummary,
+} from '../../utils/monitorAccumulation';
 import { playBeep } from '../../utils/beep';
 import { sendNotification } from '../../utils/notificationUtils';
 import { StockAutocomplete } from '../StockAutocomplete';
@@ -179,6 +192,14 @@ const riskToneClass = {
   warning: 'border-warning/40 bg-warning/10 text-warning',
   critical: 'border-danger/40 bg-danger/10 text-danger',
   positive: 'border-success/40 bg-success/10 text-success',
+} as const;
+
+/** 吸筹徽标配色与预测台账 K 线区间标注一致：弱=天蓝 / 中=紫 / 强=品红 / 失效=灰。 */
+const accumulationToneClass = {
+  strong: 'border-fuchsia-400/45 bg-fuchsia-500/10 text-fuchsia-300',
+  medium: 'border-violet-400/45 bg-violet-500/10 text-violet-300',
+  weak: 'border-sky-400/45 bg-sky-500/10 text-sky-300',
+  neutral: 'border-border/55 bg-background/45 text-muted-text',
 } as const;
 
 const MONITOR_CARD_ACCENTS = [
@@ -330,6 +351,7 @@ const MonitorCard = React.memo(function MonitorCard({
   intradayForecast,
   scoreName,
   position,
+  accumulation,
   index,
   total,
   gridColumns,
@@ -343,6 +365,7 @@ const MonitorCard = React.memo(function MonitorCard({
   onBuyPrice,
   onQuantity,
   onSyncCost,
+  onPrepBuy,
 }: {
   item: MultiStockMonitorItem;
   quote?: RealtimeQuote;
@@ -350,6 +373,8 @@ const MonitorCard = React.memo(function MonitorCard({
   intradayForecast?: JiayiDynamicForecast | null;
   scoreName?: string;
   position?: SimPosition;
+  /** 与个股中控台同源的主力吸筹摘要；null 时卡片布局完全不变 */
+  accumulation?: MonitorAccumulationSummary | null;
   index: number;
   total: number;
   gridColumns: number;
@@ -365,6 +390,7 @@ const MonitorCard = React.memo(function MonitorCard({
   onBuyPrice: (code: string, value: number | null) => void;
   onQuantity: (code: string, quantity: number | null) => void;
   onSyncCost: (code: string, position?: SimPosition) => void;
+  onPrepBuy: (code: string) => void;
 }) {
   const { data, error, isLoading } = useSWR(
     ['multi-monitor-kline', item.code, item.chartPeriod],
@@ -737,6 +763,55 @@ const MonitorCard = React.memo(function MonitorCard({
         </div>
       ) : null}
 
+      {/* 主力吸筹 × Kronos 四价：与个股中控台同源的吸筹区间，只加一行不复制数据。
+          位置判定口径与「四价动态预测 vs 吸筹区间」一致；准备买入复用模拟盘手动确认闭环。 */}
+      {accumulation ? (
+        <div
+          className={`mx-2 mt-1 flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden rounded-md border px-1.5 py-0.5 text-[9px] ${
+            accumulation.position === 'below'
+              ? 'border-danger/35 bg-danger/[0.06]'
+              : 'border-fuchsia-400/25 bg-fuchsia-500/[0.05]'
+          }`}
+          data-testid={`monitor-accum-strip-${item.code}`}
+          data-accum-status={accumulation.status}
+          data-accum-position={accumulation.position}
+          data-tooltip={accumulation.detail}
+        >
+          <span
+            className={`shrink-0 whitespace-nowrap rounded border px-1 font-semibold ${accumulationToneClass[accumulation.tone]}`}
+          >
+            {accumulation.label}
+          </span>
+          {accumulation.zone ? (
+            <span className="shrink-0 whitespace-nowrap font-mono text-muted-text">
+              {fmtPrice(accumulation.low)}–{fmtPrice(accumulation.high)}
+            </span>
+          ) : null}
+          <span
+            className={`hidden min-w-0 truncate @[360px]:inline ${
+              accumulation.position === 'below' ? 'text-danger' : 'text-secondary-text'
+            }`}
+          >
+            {accumulation.verdict}
+          </span>
+          {accumulation.canPrep ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onPrepBuy(item.code);
+              }}
+              aria-label={`${name} 主力吸筹准备买入`}
+              title="打开模拟盘买入预案（需手动确认下单，绝不自动委托）"
+              className="ml-auto shrink-0 rounded border border-fuchsia-400/45 bg-fuchsia-500/10 px-1.5 py-0.5 font-semibold text-fuchsia-300 transition-colors hover:bg-fuchsia-500/20"
+              data-testid={`monitor-accum-prep-${item.code}`}
+            >
+              准备买入
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       <div ref={chartHostRef} className="px-2 py-1.5">
         {chartInView ? (
           <Suspense
@@ -883,6 +958,8 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
   const sortDirection = useMultiStockMonitorStore((state) => state.sortDirection);
   const groupMode = useMultiStockMonitorStore((state) => state.groupMode);
   const channels = useMultiStockMonitorStore((state) => state.notificationChannels);
+  const showAccumulation = useMultiStockMonitorStore((state) => state.showAccumulation);
+  const toggleAccumulation = useMultiStockMonitorStore((state) => state.toggleAccumulation);
   const addStock = useMultiStockMonitorStore((state) => state.addStock);
   const addStocks = useMultiStockMonitorStore((state) => state.addStocks);
   const removeStock = useMultiStockMonitorStore((state) => state.removeStock);
@@ -920,11 +997,15 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
 
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
-  const [latestAlert, setLatestAlert] = useState<MonitorTriggeredAlert | null>(null);
+  const [latestAlert, setLatestAlert] = useState<
+    MonitorTriggeredAlert | MonitorAccumulationAlert | null
+  >(null);
   const [activeAlertCount, setActiveAlertCount] = useState(0);
   const [activeAlertCodes, setActiveAlertCodes] = useState<ReadonlySet<string>>(new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsCode, setSettingsCode] = useState<string | null>(null);
+  /** 当前打开「准备买入」预案的盯盘代码；null 表示弹窗关闭（关闭即卸载，表单不串味） */
+  const [prepCode, setPrepCode] = useState<string | null>(null);
   const [gridWidth, setGridWidth] = useState(0);
   const activeKeysRef = useRef<Set<string>>(new Set());
   const t0Watchlist = useT0Store((state) => state.t0Watchlist);
@@ -955,6 +1036,8 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
       shouldRetryOnError: false,
     },
   );
+  // 主力吸筹：与个股中控台共用后端识别引擎与进程内缓存，单 SWR 批量取、单只失败静默降级。
+  const { byCode: accumulationByCode } = useMonitorAccumulation(codes, showAccumulation);
   // 持仓走全站统一的 useHoldingsOverview（与四价榜 / T+0 / 中控台同一份 SWR 快照）：
   // 下单或改阈值后各面板同步刷新，不再各自轮询造成口径分裂。
   const holdingsOverview = useHoldingsOverview(accountId);
@@ -976,6 +1059,39 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
     [liveMonitorLookup],
   );
 
+  /**
+   * 吸筹摘要：现价 / 动态收盘 / 固定收盘全部取盯盘页已在用的同源数据
+   * （useRealtimeQuotesBatch / getLiveMonitor / getStocks），不新开行情口径。
+   */
+  const accumulationInputs = useMemo(() => items.map((item) => ({
+    code: item.code,
+    analysis: accumulationByCode.get(item.code) ?? null,
+    currentPrice: quotes.get(item.code)?.price ?? null,
+    dynamicClose: liveForecastByCode.get(item.code)?.close ?? null,
+    fixedClose: scoreLookup?.items?.[item.code]?.prediction?.close ?? null,
+  })), [accumulationByCode, items, liveForecastByCode, quotes, scoreLookup]);
+
+  const accumulationSummaries = useMemo(
+    () => (showAccumulation ? buildMonitorAccumulationMap(accumulationInputs) : new Map<string, MonitorAccumulationSummary>()),
+    [accumulationInputs, showAccumulation],
+  );
+
+  /** 当前弹窗的买入预案：复用个股中控台同一份 buildAccumulationBuyPlan（含结构失效一票否决）。 */
+  const prepInput = prepCode
+    ? accumulationInputs.find((input) => input.code === prepCode)
+    : null;
+  const prepZone = prepCode ? accumulationSummaries.get(prepCode)?.zone : null;
+  const prepPlan: AccumulationBuyPlan | null = prepInput && prepZone
+    ? buildAccumulationBuyPlan({
+      zone: prepZone,
+      currentPrice: prepInput.currentPrice,
+      dynamicClose: prepInput.dynamicClose,
+      fixedClose: prepInput.fixedClose,
+      availableCash,
+      held: Boolean(holdingsByCode.get(prepInput.code)),
+    })
+    : null;
+
   useEffect(() => {
     if (positions.length > 0) {
       syncBuyPricesFromPositions(positions);
@@ -994,13 +1110,22 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
       });
     });
     const result = evaluateMonitorAlerts(items, quoteSnapshots, activeKeysRef.current);
-    activeKeysRef.current = result.activeKeys;
-    setActiveAlertCount(result.activeKeys.size);
+    // 吸筹预警并入同一套 activeKeys/newAlerts 契约与通知渠道，不另造一套弹窗逻辑。
+    const accumResult = showAccumulation
+      ? evaluateAccumulationAlerts(items, accumulationSummaries, activeKeysRef.current)
+      : { activeKeys: new Set<string>(), newAlerts: [] as MonitorAccumulationAlert[] };
+    const activeKeys = new Set<string>([...result.activeKeys, ...accumResult.activeKeys]);
+    activeKeysRef.current = activeKeys;
+    setActiveAlertCount(activeKeys.size);
     setActiveAlertCodes(new Set(
-      Array.from(result.activeKeys, (key) => key.split(':', 1)[0]).filter(Boolean),
+      Array.from(activeKeys, (key) => key.split(':', 1)[0]).filter(Boolean),
     ));
-    if (result.newAlerts.length === 0) return;
-    const first = result.newAlerts[0];
+    const newAlerts: Array<MonitorTriggeredAlert | MonitorAccumulationAlert> = [
+      ...result.newAlerts,
+      ...accumResult.newAlerts,
+    ];
+    if (newAlerts.length === 0) return;
+    const first = newAlerts[0];
     if (channels.message) {
       setLatestAlert(first);
     }
@@ -1014,7 +1139,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
     if (channels.desktop) {
       sendNotification(first.title, `${first.message}\n${first.advice}`);
     }
-  }, [channels, items, quotes]);
+  }, [accumulationSummaries, channels, items, quotes, showAccumulation]);
 
   useEffect(() => {
     const node = gridRef.current;
@@ -1336,6 +1461,21 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                   {layoutLocked ? <Lock className="h-3.5 w-3.5 sm:mr-1" /> : <Unlock className="h-3.5 w-3.5 sm:mr-1" />}
                   <span className="hidden whitespace-nowrap sm:inline">{layoutLocked ? uiText('auto.components.1655') : uiText('auto.components.2089')}</span>
                 </Button>
+                <Button
+                  size="sm"
+                  variant={showAccumulation ? 'primary' : 'secondary'}
+                  className="shrink-0"
+                  onClick={toggleAccumulation}
+                  aria-pressed={showAccumulation}
+                  aria-label="主力吸筹盯盘开关"
+                  title="开启后按盯盘个股批量读取主力吸筹区间（与个股中控台同源），卡片/矩阵显示状态并可打开准备买入预案；关闭则零请求"
+                  data-testid="monitor-accum-toggle"
+                >
+                  <TrendingUp className="h-3.5 w-3.5 sm:mr-1" />
+                  <span className="hidden whitespace-nowrap sm:inline">
+                    吸筹{showAccumulation && accumulationSummaries.size > 0 ? ` ${accumulationSummaries.size}` : ''}
+                  </span>
+                </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -1418,6 +1558,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                 groupMode={groupMode}
                 activeCodes={activeAlertCodes}
                 forecastOf={forecastOf}
+                accumulationByCode={showAccumulation ? accumulationSummaries : undefined}
                 onOpenConsole={openBoardConsole}
                 onRemove={removeStock}
                 onTogglePinned={togglePinned}
@@ -1456,6 +1597,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                         intradayForecast={intradayForecast}
                         scoreName={score?.name}
                         position={position}
+                        accumulation={accumulationSummaries.get(item.code) ?? null}
                         index={index}
                         total={orderedCardItems.length}
                         gridColumns={effectiveColumns}
@@ -1469,6 +1611,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                         onBuyPrice={handleBuyPrice}
                         onQuantity={handleQuantity}
                         onSyncCost={handleSyncCost}
+                        onPrepBuy={setPrepCode}
                       />
                       {/* 持仓条：数量/浮盈/今日 + 止损止盈状态 + 一键操作（加仓/减仓/止盈止损/卖出） */}
                       {holding ? (
@@ -1527,6 +1670,30 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
         focusCode={settingsCode}
         onClose={() => setSettingsOpen(false)}
       />
+
+      {/* 与个股中控台完全相同的「准备买入」闭环：预填模拟盘委托，必须手动确认才 createOrder */}
+      {prepCode && prepZone && prepPlan ? (
+        <AccumulationBuyPrepCard
+          open
+          onClose={() => setPrepCode(null)}
+          stockCode={prepCode}
+          stockName={
+            items.find((entry) => entry.code === prepCode)?.name
+            || scoreLookup?.items?.[prepCode]?.name
+            || quotes.get(prepCode)?.stockName
+            || prepCode
+          }
+          accountId={accountId}
+          positions={positions}
+          availableCash={availableCash}
+          plan={prepPlan}
+          quote={quotes.get(prepCode) ?? null}
+          onDone={(message) => {
+            setNotice(message);
+            void holdingsOverview.refresh();
+          }}
+        />
+      ) : null}
     </div>
   );
 };

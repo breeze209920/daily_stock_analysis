@@ -23,6 +23,7 @@ const {
   playBeepMock,
   sendNotificationMock,
   navigateMock,
+  accumRef,
 } = vi.hoisted(() => ({
   quotesRef: { value: new Map() },
   getStocksMock: vi.fn(),
@@ -32,6 +33,7 @@ const {
   playBeepMock: vi.fn(),
   sendNotificationMock: vi.fn(),
   navigateMock: vi.fn(),
+  accumRef: { value: new Map() },
 }));
 
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -71,6 +73,15 @@ vi.mock('../../../api/sim', () => ({
   },
 }));
 
+// 吸筹批量取数在单测里走可控 mock：与个股中控台同源的后端链路不在 jsdom 里真实发请求
+vi.mock('../../../hooks/useMonitorAccumulation', () => ({
+  useMonitorAccumulation: () => ({
+    byCode: accumRef.value,
+    isLoading: false,
+    hasAny: accumRef.value.size > 0,
+  }),
+}));
+
 vi.mock('../../StockAutocomplete', () => ({
   StockAutocomplete: ({
     value,
@@ -95,6 +106,28 @@ vi.mock('../../StockAutocomplete', () => ({
 vi.mock('../CompactKronosChart', () => ({
   CompactKronosChart: ({ stockCode }: { stockCode: string }) => (
     <div data-testid={`mock-kronos-chart-${stockCode}`}>chart-{stockCode}</div>
+  ),
+}));
+
+// 预案弹窗只验证「复用同一组件 + 预填价位」接线，下单台本身有独立测试
+vi.mock('../../holdings/AccumulationBuyPrepCard', () => ({
+  AccumulationBuyPrepCard: ({
+    stockCode,
+    plan,
+    onClose,
+  }: {
+    stockCode: string;
+    plan: { entryPrice: number; watchLow: number };
+    onClose: () => void;
+  }) => (
+    <div
+      data-testid="mock-accum-prep-card"
+      data-code={stockCode}
+      data-entry={plan?.entryPrice}
+      data-low={plan?.watchLow}
+    >
+      <button type="button" onClick={onClose}>关闭预案</button>
+    </div>
   ),
 }));
 
@@ -140,6 +173,7 @@ beforeEach(() => {
     sortDirection: 'desc',
     groupMode: 'none',
     notificationChannels: { ...DEFAULT_MONITOR_CHANNELS },
+    showAccumulation: true,
   });
   useT0Store.setState({
     t0Watchlist: [],
@@ -149,6 +183,7 @@ beforeEach(() => {
     consoleNavSeq: 0,
   });
   quotesRef.value = new Map(CODES.map((code, index) => [code, quoteFor(code, index)]));
+  accumRef.value = new Map();
   getStocksMock.mockResolvedValue({
     items: Object.fromEntries(
       CODES.map((code) => [
@@ -585,5 +620,89 @@ describe('MultiStockMonitorPanel', () => {
     // 长文案统一用 truncate + tooltip，而不是折行
     expect(footer?.firstElementChild?.className).toContain('truncate');
     expect(footer?.firstElementChild?.textContent?.trim().length).toBeGreaterThan(0);
+  });
+
+  describe('主力吸筹 × Kronos 盯盘对齐', () => {
+    const activeZone = (overrides: Record<string, unknown> = {}) => ({
+      startDate: '2026-11-02',
+      endDate: '2026-11-10',
+      grade: 'strong',
+      durationDays: 7,
+      priceLow: 9.9,
+      priceHigh: 11.2,
+      status: 'active',
+      verification: { forwardBars: 5, verdict: 'pending', breakout: false },
+      ...overrides,
+    });
+    const analysis = (code: string, zones: unknown[] = [activeZone()]) => ({
+      stockCode: code,
+      generatedAt: '2026-11-10T15:00:00+08:00',
+      barsUsed: 320,
+      dataQuality: 'ok',
+      zones,
+      activeZone: zones.find((zone) => (zone as { status?: string }).status === 'active') ?? null,
+      earlySignal: null,
+      stats: { zones: zones.length, closed: 0, validated: 0, failed: 0 },
+    });
+
+    it('卡片显示同源吸筹条，准备买入复用个股中控台预案（现价预填）', async () => {
+      accumRef.value = new Map([['600000', analysis('600000')]]);
+      useMultiStockMonitorStore.getState().addStock('600000', '股票00');
+      renderPanel();
+
+      const strip = await screen.findByTestId('monitor-accum-strip-600000');
+      expect(strip.getAttribute('data-accum-status')).toBe('active');
+      expect(strip.getAttribute('data-accum-position')).toBe('inside');
+      expect(strip.textContent).toContain('吸筹·进行中(强)');
+      expect(strip.textContent).toContain('9.90–11.20');
+      expect(strip.textContent).toContain('可留意准备买入');
+      // 口径说明与四价动态预测一致（tooltip 内容）
+      expect(strip.getAttribute('data-tooltip')).toContain('落在吸筹区间内');
+
+      fireEvent.click(screen.getByTestId('monitor-accum-prep-600000'));
+      const prep = await screen.findByTestId('mock-accum-prep-card');
+      expect(prep.getAttribute('data-code')).toBe('600000');
+      expect(prep.getAttribute('data-entry')).toBe('10'); // quoteFor(600000,0).price
+      expect(prep.getAttribute('data-low')).toBe('9.9');
+      // 点按钮不应触发卡片跳转中控台（事件已 stopPropagation）
+      expect(navigateMock).not.toHaveBeenCalled();
+    });
+
+    it('现价跌破吸筹下沿：结构失效，不显示准备买入', async () => {
+      accumRef.value = new Map([['600000', analysis('600000', [activeZone({ priceLow: 12, priceHigh: 13 })])]]);
+      useMultiStockMonitorStore.getState().addStock('600000', '股票00');
+      renderPanel();
+
+      const strip = await screen.findByTestId('monitor-accum-strip-600000');
+      expect(strip.getAttribute('data-accum-position')).toBe('below');
+      expect(strip.textContent).toContain('结构失效');
+      expect(screen.queryByTestId('monitor-accum-prep-600000')).not.toBeInTheDocument();
+    });
+
+    it('关闭吸筹开关后卡片与取数全部停用', async () => {
+      accumRef.value = new Map([['600000', analysis('600000')]]);
+      useMultiStockMonitorStore.setState({ showAccumulation: false });
+      useMultiStockMonitorStore.getState().addStock('600000', '股票00');
+      renderPanel();
+
+      await screen.findByTestId('monitor-card-600000');
+      expect(screen.queryByTestId('monitor-accum-strip-600000')).not.toBeInTheDocument();
+      const toggle = screen.getByTestId('monitor-accum-toggle');
+      expect(toggle.getAttribute('aria-pressed')).toBe('false');
+      fireEvent.click(toggle);
+      expect(useMultiStockMonitorStore.getState().showAccumulation).toBe(true);
+      expect(await screen.findByTestId('monitor-accum-strip-600000')).toBeInTheDocument();
+    });
+
+    it('矩阵视图与卡片同口径显示吸筹列，无吸筹数据时布局不变', async () => {
+      accumRef.value = new Map([['600000', analysis('600000')]]);
+      useMultiStockMonitorStore.setState({ viewMode: 'matrix' });
+      useMultiStockMonitorStore.getState().addStocks(['600000', '600001']);
+      renderPanel();
+
+      expect(await screen.findByTestId('monitor-matrix-accum-600000')).toHaveTextContent('吸筹·进行中(强)');
+      expect(screen.getByText('吸筹')).toBeInTheDocument();
+      expect(screen.queryByTestId('monitor-matrix-accum-600001')).not.toBeInTheDocument();
+    });
   });
 });

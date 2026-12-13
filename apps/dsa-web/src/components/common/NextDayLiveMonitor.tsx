@@ -8,7 +8,7 @@
  * 只有「预测目标日 == 实时行情所属交易日」时，后端才给出偏差与区间对照；
  * 其余情况并列展示 + 口径提示，绝不拿明天的预测去比今天的实时价。
  */
-import React, { useEffect } from 'react';
+import React from 'react';
 import useSWR from 'swr';
 import { Activity, ArrowDownRight, ArrowUpRight, Minus, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
@@ -20,9 +20,6 @@ import {
 import { klineApi } from '../../api/kline';
 import { IntradayBandChart } from './IntradayBandChart';
 import { Tooltip } from './Tooltip';
-import { CrawlerSpiderPanel } from './CrawlerSpiderPanel';
-import { SpiderFourPriceLink } from './SpiderFourPriceLink';
-import { useCrawlerStore } from '../../stores/crawlerStore';
 import { uiText } from '../../i18n/translate';
 import { describeOhlcIssues, normalizeOhlc } from '../../utils/predictionOhlc';
 
@@ -38,6 +35,17 @@ interface NextDayLiveMonitorProps {
   className?: string;
   /** 中控台紧凑模式：保留实时高/低/最新与动态四价，隐藏长曲线和说明脚注。 */
   compact?: boolean;
+  /**
+   * 主力吸筹上下文（可选）：由个股中控台把当前吸筹区间传进来，
+   * 在「四价动态预测」格内加一行「动态收盘 vs 吸筹区间」的位置判定，
+   * 让用户在看动态四价的同时知道是否处于吸筹窗口。不传则完全不改变现有布局。
+   */
+  accumulationContext?: {
+    low: number;
+    high: number;
+    grade?: string;
+    active?: boolean;
+  } | null;
 }
 
 /**
@@ -159,15 +167,10 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
   referencePrediction,
   className = '',
   compact = false,
+  accumulationContext,
 }) => {
   // 没有标的代码就没有可刷新的对象：直接不渲染，避免留一条「时段未知」的空壳。
   const enabled = Boolean(stockCode);
-  const setActiveCrawlerStock = useCrawlerStore((state) => state.setActiveStock);
-  useEffect(() => {
-    if (!stockCode) return;
-    setActiveCrawlerStock(String(stockCode));
-    return () => setActiveCrawlerStock(null);
-  }, [setActiveCrawlerStock, stockCode]);
   // 对照值换了就必须重取：否则卡片换成另一组固定预测后，偏差仍按旧的那组算。
   const referenceKey = referencePrediction
     ? [
@@ -557,6 +560,38 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 </Tooltip>
               ) : null}
             </div>
+            {/* 四价动态预测 × 主力吸筹：把「动态收盘落点」与吸筹区间对照成一句人话，
+                只加一行、不复制数据；没有吸筹区间时完全不渲染。 */}
+            {accumulationContext && accumulationContext.high > 0 && accumulationContext.low > 0 ? (
+              (() => {
+                const dynClose = asNumber(dynOhlc.close);
+                const inZone = dynClose != null && dynClose >= accumulationContext.low && dynClose <= accumulationContext.high;
+                const above = dynClose != null && dynClose > accumulationContext.high;
+                const tone = inZone ? 'text-fuchsia-400' : above ? 'text-danger' : 'text-muted-text';
+                const verdict = dynClose == null
+                  ? '暂无动态收盘，待盘中预测'
+                  : inZone
+                    ? '动态收盘落在吸筹区间内 · 可留意准备买入'
+                    : above
+                      ? '动态收盘已上破吸筹区间 · 不追高'
+                      : '动态收盘在吸筹区间下方 · 结构偏弱';
+                return (
+                  <div
+                    data-testid="next-day-live-accum-context"
+                    className="mt-1 rounded border border-fuchsia-500/25 bg-fuchsia-500/[0.06] px-1.5 py-0.5 text-[9px] leading-snug"
+                  >
+                    <span className="font-bold text-fuchsia-400">主力吸筹</span>
+                    <span className="ml-1 font-mono text-muted-text">
+                      {formatPrice(accumulationContext.low)}–{formatPrice(accumulationContext.high)}
+                    </span>
+                    {accumulationContext.grade ? (
+                      <span className="ml-1 text-muted-text">强度 {accumulationContext.grade}</span>
+                    ) : null}
+                    <span className={`ml-1 font-semibold ${tone}`}>{verdict}</span>
+                  </div>
+                );
+              })()
+            ) : null}
             {dynProgress !== null ? (
               <div
                 data-testid="next-day-live-progress"
@@ -671,33 +706,6 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 ) : null}
               </div>
             ) : null}
-            <CrawlerSpiderPanel stockCode={stockCode} />
-            {monitor?.crawl4ai?.unattended?.available ? (
-              <div
-                data-testid="unattended-analysis-flow"
-                className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded border border-emerald-500/20 bg-emerald-500/5 px-1.5 py-1 text-[8px] text-muted-text"
-              >
-                <span className="font-sans font-semibold text-emerald-600 dark:text-emerald-400">
-                  {uiText('auto.components.362')}
-                </span>
-                <span>{uiText('auto.components.194')} {monitor.crawl4ai.unattended.coverage.pct ?? 0}%</span>
-                {monitor.crawl4ai.unattended.analysis?.overall?.score != null ? (
-                  <span className="font-mono">
-                    {uiText('auto.components.363')} {Number(monitor.crawl4ai.unattended.analysis.overall.score).toFixed(1)}
-                  </span>
-                ) : null}
-                {monitor.crawl4ai.unattended.analysis?.recommendation?.label ? (
-                  <span>{monitor.crawl4ai.unattended.analysis.recommendation.label}</span>
-                ) : null}
-                <span className="ml-auto font-mono">
-                  {Object.values(monitor.crawl4ai.unattended.dimensions)
-                    .filter((item) => item.available)
-                    .length}
-                  /{Object.keys(monitor.crawl4ai.unattended.dimensions).length} {uiText('auto.components.364')}
-                </span>
-              </div>
-            ) : null}
-            <SpiderFourPriceLink stockCode={stockCode} />
             {/* 固定预测：只留这一行对照（不逐格平行摆放），并说明它当天不再变 */}
             <div
               data-testid="next-day-live-fixed-refs"

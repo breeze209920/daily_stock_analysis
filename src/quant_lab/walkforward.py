@@ -51,6 +51,7 @@ def run_walkforward(
     weights: Optional[Mapping[str, Any]] = None,
     price_limit_pct: Optional[float] = None,
     learning_rate: float = 0.35,
+    direction_mode: str = "on",
 ) -> Dict[str, Any]:
     """执行滚动前推验证并返回汇总（不落盘、不改权重）。"""
     total_bars = len(frame) if frame is not None else 0
@@ -82,12 +83,16 @@ def run_walkforward(
             code=code,
             weights=before_weights,
             price_limit_pct=price_limit_pct,
+            direction_mode=direction_mode,
         )
         if not prediction.get("available"):
             continue
 
         predicted = dict(prediction["forecast"])
         predicted["prev_close"] = prediction.get("prev_close")
+        # 方向优先走独立信号层；naive 基线不带 direction，等价于「恒定看跌」，
+        # 与 summary.direction_diagnostics 的基线口径一致。
+        predicted["direction"] = prediction.get("direction")
         actual = _bar_dict(actual_row)
         verify = verify_forecast(predicted, actual)
         naive_verify = verify_forecast(_naive_forecast(frame.iloc[index]), actual)
@@ -111,6 +116,7 @@ def run_walkforward(
                 "dimensions": prediction["strength"].get("dimensions"),
             },
             "signal_action": (prediction.get("signal") or {}).get("action"),
+            "direction": prediction.get("direction"),
         }
         records.append(record)
         verifications.append(verify)
@@ -136,7 +142,8 @@ def run_walkforward(
 
     proposal = propose_weights(samples, before_weights, learning_rate=learning_rate)
     latest = forecast_next(
-        frame, code=code, weights=before_weights, price_limit_pct=price_limit_pct
+        frame, code=code, weights=before_weights, price_limit_pct=price_limit_pct,
+        direction_mode=direction_mode,
     )
 
     return {

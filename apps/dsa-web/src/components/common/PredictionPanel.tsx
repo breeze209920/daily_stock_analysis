@@ -30,6 +30,10 @@ import { normalizeKLineBars } from '../../utils/klineNormalize';
 import { sendNotification } from '../../utils/notificationUtils';
 import { playBeep } from '../../utils/beep';
 import { getCapitalAccumulation, type CapitalAccumulationAnalysis } from '../../api/capitalAccumulation';
+import { simApi } from '../../api/sim';
+import type { SimPosition } from '../../types/sim';
+import { AccumulationBuyPrepCard } from '../holdings/AccumulationBuyPrepCard';
+import { buildAccumulationBuyPlan, pickActionableZone } from '../../utils/accumulationBuyPlan';
 import { getTodayInShanghai } from '../../utils/format';
 import { loadForecastCache, saveForecastCache } from '../../utils/forecastCache';
 import { alignPredictedPathToProjection } from '../../utils/nextDayProjection';
@@ -338,17 +342,18 @@ const TIER_META: Record<string, { label: string; className: string }> = {
   fallback: { label: '兜底', className: 'bg-gray-500/10 text-gray-500 border-gray-500/25' },
 };
 
-/** 数据性质标识：实时（绿色脉动点）/ 预测（紫色点） */
-const DataTag: React.FC<{ kind: 'realtime' | 'forecast'; className?: string }> = ({ kind, className = '' }) => (
+/** 数据性质标识：实时（绿色脉动点）/ 预测（紫色点）。
+ *  short 用于四列窄指标卡：只保留首字「实」，避免「实时」二字把标签挤出卡片外。 */
+const DataTag: React.FC<{ kind: 'realtime' | 'forecast'; className?: string; short?: boolean }> = ({ kind, className = '', short = false }) => (
   <span
-    className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-bold leading-none ${
+    className={`inline-flex shrink-0 items-center gap-1 rounded-full border py-px text-[10px] font-bold leading-none ${
       kind === 'realtime'
         ? 'border-success/25 bg-success/10 text-success'
         : 'border-forecast/25 bg-forecast/10 text-forecast'
-    } ${className}`}
+    } ${short ? 'px-1' : 'px-1.5'} ${className}`}
   >
     <span className={`h-1 w-1 rounded-full ${kind === 'realtime' ? 'animate-pulse bg-success' : 'bg-forecast'}`} />
-    {kind === 'realtime' ? uiText('auto.components.407') : uiText('auto.components.110')}
+    {short && kind === 'realtime' ? '实' : kind === 'realtime' ? uiText('auto.components.407') : uiText('auto.components.110')}
   </span>
 );
 
@@ -407,10 +412,10 @@ const QuantSignalMatrix: React.FC<{ data: KLineData[] | null }> = React.memo(({ 
   }
 
   const renderSignal = (name: string, val: string, signal: string, colorCls: string) => (
-    <div className="flex flex-col items-center justify-center rounded-lg border bg-card/30 px-2 py-1.5 transition-all hover:bg-card/60">
-      <span className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-text">
-        <span>{name}</span>
-        <DataTag kind="realtime" />
+    <div className="flex min-w-0 flex-col items-center justify-center rounded-lg border bg-card/30 px-1.5 py-1.5 transition-all hover:bg-card/60">
+      <span className="mb-1 inline-flex max-w-full items-center justify-center gap-0.5 text-[10px] font-medium uppercase tracking-normal text-muted-text">
+        <span className="min-w-0 truncate">{name}</span>
+        <DataTag kind="realtime" short />
       </span>
       <span className="mb-1.5 font-mono text-sm font-bold text-foreground">{val}</span>
       <span className={`rounded-full border px-2 py-0.5 text-[10px] ${colorCls}`}>
@@ -564,6 +569,32 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     const timer = window.setTimeout(() => setAccumToast(null), 8000);
     return () => window.clearTimeout(timer);
   }, [accumToast]);
+
+  // ── 主力吸筹「准备买入」预案：从吸筹区间 + 四价动态预测收敛成一份可确认的下单预案 ──
+  // 账户与持仓共用交易台的 SWR key，避免再建一套账户状态；失败时静默降级为「账户未就绪」。
+  const [buyPrepOpen, setBuyPrepOpen] = useState(false);
+  const [buyPrepDone, setBuyPrepDone] = useState<string | null>(null);
+  useEffect(() => {
+    if (!buyPrepDone) return;
+    const timer = window.setTimeout(() => setBuyPrepDone(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [buyPrepDone]);
+  // 只有用户点开「准备买入」才取账户/持仓：避免每个个股详情页都多发两个请求，
+  // 也让未使用模拟盘的用户完全不感知该链路（失败不触发全局告警）。
+  const { data: simAccount } = useSWR(buyPrepOpen ? 'sim-account' : null, () => simApi.getAccount(), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  });
+  const accountId = simAccount?.id ?? null;
+  const { data: simPositionsRaw } = useSWR(
+    buyPrepOpen && accountId ? ['sim-positions', accountId] : null,
+    () => simApi.listPositions(accountId as number),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
+  const simPositions: SimPosition[] = React.useMemo(
+    () => (Array.isArray(simPositionsRaw) ? simPositionsRaw : []),
+    [simPositionsRaw],
+  );
 
   const { notificationsEnabled } = useUIStore();
   const { isT0: isTrackedT0, toggleT0 } = useT0Store();
@@ -1491,6 +1522,31 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   
   const displayHistoricalData = baseHistoricalData;
 
+  // 主力吸筹买入预案：区间来自吸筹识别，现价来自实时行情，动态收盘取四价动态预测摘要。
+  // 用 useMemo 稳定引用，避免每次行情刷新都让确认弹窗重建表单。
+  const accumZone = React.useMemo(
+    () => pickActionableZone(accumulation?.zones),
+    [accumulation?.zones],
+  );
+  const heldInSim = React.useMemo(
+    () => simPositions.some((p) => String(p.symbol).toUpperCase() === String(stockCode).toUpperCase()),
+    [simPositions, stockCode],
+  );
+  const buyPlan = React.useMemo(() => {
+    if (!accumZone) return null;
+    const dynamicClose = (summary as any)?.dynamicForecast?.ohlc?.close
+      ?? (summary as any)?.dynamic_forecast?.ohlc?.close
+      ?? null;
+    return buildAccumulationBuyPlan({
+      zone: accumZone,
+      currentPrice: realtimeQuote?.price,
+      dynamicClose,
+      fixedClose: (summary as any)?.nextDayClose ?? (summary as any)?.predFinalClose ?? null,
+      availableCash: simAccount?.cashAvailable ?? 0,
+      held: heldInSim,
+    });
+  }, [accumZone, realtimeQuote?.price, summary, simAccount?.cashAvailable, heldInSim]);
+
   // 分时做T信号：仅在分时周期计算，随行情刷新实时重算（<3s 内更新）
   const t0Signals = React.useMemo(() => {
     if (selectedPeriod !== '1min' || !displayHistoricalData || displayHistoricalData.length === 0) return [];
@@ -1868,7 +1924,28 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 潜在空间参考 {accumulation.activeZone.outlook.targetPriceLow.toFixed(2)}–{accumulation.activeZone.outlook.targetPriceHigh?.toFixed(2)}
               </span>
             )}
-            <span className="ml-auto shrink-0 text-muted-text/70">量价代理口径</span>
+            {/* 直观提醒 + 准备买入闭环：结构失效才禁用；「账户未就绪/资金为 0」不挡按钮，
+                否则按需加载账户后会形成「按钮不出现 → 无法触发加载」的死锁。 */}
+            {buyPlan && !buyPlan.structureInvalid ? (
+              <button
+                type="button"
+                data-testid="accum-buy-prep-open"
+                onClick={() => setBuyPrepOpen(true)}
+                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-fuchsia-500/40 bg-fuchsia-500/10 px-2 py-0.5 font-bold text-fuchsia-400 transition-colors hover:bg-fuchsia-500/20"
+                title="把吸筹关注价预填到模拟盘，手动确认后才提交委托；不会自动下单"
+              >
+                <Target className="h-3 w-3" />
+                准备买入 {buyPlan.entryPrice.toFixed(2)}
+              </button>
+            ) : buyPlan?.structureInvalid ? (
+              <Tooltip content={buyPlan.unavailableReason ?? '现价跌破吸筹下沿，结构失效'}>
+                <span className="ml-auto shrink-0 rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-muted-text">
+                  结构失效·暂不可买入
+                </span>
+              </Tooltip>
+            ) : (
+              <span className="ml-auto shrink-0 text-muted-text/70">量价代理口径</span>
+            )}
           </div>
         )}
 
@@ -1968,12 +2045,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         ? { label: '趋势看空', cls: 'text-green-500', icon: <TrendingDown className="h-4 w-4" /> }
         : { label: '区间震荡', cls: 'text-gray-400', icon: <Info className="h-4 w-4" /> };
     return (
-      <div className="flex h-full min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 px-2 py-1.5">
-        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-text">
-          <span>{`长线方向（${params.predLen}日）`}</span>
+      <div className="flex h-full min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 px-2.5 py-1.5">
+        <div className="mb-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10px] font-medium tracking-normal text-muted-text">
+          <span className="min-w-0 whitespace-nowrap">{`长线方向（${params.predLen}日）`}</span>
           <DataTag kind="forecast" />
         </div>
-        <div className={`inline-flex items-center gap-1.5 text-base font-bold ${dirMap.cls}`}>
+        <div className={`inline-flex items-center gap-1 whitespace-nowrap text-sm font-bold ${dirMap.cls}`}>
           {dirMap.icon}
           <span>{dirMap.label}</span>
         </div>
@@ -2519,6 +2596,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                       ? 'Kronos 模型'
                       : undefined
                 }
+                accumulationContext={accumZone ? {
+                  low: accumZone.priceLow,
+                  high: accumZone.priceHigh,
+                  grade: ACCUM_GRADE_LABELS[accumZone.grade] ?? '',
+                  active: accumZone.status === 'active',
+                } : null}
                 compact
               />
             ) : null}
@@ -2752,6 +2835,22 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         </div>
       )}
 
+      {/* 主力吸筹「准备买入」弹窗：按需挂载，每次打开都是一份新的预案表单。 */}
+      {buyPrepOpen && buyPlan ? (
+        <AccumulationBuyPrepCard
+          open
+          onClose={() => setBuyPrepOpen(false)}
+          stockCode={stockCode}
+          stockName={stockName || data?.stockName || initialData?.stock_name || stockCode}
+          accountId={accountId}
+          positions={simPositions}
+          availableCash={simAccount?.cashAvailable ?? 0}
+          plan={buyPlan}
+          quote={realtimeQuote}
+          onDone={(message) => setBuyPrepDone(message)}
+        />
+      ) : null}
+
       {/* ── 技术指标与预测解析指南面板 ────────────────────────────── */}
       <PredictionGuidePanel />
 
@@ -2784,6 +2883,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           {uiText('auto.components.507')}
         </p>
       </div>
+
+      {buyPrepDone ? (
+        <div className="fixed bottom-4 left-1/2 z-[120] -translate-x-1/2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-400 shadow-lg">
+          {buyPrepDone}
+        </div>
+      ) : null}
     </div>
   );
 };

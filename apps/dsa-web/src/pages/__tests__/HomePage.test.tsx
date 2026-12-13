@@ -54,6 +54,20 @@ vi.mock('react-router-dom', async () => {
   };
 });
 
+// 首页大屏的路由中枢会批量探测真实端点；整页集成测试必须断开，
+// 否则 jsdom 里 axios 会发真实请求把用例拖挂（与大屏单测同一处理）。
+vi.mock('../../components/home/useHubRouteStatus', () => ({
+  useHubRouteStatus: () => ({
+    statuses: {},
+    latencyMs: {},
+    summary: { total: 0, probed: 0, online: 0, degraded: 0, offline: 0, ratio: 0, hasResult: false },
+    checkedAt: null,
+    loading: false,
+    refresh: vi.fn(),
+    staticMode: false,
+  }),
+}));
+
 vi.mock('../../api/history', () => ({
   historyApi: {
     getList: vi.fn(),

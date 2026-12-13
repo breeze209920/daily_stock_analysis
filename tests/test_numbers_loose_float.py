@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """src/utils/numbers.py loose_float 的等价性与边界测试。
 
-该函数收敛自 crawler/market_force_map/prediction_deviation_guard/next_day_fusion
-四个模块内字节级相同的私有 _num 副本，本文件锁定其行为契约，
+该函数收敛自 market_force_map/prediction_deviation_guard/next_day_fusion
+等模块内字节级相同的私有 _num 副本，本文件锁定其行为契约，
 尤其锁定「只挡 NaN、保留 Inf」这一与 optional_float 的关键差异。
 """
 import math

@@ -25,7 +25,7 @@ import { uiText } from '../../i18n/translate';
 export const WeightTrendLogFloatingWidget: React.FC = () => {
   const navigate = useNavigate();
   const dragControls = useDragControls();
-  // 蜘蛛 / 助手浮标关闭时右移补位
+  // 助手浮标关闭时右移补位
   const mobileDockRight = useMobileDockRightClass('weight');
 
   const [isOpen, setIsOpen] = useState(false);

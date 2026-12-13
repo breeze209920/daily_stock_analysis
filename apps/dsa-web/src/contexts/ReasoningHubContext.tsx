@@ -3,7 +3,6 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 
 import { dashboardApi, type DashboardCapabilities } from '../api/dashboard';
 import { weatherApi, type MarketWeather } from '../api/weather';
-import { normalizeOhlcBars, type OhlcBar } from '../types/ohlc';
 import { wsClient, type WSConnectionStatus } from '../utils/wsClient';
 
 /**
@@ -12,12 +11,10 @@ import { wsClient, type WSConnectionStatus } from '../utils/wsClient';
  * 约定：
  * - 全应用只保留一条 WebSocket（复用 ``wsClient``），这里只做协议握手、状态聚合与数据归一；
  * - 握手：连接建立后发 ``hello``，收到 ``hello_ack`` 才算真正在线；
- * - 数据源：``weather``（后端按订阅周期推送）、``crawler_ohlc``（蜘蛛爬虫 OHLC 产物）；
- * - 所有行情帧统一收敛为 ``OhlcBar``（见 ``types/ohlc.ts``），下游只消费标准字段。
+ * - 数据源：``weather``（后端按订阅周期推送）。
  */
 
 export type HubStatus = 'connecting' | 'handshaking' | 'online' | 'offline';
-export type SpiderStage = 'idle' | 'running' | 'ready' | 'error';
 
 export interface HubEvent {
   id: number;
@@ -30,13 +27,10 @@ export interface ReasoningHubState {
   status: HubStatus;
   handshakeOk: boolean;
   lastMessageAt: number | null;
-  /** 服务端下发的模块开关（天气 / 爬虫 / 周报 / 四价预测）。 */
+  /** 服务端下发的模块开关（天气 / 周报 / 四价预测）。 */
   capabilities: DashboardCapabilities | null;
   weather: MarketWeather | null;
   weatherAt: number | null;
-  spiderStage: SpiderStage;
-  crawlerCode: string;
-  crawlerOhlc: OhlcBar[];
   events: HubEvent[];
 }
 
@@ -68,9 +62,6 @@ export function ReasoningHubProvider({ children }: { children: React.ReactNode }
     capabilities: null,
     weather: null,
     weatherAt: null,
-    spiderStage: 'idle',
-    crawlerCode: '',
-    crawlerOhlc: [],
     events: [],
   });
   const eventSeq = useRef(0);
@@ -153,8 +144,8 @@ export function ReasoningHubProvider({ children }: { children: React.ReactNode }
           client: 'dsa-web',
           protocol: 1,
           modules: capsRef.current?.weatherEnabled === false
-            ? ['dashboard', 'crawler']
-            : ['dashboard', 'weather', 'crawler'],
+            ? ['dashboard']
+            : ['dashboard', 'weather'],
         });
         // 天气停用时不再订阅，服务端也就不会产生推送任务
         if (capsRef.current?.weatherEnabled !== false) {
@@ -192,35 +183,6 @@ export function ReasoningHubProvider({ children }: { children: React.ReactNode }
           }));
         }
         return;
-      }
-      if (type === 'crawler_subscribed') {
-        const code = String(raw.code ?? '');
-        setState((prev) => ({
-          ...prev,
-          spiderStage: 'running',
-          crawlerCode: code || prev.crawlerCode,
-          lastMessageAt: Date.now(),
-        }));
-        return;
-      }
-      if (type === 'crawler_ohlc') {
-        const bars = normalizeOhlcBars(raw.data?.bars);
-        const code = String(raw.code ?? '');
-        setState((prev) => ({
-          ...prev,
-          spiderStage: 'ready',
-          crawlerCode: code || prev.crawlerCode,
-          crawlerOhlc: bars.length > 0 ? bars : prev.crawlerOhlc,
-          lastMessageAt: Date.now(),
-        }));
-        return;
-      }
-      if (type === 'crawler_error') {
-        setState((prev) => ({
-          ...prev,
-          spiderStage: 'error',
-          lastMessageAt: Date.now(),
-        }));
       }
     });
     return unsubscribe;

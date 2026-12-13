@@ -29,6 +29,11 @@ export interface ForecastAccuracySummaryProps {
   icon?: React.ReactNode;
   /** 无任何指标时的占位文案。 */
   emptyText?: React.ReactNode;
+  /**
+   * 结果报告主结论槽：放在统计数字之前，用高对比区块凸出显示。
+   * 只在调用方确实有「可下的结论」时传入；其他面板不传则外观完全不变。
+   */
+  headline?: React.ReactNode;
   layout?: 'grid' | 'inline';
   columns?: 2 | 3;
   className?: string;
@@ -57,13 +62,19 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
   title,
   icon,
   emptyText,
+  headline,
   layout = 'grid',
   columns = 3,
   className,
   testId,
 }) => {
   const visibleGrades = (grades ?? []).filter((grade) => grade.count > 0);
-  const hasAny = items.length > 0 || visibleGrades.length > 0 || Boolean(extras);
+  const hasAny = items.length > 0 || visibleGrades.length > 0 || Boolean(extras) || Boolean(headline);
+  const headlineNode = headline ? (
+    <div className="rounded-md border border-primary/25 bg-primary/[0.04] px-2 py-1.5">
+      {headline}
+    </div>
+  ) : null;
 
   if (!hasAny) {
     if (!emptyText) return null;
@@ -84,6 +95,7 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
         data-testid={testId}
         className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text', className)}
       >
+        {headlineNode ? <div className="w-full">{headlineNode}</div> : null}
         {items.map((item) => (
           <span key={item.key} className="inline-flex items-baseline gap-1 whitespace-nowrap">
             <span>{item.label}</span>
@@ -120,6 +132,7 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
           {title}
         </div>
       ) : null}
+      {headlineNode ? <div className="mb-1.5">{headlineNode}</div> : null}
       {items.length > 0 ? (
         <div
           className={cn(

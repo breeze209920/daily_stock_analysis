@@ -20,12 +20,11 @@ import { openFloatingWidget, type FloatingWidgetSlot } from '../../utils/floatin
 
 type Translate = ReturnType<typeof useUiLanguage>['t'];
 
-/** 移动端「更多」菜单里的四个浮标入口：底部浮动行已移除，入口统一收在这里。 */
+/** 移动端「更多」菜单里的浮标入口：底部浮动行已移除，入口统一收在这里。 */
 const FLOATING_MENU_ENTRIES: Array<{
   slot: FloatingWidgetSlot;
-  labelKey: 'home.moreSpider' | 'home.moreToday' | 'home.moreRobot' | 'home.moreWeight';
+  labelKey: 'home.moreToday' | 'home.moreRobot' | 'home.moreWeight';
 }> = [
-  { slot: 'spider', labelKey: 'home.moreSpider' },
   { slot: 'today', labelKey: 'home.moreToday' },
   { slot: 'robot', labelKey: 'home.moreRobot' },
   { slot: 'weight', labelKey: 'home.moreWeight' },

@@ -706,4 +706,38 @@ describe('NextDayLiveMonitor', () => {
     const block = await screen.findByTestId('next-day-live-four-price');
     expect(block).toHaveTextContent('--');
   });
+
+  it('传入吸筹上下文时在四价块内给一行「动态收盘 vs 吸筹区间」判定', async () => {
+    liveMock.mockResolvedValue({ items: [item({}, '600018')], missing: [], fetchedAt: null });
+
+    render(
+      <NextDayLiveMonitor
+        stockCode="600018"
+        accumulationContext={{ low: 7.40, high: 7.55, grade: '中', active: true }}
+      />,
+    );
+
+    const line = await screen.findByTestId('next-day-live-accum-context');
+    expect(line).toHaveTextContent('7.40–7.55');
+    expect(line).toHaveTextContent('强度 中');
+    // 用例里动态收盘为 7.48，落在区间内
+    expect(line).toHaveTextContent('落在吸筹区间内');
+  });
+
+  it('动态收盘上破吸筹区间时提示不追高，不传上下文时整行不渲染', async () => {
+    liveMock.mockResolvedValue({ items: [item({}, '600019')], missing: [], fetchedAt: null });
+    const { rerender } = render(<NextDayLiveMonitor stockCode="600019" />);
+    await screen.findByTestId('next-day-live-four-price');
+    expect(screen.queryByTestId('next-day-live-accum-context')).toBeNull();
+
+    rerender(
+      <NextDayLiveMonitor
+        stockCode="600019"
+        accumulationContext={{ low: 7.00, high: 7.40 }}
+      />,
+    );
+    const line = await screen.findByTestId('next-day-live-accum-context');
+    expect(line).toHaveTextContent('已上破吸筹区间');
+    expect(line).toHaveTextContent('不追高');
+  });
 });

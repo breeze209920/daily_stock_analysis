@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { JiayiRoeCell, JiayiScoreCard, JiayiPredictionLine } from '../JiayiScoreCard';
+import { JiayiRoeCell, JiayiScoreCard, JiayiPredictionLine, fourPricesEqual } from '../JiayiScoreCard';
 import type { JiayiPrediction, JiayiScoreItem } from '../../../api/jiayiScore';
 
 const item: JiayiScoreItem = {
@@ -495,5 +495,32 @@ describe('JiayiScoreCard Kronos 四价对照行', () => {
 
     expect(screen.queryByTestId('jiayi-kronos-compare')).not.toBeInTheDocument();
     expect(screen.getAllByText('Kronos 面板')).toHaveLength(1);
+  });
+
+  it('公共池四价与详情页同源（两行完全相同）时退化为单行，不再显示自相矛盾的对照表', () => {
+    const sameFour = { ...kronosPrediction, source: undefined };
+    render(
+      <JiayiScoreCard
+        item={{ ...item, prediction: { ...item.prediction!, ...sameFour, source: undefined } }}
+        kronosPrediction={sameFour}
+      />,
+    );
+
+    // 同源：不渲染对照表，也不出现「两套独立模型」的矛盾说明；四价只出现一次
+    expect(screen.queryByTestId('jiayi-kronos-compare')).not.toBeInTheDocument();
+    expect(screen.queryByText('两套独立模型 · 口径不同，四价不必相同')).not.toBeInTheDocument();
+    expect(screen.getAllByText('6.95')).toHaveLength(1);
+  });
+
+  it('fourPricesEqual 只在开高低收全部一致时判同源（含 0.005 容差与缺失兜底）', () => {
+    expect(fourPricesEqual(
+      { open: 38.61, high: 42.68, low: 36.65, close: 42.40 },
+      { open: 38.61, high: 42.68, low: 36.65, close: 42.40 },
+    )).toBe(true);
+    expect(fourPricesEqual(
+      { open: 38.61, high: 42.68, low: 36.65, close: 42.40 },
+      { open: 38.61, high: 42.68, low: 36.65, close: 42.41 },
+    )).toBe(false);
+    expect(fourPricesEqual(null, { open: 1, high: 1, low: 1, close: 1 })).toBe(false);
   });
 });

@@ -155,3 +155,6 @@ data/jiayi_score/
 
 # GitHub Pages 构建产物：由 deploy-pages.yml 在 CI 中重建，不入库
 /static-pages/
+
+# 本地 Agent 会话数据与旧静态产物备份（工具侧数据，不入库、不部署）
+/.workbuddy/

@@ -102,6 +102,10 @@ _GRADE_FLAT_PCT = _env_float(
     "KRONOS_NEXT_DAY_GRADE_FLAT_PCT", 0.05, minimum=0.0, maximum=5.0
 )
 
+# 「有效方向日」阈值（%）：真实收盘相对锚点变动小于它时算平盘噪声，不计方向能力。
+# 定级与汇总必须共用同一个值，否则基线分母与定级分母会悄悄错开。
+_DIRECTION_EFFECTIVE_MOVE_PCT = 0.2
+
 # ── 入库校验状态与批量偏离校验（2026-10-30）──────────────────────────────────
 # 每条新写入的预测 OHLC 都带一个校验状态标识（``validation_status``）：
 #   passed   合规：四价齐全/为正、high/low 包络、未越过涨跌停、振幅合理；核对后定级为精准/标准
@@ -2388,7 +2392,7 @@ def grade_row(row: Dict[str, Any]) -> Dict[str, Any]:
     if None not in (anchor, actual, pred) and anchor:
         actual_move = abs(actual - anchor) / anchor * 100
         pred_move = abs(pred - anchor) / anchor * 100
-        if actual_move >= 0.2 and pred_move >= _GRADE_FLAT_PCT:  # 忽略平盘噪声 / 预测持平
+        if actual_move >= _DIRECTION_EFFECTIVE_MOVE_PCT and pred_move >= _GRADE_FLAT_PCT:  # 忽略平盘噪声 / 预测持平
             direction_ok = ((pred - anchor) > 0) == ((actual - anchor) > 0)
     mag = abs(dev)
     if direction_ok is False:
@@ -2530,6 +2534,66 @@ def _unavailable_count(*, days: Optional[int] = None, code: Optional[str] = None
         conn.close()
 
 
+def _empty_direction_diagnostics() -> Dict[str, Any]:
+    """方向能力诊断的空契约：无已核对样本时也返回完整字段，前端不必另写判空分支。"""
+    return {
+        "effective_days": 0,
+        "covered": 0,
+        "coverage_pct": None,
+        "always_up_hit_rate_pct": None,
+        "always_down_hit_rate_pct": None,
+        "baseline_hit_rate_pct": None,
+        "direction_hit_rate_pct": None,
+        "edge_vs_baseline_pct": None,
+        "verdict": "样本不足，方向能力无法评估",
+        "note": "方向命中率必须与恒定基线在同一批样本上对照；日频次日方向弱可预测，单独看命中率会高估能力。",
+    }
+
+
+def _direction_diagnostics(
+    *,
+    effective_days: int,
+    covered: int,
+    dir_ok: int,
+    baseline_up: int,
+    baseline_down: int,
+) -> Dict[str, Any]:
+    """把「方向命中率」放回它该在的参照系里。
+
+    关键：恒定看涨 / 恒定看跌基线只在 **有方向判断的同一批样本**（`covered`）上计算，
+    与 `direction_hit_rate_pct` 分母完全一致，才是可比的。否则一边是全体有效方向日、
+    一边是覆盖内样本，边际（edge）会被分母差异污染成假优势。
+    """
+    baseline_n = baseline_up + baseline_down
+    hit_pct = round(dir_ok / covered * 100, 2) if covered else None
+    up_pct = round(baseline_up / baseline_n * 100, 2) if baseline_n else None
+    down_pct = round(baseline_down / baseline_n * 100, 2) if baseline_n else None
+    baseline_pct = round(max(baseline_up, baseline_down) / baseline_n * 100, 2) if baseline_n else None
+    edge = round(hit_pct - baseline_pct, 2) if hit_pct is not None and baseline_pct is not None else None
+
+    if edge is None:
+        verdict = "样本不足，方向能力无法评估"
+    elif edge >= 1.0:
+        verdict = "方向信号优于恒定基线"
+    elif edge > -1.0:
+        verdict = "方向信号与恒定基线相当，按方向行动无优势"
+    else:
+        verdict = "方向信号弱于恒定基线，建议以观望为主"
+
+    return {
+        "effective_days": effective_days,
+        "covered": covered,
+        "coverage_pct": round(covered / effective_days * 100, 2) if effective_days else None,
+        "always_up_hit_rate_pct": up_pct,
+        "always_down_hit_rate_pct": down_pct,
+        "baseline_hit_rate_pct": baseline_pct,
+        "direction_hit_rate_pct": hit_pct,
+        "edge_vs_baseline_pct": edge,
+        "verdict": verdict,
+        "note": "基线与命中率同批同分母；命中率高于 50% 不等于有方向能力，须先跑赢恒定基线。",
+    }
+
+
 def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str, Any]:
     """已核对记录的精度汇总：MAPE / 命中率 / 方向 / 区间覆盖 / 四档定级分布。
 
@@ -2554,6 +2618,7 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
             "grades": {},
             "field_thresholds_pct": {"hit_1pct": 1.0, "hit_25pct": 2.5},
             "fields": _field_stats([]),
+            "direction_diagnostics": _empty_direction_diagnostics(),
         }
     import numpy as np
 
@@ -2568,13 +2633,24 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
     grades: Dict[str, int] = {}
     dir_ok = dir_n = 0
     covered = cov_n = 0
+    effective_days = 0
+    baseline_up = baseline_down = 0
     for r in rows:
         g = grade_row(r)
         if g["grade"]:
             grades[g["grade"]] = grades.get(g["grade"], 0) + 1
+        anchor = r.get("anchor_close")
+        actual = r.get("actual_close")
+        if anchor and actual is not None and float(anchor) > 0:
+            if abs(float(actual) - float(anchor)) / float(anchor) * 100 >= _DIRECTION_EFFECTIVE_MOVE_PCT:
+                effective_days += 1
         if g["direction_ok"] is not None:
             dir_n += 1
             dir_ok += int(g["direction_ok"])
+            # 恒定基线只在「有方向判断」的同一批样本上累计，保证与命中率同分母可比。
+            if anchor and actual is not None and float(anchor) > 0:
+                baseline_up += int(float(actual) > float(anchor))
+                baseline_down += int(float(actual) <= float(anchor))
         if r.get("range_low") is not None and r.get("range_high") is not None:
             cov_n += 1
             covered += int(r["range_low"] <= r["actual_close"] <= r["range_high"])
@@ -2587,6 +2663,13 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
         "hit_rate_pct": round(hits / len(rows) * 100, 2),
         "anchor_mape_mean_pct": round(float(np.mean(anchor_ape)), 3) if anchor_ape else None,
         "direction_hit_rate_pct": round(dir_ok / dir_n * 100, 2) if dir_n else None,
+        "direction_diagnostics": _direction_diagnostics(
+            effective_days=effective_days,
+            covered=dir_n,
+            dir_ok=dir_ok,
+            baseline_up=baseline_up,
+            baseline_down=baseline_down,
+        ),
         "range_coverage_pct": round(covered / cov_n * 100, 2) if cov_n else None,
         "grades": grades,
         "grade_thresholds_pct": {

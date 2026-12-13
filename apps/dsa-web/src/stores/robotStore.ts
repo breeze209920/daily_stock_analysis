@@ -11,7 +11,7 @@ interface RobotState {
   isWidgetVisible: boolean;
   setWidgetVisible: (val: boolean) => void;
 
-  /** 助手浮窗是否处于展开态：右下角其它浮标（如蜘蛛按钮）据此让位，避免被 z-100 的面板盖住 */
+  /** 助手浮窗是否处于展开态：右下角其它浮标据此让位，避免被 z-100 的面板盖住 */
   widgetExpanded: boolean;
   setWidgetExpanded: (val: boolean) => void;
   

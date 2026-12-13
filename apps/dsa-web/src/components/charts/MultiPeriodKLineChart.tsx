@@ -1931,11 +1931,16 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         if (selectedPeriod !== '1min' && accumulationZones && accumulationZones.length > 0) {
           const rangeStart = barDisplayKey(histData[0] ?? {});
           const rangeEnd = barDisplayKey(histData[histData.length - 1] ?? {});
-          accumulationZones.slice(-6).forEach((zone) => {
+          const zonesToDraw = accumulationZones.slice(-6);
+          // 最近一段为「可操作区间」：在末端加一个醒目箭头提醒（配合面板「准备买入」按钮）。
+          // 只标最近一段，避免多段箭头在图上叠成一团。
+          const focusZone = zonesToDraw[zonesToDraw.length - 1];
+          zonesToDraw.forEach((zone) => {
             if (!zone.startDate || !zone.endDate) return;
             if (zone.endDate < rangeStart || zone.startDate > rangeEnd) return;
             const color = ACCUMULATION_GRADE_COLORS[zone.grade] ?? ACCUMULATION_GRADE_COLORS.weak;
             let isFirstBar = true;
+            let lastBarTime: any = null;
             histData.forEach((bar: any) => {
               const key = barDisplayKey(bar);
               if (key < zone.startDate || key > zone.endDate) return;
@@ -1950,7 +1955,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 size: isFirstBar ? 1.3 : 0.6,
               });
               isFirstBar = false;
+              lastBarTime = bar.time ?? bar.date;
             });
+            // 活跃/最近吸筹区间末端：「吸筹·关注」箭头，直观提示此处可准备买入。
+            if (zone === focusZone && lastBarTime != null) {
+              allMarkers.push({
+                time: lastBarTime,
+                position: 'belowBar' as const,
+                shape: 'arrowUp' as const,
+                color,
+                text: `吸筹·关注${zone.status === 'active' ? '(进行中)' : ''}`,
+                size: 1.6,
+              });
+            }
           });
         }
 

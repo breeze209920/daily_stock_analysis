@@ -128,55 +128,57 @@ export function HoldingOhlcStrip({ forecast, holding, expanded = false }: Holdin
   return (
     <div
       data-testid={`holding-ohlc-${holding.code}`}
-      className="col-span-2 mt-0.5 rounded border border-violet-500/20 bg-violet-500/[0.04] px-1.5 py-1 sm:col-span-full"
+      className="col-span-2 mt-0.5 rounded border border-violet-500/20 bg-violet-500/[0.04] px-2 py-1.5 sm:col-span-full"
     >
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9px]">
-        <span className="rounded bg-violet-500/10 px-1 py-px font-medium text-violet-500">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
+        <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-medium text-violet-500">
           预测 {targetLabel(forecast.target)}
         </span>
-        {fields.map((f) => (
-          <span key={f.key} className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
-            <span className="text-muted-text">{f.label}</span>
-            <b
-              className={cn(
-                'font-mono font-semibold',
-                f.key === 'close' ? closeTone : 'text-foreground/85',
-              )}
-            >
-              {fmtPrice(f.value)}
-            </b>
-          </span>
-        ))}
-        <span className={cn('whitespace-nowrap font-mono', closeTone)}>{fmtPctSafe(forecast.changePct)}</span>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          {fields.map((f) => (
+            <span key={f.key} className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+              <span className="text-muted-text">{f.label}</span>
+              <b
+                className={cn(
+                  'font-mono text-[11px] font-semibold',
+                  f.key === 'close' ? closeTone : 'text-foreground/85',
+                )}
+              >
+                {fmtPrice(f.value)}
+              </b>
+            </span>
+          ))}
+        </div>
+        <span className={cn('whitespace-nowrap font-mono text-[11px]', closeTone)}>{fmtPctSafe(forecast.changePct)}</span>
         {vsCostPct != null ? (
           <span
-            className={cn('whitespace-nowrap rounded px-1 py-px font-mono', vsCostTone, 'bg-muted/40')}
+            className={cn('whitespace-nowrap rounded px-1 py-px font-mono text-[11px]', vsCostTone, 'bg-muted/40')}
             title="预测收盘相对我的成本价"
           >
             较成本 {fmtPctSafe(vsCostPct)}
           </span>
         ) : null}
         <span
-          className={cn('ml-auto whitespace-nowrap rounded border px-1 py-px', confidenceTone(forecast.confidence?.level))}
+          className={cn('whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px]', confidenceTone(forecast.confidence?.level))}
           title="置信度来自动量与研判一致性；低置信度仅作参考"
         >
           置信 {forecast.confidence?.level ?? '--'}
           {typeof forecast.confidence?.score === 'number' ? ` ${Math.round(forecast.confidence.score * 100)}%` : ''}
         </span>
         {forecast.valid ? (
-          <span className="whitespace-nowrap text-emerald-500" title="四价自洽校验通过">✓自洽</span>
+          <span className="whitespace-nowrap text-[10px] text-emerald-500" title="四价自洽校验通过">✓自洽</span>
         ) : (
-          <span className="whitespace-nowrap text-amber-500" title={(forecast.issues ?? []).join('；')}>⚠校验</span>
+          <span className="whitespace-nowrap text-[10px] text-amber-500" title={(forecast.issues ?? []).join('；')}>⚠校验</span>
         )}
       </div>
 
       {expanded ? (
-        <div className="mt-1">
+        <div className="mt-1.5 px-0.5">
           {/* 价格标尺：预测区间为浅色带，收盘为强标记，成本/现价/止损/止盈为细标记 */}
-          <div className="relative h-6">
-            <div className="absolute inset-x-0 top-3 h-px bg-border/60" />
+          <div className="relative h-7">
+            <div className="absolute inset-x-0 top-3.5 h-px bg-border/60" />
             <div
-              className="absolute top-2.5 h-1.5 rounded-full bg-violet-500/25"
+              className="absolute top-3 h-2 rounded-full bg-violet-500/25"
               style={{ left: `${bandLeft}%`, width: `${Math.max(bandRight - bandLeft, 1)}%` }}
               title={`预测区间 ${fmtPrice(forecast.low)} ~ ${fmtPrice(forecast.high)}`}
             />
@@ -185,7 +187,7 @@ export function HoldingOhlcStrip({ forecast, holding, expanded = false }: Holdin
               return (
                 <span
                   key={m.key}
-                  className={cn('absolute top-1.5 h-3 w-px', m.className)}
+                  className={cn('absolute top-2 h-3.5 w-px', m.className)}
                   style={{ left: `${pos}%` }}
                   title={m.title}
                 />
@@ -193,25 +195,25 @@ export function HoldingOhlcStrip({ forecast, holding, expanded = false }: Holdin
             })}
             {/* 预测收盘：强标记 + 下方价位 */}
             <span
-              className={cn('absolute top-1 h-4 w-1.5 -translate-x-1/2 rounded-sm', closeBg)}
+              className={cn('absolute top-1.5 h-5 w-2 -translate-x-1/2 rounded-sm', closeBg)}
               style={{ left: `${closeMarker}%` }}
               title={`预测收盘 ${fmtPrice(forecast.close)}`}
             />
             <span
-              className={cn('absolute top-[18px] -translate-x-1/2 font-mono text-[8px]', closeTone)}
+              className={cn('absolute top-[22px] -translate-x-1/2 font-mono text-[9px]', closeTone)}
               style={{ left: `${closeMarker}%` }}
             >
               {fmtPrice(forecast.close)}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[8px] text-muted-text">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9px] text-muted-text">
             {markers.map((m) => (
-              <span key={m.key}>
-                <i className={cn('mr-0.5 inline-block h-1.5 w-1.5 rounded-full', m.className)} />
+              <span key={m.key} className="whitespace-nowrap">
+                <i className={cn('mr-1 inline-block h-1.5 w-1.5 rounded-full', m.className)} />
                 {m.label}{fmtPrice(m.value)}
               </span>
             ))}
-            <span className="ml-auto" title="涨跌停边界，非预测区间">
+            <span className="ml-auto whitespace-nowrap" title="涨跌停边界，非预测区间">
               停板 {fmtPrice(forecast.band?.low)}~{fmtPrice(forecast.band?.high)}
             </span>
           </div>

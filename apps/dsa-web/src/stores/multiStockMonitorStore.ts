@@ -215,6 +215,8 @@ interface MultiStockMonitorState {
   sortDirection: 'asc' | 'desc';
   groupMode: MonitorGroupMode;
   notificationChannels: MonitorNotificationChannels;
+  /** 主力吸筹能力总开关（与个股中控台同源数据）；关闭时卡片/矩阵/取数全部停用 */
+  showAccumulation: boolean;
   addStock: (code: string, name?: string) => void;
   addStocks: (codes: string[]) => void;
   removeStock: (code: string) => void;
@@ -247,6 +249,7 @@ interface MultiStockMonitorState {
   ) => void;
   updateAlertConfig: (code: string, patch: Partial<MultiStockAlertConfig>) => void;
   setNotificationChannels: (patch: Partial<MonitorNotificationChannels>) => void;
+  toggleAccumulation: () => void;
 }
 
 export const useMultiStockMonitorStore = create<MultiStockMonitorState>()(
@@ -262,6 +265,7 @@ export const useMultiStockMonitorStore = create<MultiStockMonitorState>()(
       sortDirection: 'desc',
       groupMode: 'none',
       notificationChannels: { ...DEFAULT_MONITOR_CHANNELS },
+      showAccumulation: true,
       addStock: (code, name = '') => {
         const cleanCode = normalizeMonitorCode(code);
         if (!cleanCode) return;
@@ -540,11 +544,14 @@ export const useMultiStockMonitorStore = create<MultiStockMonitorState>()(
           },
         }));
       },
+      toggleAccumulation: () => {
+        set((state) => ({ showAccumulation: !state.showAccumulation }));
+      },
     }),
     {
       name: 'dsa-multi-stock-monitor-v1',
       storage: createJSONStorage(() => localStorage),
-      version: 7,
+      version: 8,
       migrate: (persistedState, version) => {
         const persisted = persistedState as Partial<MultiStockMonitorState> | undefined;
         const items = Array.isArray(persisted?.items)
@@ -589,6 +596,8 @@ export const useMultiStockMonitorStore = create<MultiStockMonitorState>()(
             persisted?.groupMode === 'movement' || persisted?.groupMode === 'custom'
               ? persisted.groupMode
               : 'none',
+          // v8 起新增主力吸筹开关：老配置默认开启（显式 false 才关闭）
+          showAccumulation: persisted?.showAccumulation !== false,
         } as MultiStockMonitorState;
       },
       merge: (persistedState, currentState) => {
@@ -625,6 +634,7 @@ export const useMultiStockMonitorStore = create<MultiStockMonitorState>()(
             ...DEFAULT_MONITOR_CHANNELS,
             ...(persisted?.notificationChannels || {}),
           },
+          showAccumulation: persisted?.showAccumulation !== false,
         };
       },
     },

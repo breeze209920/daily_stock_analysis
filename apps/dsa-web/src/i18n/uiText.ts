@@ -35,7 +35,7 @@ const zh = {
   'common.passwordVerifyConfirm': '确认无误，提交',
   'common.passwordVerifyBack': '返回修改',
 
-  'alert.networkTimeout': '请求超时，服务器响应较慢。系统未自动重试，请稍后再试。',
+  'alert.networkTimeout': '请求超时，服务器响应较慢。系统已自动重试连接，请检查网络或稍后再试。',
   'alert.networkRefused': '无法连接服务器（连接被拒绝），系统已自动重试。服务可能正在重启，请稍后重试。',
   'alert.networkDown': '无法连接服务器，系统已自动重试。请检查网络设置后重试，或稍后再试。',
 
@@ -241,7 +241,6 @@ const zh = {
   'home.inputInvalid': '输入有误',
   'home.loadingReport': '加载报告中...',
   'home.moreTools': '更多',
-  'home.moreSpider': '蜘蛛采集',
   'home.moreToday': '今日最佳',
   'home.moreRobot': '甲乙助手',
   'home.moreWeight': '权重日志',
@@ -1345,7 +1344,6 @@ const en: Record<keyof typeof zh, string> = {
   'home.inputInvalid': 'Invalid input',
   'home.loadingReport': 'Loading report...',
   'home.moreTools': 'More',
-  'home.moreSpider': 'Crawler',
   'home.moreToday': 'Top picks',
   'home.moreRobot': 'Assistant',
   'home.moreWeight': 'Weight log',

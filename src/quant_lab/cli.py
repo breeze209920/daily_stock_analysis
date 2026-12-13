@@ -50,7 +50,11 @@ def _print_summary(payload: Dict[str, Any]) -> None:
     print(f"  收盘 MAPE   : {summary.get('mape_mean_pct')}%  "
           f"(朴素基线 {naive.get('mape_mean_pct')}%)")
     print(f"  收盘 1% 命中: {close_field.get('hit_1pct_rate')}%")
-    print(f"  方向命中率  : {summary.get('direction_hit_rate_pct')}%")
+    diagnostics = summary.get("direction_diagnostics") or {}
+    print(f"  方向命中率  : {summary.get('direction_hit_rate_pct')}%  "
+          f"(覆盖 {diagnostics.get('coverage_pct')}%，"
+          f"恒定看跌基线 {diagnostics.get('always_down_hit_rate_pct')}%，"
+          f"弃权 {diagnostics.get('abstained')})")
     print(f"  定级分布    : {summary.get('grades')}")
 
     proposal = payload.get("weights") or {}

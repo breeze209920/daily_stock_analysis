@@ -176,6 +176,27 @@ describe('multiStockMonitorStore', () => {
     expect(useMultiStockMonitorStore.getState().sortKey).toBe('manual');
   });
 
+  it('defaults the accumulation switch on, persists toggles and respects explicit off on hydrate', async () => {
+    expect(useMultiStockMonitorStore.getState().showAccumulation).toBe(true);
+    useMultiStockMonitorStore.getState().toggleAccumulation();
+    expect(useMultiStockMonitorStore.getState().showAccumulation).toBe(false);
+
+    // v7 老配置没有该字段 → 默认开启；显式 false 必须保留
+    window.localStorage.setItem(
+      'dsa-multi-stock-monitor-v1',
+      JSON.stringify({ version: 7, state: { items: [] } }),
+    );
+    await useMultiStockMonitorStore.persist.rehydrate();
+    expect(useMultiStockMonitorStore.getState().showAccumulation).toBe(true);
+
+    window.localStorage.setItem(
+      'dsa-multi-stock-monitor-v1',
+      JSON.stringify({ version: 8, state: { items: [], showAccumulation: false } }),
+    );
+    await useMultiStockMonitorStore.persist.rehydrate();
+    expect(useMultiStockMonitorStore.getState().showAccumulation).toBe(false);
+  });
+
   it('keeps a manual cost unless an explicit overwrite is requested', () => {
     const store = useMultiStockMonitorStore.getState();
     store.addStocks(['600519', '000858']);

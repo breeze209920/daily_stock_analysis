@@ -1,13 +1,12 @@
-import { useCrawlerStore } from '../stores/crawlerStore';
 import { useRobotStore } from '../stores/robotStore';
 
 /**
  * 移动端（<lg）右下角浮标的底部横排槽位，从右往左：
- * 蜘蛛 → 甲乙助手 → 全链路权重 → 今日优选 → T+0。
+ * 甲乙助手 → 全链路权重 → 今日优选 → T+0。
  */
-export type MobileDockSlot = 'spider' | 'robot' | 'weight' | 'today' | 't0';
+export type MobileDockSlot = 'robot' | 'weight' | 'today' | 't0';
 
-const SLOT_ORDER: MobileDockSlot[] = ['spider', 'robot', 'weight', 'today', 't0'];
+const SLOT_ORDER: MobileDockSlot[] = ['robot', 'weight', 'today', 't0'];
 
 /**
  * 移动端 right 偏移表：索引 = 本浮标右侧仍可见的浮标数量。
@@ -21,21 +20,18 @@ const RIGHT_CLASSES = [
   'right-[4.75rem]',
   'right-[8rem]',
   'right-[11.25rem]',
-  'right-[14.5rem]',
 ] as const;
 
 /**
  * 收起态浮标在移动端横排里的 right 偏移。
  *
- * 蜘蛛（采集关闭，`crawlerStore.enabled=false`）与助手（浮窗隐藏，`robotStore.isWidgetVisible=false`）
- * 会整体不渲染；此时它们右侧的浮标按「右侧仍可见的浮标数量」依次右移补位，
+ * 助手（浮窗隐藏，`robotStore.isWidgetVisible=false`）会整体不渲染；
+ * 此时它右侧的浮标按「右侧仍可见的浮标数量」依次右移补位，
  * 避免横排最右留出一格空白。桌面竖列由调用方用 `lg:right-6` 单独覆盖，不受影响。
  */
 export const useMobileDockRightClass = (slot: MobileDockSlot): string => {
-  const spiderVisible = useCrawlerStore((state) => state.enabled);
   const robotVisible = useRobotStore((state) => state.isWidgetVisible);
   const visible: Record<MobileDockSlot, boolean> = {
-    spider: spiderVisible,
     robot: robotVisible,
     weight: true,
     today: true,

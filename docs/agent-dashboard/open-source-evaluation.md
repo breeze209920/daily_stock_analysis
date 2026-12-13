@@ -14,11 +14,10 @@
 | OHLC 四价预测校准 | 复用 Kronos + 四价台账闭环；借鉴 Qlib 的“数据/模型/评估”分层思想 | 仓库内改造 | 现有台账、KPI、锚定与确定性引擎已成型，外部框架无法直接校准本仓库的四价口径 |
 | 周报全链路 | 复用现有报告、LLM、通知链路；参考 TradingAgents 的角色化报告结构 | 仓库内新增编排 | 周报主要是编排、聚合与降级问题，不是模型替换问题 |
 | 多源数据接入 | 沿用 DataFetcherManager 与 AkShare、yfinance 等已接入源；参考 OpenBB 的 provider 抽象 | 仓库内增强 | 已有 10+ 源与 fallback，真正缺口是统一元数据、健康度与来源追踪 |
-| 爬虫调度 / Agent 推理 | 沿用 Crawl4AI 隔离 worker 与 AlphaSift LLM 重排；参考 Crawl4AI 异步调度模式 | 仓库内调度层 | Crawl4AI 与主服务存在依赖冲突，不能直接并入主进程；推理应服务于研究而非自动下单 |
 
 **一句话结论：**
 
-- **采纳并保留**：AkShare、yfinance、Kronos、Crawl4AI（均已在仓库中以受控方式接入）。
+- **采纳并保留**：AkShare、yfinance、Kronos（均已在仓库中以受控方式接入）。
 - **重点参考**：Qlib（因子与评估分层）、OpenBB（数据源抽象）、TradingAgents（多角色推理编排）、ai-hedge-fund（报告结构）、vnpy / NautilusTrader（事件驱动与确定性回放）。
 - **不采纳**：FinRL、freqtrade、Hummingbot、vectorbt、FinGPT 作为运行时依赖；主要原因是定位不匹配、许可证约束或维护状态。
 - **不新增外部框架依赖**：本次四个能力域均可在现有 Python / FastAPI / React 技术栈内完成。
@@ -51,7 +50,6 @@
 | OHLC 四价预测 | `src/services/kronos/service.py`、`src/services/kronos/next_day_ledger.py`、`src/services/kronos/anchor_guard.py`、`src/services/quant/next_day_four_price_all.py`、`src/services/ohlc_forecast.py` | Kronos 懒加载与单例复用、A 股涨跌停裁剪、次日四价台账、MAPE/命中率/包住率 KPI、确定性引擎兜底；四价融合与偏差校验的纯计算雏形 | 最高价包住率偏低；台账样本量小；校准参数版本化、线上开关与台账回放仍需收敛 |
 | 周报全链路 | `src/reports/`、LLM 渠道、通知链路、`src/nodes/data_sync/collector/strategy_stats.py`、`src/services/weekly_report.py` | 单股/日报级报告生成、LLM 多模型回退、通知推送、周度策略统计；日线→周线标准化、指标计算与本地快照雏形 | 组合视角、风险段落、LLM 叙事、幂等投递与降级链路仍需补齐 |
 | 多数据源 | `data_provider/base.py` 中的 `DataFetcherManager`；`docs/data-source-stability.md` | A 股、港股、美股多源优先级；熔断、缓存、last-good、字段标准化 | 源元数据分散；健康度与配额缺少统一注册表；来源追踪未贯穿到报告 |
-| 爬虫 / Agent 推理 | `scripts/crawl4ai_worker.py`、`docs/crawl4ai-spider.md`、`docs/alphasift-integration.md` | Crawl4AI 独立 worker、JS 渲染、OHLC 包络合并、WebSocket 推送；AlphaSift 因子初筛 + LLM 重排 | 缺少统一任务队列、优先级、去重、限速与失败隔离指标 |
 | 亮色主题 | `apps/dsa-web/src/components/theme/ThemeToggle.tsx` | 已支持 light / dark / system 三态 | 亮色下的图表对比度、K 线配色与语义色需要专项验收 |
 | 天气配置开关 | `src/services/dashboard_features.py`、`api/v1/endpoints/weather.py`、`MarketWeatherWidget.tsx`、`MarketWeatherRadar.tsx` | 已有大盘天气展示与 `DSA_WEATHER_ENABLED` 服务端开关雏形；前端已改为按 `GET /dashboard/capabilities` 门控（停用即不订阅 WS、不做 HTTP 兜底） | 设置页仍没有可视化开关，停用需改环境变量并重启 |
 
@@ -91,7 +89,6 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | TauricResearch/TradingAgents | 多智能体 LLM 金融研究框架 | 可配置数据与新闻输入；具体 provider 清单需按版本核对 | 分析师、策略师、风控多角色协作与辩论 | 有论文与大量社区关注；Star 量级来源冲突较大；未见公开实盘审计 | 检索结果冲突：MIT 与 Apache-2.0 均有出现，需以仓库 LICENSE 为准 | 角色分工、证据链、看多/看空辩论、风险段落 | 参考（仅研究编排） |
 | virattt/ai-hedge-fund | LLM 投资研究模拟器 | 依赖外部行情/基本面数据，具体源需按版本核对 | 投资人风格 Agent、组合决策；明确为教育用途 | 社区关注度高，2026-10 仍活跃；官方声明不进行真实交易 | MIT | 报告章节结构、persona 提示词组织、可解释结论 | 参考 |
-| unclecode/crawl4ai | 面向 LLM 的异步爬虫 | 网页抓取、JS 渲染、Markdown 输出、网络与 console 捕获 | 不提供金融因子/推理；为上游数据采集器 | 下载量与社区使用度高，2026 年仍活跃；生产抓取常用 | Apache-2.0 | 异步批处理、渲染等待、内容清洗、抓取钩子 | 采纳（沿用隔离 worker） |
 | AI4Finance-Foundation/FinGPT | 金融大语言模型与数据 | 不提供行情源 | 金融文本情感、NER、摘要等任务；LoRA 微调 | 学术研究项目，模型与数据公开；未见生产级金融业务验证 | MIT（品牌与商标另有约束） | 金融语料任务设计、情感标签体系 | 不采纳 |
 | polakowo/vectorbt | 向量化回测库 | 不提供数据源，接收 pandas/numpy 数据 | 向量化参数扫描与回测 | 社区使用较广；据第三方报道已进入维护模式，PRO 为闭源后继 | Apache-2.0 + Commons Clause | 向量化评估、参数网格组织 | 不采纳（许可证与维护状态） |
 
@@ -114,7 +111,6 @@
 | nautechsystems/nautilus_trader | 2.5 万以上 | 2026 年持续发版 | 中 | 官方站点口径 |
 | TauricResearch/TradingAgents | 约 4–10 万 | 2026 年持续活跃 | 低 | 官方 4.4 万、第三方 6.5 万/10.2 万，差异大 |
 | virattt/ai-hedge-fund | 约 6.2–6.4 万 | 2026-10 仍有提交 | 高 | 多个来源接近 |
-| unclecode/crawl4ai | 约 6–8 万 | 2026 年持续发版 | 低中 | 3 月约 6.2 万、8 月约 8 万 |
 | AI4Finance-Foundation/FinGPT | 约 1.4–2.1 万 | 研究项目 | 低中 | 来源差异较大 |
 | polakowo/vectorbt | 约 0.7–0.9 万 | 维护模式 | 中 | 第三方评测与仓库说明一致 |
 
@@ -212,17 +208,13 @@
   - 报告与 API 响应中能看到数据来源与新鲜度。
   - 新增一个源只需改注册表与适配器，不改主流程。
 
-### 4.4 爬虫调度 / Agent 推理
+### 4.4 任务调度 / Agent 推理
 
-**结论：沿用 Crawl4AI 隔离 worker 与 AlphaSift LLM 重排，新增统一调度层；Agent 只做研究与解释，不直接下单。**
+**结论：以仓库内数据源与 AlphaSift LLM 重排为主，Agent 只做研究与解释，不直接下单。**
 
 - **复用现有实现**
-  - `scripts/crawl4ai_worker.py`：独立运行时，避免 Crawl4AI 固定依赖与主服务冲突。
-  - `docs/crawl4ai-spider.md`：JS 渲染、networkidle、滚动、iframe/shadow DOM、XHR/console 捕获。
-  - WebSocket `crawler_ohlc`：实时推送与前端中控台联动。
   - AlphaSift 适配层：因子初筛 + LLM 重排，保持外部契约固定 commit。
 - **借鉴开源思路**
-  - Crawl4AI：异步批处理、抓取钩子、Markdown 清洗、浏览器上下文复用。
   - TradingAgents：角色分工与证据链组织，用于“研究结论如何被质疑与复核”。
   - Agent Skills：把“检索、分析、实现、验证”固化为可复用流程，而不是每次靠临时提示词。
 - **不引入**
@@ -230,13 +222,11 @@
 - **落地要点**
   1. 统一任务模型：行情、新闻、公告、热点、财报等任务类型，带优先级与截止时间。
   2. 按域名限速、按任务去重（内容 SHA-256）、失败退避与熔断。
-  3. 抓取产物落盘并带 TTL，避免重复抓取与内存膨胀。
-  4. 调度层只负责“何时抓、抓什么、失败怎么办”，解析与业务判断留在服务层。
-  5. Agent 推理设置工具预算、证据引用与超时；结论必须能回到原始抓取内容。
+  3. Agent 推理设置工具预算、证据引用与超时；结论必须能回到原始数据源内容。
 - **验收标准**
   - 队列积压、成功率、去重率、平均耗时可见。
-  - 单站点故障不影响其他站点任务。
-  - 任一 Agent 结论能定位到证据条目与抓取时间。
+  - 单数据源故障不影响其他数据源任务。
+  - 任一 Agent 结论能定位到证据条目与采集时间。
 
 ## 5. 多因子能力的补充判断
 
@@ -304,7 +294,6 @@
 | 风险 | 触发信号 | 缓解措施 | 回滚方式 |
 | --- | --- | --- | --- |
 | 许可证污染 | 引入 GPL/LGPL/Commons Clause 代码 | 依赖审计；只参考不复制 | 移除依赖并恢复 lock 文件 |
-| 依赖冲突 | Crawl4AI 与主服务 LLM 依赖冲突 | 保持独立 worker 与隔离运行时 | 关闭 `CRAWL4AI_ENABLED` |
 | 数据源限流 | 单源错误率上升、延迟升高 | 限速、熔断、last-good、来源降级 | 调整优先级或禁用该源 |
 | 校准过拟合 | 小样本上指标异常变好 | 时间切分、样本量门槛、保留基线对照 | 关闭校准开关，回到基线参数 |
 | LLM 成本/超时 | 周报生成时长与费用上升 | 分段生成、缓存、模板降级 | 关闭 LLM 段落，保留数据版 |
@@ -328,11 +317,10 @@
 11. NautilusTrader：[官网](https://nautilustrader.io/)、[PyPI](https://pypi.org/project/nautilus_trader/)
 12. TradingAgents：[官网](https://tradingagents.co/)、[第三方仓库概览](https://www.shriramitventures.com/repositories/TauricResearch/TradingAgents)、[arXiv 论文](https://arxiv.org/pdf/2412.20138)
 13. ai-hedge-fund：[ghtrends](https://ghtrends.dev/virattt/ai-hedge-fund/)、[第三方评测](https://www.mrtechking.com/ai-hedge-fund-github/)
-14. Crawl4AI：[gstars](https://www.gstars.dev/repo/unclecode/crawl4ai)、[Agents-OSS](https://agents-oss.com/projects/crawl4ai/)、[官方文档](https://docs.crawl4ai.com/)
 15. FinGPT：[官网](https://fingpt.io/)、[第三方仓库概览](https://olud.ai/project/ai4finance-foundation-fingpt.html)
 16. vectorbt：[许可证说明](https://patch-diff.githubusercontent.com/polakowo/vectorbt)、[BacktestScore 评测](https://www.backtestscore.com/tools/vectorbt)
 17. Agent Skills：[SkillMD 指南](https://skillmd.com/blog/ai-agent-skills-complete-guide)、[Claude 平台文档](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview)、[Anthropic 捐赠公告](https://www.anthropic.com/news/donating-agent-skills-to-the-agentic-ai-foundation)
-18. 仓库内部基线：[数据源稳定性](../data-source-stability.md)、[Crawl4AI 蜘蛛](../crawl4ai-spider.md)、[AlphaSift 集成](../alphasift-integration.md)、[次日四价规则](../next-day-four-price-trading-rules.md)
+18. 仓库内部基线：[数据源稳定性](../data-source-stability.md)、[AlphaSift 集成](../alphasift-integration.md)、[次日四价规则](../next-day-four-price-trading-rules.md)
 
 ## 9. 结论复核清单
 

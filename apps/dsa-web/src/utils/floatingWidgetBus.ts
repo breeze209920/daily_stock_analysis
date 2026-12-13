@@ -1,10 +1,10 @@
 /**
  * 页眉「更多」菜单与浮动组件之间的单向信号通道。
  *
- * 移动端把四个浮标的入口并入页眉菜单后，页眉只负责「请求展开」，
- * 浮窗自己决定如何展开，避免页眉反向持有四个浮窗的内部状态。
+ * 移动端把浮标的入口并入页眉菜单后，页眉只负责「请求展开」，
+ * 浮窗自己决定如何展开，避免页眉反向持有浮窗的内部状态。
  */
-export type FloatingWidgetSlot = 'spider' | 'robot' | 'today' | 'weight';
+export type FloatingWidgetSlot = 'robot' | 'today' | 'weight';
 
 type Handler = () => void;
 

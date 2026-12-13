@@ -22,7 +22,6 @@ from api.v1.endpoints import (
     backtest_experiments,
     call_auction,
     capital_accumulation,
-    crawler,
     dashboard,
     decision_signals,
     dragon_catch,
@@ -116,12 +115,6 @@ router.include_router(
     platform_favorites.router,
     prefix="/platform/favorites",
     tags=["Platform Favorites"],
-)
-
-router.include_router(
-    crawler.router,
-    prefix="/crawler",
-    tags=["Crawler"],
 )
 
 router.include_router(

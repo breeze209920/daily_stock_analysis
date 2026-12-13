@@ -94,6 +94,12 @@ describe('NextDayForecastHistory 明细表列顺序', () => {
     expect(firstRow.textContent).toContain('002805');
     expect(firstRow.textContent).toContain('丰元股份');
     expect(firstRow.textContent).toContain('Kronos');
+
+    // 表头列数必须与数据行一致：右侧「收盘偏离 / 偏离最大 / 定级」三列原先缺表头，导致错位。
+    expect(headers).toHaveLength(7);
+    expect(headers[4]).toContain('收盘偏离');
+    expect(headers[5]).toContain('偏离最大');
+    expect(headers[6]).toContain('定级');
   });
 });
 

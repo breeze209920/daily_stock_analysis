@@ -26,7 +26,16 @@ import {
   type MonitorForecastMetrics,
 } from '../../utils/monitorMarketView';
 import { pnlClass } from './shared';
+import type { MonitorAccumulationSummary } from '../../utils/monitorAccumulation';
 import { uiText } from '../../i18n/translate';
+
+/** 与卡片吸筹徽标同配色：弱=天蓝 / 中=紫 / 强=品红 / 失效=灰。 */
+const accumulationToneClass = {
+  strong: 'border-fuchsia-400/45 bg-fuchsia-500/10 text-fuchsia-300',
+  medium: 'border-violet-400/45 bg-violet-500/10 text-violet-300',
+  weak: 'border-sky-400/45 bg-sky-500/10 text-sky-300',
+  neutral: 'border-border/55 bg-background/45 text-muted-text',
+} as const;
 
 interface MultiStockMarketBoardProps {
   items: MultiStockMonitorItem[];
@@ -38,6 +47,8 @@ interface MultiStockMarketBoardProps {
   activeCodes: ReadonlySet<string>;
   /** 预测四价指标解析器：排序口径为 pred* 时使用 */
   forecastOf?: (code: string) => MonitorForecastMetrics | null;
+  /** 主力吸筹摘要（与卡片同源）；无数据时不新增列，矩阵布局完全不变 */
+  accumulationByCode?: ReadonlyMap<string, MonitorAccumulationSummary>;
   onOpenConsole: (item: MultiStockMonitorItem) => void;
   onRemove: (code: string) => void;
   onTogglePinned: (code: string) => void;
@@ -57,6 +68,8 @@ const MonitorMatrixRow = React.memo(function MonitorMatrixRow({
   displayFields,
   gridTemplateColumns,
   active,
+  accumulation,
+  showAccumulationColumn,
   onOpen,
   onLongPress,
   onTogglePinned,
@@ -66,6 +79,8 @@ const MonitorMatrixRow = React.memo(function MonitorMatrixRow({
   displayFields: MonitorDisplayField[];
   gridTemplateColumns: string;
   active: boolean;
+  accumulation?: MonitorAccumulationSummary | null;
+  showAccumulationColumn: boolean;
   onOpen: () => void;
   onLongPress: (x: number, y: number) => void;
   onTogglePinned: () => void;
@@ -157,6 +172,24 @@ const MonitorMatrixRow = React.memo(function MonitorMatrixRow({
           </span>
         );
       })}
+      {showAccumulationColumn ? (
+        <span
+          className="flex min-w-0 justify-end"
+          data-tooltip={accumulation?.detail ?? '暂无主力吸筹区间（日线量价代理口径）'}
+        >
+          {accumulation ? (
+            <span
+              className={`max-w-full truncate rounded border px-1 py-0.5 text-[9px] ${accumulationToneClass[accumulation.tone]}`}
+              data-testid={`monitor-matrix-accum-${item.code}`}
+              data-accum-status={accumulation.status}
+            >
+              {accumulation.label}
+            </span>
+          ) : (
+            <span className="px-1 text-muted-text/45">--</span>
+          )}
+        </span>
+      ) : null}
       <span className="flex justify-end">
         <button
           type="button"
@@ -280,6 +313,7 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
   groupMode,
   activeCodes,
   forecastOf,
+  accumulationByCode,
   onOpenConsole,
   onRemove,
   onTogglePinned,
@@ -295,7 +329,9 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
     () => Array.from(new Set(items.map((item) => item.customGroup).filter(Boolean))).sort(),
     [items],
   );
-  const gridTemplateColumns = `minmax(180px, 1.6fr) repeat(${displayFields.length}, minmax(68px, 1fr)) 34px`;
+  const showAccumulationColumn = Boolean(accumulationByCode && accumulationByCode.size > 0);
+  const accumColumnWidth = showAccumulationColumn ? 92 : 0;
+  const gridTemplateColumns = `minmax(180px, 1.6fr) repeat(${displayFields.length}, minmax(68px, 1fr))${showAccumulationColumn ? ' 92px' : ''} 34px`;
 
   return (
     <section
@@ -307,7 +343,7 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
         <div
           style={{
             contain: 'layout paint style',
-            minWidth: Math.max(680, 214 + displayFields.length * 68),
+            minWidth: Math.max(680, 214 + displayFields.length * 68 + accumColumnWidth),
           }}
         >
           <div
@@ -319,6 +355,7 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
             {displayFields.map((field) => (
               <span key={field} className="text-right">{MONITOR_FIELD_META[field].shortLabel}</span>
             ))}
+            {showAccumulationColumn ? <span className="text-right">吸筹</span> : null}
             <span />
           </div>
           <div className="max-h-[min(68vh,720px)] overflow-y-auto overscroll-contain">
@@ -338,6 +375,8 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
                     displayFields={displayFields}
                     gridTemplateColumns={gridTemplateColumns}
                     active={activeCodes.has(item.code)}
+                    accumulation={accumulationByCode?.get(item.code) ?? null}
+                    showAccumulationColumn={showAccumulationColumn}
                     onOpen={() => onOpenConsole(item)}
                     onLongPress={(x, y) => setQuickMenu({ item, x, y })}
                     onTogglePinned={() => onTogglePinned(item.code)}

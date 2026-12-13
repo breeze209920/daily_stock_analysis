@@ -625,6 +625,11 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     <span>{uiText('auto.components.337')}</span>
                   </div>
                 </th>
+                {/* 右侧三列由数据行渲染（收盘偏离 / 偏离最大字段 / 定级），原表头缺失这三格导致
+                    表头与数据行列数错位；补上后与工具提示「右侧偏离/偏离最大/定级为后台口径」一致。 */}
+                <th className="px-1 py-0.5 text-right align-bottom font-semibold">收盘偏离</th>
+                <th className="px-1 py-0.5 text-left align-bottom font-semibold">偏离最大</th>
+                <th className="px-1 py-0.5 text-left align-bottom font-semibold">定级</th>
               </tr>
             </thead>
             <tbody>

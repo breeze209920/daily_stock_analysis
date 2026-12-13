@@ -99,6 +99,9 @@ def build_html(payload: Dict[str, Any]) -> str:
         ("收盘 MAPE", _pct(summary.get("mape_mean_pct"))),
         ("收盘 1% 命中", _pct(close_field.get("hit_1pct_rate"))),
         ("方向命中", _pct(summary.get("direction_hit_rate_pct"))),
+        # 单一命中率会掩盖「方向能力弱」，把覆盖率与恒定基线并排给出便于正确解读
+        ("方向覆盖", _pct((summary.get("direction_diagnostics") or {}).get("coverage_pct"))),
+        ("恒定看跌基线", _pct((summary.get("direction_diagnostics") or {}).get("always_down_hit_rate_pct"))),
         ("定级分布", _grades_text(summary.get("grades"))),
         ("朴素基线 MAPE", _pct(naive.get("mape_mean_pct"))),
     ]

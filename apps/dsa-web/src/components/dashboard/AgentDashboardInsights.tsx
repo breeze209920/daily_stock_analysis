@@ -4,8 +4,6 @@ import { Loader2, Radar } from 'lucide-react';
 import { dashboardApi, type DashboardCapabilities } from '../../api/dashboard';
 import { useOptionalReasoningHub } from '../../contexts/ReasoningHubContext';
 import { useInViewport } from '../../hooks/useInViewport';
-import { useCrawlerStore } from '../../stores/crawlerStore';
-import { DashboardCrawlerConsole } from './DashboardCrawlerConsole';
 import { DashboardOhlcForecastPanel } from './DashboardOhlcForecastPanel';
 import { DashboardWeeklyReportPanel } from './DashboardWeeklyReportPanel';
 import { uiText } from '../../i18n/translate';
@@ -21,14 +19,13 @@ export interface AgentDashboardInsightsProps {
   weatherSlot?: React.ReactNode;
 }
 
-type HubTabId = 'weather' | 'premarket' | 'weekly' | 'forecast' | 'crawler' | 'signals';
+type HubTabId = 'weather' | 'premarket' | 'weekly' | 'forecast' | 'signals';
 
 const HUB_TABS: ReadonlyArray<{ id: HubTabId; label: string }> = [
   { id: 'weather', label: '天气' },
   { id: 'premarket', label: '盘前' },
   { id: 'weekly', label: '周报' },
   { id: 'forecast', label: '四价' },
-  { id: 'crawler', label: '蜘蛛' },
   { id: 'signals', label: '信号' },
 ];
 
@@ -50,7 +47,7 @@ const HubPanelSkeleton: React.FC = () => (
 );
 
 /**
- * 实时推理中枢：把大盘天气、个股周报、OHLC 四价预测与蜘蛛调度收进同一张卡。
+ * 实时推理中枢：把大盘天气、个股周报、OHLC 四价预测收进同一张卡。
  *
  * - 顶部只有一个标的输入，四块共用同一份取数口径；
  * - 一条页签、一次只展开一块：切到哪块才挂载哪块，避免首屏同时打四个接口；
@@ -61,10 +58,9 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
   className,
   weatherSlot,
 }) => {
-  const activeStock = useCrawlerStore((state) => state.activeStock);
   const hub = useOptionalReasoningHub();
-  const [code, setCode] = useState(activeStock || DEFAULT_CODE);
-  const [draft, setDraft] = useState(activeStock || DEFAULT_CODE);
+  const [code, setCode] = useState(DEFAULT_CODE);
+  const [draft, setDraft] = useState(DEFAULT_CODE);
   const [activeTab, setActiveTab] = useState<HubTabId>('weather');
   const [capabilities, setCapabilities] = useState<DashboardCapabilities | null>(null);
   const [capsError, setCapsError] = useState(false);
@@ -89,7 +85,6 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
   const weatherEnabled = capabilities?.weatherEnabled ?? true;
   const weeklyEnabled = capabilities?.weeklyReportEnabled ?? true;
   const forecastEnabled = capabilities?.ohlcForecastEnabled ?? true;
-  const crawlerEnabled = capabilities?.crawlerEnabled ?? true;
   const pushEvent = hub?.pushEvent;
 
   const onActivity = (title: string, detail: string) => {
@@ -193,13 +188,6 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
             <DashboardOhlcForecastPanel
               code={code}
               enabled={forecastEnabled}
-              onActivity={onActivity}
-            />
-          ) : null}
-          {activeTab === 'crawler' ? (
-            <DashboardCrawlerConsole
-              code={code}
-              enabled={crawlerEnabled}
               onActivity={onActivity}
             />
           ) : null}

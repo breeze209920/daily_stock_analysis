@@ -44,6 +44,8 @@ interface KronosNextDayProjectionProps {
   className?: string;
   /** 中控台紧凑模式：压缩价格字号与实时区，隐藏非必要的长说明。 */
   compact?: boolean;
+  /** 主力吸筹上下文：透传给「四价动态预测」块，展示动态收盘 vs 吸筹区间的位置判定。 */
+  accumulationContext?: { low: number; high: number; grade?: string; active?: boolean } | null;
 }
 
 const formatPrice = (value?: number | null): string => (
@@ -132,6 +134,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   stockCode,
   className = '',
   compact = false,
+  accumulationContext,
 }) => {
   const hasQuote = [
     summary?.nextDayModelRawOpen,
@@ -353,6 +356,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         {stockCode ? (
           <NextDayLiveMonitor
             stockCode={stockCode}
+            accumulationContext={accumulationContext}
             referencePrediction={{
               open: todayOpen,
               high: todayHigh,
@@ -647,6 +651,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             <NextDayLiveMonitor
               stockCode={stockCode}
               compact={compact}
+              accumulationContext={accumulationContext}
               referencePrediction={{
                 open: openVal,
                 high: highVal,

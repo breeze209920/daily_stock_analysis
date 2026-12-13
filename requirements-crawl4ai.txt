@@ -1,3 +1,0 @@
-# Install into an isolated runtime, not the main application venv:
-#   pip install --target "$CRAWL4AI_MODULE_PATH" -r requirements-crawl4ai.txt
-crawl4ai>=0.9.5,<0.10

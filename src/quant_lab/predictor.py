@@ -54,6 +54,7 @@ def forecast_next(
     *,
     weights: Optional[Dict[str, Any]] = None,
     price_limit_pct: Optional[float] = None,
+    direction_mode: str = "on",
 ) -> Dict[str, Any]:
     """生成下一交易日 OHLC 预测 + 信号快照 + 强度打分。"""
     if frame is None or len(frame) < 2:
@@ -70,6 +71,7 @@ def forecast_next(
         reasoning,
         code=code,
         price_limit_pct=price_limit_pct,
+        direction_mode=direction_mode,
     )
     if not forecast.get("available"):
         return {"available": False, "code": code, "reason": forecast.get("reason")}
@@ -82,6 +84,9 @@ def forecast_next(
             "available": dims["available"],
             "dimensions": dims["dimensions"],
             "inputs": dims.get("inputs") or {},
+            # 与 src.services.ohlc_factors 的 dimension_hints 打通：四维强度分数
+            # 与五类因子的状态提示可逐维对照，便于 walk-forward 复盘。
+            "factor_hints": (forecast.get("factors") or {}).get("dimension_hints"),
         }
     )
 
@@ -104,6 +109,11 @@ def forecast_next(
         "issues": forecast.get("issues") or [],
         "confidence": forecast.get("confidence"),
         "inputs": forecast.get("inputs") or {},
+        # 技术因子快照与调整量：walk-forward 复盘时可逐日核对「为什么收敛这么多」。
+        "factors": forecast.get("factors"),
+        "factor_adjustment": forecast.get("factor_adjustment"),
+        # 独立方向信号层：与四价精度解耦，供 walk-forward 逐日复盘状态校准效果。
+        "direction": forecast.get("direction"),
         "signal": signal,
         "strength": strength,
         "method": METHOD,

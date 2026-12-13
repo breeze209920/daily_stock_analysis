@@ -18,6 +18,8 @@ import {
 import { poolAnalysisApi } from '../../api/poolAnalysis';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { useHoldingsOverview, normalizeHoldingCode } from '../../hooks/useHoldingsOverview';
+import { useRealtimeQuotesBatch } from '../../hooks/useRealtimeQuote';
+import { evaluateOhlcTouch, ohlcTouchClass, OHLC_TOUCH_TOLERANCE_PCT, type OhlcTouchEval } from '../../utils/ohlcTouch';
 import { useHoldingsOhlcForecast } from '../../hooks/useHoldingsOhlcForecast';
 import {
   buildHoldingDecision,
@@ -39,6 +41,8 @@ const SELF_CHECK_LABEL: Record<FourPriceSelfCheckLevel, string> = {
 
 /** 「只看高精度」默认开启，并记住用户最后一次选择（关闭后下次仍保持全量）。 */
 const ACCURACY_HIGH_KEY = 'dsa_four_price_accuracy_high';
+/** 「HL 触价闪烁提醒」默认开启；用户可关掉 quiesce 闪烁，记住最后一次选择。 */
+const HL_TOUCH_ALERT_KEY = 'dsa_four_price_hl_touch_alert';
 
 interface FourPriceRankPanelProps {
   /**
@@ -231,6 +235,18 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       return next;
     });
   };
+  /**
+   * HL 触价提醒：实时价触及榜单行预测高/低位时整行闪烁（H 红 / L 绿）。
+   * 默认开启并可关闭——闪烁对部分用户是干扰，尊重其选择（持久化）。
+   */
+  const [hlTouchAlert, setHlTouchAlert] = useState(() => readPersistedFlag(HL_TOUCH_ALERT_KEY, true));
+  const toggleHlTouchAlert = () => {
+    setHlTouchAlert((value) => {
+      const next = !value;
+      writePersistedFlag(HL_TOUCH_ALERT_KEY, next);
+      return next;
+    });
+  };
   const holdingsOverview = useHoldingsOverview();
   const { byCode: holdingByCode, accountId, positions, account, refresh: refreshHoldings } = holdingsOverview;
   /** 每行持仓的实时 OHLC 四价预测：按代码批量取，失败票静默缺失，空仓零请求 */
@@ -327,6 +343,19 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const gainers = filterHoldings(allGainers).slice(0, visibleCount);
   const losers = filterHoldings(allLosers).slice(0, visibleCount);
   const hasRows = allGainers.length > 0 || allLosers.length > 0;
+
+  /**
+   * HL 触价提醒的行情源：只为当前实际渲染的行订阅实时价（最多 2×visibleCount 只，
+   * 展开时也不超过 40 只），避免为整份榜单开订阅。缓存与 WS 分摊由批量 hook 统一处理。
+   * 静态模式 / 无后端时批量请求失败会静默降级为无实时价 → 不闪，不影响榜单本身。
+   */
+  const touchCodes = useMemo(
+    () => Array.from(new Set([...gainers, ...losers].map((item) => normalizeHoldingCode(item.stockCode)).filter(Boolean))),
+    [gainers, losers],
+  );
+  const { quotes: touchQuotes } = useRealtimeQuotesBatch(hlTouchAlert ? touchCodes : [], {
+    enabled: hlTouchAlert && hasRows,
+  });
 
   /**
    * 持仓决策：把榜单里命中的持仓行喂给决策层，得到加/减/持/走指令。
@@ -530,6 +559,27 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           </span>
         </button>
       </Tooltip>
+      <Tooltip
+        content={`仅当行情交易日与预测目标日为同一天、且实时价触及预测高(H)/低(L)时整行闪烁：红闪=触高、绿闪=触低（容差 ±${OHLC_TOUCH_TOLERANCE_PCT}%）。跨日不比对、无行情不闪。点击可开关。`}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={hlTouchAlert}
+          aria-label="HL 触价闪烁提醒"
+          data-testid="four-price-hl-touch-alert"
+          onClick={toggleHlTouchAlert}
+          className={cn(
+            'flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors',
+            hlTouchAlert
+              ? 'border-danger/40 bg-danger/10 text-danger'
+              : 'border-border/50 text-muted-text hover:text-foreground',
+          )}
+        >
+          ⚡<span className="md:hidden">触价</span>
+          <span className="hidden md:inline">HL触价提醒</span>
+        </button>
+      </Tooltip>
       <div
         className="flex flex-wrap items-center gap-0.5 rounded border border-border/50"
         data-testid="four-price-tier-filter"
@@ -660,10 +710,60 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     const tierMeta = TIER_META[tier] ?? UNKNOWN_TIER;
     // 低价待核：锚定价过低（<1 元）常见于面值退市风险股或行情错价，只标注不删除
     const lowPriceSuspect = item.anchorClose != null && item.anchorClose < 1;
-    const holding = holdingByCode.get(normalizeHoldingCode(item.stockCode)) ?? null;
-    const decision = holding ? holdingDecisions.find((d) => d.code === normalizeHoldingCode(item.stockCode)) ?? null : null;
+    const code = normalizeHoldingCode(item.stockCode);
+    const holding = holdingByCode.get(code) ?? null;
+    const decision = holding ? holdingDecisions.find((d) => d.code === code) ?? null : null;
+    /**
+     * HL 触价：用实时价与该行的预测高/低比较，且必须「预测目标日 == 行情交易日」才闪。
+     * 绝不拿上一交易日的收盘价去比对下一交易日的预测（2026-12-12 BUG）。
+     * 无实时价（休市/静态/接口失败）/ 日期缺失或不一致 → level=null 不闪。
+     * 判定、容差与日期对齐集中在 evaluateOhlcTouch，行内只消费结果，保证「说的」和「闪的」一致。
+     */
+    const touchQuote = touchQuotes.get(code);
+    // 行情日优先取后端明确的交易日；兜底用数据实际采集时刻（updatedAt），
+    // 这样休市后拿到的旧快照会被判为错日，不会用旧价误触新预测。
+    const quoteTradeDate = touchQuote?.tradeDate ?? touchQuote?.updatedAt ?? null;
+    // 关闭开关时传 null 现价 → level 恒为 null；日期字段仍保留真实状态供 tooltip 解释。
+    const touch: OhlcTouchEval = evaluateOhlcTouch(
+      hlTouchAlert ? (touchQuote?.price ?? null) : null,
+      item.high,
+      item.low,
+      OHLC_TOUCH_TOLERANCE_PCT,
+      item.targetDate,
+      quoteTradeDate,
+    );
+    const livePrice = touchQuote?.price ?? null;
+    const touchTip = (
+      <div className="max-w-[240px] space-y-0.5">
+        <div className="font-bold">
+          {!hlTouchAlert
+            ? '触价提醒已关闭'
+            : !touch.dateAligned
+              ? `日期未对齐，不提醒（预测 ${touch.forecastDate ?? '--'} / 行情 ${touch.quoteDate ?? '--'}）`
+              : touch.level === 'high'
+                ? `触预测高点 H ${item.high?.toFixed(2) ?? '--'}（实时 ${livePrice?.toFixed(2) ?? '--'}）`
+                : touch.level === 'low'
+                  ? `触预测低点 L ${item.low?.toFixed(2) ?? '--'}（实时 ${livePrice?.toFixed(2) ?? '--'}）`
+                  : '实时价未触及预测高/低位'}
+        </div>
+        <div>{`预测日 ${touch.forecastDate ?? '--'} · 行情日 ${touch.quoteDate ?? '--'}`}</div>
+        <div>{`距高 ${touch.gapToHighPct != null ? `${touch.gapToHighPct > 0 ? '+' : ''}${touch.gapToHighPct.toFixed(2)}%` : '--'} · 距低 ${touch.gapToLowPct != null ? `${touch.gapToLowPct > 0 ? '+' : ''}${touch.gapToLowPct.toFixed(2)}%` : '--'} · 容差 ±${touch.tolerancePct}%`}</div>
+        <div className="text-muted-text">
+          {!hlTouchAlert
+            ? '开启后，仅当行情日与预测目标日同一天、且价格达到 H/L 才闪烁'
+            : touch.dateAligned
+              ? '整行红闪=触及预测高（关注卖点）/ 绿闪=触及预测低（关注买点）'
+              : '跨日不比对：不用上一交易日的价格提醒下一交易日的预测'}
+        </div>
+      </div>
+    );
     return (
-      <div key={`${tone}-${item.stockCode}`} className="group relative">
+      <div
+        key={`${tone}-${item.stockCode}`}
+        className="group relative"
+        data-testid={`four-price-touch-${item.stockCode}`}
+        data-touch-level={touch.level ?? 'none'}
+      >
         {/* 单行不换行：名称列 flex-1 自适应收缩（超出省略），右侧价格/概率列 shrink-0 保持完整 */}
         <button
           type="button"
@@ -681,6 +781,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               : holding?.alertState === 'near'
                 ? 'ring-1 ring-warning/40'
                 : '',
+            // HL 触价：整行闪烁（H 红 / L 绿），放在最后以覆盖 hover 的背景
+            ohlcTouchClass(touch.level),
           )}
         >
           <span className="flex min-w-0 flex-1 items-center gap-1">
@@ -886,6 +988,22 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               {item.probUp != null ? `${Math.round(item.probUp)}%` : '--'}
             </span>
           </Tooltip>
+          {/* HL 触价角标：仅在真正触及时出现，承载说明悬停；H 红 / L 绿，与整行闪烁同色 */}
+          {touch.level ? (
+            <Tooltip content={touchTip}>
+              <span
+                data-testid={`four-price-touch-badge-${item.stockCode}`}
+                className={cn(
+                  'shrink-0 whitespace-nowrap rounded border px-1 py-px font-mono text-[9px] font-bold tabular-nums',
+                  touch.level === 'high'
+                    ? 'border-danger/60 bg-danger/15 text-danger'
+                    : 'border-success/60 bg-success/15 text-success',
+                )}
+              >
+                {`${touch.level === 'high' ? '触高H' : '触低L'} ${livePrice?.toFixed(2) ?? '--'}`}
+              </span>
+            </Tooltip>
+          ) : null}
         </button>
         {/* 持仓行的快捷操作：悬停浮在行右端，避免把加减仓按钮塞进不可嵌套的 button 里 */}
         {holding && holding.source === 'sim' && accountId != null ? (

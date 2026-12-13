@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Crosshair, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { ChevronDown, ChevronRight, Crosshair, ListTree, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react';
 
 import { dashboardApi, type OhlcForecast } from '../../api/dashboard';
 import { cn } from '../../utils/cn';
 import { uiText } from '../../i18n/translate';
+import { DirectionSignalStrip } from '../common/predict/DirectionSignalStrip';
 import { ForecastAccuracySummary } from '../common/predict/ForecastAccuracySummary';
+import { ForecastResultHeadline } from '../common/predict/ForecastResultHeadline';
+import { OhlcFactorStrip } from '../common/predict/OhlcFactorStrip';
 import { ForecastPanelShell, type ForecastPanelState } from '../common/predict/ForecastPanelShell';
 
 const price = (value?: number | null): string => (
@@ -13,6 +16,10 @@ const price = (value?: number | null): string => (
 
 const pct = (value?: number | null): string => (
   value == null || !Number.isFinite(value) ? '--' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
+);
+/** 方向命中率相对恒定基线的边际，单位百分点（pt），不是百分比。 */
+const pt = (value?: number | null): string => (
+  value == null || !Number.isFinite(value) ? '--' : `${value > 0 ? '+' : ''}${value.toFixed(2)}pt`
 );
 
 /** 自动刷新周期：预测是 30s 短缓存 + 纯计算，盘中 5 分钟足够。 */
@@ -35,9 +42,18 @@ export interface DashboardOhlcForecastPanelProps {
  * 推理研判 → OHLC 四价预测面板。
  *
  * 口径：
- * - 四价来自 `build_ohlc_forecast`（ATR + 5 日动量 + 推理倾向 + 涨跌停约束）；
+ * - 四价来自 `build_ohlc_forecast`（v2：ATR + 动量 + 推理倾向，经技术因子
+ *   收敛调制，再走涨跌停约束）；`factors` / `factorAdjustment` 是可核对的因子
+ *   快照与本次生效调整量，折叠展示避免与四价数字重复；
+ * - `direction` 是独立的次日方向信号（状态校准 + 置信分层），与四价精度解耦：
+ *   四价按 MAPE 最优收敛，方向单独给出校准结论与「不建议按方向行动」标记；
  * - `valid` / `issues` 是四价自洽校验（high≥max(o,c)、low≤min(o,c)、涨跌停内）；
- * - `deviation` 是 Kronos 台账的历史偏差（MAPE / 方向命中 / 区间覆盖 / 定级）。
+ * - `deviation` 是 Kronos 台账的历史偏差（MAPE / 方向命中 / 区间覆盖 / 定级）；
+ *   `stats.directionDiagnostics` 给出「方向命中 vs 恒定基线」的诚实对照。
+ *
+ * 呈现：默认只留「结果主视觉 + 明细入口」两块（极简），结果数字与方向结论是面板
+ * 里唯一的大字号元素；四价明细 / 推理依据 / 方向校准依据 / 技术因子全部折叠，
+ * 不与结果抢视觉。历史结果报告用 headline 槽凸出「跑没跑赢恒定基线」。
  */
 export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProps> = ({
   code,
@@ -48,6 +64,8 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 极简默认视图：明细（四价/推理/依据/因子）默认收起，只留结果主视觉。 */
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const disposedRef = useRef(false);
   /** 回调放 ref：父组件每次渲染都传新函数，不能让它触发重新取数。 */
   const activityRef = useRef(onActivity);
@@ -100,6 +118,32 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
 
   const stats = forecast?.deviation?.stats;
   const grades = stats?.grades ?? {};
+  // 结果报告主结论：方向命中率必须与恒定基线同批对照，孤立数字会高估方向能力。
+  const diag = stats?.directionDiagnostics;
+  const edgePct = diag?.edgeVsBaselinePct ?? null;
+  const hasVerdict = Boolean(diag && diag.baselineHitRatePct != null && stats?.directionHitRatePct != null);
+  const edgeTone = edgePct == null
+    ? 'border-border/50 text-muted-text'
+    : edgePct >= 1
+      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
+      : edgePct > -1
+        ? 'border-amber-500/40 bg-amber-500/10 text-amber-500'
+        : 'border-danger/40 bg-danger/10 text-danger';
+  const directionVerdict = hasVerdict ? (
+    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+      <span className="text-[10px] font-semibold text-foreground">结果报告 · 方向能力</span>
+      <span className="font-mono text-lg font-bold leading-none tabular-nums text-foreground">
+        {pct(stats!.directionHitRatePct)}
+      </span>
+      <span className="text-[10px] text-muted-text">
+        vs 恒定基线 <b className="font-mono font-semibold text-foreground">{pct(diag!.baselineHitRatePct)}</b>
+      </span>
+      <span className={cn('rounded border px-1.5 py-px font-mono text-[10px] font-bold', edgeTone)}>
+        {pt(edgePct)}
+      </span>
+      <span className="basis-full text-[10px] text-muted-text">{diag!.verdict}</span>
+    </div>
+  ) : undefined;
   const fields: Array<{ key: 'open' | 'high' | 'low' | 'close'; label: string }> = [
     { key: 'open', label: '开盘 O' },
     { key: 'high', label: '最高 H' },
@@ -117,67 +161,99 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
           ? 'empty'
           : 'ready';
 
-  /** 四价与昨收/振幅/区间合并成同一条可换行指标带：宽屏一行读完，窄屏自动折行。 */
+  /** 极简默认视图：结果主视觉常驻，数值/推理/依据/因子明细收进一个折叠区。 */
   const renderDetail = (view: OhlcForecast) => (
     <>
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-muted-text">
-        {fields.map((field) => {
-          const value = view[field.key];
-          const isClose = field.key === 'close';
-          return (
-            <span key={field.key} className="inline-flex items-baseline gap-1 whitespace-nowrap">
-              <span className="text-[9px]">{field.label}</span>
-              <b
-                className={cn(
-                  'font-mono text-sm font-bold',
-                  isClose
-                    ? (view.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')
-                    : 'text-foreground',
-                )}
-              >
-                {price(value)}
-              </b>
-            </span>
-          );
-        })}
-        <span className="mx-0.5 hidden h-3 w-px self-center bg-border/50 sm:inline-block" />
-        <span className="whitespace-nowrap">{uiText('auto.components.590')} {price(view.prevClose)}</span>
-        <span className={cn('whitespace-nowrap font-mono', view.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')}>
-          {pct(view.changePct)}
-        </span>
-        <span className="whitespace-nowrap">{uiText('auto.components.591')} {pct(view.rangePct)}</span>
-        <span className="whitespace-nowrap">{uiText('auto.components.452')} {price(view.band.low)} ~ {price(view.band.high)}</span>
-        <span className="whitespace-nowrap">{uiText('auto.components.592')}{price(view.limitPct)}%</span>
-        <span className="whitespace-nowrap rounded border border-border/50 px-1.5 py-px">
-          {uiText('auto.components.593')} {view.confidence.level} {Math.round(view.confidence.score * 100)}%
-        </span>
-        {view.valid ? (
-          <span className="inline-flex items-center gap-1 whitespace-nowrap text-emerald-500">
-            <ShieldCheck className="h-3 w-3" />{uiText('auto.components.594')}
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 text-amber-500">
-            <TriangleAlert className="h-3 w-3" />{view.issues.join('；')}
-          </span>
-        )}
-      </div>
+      <ForecastResultHeadline
+        close={view.close}
+        changePct={view.changePct}
+        target={view.target}
+        confidence={view.confidence}
+        direction={view.direction}
+      />
 
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-text">
-        <span className="rounded border border-border/45 px-1.5 py-px">
-          {uiText('auto.components.595')} {view.reasoning.score.toFixed(0)}/100
-          {view.reasoning.action ? ` · ${view.reasoning.action}` : ''}
-        </span>
-        <span>{uiText('auto.components.596')} {view.reasoning.weeklyTrend === 'up' ? uiText('auto.components.597') : view.reasoning.weeklyTrend === 'down' ? uiText('auto.components.598') : uiText('auto.components.147')}</span>
-        <span className="font-mono">{uiText('auto.components.599')} {pct(view.reasoning.totalTiltPct)}</span>
-        <span>ATR {view.inputs.atrPct.toFixed(2)}%</span>
-        <span>{uiText('auto.components.600')} {pct(view.inputs.momentumPct)}</span>
-        {view.market?.available ? (
-          <span data-testid="dashboard-ohlc-market">
-            {uiText('auto.components.601')} {view.market.code ?? uiText('auto.components.602')} {pct(view.market.changePct ?? 0)}
-            {' · '}ATR {(view.market.atrPct ?? 0).toFixed(2)}%
-          </span>
-        ) : null}
-      </div>
+      <button
+        type="button"
+        data-testid="dashboard-ohlc-details-toggle"
+        aria-expanded={detailsOpen}
+        onClick={() => setDetailsOpen((value) => !value)}
+        className="mb-2 flex w-full items-center gap-1.5 rounded-md border border-border/40 bg-background/20 px-2 py-1.5 text-left text-[10px] text-muted-text transition hover:border-primary/30 hover:text-foreground"
+      >
+        {detailsOpen
+          ? <ChevronDown className="h-3 w-3 shrink-0 text-primary" />
+          : <ChevronRight className="h-3 w-3 shrink-0 text-primary" />}
+        <ListTree className="h-3 w-3 shrink-0 text-primary" />
+        <span className="shrink-0 font-semibold text-foreground">明细</span>
+        <span className="truncate">四价 O/H/L/C · 昨收 / 振幅 / 区间 · 推理评分 · 方向依据 · 技术因子</span>
+      </button>
+
+      {detailsOpen ? (
+        <div data-testid="dashboard-ohlc-details" className="mb-2 rounded-md border border-border/30 bg-background/15 p-2">
+          <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-muted-text">
+            {fields.map((field) => {
+              const value = view[field.key];
+              const isClose = field.key === 'close';
+              return (
+                <span key={field.key} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                  <span className="text-[9px]">{field.label}</span>
+                  <b
+                    className={cn(
+                      'font-mono text-sm font-bold',
+                      isClose
+                        ? (view.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')
+                        : 'text-foreground',
+                    )}
+                  >
+                    {price(value)}
+                  </b>
+                </span>
+              );
+            })}
+            <span className="mx-0.5 hidden h-3 w-px self-center bg-border/50 sm:inline-block" />
+            <span className="whitespace-nowrap">{uiText('auto.components.590')} {price(view.prevClose)}</span>
+            <span className={cn('whitespace-nowrap font-mono', view.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')}>
+              {pct(view.changePct)}
+            </span>
+            <span className="whitespace-nowrap">{uiText('auto.components.591')} {pct(view.rangePct)}</span>
+            <span className="whitespace-nowrap">{uiText('auto.components.452')} {price(view.band.low)} ~ {price(view.band.high)}</span>
+            <span className="whitespace-nowrap">{uiText('auto.components.592')}{price(view.limitPct)}%</span>
+            <span className="whitespace-nowrap rounded border border-border/50 px-1.5 py-px">
+              {uiText('auto.components.593')} {view.confidence.level} {Math.round(view.confidence.score * 100)}%
+            </span>
+            {view.valid ? (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap text-emerald-500">
+                <ShieldCheck className="h-3 w-3" />{uiText('auto.components.594')}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-amber-500">
+                <TriangleAlert className="h-3 w-3" />{view.issues.join('；')}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-text">
+            <span className="rounded border border-border/45 px-1.5 py-px">
+              {uiText('auto.components.595')} {view.reasoning.score.toFixed(0)}/100
+              {view.reasoning.action ? ` · ${view.reasoning.action}` : ''}
+            </span>
+            <span>{uiText('auto.components.596')} {view.reasoning.weeklyTrend === 'up' ? uiText('auto.components.597') : view.reasoning.weeklyTrend === 'down' ? uiText('auto.components.598') : uiText('auto.components.147')}</span>
+            <span className="font-mono">{uiText('auto.components.599')} {pct(view.reasoning.totalTiltPct)}</span>
+            <span>ATR {view.inputs.atrPct.toFixed(2)}%</span>
+            <span>{uiText('auto.components.600')} {pct(view.inputs.momentumPct)}</span>
+            {view.market?.available ? (
+              <span data-testid="dashboard-ohlc-market">
+                {uiText('auto.components.601')} {view.market.code ?? uiText('auto.components.602')} {pct(view.market.changePct ?? 0)}
+                {' · '}ATR {(view.market.atrPct ?? 0).toFixed(2)}%
+              </span>
+            ) : null}
+          </div>
+
+          <div className="mt-2">
+            <DirectionSignalStrip direction={view.direction} />
+            <OhlcFactorStrip factors={view.factors} adjustment={view.factorAdjustment} />
+          </div>
+        </div>
+      ) : null}
 
       {loading ? (
         <span className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted-text">
@@ -220,6 +296,7 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
             title={uiText('auto.components.604')}
             icon={<ShieldCheck className="h-3 w-3 text-emerald-500" />}
             emptyText={uiText('auto.components.613')}
+            headline={directionVerdict}
             items={stats && stats.verified > 0 ? [
               { key: 'verified', label: uiText('auto.components.605'), value: stats.verified },
               { key: 'mape', label: uiText('auto.components.328'), value: pct(stats.mapeMeanPct) },

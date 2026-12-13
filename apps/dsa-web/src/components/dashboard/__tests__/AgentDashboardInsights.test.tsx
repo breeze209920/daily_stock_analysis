@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CrawlerOhlcPayload, CrawlerStatus } from '../../../api/crawler';
 import type { DashboardCapabilities, OhlcForecast, WeeklyReport } from '../../../api/dashboard';
 import { AgentDashboardInsights } from '../AgentDashboardInsights';
 
@@ -9,15 +8,11 @@ const {
   getCapabilitiesMock,
   getWeeklyReportMock,
   getOhlcForecastMock,
-  crawlerGetStatusMock,
-  crawlerRunMock,
   viewport,
 } = vi.hoisted(() => ({
   getCapabilitiesMock: vi.fn(),
   getWeeklyReportMock: vi.fn(),
   getOhlcForecastMock: vi.fn(),
-  crawlerGetStatusMock: vi.fn(),
-  crawlerRunMock: vi.fn(),
   viewport: { inView: true },
 }));
 
@@ -27,13 +22,6 @@ vi.mock('../../../api/dashboard', () => ({
     getWeeklyReport: getWeeklyReportMock,
     getOhlcForecast: getOhlcForecastMock,
     getOhlcAccuracy: vi.fn(),
-  },
-}));
-
-vi.mock('../../../api/crawler', () => ({
-  crawlerApi: {
-    getStatus: crawlerGetStatusMock,
-    run: crawlerRunMock,
   },
 }));
 
@@ -51,7 +39,6 @@ const CAPABILITIES: DashboardCapabilities = {
   schemaVersion: 1,
   ohlcSchemaVersion: 1,
   weatherEnabled: true,
-  crawlerEnabled: true,
   weeklyReportEnabled: true,
   ohlcForecastEnabled: true,
   themes: ['dark', 'light'],
@@ -142,60 +129,19 @@ const FORECAST: OhlcForecast = {
   },
 };
 
-const CRAWLER_STATUS: CrawlerStatus = {
-  enabled: true,
-  available: true,
-  engine: 'crawl4ai',
-  runtimeMode: 'http',
-  modulePathConfigured: true,
-  browserPathConfigured: false,
-  cacheEntries: 3,
-  cacheTtlSeconds: 900,
-  lastRuns: [],
-  cachedCodes: [],
-  targetRules: {},
-};
-
-const CRAWLER_PAYLOAD: CrawlerOhlcPayload = {
-  schemaVersion: 1,
-  stockCode: 'SH000001',
-  tradeDate: '2026-10-24',
-  source: 'eastmoney',
-  crawlEngine: 'crawl4ai',
-  runtimeMode: 'http',
-  fetchedAt: '2026-10-24T15:10:00',
-  bars: [
-    {
-      date: '2026-10-24',
-      open: 3550.2,
-      high: 3578.9,
-      low: 3536.4,
-      close: 3565.8,
-      volume: 1400000,
-    },
-  ],
-  latestBar: null,
-  indicators: {},
-  systemParams: {},
-  dataQuality: { ok: true, bars: 1, checks: ['ohlc-consistent'] },
-  checksum: 'abcdef1234567890',
-};
-
 describe('AgentDashboardInsights', () => {
   beforeEach(() => {
     viewport.inView = true;
     getCapabilitiesMock.mockResolvedValue(CAPABILITIES);
     getWeeklyReportMock.mockResolvedValue(WEEKLY);
     getOhlcForecastMock.mockResolvedValue(FORECAST);
-    crawlerGetStatusMock.mockResolvedValue(CRAWLER_STATUS);
-    crawlerRunMock.mockResolvedValue(CRAWLER_PAYLOAD);
   });
 
   afterEach(() => {
     vi.clearAllMocks();
   });
 
-  const openTab = (id: 'weather' | 'weekly' | 'forecast' | 'crawler') => {
+  const openTab = (id: 'weather' | 'weekly' | 'forecast' | 'signals') => {
     fireEvent.click(screen.getByTestId(`agent-hub-tab-${id}`));
   };
 
@@ -206,7 +152,6 @@ describe('AgentDashboardInsights', () => {
     expect(screen.getByTestId('weather-slot')).toBeInTheDocument();
     expect(screen.queryByTestId('dashboard-weekly-report')).not.toBeInTheDocument();
     expect(screen.queryByTestId('dashboard-ohlc-forecast')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('dashboard-crawler-console')).not.toBeInTheDocument();
 
     openTab('weekly');
     expect(screen.getByTestId('dashboard-weekly-report')).toBeInTheDocument();
@@ -214,7 +159,7 @@ describe('AgentDashboardInsights', () => {
     expect(screen.getByTestId('agent-hub-tab-weekly')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('renders weekly, forecast and crawler panels with OHLC payloads', async () => {
+  it('renders weekly and forecast panels with OHLC payloads', async () => {
     render(<AgentDashboardInsights />);
 
     openTab('weekly');
@@ -225,20 +170,23 @@ describe('AgentDashboardInsights', () => {
 
     openTab('forecast');
     const forecast = screen.getByTestId('dashboard-ohlc-forecast');
-    expect(await within(forecast).findByText('3550.20')).toBeInTheDocument();
-    expect(within(forecast).getByText('3578.90')).toBeInTheDocument();
-    expect(within(forecast).getByText('3536.40')).toBeInTheDocument();
-    expect(within(forecast).getByText('3565.80')).toBeInTheDocument();
+    // 极简默认视图：结果主视觉常驻（收盘价凸出显眼），四价/大盘锚等明细默认收起
+    const headline = await within(forecast).findByTestId('dashboard-ohlc-headline');
+    expect(headline).toHaveTextContent('3565.80');
+    expect(within(forecast).queryByTestId('dashboard-ohlc-details')).not.toBeInTheDocument();
+
+    fireEvent.click(within(forecast).getByTestId('dashboard-ohlc-details-toggle'));
+    const details = await within(forecast).findByTestId('dashboard-ohlc-details');
+    expect(within(details).getByText('3550.20')).toBeInTheDocument();
+    expect(within(details).getByText('3578.90')).toBeInTheDocument();
+    expect(within(details).getByText('3536.40')).toBeInTheDocument();
+    expect(within(details).getByText('3565.80')).toBeInTheDocument();
     expect(getOhlcForecastMock).toHaveBeenCalledWith('SH000001', false);
     // 偏差校验区必须来自台账统计，不能是占位文案
     expect(within(forecast).getByText('12')).toBeInTheDocument();
     expect(within(forecast).getByText(/区间覆盖/)).toBeInTheDocument();
     // 大盘指数 OHLC 锚必须随预测一起透出，便于核对四价的大盘来源
-    expect(within(forecast).getByTestId('dashboard-ohlc-market')).toBeInTheDocument();
-
-    openTab('crawler');
-    const crawler = await screen.findByTestId('dashboard-crawler-console');
-    await waitFor(() => expect(within(crawler).getByText('crawl4ai')).toBeInTheDocument());
+    expect(within(details).getByTestId('dashboard-ohlc-market')).toBeInTheDocument();
   });
 
   it('honours capability switches and explains disabled modules', async () => {
@@ -248,7 +196,6 @@ describe('AgentDashboardInsights', () => {
       weatherEnabled: false,
       weeklyReportEnabled: false,
       ohlcForecastEnabled: false,
-      crawlerEnabled: false,
     });
 
     const { rerender } = render(<AgentDashboardInsights />);
@@ -264,8 +211,6 @@ describe('AgentDashboardInsights', () => {
     expect(await screen.findByText(/个股周报已按配置停用/)).toBeInTheDocument();
     openTab('forecast');
     expect(await screen.findByText(/四价预测已按配置停用/)).toBeInTheDocument();
-    openTab('crawler');
-    expect(await screen.findByText(/爬虫已按配置停用/)).toBeInTheDocument();
     // 停用后不得再发起取数
     expect(getWeeklyReportMock).not.toHaveBeenCalled();
     expect(getOhlcForecastMock).not.toHaveBeenCalled();
@@ -303,17 +248,4 @@ describe('AgentDashboardInsights', () => {
     await waitFor(() => expect(getWeeklyReportMock).toHaveBeenCalledWith('600519', false));
   });
 
-  it('runs the crawler on demand and renders the returned OHLC bar', async () => {
-    render(<AgentDashboardInsights />);
-
-    openTab('crawler');
-    const crawler = await screen.findByTestId('dashboard-crawler-console');
-    await waitFor(() => expect(within(crawler).getByText('crawl4ai')).toBeInTheDocument());
-
-    fireEvent.click(within(crawler).getByTestId('dashboard-crawler-run'));
-
-    await waitFor(() => expect(crawlerRunMock).toHaveBeenCalledWith('SH000001', true));
-    await waitFor(() => expect(within(crawler).getByText(/校验 通过/)).toBeInTheDocument());
-    expect(within(crawler).getByText(/O 3550\.20 H 3578\.90 L 3536\.40 C 3565\.80/)).toBeInTheDocument();
-  });
 });

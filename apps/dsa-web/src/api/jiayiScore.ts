@@ -581,39 +581,6 @@ export interface JiayiLiveMonitor {
   technicalContext?: JiayiTechnicalContext | null;
   /** 大盘、行业、个股技术与盘中路径的五层证据链 */
   forecastContext?: JiayiForecastContext | null;
-  /** Crawl4AI 深度抓取快照合并到实时行情的审计信息 */
-  crawl4ai?: {
-    available: boolean;
-    ageSeconds: number;
-    renderedDom: boolean;
-    appliedFields: string[];
-    conflicts: Array<Record<string, unknown>>;
-    checksum: string | null;
-    dynamicSources: number;
-    asyncRequests: number | null;
-    domNodes: number | null;
-    /** 服务端无人值守全维采集与研判结果 */
-    unattended?: {
-      available: boolean;
-      autonomous: boolean;
-      manualInterruptionAllowed: boolean;
-      collectedAt: string | null;
-      coverage: { available?: number; total?: number; pct?: number };
-      dimensions: Record<string, { status?: string | null; available?: boolean }>;
-      analysis?: {
-        generatedAt?: string | null;
-        overall?: { score?: number | null; direction?: string | null; coverage?: number | null };
-        recommendation?: {
-          action?: string | null;
-          label?: string | null;
-          position?: string | null;
-          confidence?: number | null;
-          thesis?: string | null;
-        };
-        signals?: string[];
-      };
-    } | null;
-  } | null;
   /** 计算引擎耗时与数据质量元信息 */
   engine?: {
     version: string;

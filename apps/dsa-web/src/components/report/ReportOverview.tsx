@@ -454,9 +454,10 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             正文固定展开，不再提供收起——两栏找平由预测面板的其他动作承担。 */}
         <div
           data-testid="report-insight-layout"
-          className={`home-divider mt-2 grid gap-2 border-t pt-2 ${insightAside ? 'md:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]' : ''}`}
+          className={`home-divider mt-2 grid gap-x-3 gap-y-2 border-t pt-2 ${insightAside ? 'md:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]' : ''}`}
         >
-          <div className="min-w-0">
+          {/* 左右两栏各留一点内边距，配合列间距让「行情」与「长线方向」的左右留白对称 */}
+          <div className="min-w-0 md:pr-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="label-uppercase">{text.keyInsights}</span>
               {(hasFourPriceDecision || liveCoreInsight) ? (
@@ -464,7 +465,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   {uiText('auto.components.1935')}
                 </span>
               ) : null}
-              <span className="rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-text">
+              <span className="shrink-0 whitespace-nowrap rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-text">
                 {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
               </span>
             </div>
@@ -478,7 +479,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               </p>
             ) : null}
           </div>
-          {insightAside ? <div className="min-w-0">{insightAside}</div> : null}
+          {insightAside ? <div className="min-w-0 md:pl-1">{insightAside}</div> : null}
         </div>
         </div>
       </div>

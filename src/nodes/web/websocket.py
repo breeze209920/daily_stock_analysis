@@ -26,8 +26,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# stock_code -> 正在跑的采集任务（同一只股票并发订阅只跑一次）
-_CRAWLER_TASKS: Dict[str, "asyncio.Task"] = {}
 # id(websocket) -> 天气推送任务（跟随连接生命周期）
 _WEATHER_TASKS: Dict[int, "asyncio.Task"] = {}
 # 其他 fire-and-forget 任务强引用集（asyncio 只持弱引用，不持会被 GC）
@@ -47,12 +45,8 @@ class ConnectionManager:
         self._task_subscribers: Dict[str, Set[str]] = {}
         # stock_code -> [user_id, ...]
         self._stock_subscribers: Dict[str, Set[str]] = {}
-        # stock_code -> [user_id, ...]（爬虫 OHLC 产物订阅）
-        self._crawler_subscribers: Dict[str, Set[str]] = {}
         # user_id -> 中控台当前查看的个股（空表示未聚焦）
         self._focus_stocks: Dict[str, str] = {}
-        # user_id -> 是否开启爬虫推送（前端 crawler_control）
-        self._crawler_enabled: Dict[str, bool] = {}
 
     async def connect(self, websocket: WebSocket, user_id: str) -> None:
         """连接"""
@@ -74,9 +68,6 @@ class ConnectionManager:
             self.unsubscribe_task(user_id, task_id)
         for stock_code in list(self._stock_subscribers.keys()):
             self.unsubscribe_stock(user_id, stock_code)
-        for stock_code in list(self._crawler_subscribers.keys()):
-            self.unsubscribe_crawler(user_id, stock_code)
-        self._crawler_enabled.pop(user_id, None)
         self._focus_stocks.pop(user_id, None)
 
     async def send_to_user(self, user_id: str, message: dict) -> None:
@@ -135,43 +126,6 @@ class ConnectionManager:
         """当前所有用户正在查看的个股（自动去重）。"""
         return set(self._focus_stocks.values())
 
-    # ── 爬虫 OHLC 推送 ────────────────────────────────────────────────────
-    def set_crawler_enabled(self, user_id: str, enabled: bool) -> None:
-        """前端 crawler_control：关闭时同时清空该用户的爬虫订阅（与前端行为一致）。"""
-        self._crawler_enabled[user_id] = bool(enabled)
-        if not enabled:
-            for code in list(self._crawler_subscribers.keys()):
-                self.unsubscribe_crawler(user_id, code)
-
-    def subscribe_crawler(self, user_id: str, stock_code: str) -> None:
-        if self._crawler_enabled.get(user_id, True) is False:
-            return
-        if stock_code not in self._crawler_subscribers:
-            self._crawler_subscribers[stock_code] = set()
-        self._crawler_subscribers[stock_code].add(user_id)
-
-    def unsubscribe_crawler(self, user_id: str, stock_code: str) -> None:
-        if stock_code in self._crawler_subscribers:
-            self._crawler_subscribers[stock_code].discard(user_id)
-            if not self._crawler_subscribers[stock_code]:
-                del self._crawler_subscribers[stock_code]
-
-    async def broadcast_crawler_ohlc(self, stock_code: str, payload: dict) -> None:
-        """把一次爬取产物推给订阅该股的客户端（``crawler_ohlc``）。"""
-        if stock_code not in self._crawler_subscribers:
-            return
-        message = {"type": "crawler_ohlc", "code": stock_code, "data": payload}
-        for user_id in list(self._crawler_subscribers[stock_code]):
-            await self.send_to_user(user_id, message)
-
-    async def broadcast_crawler_error(self, stock_code: str, error: str) -> None:
-        """爬取失败时通知订阅者（``crawler_error``），前端据此把状态置为 error。"""
-        if stock_code not in self._crawler_subscribers:
-            return
-        message = {"type": "crawler_error", "code": stock_code, "error": str(error)[:300]}
-        for user_id in list(self._crawler_subscribers[stock_code]):
-            await self.send_to_user(user_id, message)
-
     async def broadcast_task_update(self, task_id: str, message: dict) -> None:
         """广播任务更新"""
         if task_id in self._task_subscribers:
@@ -198,59 +152,6 @@ class ConnectionManager:
 
 
 manager = ConnectionManager()
-
-
-async def dispatch_crawler(stock_code: str) -> None:
-    """订阅后产出（或复用）一份 OHLC 产物并推给订阅者。
-
-    前端 ``CrawlerSpiderController`` 只发 ``subscribe_crawler``、不主动调 ``/run``，
-    所以订阅成功必须由后端在这里驱动一次采集，否则 ``crawler_ohlc`` 永远没有生产者。
-    - 同一只股票并发订阅只跑一次（``_CRAWLER_TASKS`` 去重）；
-    - 命中自动窗口（``AUTO_TTL_SECONDS``）内的缓存直接推，不重复取数与渲染；
-    - 全局采集闸门忙时先推旧缓存，绝不排队：一次 Playwright 渲染在 2 核机器上
-      要吃掉 30%+ CPU 好几秒，堆两三个就会把首页其它接口全部拖慢。
-    """
-    running = _CRAWLER_TASKS.get(stock_code)
-    if running is not None and not running.done():
-        return
-
-    async def _run() -> None:
-        try:
-            from fastapi.concurrency import run_in_threadpool
-
-            from api.v1.endpoints.crawler import (
-                AUTO_TTL_SECONDS,
-                acquire_build_slot,
-                build_ohlc_payload,
-                cached_age_seconds,
-                cached_payload,
-                release_build_slot,
-            )
-
-            cached = await run_in_threadpool(cached_payload, stock_code)
-            age = cached_age_seconds(cached)
-            if cached is not None and (age is None or age <= AUTO_TTL_SECONDS):
-                await manager.broadcast_crawler_ohlc(stock_code, cached)
-                return
-            if not acquire_build_slot():
-                if cached is not None:
-                    await manager.broadcast_crawler_ohlc(stock_code, cached)
-                return
-            try:
-                payload = await run_in_threadpool(
-                    lambda: build_ohlc_payload(stock_code, allow_browser=False)
-                )
-            finally:
-                release_build_slot()
-            # 通道键沿用订阅时的 code，保证前端 setData(code) 能对上
-            await manager.broadcast_crawler_ohlc(stock_code, payload)
-        except Exception as exc:  # noqa: BLE001 - 失败推错误帧，前端自行重试
-            logger.warning("[crawler] 后台采集失败 %s: %s", stock_code, exc)
-            await manager.broadcast_crawler_error(stock_code, str(exc))
-        finally:
-            _CRAWLER_TASKS.pop(stock_code, None)
-
-    _CRAWLER_TASKS[stock_code] = asyncio.create_task(_run())
 
 
 def verify_token(token: str) -> str:
@@ -397,7 +298,7 @@ async def websocket_endpoint(
                     "protocol": _REASONING_PROTOCOL,
                     "server_time": int(time.time()),
                     "capabilities": (
-                        ["ohlc", "crawler", "task"]
+                        ["ohlc", "task"]
                         + (["weather"] if weather_ok else [])
                     ),
                     "features": {
@@ -473,27 +374,6 @@ async def websocket_endpoint(
                 code = str(message.get("code") or "").strip()
                 manager.set_focus_stock(user_id, code or None)
                 await websocket.send_json({"type": "focus_stock_ack", "code": code})
-
-            elif msg_type == "crawler_control":
-                enabled = bool(message.get("enabled"))
-                manager.set_crawler_enabled(user_id, enabled)
-                await websocket.send_json({"type": "crawler_control_ack", "enabled": enabled})
-
-            elif msg_type == "subscribe_crawler":
-                # 前端 CrawlerSpiderController 在聚焦个股时发这条；回 crawler_subscribed
-                # 让它把状态置为 running，再在后台采集并推 crawler_ohlc。
-                code = str(message.get("code") or "").strip()
-                if code:
-                    manager.subscribe_crawler(user_id, code)
-                    await websocket.send_json({"type": "crawler_subscribed", "code": code})
-                    _bg = asyncio.create_task(dispatch_crawler(code))
-                    _BG_TASKS.add(_bg)
-                    _bg.add_done_callback(_BG_TASKS.discard)
-
-            elif msg_type == "unsubscribe_crawler":
-                code = str(message.get("code") or "").strip()
-                if code:
-                    manager.unsubscribe_crawler(user_id, code)
 
     except WebSocketDisconnect:
         manager.disconnect(websocket, user_id)

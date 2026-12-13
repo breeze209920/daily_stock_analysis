@@ -12,6 +12,7 @@ import { toApiErrorMessage } from '../../api/error';
 import { RealHoldingTradeDialog, type RealTradeMode } from './RealHoldingTradeDialog';
 import { RealHoldingCashDialog } from './RealHoldingCashDialog';
 import { HoldingOhlcStrip } from './HoldingOhlcStrip';
+import { HoldingForecastHelpButton } from './HoldingForecastHelp';
 import type { OhlcForecast } from '../../api/dashboard';
 import {
   HOLDING_ACTION_TONE,
@@ -328,6 +329,8 @@ export function HoldingsSummaryBar({
         ) : null}
         <div className="ml-auto flex items-center gap-2">
           {extra}
+          {/* 「?」帮助：四价预测条 / 紫色标尺的口径说明，供新用户与回看时自查 */}
+          <HoldingForecastHelpButton />
           <Button
             variant="ghost"
             size="xsm"
@@ -476,7 +479,11 @@ export function HoldingsSummaryBar({
                     ) : null}
                   </div>
                   {ohlcByCode?.has(holding.code) ? (
-                    <div onClick={() => setOhlcOpen((v) => !v)} className="cursor-pointer">
+                    <div
+                      onClick={() => setOhlcOpen((v) => !v)}
+                      className="col-span-2 cursor-pointer sm:col-span-full"
+                      data-testid={`holding-ohlc-slot-${holding.code}`}
+                    >
                       <HoldingOhlcStrip
                         forecast={ohlcByCode.get(holding.code)!}
                         holding={holding}

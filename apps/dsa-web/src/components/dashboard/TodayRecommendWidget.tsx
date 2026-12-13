@@ -251,7 +251,7 @@ export const TodayRecommendWidget: React.FC = () => {
   const navigate = useNavigate();
   const dragControls = useDragControls();
   const pinnedStocks = useStockPoolStore((state) => state.pinnedStocks);
-  // 蜘蛛 / 助手浮标关闭时右移补位
+  // 助手浮标关闭时右移补位
   const mobileDockRight = useMobileDockRightClass('today');
   // 取数成功后同步给首页「今日信号」概览卡（该卡被动读取，不自己发请求）
   const setDailySignals = useRecommendationSignalStore((state) => state.setDailySignals);

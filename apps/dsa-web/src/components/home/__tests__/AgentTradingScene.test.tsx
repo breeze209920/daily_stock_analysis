@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { klineApi } from '../../../api/kline';
+import { HUB_ROUTES } from '../hubRoutes';
+import { AGENT_NODE_GEOMETRY, HUB_TAB_RECTS, ROUTE_CHIPS } from '../agentSceneRenderer';
 import { AgentTradingScene } from '../AgentTradingScene';
 
 // 单测不触网：行情接口统一返回空 bars，组件应保持演示序列而不抛错。
@@ -41,6 +43,47 @@ vi.mock('../../../api/acceptance', () => ({
     getAudit: vi.fn().mockResolvedValue([]),
   },
 }));
+
+/**
+ * 路由中枢状态必须 mock：hook 会批量探测 16 个真实端点，
+ * jsdom 下 axios 会发真实请求把 vitest 拖挂（与 useMonitorAccumulation 同坑）。
+ * 这里给出稳定「全在线」替身，画布 / DOM 矩阵断言才有确定性。
+ */
+const hubRouteMocks = vi.hoisted(() => {
+  const refresh = vi.fn();
+  return { refresh };
+});
+
+vi.mock('../useHubRouteStatus', () => {
+  const statuses: Record<string, string> = {};
+  // 不在此处 import HUB_ROUTES（hoisted 工厂无法引用外部模块），直接按注册顺序给全在线
+  const keys = [
+    'home', 'chat', 'screening', 'decision-signals', 'ipo',
+    'portfolio', 'sim', 'playbook', 'alerts', 'robot-dashboard', 'workflows',
+    'backtest', 'usage', 'notepad', 'sanctum', 'tools', 'settings', 'server-files',
+  ];
+  for (const key of keys) statuses[key] = key === 'backtest' || key === 'server-files' ? 'registered' : 'ok';
+  const probed = keys.filter((key) => statuses[key] === 'ok').length;
+  const value = {
+    statuses,
+    latencyMs: Object.fromEntries(keys.map((key) => [key, 12])),
+    summary: {
+      total: keys.length, probed, online: probed, degraded: 0, offline: 0,
+      ratio: 1, hasResult: true,
+    },
+    checkedAt: 1_766_000_000_000,
+    loading: false,
+    refresh: hubRouteMocks.refresh,
+    staticMode: false,
+  };
+  return { useHubRouteStatus: () => value };
+});
+
+const navigateMock = vi.hoisted(() => vi.fn());
+vi.mock('react-router-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-router-dom')>();
+  return { ...actual, useNavigate: () => navigateMock };
+});
 
 /**
  * Agent 链路的测试替身：10 个单元全部正常，共识偏多。
@@ -149,29 +192,37 @@ vi.mock('../../../api/monitorAgents', () => ({
 
 /**
  * 首页大屏场景的回归点：
- * 1) 必须挂载一张带无障碍描述的 canvas（这是纯绘制组件唯一的可测 DOM 契约）；
+ * 1) 必须挂载一张带无障碍描述的 canvas（纯绘制组件唯一的可测 DOM 契约）；
  * 2) jsdom 没有 2D 上下文时不得抛错 —— 首页不能让仪表盘因为装饰性动画而白屏；
  * 3) 挂载后必须按上证指数日线口径请求真实行情，接口失败/空数据时静默回退演示序列；
- * 4) 10 个 Agent 单元的状态、启停与调试入口必须可用，总开关关闭时不得继续轮询。
+ * 4) 10 个 Agent 单元的状态、启停与调试入口必须可用，总开关关闭时不得继续轮询；
+ * 5) 中枢里必须登记全部真实路由接口，点击节点 / 列表项都能打开对应路由。
  */
 describe('AgentTradingScene', () => {
   let getContextSpy: ReturnType<typeof vi.spyOn>;
 
-  /**
-   * 等待首轮 Agent 请求落地：既让控制台进入稳定态，也顺带冲掉未包裹的
-   * 异步 setState，避免整份用例被 act(...) 警告刷屏。
-   */
   const settle = async (expected: RegExp = /10\/10 正常/) => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Agent 控制台/ })).toHaveTextContent(expected);
     });
   };
 
+  /** 让 canvas 的 getBoundingClientRect 对齐 1280×560 虚拟坐标，点击命中才可复现。 */
+  const alignCanvas = () => {
+    const canvas = screen.getByRole('img');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      width: 1280, height: 560, left: 0, top: 0, right: 1280, bottom: 560,
+      x: 0, y: 0, toJSON: () => '',
+    } as DOMRect);
+    return canvas;
+  };
+
   beforeEach(() => {
-    // jsdom 未实现 canvas 2D，显式返回 null，避免 "Not implemented" 噪声
     getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     monitorMocks.getAgents.mockResolvedValue(monitorMocks.catalog);
     monitorMocks.toggle.mockImplementation(async (key: string, enabled: boolean) => ({ key, enabled }));
+    navigateMock.mockClear();
+    hubRouteMocks.refresh.mockClear();
   });
 
   afterEach(() => {
@@ -183,10 +234,7 @@ describe('AgentTradingScene', () => {
     render(<AgentTradingScene />);
     await settle();
 
-    const canvas = screen.getByRole('img', {
-      name: /智能体盯盘大屏/,
-    }) as HTMLCanvasElement;
-
+    const canvas = screen.getByRole('img', { name: /智能体盯盘大屏/ }) as HTMLCanvasElement;
     expect(canvas).toBeInTheDocument();
     expect(canvas.tagName).toBe('CANVAS');
   });
@@ -206,7 +254,6 @@ describe('AgentTradingScene', () => {
 
   it('requests real index daily bars on mount', async () => {
     render(<AgentTradingScene />);
-
     await waitFor(() => {
       expect(klineApi.getMultiPeriodKLine).toHaveBeenCalledWith('SH000001', {
         periods: ['day'],
@@ -228,22 +275,16 @@ describe('AgentTradingScene', () => {
     );
     await settle();
 
-    // 账号铭牌只画在人物头顶的 canvas 帧里，右下角不再叠一份同名卡片（避免「高级用户 高级用户」重复）
     expect(screen.queryByText('breeze')).not.toBeInTheDocument();
     expect(screen.queryByText('授权用户')).not.toBeInTheDocument();
     expect(screen.queryByText('本机已绑定 · 8668')).not.toBeInTheDocument();
-    // 右下角常驻叠层只保留一个推理中枢状态胶囊
     expect(screen.getByText(/推理中枢 · /)).toBeInTheDocument();
   });
 
   it('exposes all ten agent units in the console', async () => {
     render(<AgentTradingScene />);
-
     const header = await screen.findByRole('button', { name: /Agent 控制台/ });
-    await waitFor(() => {
-      expect(header).toHaveTextContent('10/10 正常');
-    });
-
+    await waitFor(() => expect(header).toHaveTextContent('10/10 正常'));
     fireEvent.click(header);
 
     expect(screen.getByText('大盘')).toBeInTheDocument();
@@ -253,13 +294,10 @@ describe('AgentTradingScene', () => {
 
   it('folds every module into one canvas panel until the user opens it', async () => {
     render(
-      <AgentTradingScene
-        workbench={<div data-testid="scene-workbench-content">中枢与系统控制</div>}
-      />,
+      <AgentTradingScene workbench={<div data-testid="scene-workbench-content">中枢与系统控制</div>} />,
     );
     await settle();
 
-    // 默认收拢：工作台只在画布右下角露出一枚 HUD 胶囊，面板常驻但不占位。
     const openEntry = screen.getByTestId('scene-workbench-open');
     const panel = screen.getByTestId('scene-workbench-panel');
     const closeEntry = screen.getByTestId('scene-workbench-close');
@@ -270,40 +308,30 @@ describe('AgentTradingScene', () => {
     expect(panel).toHaveClass('absolute', 'inset-0');
 
     fireEvent.click(openEntry);
-
     expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
-
     fireEvent.click(screen.getByTestId('scene-workbench-close'));
     expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('honours a page-controlled expand state', async () => {
     render(<AgentTradingScene workbench={<div>中枢</div>} workbenchOpen />);
-
     expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('scene-workbench-panel')).toHaveClass('visible');
     await settle();
   });
 
-  it('opens an agent page inside the same canvas when a node is clicked', async () => {
+  it('opens an agent page inside the same canvas when a node is clicked in Agent view', async () => {
     render(<AgentTradingScene />);
     await settle();
+    const canvas = alignCanvas();
 
-    const canvas = screen.getByRole('img');
-    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
-      width: 1280,
-      height: 560,
-      left: 0,
-      top: 0,
-      right: 1280,
-      bottom: 560,
-      x: 0,
-      y: 0,
-      toJSON: () => '',
-    } as DOMRect);
+    // 默认停在「路由中枢」视图，先切到「Agent 链路」tab，再点环上第一个节点「大盘」。
+    const agentsTab = HUB_TAB_RECTS.find((tab) => tab.view === 'agents');
+    expect(agentsTab).toBeTruthy();
+    fireEvent.click(canvas, { clientX: agentsTab!.x + 10, clientY: agentsTab!.y + 10 });
 
-    // 环上第一个节点「大盘」位于虚拟坐标 (1000, 140)。
-    fireEvent.click(canvas, { clientX: 1000, clientY: 140 });
+    const geom = AGENT_NODE_GEOMETRY[0];
+    fireEvent.click(canvas, { clientX: geom.x, clientY: geom.y });
 
     const page = screen.getByTestId('scene-agent-page');
     expect(page).toBeInTheDocument();
@@ -315,36 +343,66 @@ describe('AgentTradingScene', () => {
 
   it('toggles a single agent without touching the others', async () => {
     render(<AgentTradingScene />);
-
     const header = await screen.findByRole('button', { name: /Agent 控制台/ });
     await waitFor(() => expect(header).toHaveTextContent('10/10 正常'));
     fireEvent.click(header);
 
-    // 按钮展示操作而非状态，避免被误读为「全部停用」
     const toggleButton = screen.getByRole('button', { name: '大盘已启用，点击停用' });
     expect(toggleButton).toHaveTextContent('点击停用');
-    // 方向单元展示对 OHLC 收盘漂移的定量贡献
     expect(screen.getByText(/票权 20% · 对OHLC \+0\.08%/)).toBeInTheDocument();
-    // OHLC 单元展示 Kronos 模型参考的混合校准信息
     expect(screen.getByText(/Kronos 校准 \+1\.20% · 权重 25%/)).toBeInTheDocument();
     fireEvent.click(toggleButton);
 
-    await waitFor(() => {
-      expect(monitorMocks.toggle).toHaveBeenCalledWith('market', false);
-    });
+    await waitFor(() => expect(monitorMocks.toggle).toHaveBeenCalledWith('market', false));
     expect(monitorMocks.toggle).toHaveBeenCalledTimes(1);
   });
 
   it('stops at the console when the module is disabled by config', async () => {
     monitorMocks.getAgents.mockResolvedValue(monitorMocks.disabledCatalog);
-
     render(<AgentTradingScene />);
-
-    await waitFor(() => {
-      expect(screen.getByText(/Agent 模块已按配置停用/)).toBeInTheDocument();
-    });
-    // 总开关关闭后不再请求链路接口，避免持续打 404
+    await waitFor(() => expect(screen.getByText(/Agent 模块已按配置停用/)).toBeInTheDocument());
     const { monitorAgentsApi } = await import('../../../api/monitorAgents');
     expect(monitorAgentsApi.run).not.toHaveBeenCalled();
+  });
+
+  it('registers every real route interface in the hub workbench', async () => {
+    render(<AgentTradingScene />);
+    await settle();
+
+    const matrix = screen.getByTestId('scene-hub-route-matrix');
+    expect(matrix).toBeInTheDocument();
+    for (const route of HUB_ROUTES) {
+      expect(screen.getByTestId(`scene-hub-route-${route.key}`)).toBeInTheDocument();
+    }
+    expect(matrix).toHaveTextContent('路由接口 · 中枢打通状态');
+    expect(matrix).toHaveTextContent('/api/v1/dashboard/capabilities');
+  });
+
+  it('navigates to a route when its workbench entry is clicked', async () => {
+    render(<AgentTradingScene />);
+    await settle();
+
+    const simRow = screen.getByTestId('scene-hub-route-sim');
+    fireEvent.click(simRow.querySelector('button') as HTMLButtonElement);
+    expect(navigateMock).toHaveBeenCalledWith('/sim');
+  });
+
+  it('navigates to a route when its canvas chip is clicked in the default view', async () => {
+    render(<AgentTradingScene />);
+    await settle();
+    const canvas = alignCanvas();
+
+    const chip = ROUTE_CHIPS[0];
+    fireEvent.click(canvas, { clientX: chip.x + 8, clientY: chip.y + 8 });
+    expect(navigateMock).toHaveBeenCalledWith('/');
+    expect(screen.queryByTestId('scene-agent-page')).toBeNull();
+  });
+
+  it('shows the route online summary on the workbench HUD', async () => {
+    render(<AgentTradingScene />);
+    await settle();
+    await waitFor(() => {
+      expect(screen.getByTestId('scene-workbench-open')).toHaveTextContent(/路由 \d+\/\d+ 在线/);
+    });
   });
 });

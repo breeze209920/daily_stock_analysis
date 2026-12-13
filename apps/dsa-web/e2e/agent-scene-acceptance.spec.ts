@@ -1,12 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * 首页「Agent Skills · 实时推理中枢」大屏验收脚本。
+ * 首页「AGENT SKILLS · 实时推理中枢」大屏验收脚本。
  *
- * 对应两个问题：
- * 1. 「盯盘工作台」HUD 胶囊的**位置与旋转**：必须锚定在画布底部右侧、与「推理中枢」胶囊
- *    同一基线、互不重叠、完整落在画布内，且自身及祖先链上不得带任何旋转变换。
- * 2. 「推理中枢 · 离线」：WebSocket 握手成功后必须显示「在线」；默认用假 WebSocket
+ * 对应重构后的形态：
+ * 1. 「一人一桌一电脑」是**唯一常驻场景**，不再有 27s 的全屏大屏 ↔ 房间推拉，
+ *    所以 HUD 胶囊位置恒定；这里仍验证「位置正确 / 与中枢胶囊同基线 / 不重叠 / 无旋转」。
+ * 2. 显示器内的中枢登记了系统全部真实路由接口；展开工作台必须看到路由矩阵，
+ *    点击名称要真的跳到对应前端路由（接口打通）。
+ * 3. 「推理中枢 · 离线」：WebSocket 握手成功后必须显示「在线」；默认用假 WebSocket
  *    确定性验证前端展示链路，真实后端链路用 DSA_EXPECT_HUB_ONLINE=1 单独验收。
  *
  * 运行方式：
@@ -56,6 +58,7 @@ async function mockHttp(page: Page) {
     if (path.startsWith('/api/v1/kline/')) {
       return route.fulfill({ json: { periods: [{ period: 'day', bars: [] }] } });
     }
+    // 路由中枢的轻量 GET 探测：统一返回 200，节点显示「在线」。
     return route.fulfill({ json: {} });
   });
 }
@@ -112,9 +115,6 @@ async function installFakeHubSocket(page: Page) {
             type: 'weather',
             data: { status: 'sunny', temperature: 22, description: '晴' },
           }), 10);
-        }
-        if (message.type === 'subscribe_crawler') {
-          window.setTimeout(() => this.emit({ type: 'crawler_subscribed', code: message.code }), 10);
         }
       }
 
@@ -174,7 +174,6 @@ async function readHudGeometry(page: Page) {
       const m3 = raw.match(/matrix3d\(([^)]+)\)/);
       if (m3) {
         const parts = m3[1].split(',').map(Number);
-        // matrix3d 的 m12/m13/m21/m23 等非对角项非零即为旋转/斜切
         return [parts[1], parts[2], parts[4], parts[6]].some((v) => Math.abs(v) > 0.01);
       }
       return true;
@@ -207,7 +206,6 @@ async function assertHudLayout(page: Page, scene: string) {
   const bench = workbenchBox as Box;
   const hub = hubBox as Box;
 
-  // 1) 完整落在画布内（允许 1px 舍入误差）
   expect(bench.x, `[${scene}] 工作台胶囊左溢出画布`).toBeGreaterThanOrEqual(canvas.x - 1);
   expect(bench.y, `[${scene}] 工作台胶囊上溢出画布`).toBeGreaterThanOrEqual(canvas.y - 1);
   expect(bench.x + bench.width, `[${scene}] 工作台胶囊右溢出画布`)
@@ -215,24 +213,18 @@ async function assertHudLayout(page: Page, scene: string) {
   expect(bench.y + bench.height, `[${scene}] 工作台胶囊下溢出画布`)
     .toBeLessThanOrEqual(canvas.y + canvas.height + 1);
 
-  // 2) 与「推理中枢」胶囊同一基线（都锚定 bottom-6.5%）
-  const bottomDelta = Math.abs(
-    (bench.y + bench.height) - (hub.y + hub.height),
-  );
+  const bottomDelta = Math.abs((bench.y + bench.height) - (hub.y + hub.height));
   expect(bottomDelta, `[${scene}] 工作台与中枢胶囊底边未对齐（差 ${bottomDelta}px）`)
     .toBeLessThanOrEqual(6);
 
-  // 3) 工作台在中枢左侧且不重叠
   expect(bench.x + bench.width, `[${scene}] 工作台胶囊与中枢胶囊重叠`)
     .toBeLessThanOrEqual(hub.x + 1);
 
-  // 4) 工作台位于画布右半区、下半区（用中心点判断；胶囊较宽，用左边缘会误报）
   expect(bench.x + bench.width / 2, `[${scene}] 工作台胶囊不在画布右半区`)
     .toBeGreaterThan(canvas.x + canvas.width * 0.5);
   expect(bench.y + bench.height / 2, `[${scene}] 工作台胶囊不在画布下半区`)
     .toBeGreaterThan(canvas.y + canvas.height * 0.5);
 
-  // 5) 自身及祖先链无旋转 / 斜切
   expect(rotation.rotated, `[${scene}] 工作台胶囊被旋转：${rotation.node}`).toBe(false);
 }
 
@@ -241,7 +233,7 @@ test.use({ locale: 'zh-CN' });
 test.describe('实时推理中枢大屏验收', () => {
   test.describe.configure({ timeout: 90_000 });
 
-  test('「盯盘工作台」胶囊：位置正确、无旋转（场景 A 与场景 B）', async ({ page }, testInfo) => {
+  test('单一「一人一桌一电脑」场景：HUD 位置恒定、无旋转', async ({ page }, testInfo) => {
     await preparePage(page);
     await installFakeHubSocket(page);
     await page.goto('/');
@@ -250,24 +242,41 @@ test.describe('实时推理中枢大屏验收', () => {
     await expect(workbench).toBeVisible({ timeout: 30_000 });
     await expect(workbench).toHaveAttribute('aria-expanded', 'false');
 
-    // 场景 A（0–12s）
-    await assertHudLayout(page, '场景 A');
+    // 首帧（总动画刚起播）
+    await assertHudLayout(page, '起播');
 
-    // 进入「一人一桌一电脑」场景 B（15.5–24s）：时钟从 6.2s 起播，约 17s 后落在场景 B。
+    // 旧版 17s 后会切到房间场景并改变 HUD 锚点；新版单一场景，锚点必须保持不动。
     await page.waitForTimeout(17_000);
-    await assertHudLayout(page, '场景 B');
+    await assertHudLayout(page, '17s 后');
 
-    // 场景 B 截图作为人工复核证据
-    await testInfo.attach('scene-b-hud', {
+    await testInfo.attach('single-desk-scene', {
       body: await page.screenshot(),
       contentType: 'image/png',
     });
 
-    // 展开 / 收起工作台仍可用
     await workbench.click();
     await expect(page.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
     await page.getByTestId('scene-workbench-close').click();
     await expect(page.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('中枢登记全部路由接口，点击可打开对应前端路由', async ({ page }) => {
+    await preparePage(page);
+    await installFakeHubSocket(page);
+    await page.goto('/');
+
+    await page.getByTestId('scene-workbench-open').click();
+    const matrix = page.getByTestId('scene-hub-route-matrix');
+    await expect(matrix).toBeVisible({ timeout: 30_000 });
+    await expect(matrix).toContainText('路由接口 · 中枢打通状态');
+
+    // 18 条真实业务路由全部登记（导航 8 + 工具 10）；只数行，不含 matrix / refresh 容器
+    await expect(matrix.locator('[data-hub-route-row]')).toHaveCount(18);
+    await expect(page.getByTestId('scene-hub-route-sim')).toContainText('/api/v1/sim/account');
+
+    // 点击「模拟交易」名称 → 前端路由真的跳转
+    await page.getByTestId('scene-hub-route-sim').getByRole('button').first().click();
+    await expect(page).toHaveURL(/\/sim$/, { timeout: 15_000 });
   });
 
   test('推理中枢握手成功后显示「在线」而不是「离线」', async ({ page }) => {
@@ -275,11 +284,9 @@ test.describe('实时推理中枢大屏验收', () => {
     await installFakeHubSocket(page);
     await page.goto('/');
 
-    // 假 WebSocket 会依次推送 connected / hello_ack，中枢应从「连接中/握手中」收敛到「在线」。
     await expect(page.getByText(/推理中枢 · 在线/)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/推理中枢 · 离线/)).toHaveCount(0);
 
-    // 握手帧已实际发出：hello 必须出现在出站帧序列里。
     const frames = await page.evaluate(() => (
       (window as unknown as Record<string, string[]>).__dsaWsFrames ?? []
     ));
