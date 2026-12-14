@@ -23,7 +23,6 @@ export interface HomeSidebarContentProps {
   handleDeleteStock: (stockCode: string) => Promise<void>;
   handleHistoryItemClick: (recordId: number) => void;
   handleImportPoolNewer: (stockCode: string) => void;
-  handleOpenOrAnalyzeStock: (stockCode: string) => void;
   handleReanalyzeStockBarItem: (stockCode: string, stockName: string) => void;
   handleSubmitAnalysis: (
     stockCode?: string,
@@ -52,7 +51,6 @@ export const HomeSidebarContent: React.FC<HomeSidebarContentProps> = ({
   handleDeleteStock,
   handleHistoryItemClick,
   handleImportPoolNewer,
-  handleOpenOrAnalyzeStock,
   handleReanalyzeStockBarItem,
   handleSubmitAnalysis,
   isLoadingStockBar,
@@ -106,7 +104,6 @@ export const HomeSidebarContent: React.FC<HomeSidebarContentProps> = ({
           onDeleteStock={handleDeleteStock}
           onReanalyzeStock={handleReanalyzeStockBarItem}
           onAddStock={(code, name, source) => handleSubmitAnalysis(code, name ?? '', source ?? 'manual')}
-          onSelectAlertLog={(log) => handleOpenOrAnalyzeStock(log.code)}
           onOpenStockConsole={onBrowseStock}
           onImportPoolNewer={handleImportPoolNewer}
           taskProgressByCode={taskProgressByCode}

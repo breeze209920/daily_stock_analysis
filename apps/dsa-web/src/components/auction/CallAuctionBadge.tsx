@@ -68,8 +68,8 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
   };
 
   const sizeClass = {
-    xs: 'text-[9.5px] px-1.5 py-0.5 rounded leading-none',
-    sm: 'text-[11px] px-2 py-0.5 rounded-md font-medium',
+    xs: 'text-microHalfToken px-1.5 py-0.5 rounded leading-none',
+    sm: 'text-labelToken px-2 py-0.5 rounded-md font-medium',
     md: 'text-xs px-2.5 py-1 rounded-lg font-semibold',
   }[size];
 
@@ -81,7 +81,7 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
           <Layers className="w-3.5 h-3.5 text-primary" />
           <span>{uiText('auto.components.33')}</span>
         </div>
-        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${styleConfig.tagBg}`}>
+        <span className={`text-caption font-bold px-1.5 py-0.5 rounded ${styleConfig.tagBg}`}>
           {uiText('auto.components.34')} {auction_score > 0 ? `+${auction_score}` : auction_score} {uiText('auto.components.35')}
         </span>
       </div>
@@ -94,7 +94,7 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
           {pattern_type === 'neutral' && <TrendingUp className="w-3.5 h-3.5 text-amber-500" />}
           <span className={styleConfig.text}>{pattern_label}</span>
         </div>
-        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-surface/80 shadow-xs">
+        <span className="text-caption font-bold px-1.5 py-0.5 rounded bg-surface/80 shadow-xs">
           {recommendation_label}
         </span>
       </div>
@@ -103,7 +103,7 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
           推断/兜底档没有量能明细，展示占位数字会误导用户 */}
       {!is_fallback && (
       <div className="space-y-1.5 bg-muted/20 p-2 rounded-lg border border-border/30">
-        <div className="flex items-center justify-between text-[11px] text-muted-text">
+        <div className="flex items-center justify-between text-labelToken text-muted-text">
           <span>{uiText('auto.components.36')}</span>
           <span className="font-mono font-medium text-foreground">
             {uiText('auto.components.37')} {buyPct}{uiText('auto.components.38')} {sellPct}%
@@ -116,12 +116,12 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
             style={{ width: `${buyPct}%` }}
           />
         </div>
-        <div className="flex items-center justify-between text-[10px] text-muted-text/80 pt-0.5">
+        <div className="flex items-center justify-between text-caption text-muted-text/80 pt-0.5">
           <span className="text-emerald-500">{uiText('auto.components.39')} {formatNumberGrouped(unmatched_buy_volume, { digits: 3 })} {uiText('auto.components.40')}</span>
           <span className="text-rose-500">{uiText('auto.components.41')} {formatNumberGrouped(unmatched_sell_volume, { digits: 3 })} {uiText('auto.components.40')}</span>
         </div>
 
-        <div className="pt-1.5 border-t border-border/30 grid grid-cols-2 gap-2 text-[10.5px]">
+        <div className="pt-1.5 border-t border-border/30 grid grid-cols-2 gap-2 text-captionHalfToken">
           <div>
             <span className="text-muted-text">{uiText('auto.components.42')} </span>
             <span className="font-mono font-semibold text-foreground">{formatNumberGrouped(matched_volume, { digits: 3 })} {uiText('auto.components.40')}</span>
@@ -136,21 +136,21 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
 
       {/* 研判依据 */}
       {reason && (
-        <div className="text-[11px] leading-relaxed text-gray-700 dark:text-gray-300 bg-gray-100/80 dark:bg-gray-800 p-2 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm">
+        <div className="text-labelToken leading-relaxed text-gray-700 dark:text-gray-300 bg-gray-100/80 dark:bg-gray-800 p-2 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm">
           <span className="text-gray-900 dark:text-gray-100 font-semibold">{uiText('auto.components.44')}</span>
           {reason}
         </div>
       )}
 
       {data_warnings?.length ? (
-        <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-2 text-[10px] leading-relaxed text-amber-600 dark:text-amber-400">
+        <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-2 text-caption leading-relaxed text-amber-600 dark:text-amber-400">
           {data_warnings[0]}
           {!is_live_auction && !is_fallback ? uiText('auto.components.45') : ''}
         </div>
       ) : null}
 
       {/* 集合竞价真假单防骗提示 */}
-      <div className="text-[9.5px] text-muted-text/70 flex items-start gap-1 pt-0.5">
+      <div className="text-microHalfToken text-muted-text/70 flex items-start gap-1 pt-0.5">
         <Info className="w-3 h-3 text-muted-text/60 shrink-0 mt-0.5" />
         <span>{uiText('auto.components.46')}</span>
       </div>

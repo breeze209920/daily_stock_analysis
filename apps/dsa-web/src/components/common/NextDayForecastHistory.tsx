@@ -272,19 +272,19 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         }`}
       >
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-mono text-[11px] font-bold text-foreground/90">{it.stockCode}</span>
-          {it.stockName ? <span className="text-[10px] text-muted-text">{it.stockName}</span> : null}
-          <span className={`inline-flex whitespace-nowrap rounded border px-1 py-0.5 text-[9px] font-bold ${risk.chip}`}>
+          <span className="font-mono text-labelToken font-bold text-foreground/90">{it.stockCode}</span>
+          {it.stockName ? <span className="text-caption text-muted-text">{it.stockName}</span> : null}
+          <span className={`inline-flex whitespace-nowrap rounded border px-1 py-0.5 text-microToken font-bold ${risk.chip}`}>
             {risk.label}
           </span>
           {it.final ? (
             <span
               data-testid="next-day-live-closed"
-              className="rounded border border-border/50 bg-background/70 px-1 py-0.5 text-[9px] font-semibold text-muted-text"
+              className="rounded border border-border/50 bg-background/70 px-1 py-0.5 text-microToken font-semibold text-muted-text"
             >
                {uiText('auto.components.298')}</span>
           ) : null}
-          <span data-testid="next-day-live-track" className="ml-auto font-mono text-[10px] text-foreground/85">
+          <span data-testid="next-day-live-track" className="ml-auto font-mono text-caption text-foreground/85">
             {uiText('auto.components.268')} <span className="font-semibold">{fmt(track.high)}</span>
             {' · '}{uiText('auto.components.269')} <span className="font-semibold">{fmt(track.low)}</span>
             {' · '}{uiText('auto.components.299')} <span className="font-semibold">{fmt(track.last)}</span>
@@ -294,7 +294,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
           </span>
         </div>
 
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-text">
           <span>
             {uiText('auto.components.300')}{' '}
             <span className="font-mono text-foreground/90">{fmt(pred.low)}</span> ~{' '}
@@ -318,7 +318,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         {hotAlerts.length > 0 && (
           <div
             data-testid="next-day-live-alert"
-            className={`mt-1 flex items-start gap-1 rounded border px-1.5 py-1 text-[10px] font-semibold ${
+            className={`mt-1 flex items-start gap-1 rounded border px-1.5 py-1 text-caption font-semibold ${
               danger
                 ? 'animate-pulse border-danger/50 bg-danger/15 text-danger'
                 : 'border-amber-500/50 bg-amber-500/15 text-amber-500'
@@ -329,13 +329,13 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
           </div>
         )}
         {infoAlerts.length > 0 && it.phase !== 'closed' && (
-          <div className="mt-1 text-[9px] leading-snug text-muted-text">
+          <div className="mt-1 text-microToken leading-snug text-muted-text">
             {infoAlerts.map((a) => a.text).join('；')}
           </div>
         )}
 
         {it.final && dev ? (
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-text">
             <span>
                {uiText('auto.components.306')}{' '}
               <span className={`font-mono font-semibold ${toneOf(dev.openPct)}`}>{fmtPct(dev.openPct)}</span>
@@ -369,14 +369,14 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
             <Tooltip content={stockName ? `${stockCode} ${stockName}` : stockCode}>
               <span
                 data-testid="next-day-history-scope"
-                className="max-w-[12rem] truncate rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary"
+                className="max-w-[12rem] truncate rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-caption font-semibold text-primary"
               >
                  {uiText('auto.components.311')} {stockCode}{stockName ? ` ${stockName}` : ''}
               </span>
             </Tooltip>
           ) : null}
           <Tooltip content={uiText('auto.components.2486')}>
-            <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text">
+            <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-caption font-semibold text-muted-text">
               {uiText('auto.components.312')}{days} {uiText('auto.components.313')}</span>
           </Tooltip>
         </div>
@@ -385,7 +385,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
             href={analysisApi.nextDayHistoryCsvUrl(days, stockCode)}
             download
             data-testid="next-day-history-csv"
-            className="inline-flex items-center gap-1 rounded-md border border-border/50 bg-background/60 px-2 py-0.5 text-[10px] font-bold text-muted-text transition-colors hover:border-border hover:text-foreground"
+            className="inline-flex items-center gap-1 rounded-md border border-border/50 bg-background/60 px-2 py-0.5 text-caption font-bold text-muted-text transition-colors hover:border-border hover:text-foreground"
           >
             <Download className="h-3 w-3" />
             {uiText('auto.components.314')}</a>
@@ -394,7 +394,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
             disabled={items.length === 0}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors disabled:opacity-40 ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-caption font-bold transition-colors disabled:opacity-40 ${
               open
                 ? 'border-primary/30 bg-primary/15 text-primary'
                 : 'border-border/50 bg-background/60 text-muted-text hover:border-border hover:text-foreground'
@@ -421,11 +421,11 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/40 px-2 py-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Activity className={`h-3.5 w-3.5 ${live?.isTrading ? 'text-danger' : 'text-muted-text'}`} />
-            <span className="text-[11px] font-extrabold tracking-wide text-foreground">{uiText('auto.components.316')}</span>
-            <span className="text-[9px] text-muted-text">{uiText('auto.components.317')}</span>
+            <span className="text-labelToken font-extrabold tracking-wide text-foreground">{uiText('auto.components.316')}</span>
+            <span className="text-microToken text-muted-text">{uiText('auto.components.317')}</span>
             {live ? (
               <span
-                className={`rounded border px-1 py-0.5 text-[9px] font-bold ${
+                className={`rounded border px-1 py-0.5 text-microToken font-bold ${
                   live.isTrading
                     ? 'border-danger/40 bg-danger/10 text-danger'
                     : 'border-border/50 bg-background/60 text-muted-text'
@@ -435,10 +435,10 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
               </span>
             ) : null}
             {live?.targetDate ? (
-              <span className="text-[9px] text-muted-text">{uiText('auto.components.289')} {live.targetDate}</span>
+              <span className="text-microToken text-muted-text">{uiText('auto.components.289')} {live.targetDate}</span>
             ) : null}
           </div>
-          <div className="flex items-center gap-2 text-[9px] text-muted-text">
+          <div className="flex items-center gap-2 text-microToken text-muted-text">
             {live?.updatedAt ? <span>{uiText('auto.components.304')} {fmtClock(live.updatedAt)}</span> : null}
             {typeof live?.latencyMs === 'number' ? (
               <Tooltip content={uiText('auto.components.2487')}>
@@ -449,7 +449,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         </div>
 
         {liveSummary ? (
-          <div className="flex flex-wrap items-center gap-1.5 px-2 py-1 text-[9px] text-muted-text">
+          <div className="flex flex-wrap items-center gap-1.5 px-2 py-1 text-microToken text-muted-text">
             <span>{uiText('auto.components.320')} <span className="font-mono font-semibold text-foreground/90">{liveSummary.monitored}</span></span>
             <span>{uiText('auto.components.318')} <span className="font-mono font-semibold text-foreground/90">{liveSummary.trading}</span></span>
             <span>{uiText('auto.components.319')} <span className="font-mono font-semibold text-foreground/90">{liveSummary.closed}</span></span>
@@ -467,14 +467,14 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
           </div>
         ) : null}
 
-        {liveError ? <div className="px-2 pb-1.5 text-[9px] text-danger">{uiText('auto.components.324')}{liveError}</div> : null}
+        {liveError ? <div className="px-2 pb-1.5 text-microToken text-danger">{uiText('auto.components.324')}{liveError}</div> : null}
 
         {live && liveRows.length > 0 ? (
           <div className="max-h-[18rem] space-y-1 overflow-auto overscroll-contain px-2 pb-2">
             {liveRows.map(renderLiveItem)}
           </div>
         ) : live && !liveError ? (
-          <div className="px-2 pb-1.5 text-[9px] text-muted-text">
+          <div className="px-2 pb-1.5 text-microToken text-muted-text">
              {uiText('auto.components.289')} {live.targetDate}  {uiText('auto.components.325')}</div>
         ) : null}
       </div>
@@ -484,14 +484,14 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         {GRADE_ORDER.map((g) => (
           <span
             key={g}
-            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${GRADE_CHIP[g]}`}
+            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-caption font-bold ${GRADE_CHIP[g]}`}
           >
             {g}
             <span className="tabular-nums">{grades[g] ?? 0}</span>
           </span>
         ))}
         {pending > 0 && (
-          <span className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text">
+          <span className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-caption font-semibold text-muted-text">
              {uiText('auto.components.326')} {pending}
           </span>
         )}
@@ -499,7 +499,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
           <Tooltip content={uiText('auto.components.2488')}>
             <span
               data-testid="unavailable-chip"
-              className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text"
+              className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-caption font-semibold text-muted-text"
             >
                {uiText('auto.components.327')} {unavailable}
             </span>
@@ -529,11 +529,11 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
             if (!f || !f.n) {
               return (
                 <div key={key} className="rounded-md border border-border/40 bg-background/40 px-2 py-1">
-                  <div className="flex items-center justify-between text-[10px]">
+                  <div className="flex items-center justify-between text-caption">
                     <span className="font-bold text-foreground/90">{label}</span>
                     <span className="text-muted-text">n=0</span>
                   </div>
-                  <div className="mt-0.5 text-[10px] text-muted-text">{uiText('auto.components.326')}</div>
+                  <div className="mt-0.5 text-caption text-muted-text">{uiText('auto.components.326')}</div>
                 </div>
               );
             }
@@ -546,25 +546,25 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   : 'text-danger';
             return (
               <div key={key} className="rounded-md border border-border/40 bg-background/40 px-2 py-1">
-                <div className="flex items-center justify-between text-[10px]">
+                <div className="flex items-center justify-between text-caption">
                   <span className="font-bold text-foreground/90">{label}</span>
                   <span className="text-muted-text">n={f.n}</span>
                 </div>
-                <div className="mt-0.5 flex items-center justify-between text-[10px]">
+                <div className="mt-0.5 flex items-center justify-between text-caption">
                   <span className="text-muted-text">MAPE</span>
                   <span className="font-mono font-semibold text-foreground/90">{fmt(f.mapeMeanPct)}%</span>
                 </div>
-                <div className="flex items-center justify-between text-[10px]">
+                <div className="flex items-center justify-between text-caption">
                   <span className="text-muted-text">≤1%</span>
                   <span className={`font-mono font-semibold ${hit1Tone}`}>{fmt(f.hit1Pct, 1)}%</span>
                 </div>
                 {f.containmentPct != null ? (
-                  <div className="flex items-center justify-between text-[10px]">
+                  <div className="flex items-center justify-between text-caption">
                     <span className="text-muted-text">{uiText('auto.components.330')}</span>
                     <span className="font-mono font-semibold text-foreground/90">{fmt(f.containmentPct, 1)}%</span>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between text-[10px]">
+                  <div className="flex items-center justify-between text-caption">
                     <span className="text-muted-text">≤2.5%</span>
                     <span className="font-mono font-semibold text-foreground/90">{fmt(f.hit25Pct, 1)}%</span>
                   </div>
@@ -575,7 +575,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         </div>
       )}
       {stats?.fields?.band?.n ? (
-        <div className="mt-1 text-[10px] text-muted-text">
+        <div className="mt-1 text-caption text-muted-text">
            {uiText('auto.components.331')}{' '}
           <span className="font-mono font-semibold text-foreground/90">{fmt(stats.fields.band.widthRatio, 2)}x</span>
           {' · '}{uiText('auto.components.332')}{' '}
@@ -583,10 +583,10 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         </div>
       ) : null}
 
-      {loading && <div className="mt-2 text-[10px] text-muted-text">{uiText('auto.components.333')}</div>}
-      {!loading && error && <div className="mt-2 text-[10px] text-danger">{uiText('auto.components.334')}{error}</div>}
+      {loading && <div className="mt-2 text-caption text-muted-text">{uiText('auto.components.333')}</div>}
+      {!loading && error && <div className="mt-2 text-caption text-danger">{uiText('auto.components.334')}{error}</div>}
       {!loading && !error && items.length === 0 && (
-        <div className="mt-2 text-[10px] text-muted-text">
+        <div className="mt-2 text-caption text-muted-text">
           {stockCode
             ? `近 ${days} 天暂无 ${stockCode}${stockName ? ` ${stockName}` : ''} 的预测留存记录；生成一次预测后开始记录。`
             : uiText('auto.components.335')}
@@ -596,7 +596,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
       {open && items.length > 0 && (
         // 明细表是整卡唯一的滚动框：台账再多也只在这里滚，卡片本身随页面增高。
         <div className="mt-2 max-h-[20rem] overflow-auto overscroll-contain rounded-md border border-border/30">
-          <table className="w-full min-w-[600px] border-collapse text-[10px]">
+          <table className="w-full min-w-[600px] border-collapse text-caption">
             <thead>
               {/* 与上方「下一交易日 预测 OHLC」卡对齐：预测与实际都完整给到 开/高/低/收 */}
               <tr className="text-muted-text">
@@ -615,7 +615,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   <div className="grid grid-cols-4 gap-0 text-center">
                     <span>{uiText('auto.components.111')}</span><span>{uiText('auto.components.112')}</span><span>{uiText('auto.components.269')}</span><span>{uiText('auto.components.114')}</span>
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-[10px] font-normal text-muted-text">
+                  <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-caption font-normal text-muted-text">
                     {stockCode ? (
                       <span data-testid="ohlc-header-stock" className="font-semibold text-foreground/90">
                         <span className="font-mono">{stockCode}</span>
@@ -646,7 +646,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       <Tooltip content={baseMeta.tip}>
                         <span
                           data-testid="base-source-chip"
-                          className={`inline-flex whitespace-nowrap rounded border px-1 py-0.5 text-[9px] font-bold ${baseMeta.chip}`}
+                          className={`inline-flex whitespace-nowrap rounded border px-1 py-0.5 text-microToken font-bold ${baseMeta.chip}`}
                         >
                           {baseMeta.label}
                         </span>

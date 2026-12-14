@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import pytest
 
+from src.services.monitor_agents import service
 from src.services.monitor_agents.base import (
     AGENT_STATUS_ERROR,
     AGENT_STATUS_SKIPPED,
@@ -16,7 +17,6 @@ from src.services.monitor_agents.base import (
 )
 from src.services.monitor_agents.pipeline import MonitorAgentPipeline
 from src.services.monitor_agents.registry import AGENT_RUN_ORDER, REGISTRY, AgentRegistry
-from src.services.monitor_agents import service
 
 
 def _bars(count: int = 120, start: float = 3200.0) -> list:
@@ -220,13 +220,14 @@ class TestPipeline:
 import time
 from time import perf_counter
 
+from src.services.monitor_agents import merge
+from src.services.monitor_agents import sources as sources_module
 from src.services.monitor_agents.base import (
     AGENT_STATUS_OK,
     AGENT_STATUS_TIMEOUT,
     AGENT_STATUS_TRIPPED,
     AgentOutput,
 )
-from src.services.monitor_agents import merge, sources as sources_module
 from src.services.monitor_agents.metrics import AgentMetrics
 from src.services.monitor_agents.policy import (
     CircuitBreaker,

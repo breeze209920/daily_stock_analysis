@@ -23,9 +23,9 @@ import type { PortfolioAccountSnapshot, PortfolioPositionItem } from '../types/p
 import { useRealtimeQuotesBatch } from './useRealtimeQuote';
 import { pollIntervalMs } from '../utils/realtime';
 
-/** 持仓止损/止盈规则的名称前缀（同时作为 upsert 的识别键） */
-export const HOLDING_STOP_PREFIX = '持仓止损-';
-export const HOLDING_TAKE_PREFIX = '持仓止盈-';
+/** 持仓止损/止盈规则的名称前缀：单一来源在 holdingBootstrap，止盈止损对话框与初始化共用 */
+import { HOLDING_STOP_PREFIX, HOLDING_TAKE_PREFIX } from '../utils/holdingBootstrap';
+export { HOLDING_STOP_PREFIX, HOLDING_TAKE_PREFIX };
 
 /** 距阈值 3% 内视为「接近」，用于琥珀色高亮 */
 export const HOLDING_NEAR_RATIO = 0.03;

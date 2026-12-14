@@ -79,17 +79,17 @@ export const MembershipNotice: React.FC<MembershipNoticeProps> = ({
               {notice.title || t('membership.title')}
             </span>
             {notice.badge ? (
-              <span className="rounded-md border border-cyan/20 bg-cyan/10 px-1.5 py-0.5 text-[10px] text-cyan">
+              <span className="rounded-md border border-cyan/20 bg-cyan/10 px-1.5 py-0.5 text-caption text-cyan">
                 {notice.badge}
               </span>
             ) : null}
             {notice.updated_at ? (
-              <span className="text-[10px] text-muted-text">{notice.updated_at}</span>
+              <span className="text-caption text-muted-text">{notice.updated_at}</span>
             ) : null}
           </div>
 
           {notice.content ? (
-            <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-secondary-text">
+            <p className="mt-1 whitespace-pre-wrap break-words text-labelToken leading-relaxed text-secondary-text">
               {notice.content}
             </p>
           ) : null}
@@ -100,16 +100,16 @@ export const MembershipNotice: React.FC<MembershipNoticeProps> = ({
                 <div key={`${item.title}-${index}`} className="rounded-lg bg-surface/50 px-2 py-1.5">
                   <div className="flex min-w-0 items-center justify-between gap-2">
                     {item.title ? (
-                      <span className="min-w-0 break-words text-[11px] font-medium text-foreground">
+                      <span className="min-w-0 break-words text-labelToken font-medium text-foreground">
                         {item.title}
                       </span>
                     ) : <span />}
                     {item.date ? (
-                      <span className="shrink-0 text-[9px] text-muted-text">{item.date}</span>
+                      <span className="shrink-0 text-microToken text-muted-text">{item.date}</span>
                     ) : null}
                   </div>
                   {item.content ? (
-                    <p className="mt-0.5 whitespace-pre-wrap break-words text-[10px] leading-relaxed text-muted-text">
+                    <p className="mt-0.5 whitespace-pre-wrap break-words text-caption leading-relaxed text-muted-text">
                       {item.content}
                     </p>
                   ) : null}
@@ -124,7 +124,7 @@ export const MembershipNotice: React.FC<MembershipNoticeProps> = ({
                 href={link}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-cyan hover:underline"
+                className="inline-flex items-center gap-1 text-caption font-medium text-cyan hover:underline"
               >
                 {notice.link_text || t('membership.open')}
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />

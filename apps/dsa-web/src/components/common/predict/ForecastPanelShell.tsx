@@ -99,7 +99,7 @@ export const ForecastPanelShell: React.FC<ForecastPanelShellProps> = ({
         {icon}
         <h3 className="text-sm font-semibold text-foreground">{title}</h3>
         {code ? (
-          <span className="rounded border border-border/50 px-1.5 py-px font-mono text-[10px] text-muted-text">
+          <span className="rounded border border-border/50 px-1.5 py-px font-mono text-caption text-muted-text">
             {code}
           </span>
         ) : null}
@@ -110,13 +110,13 @@ export const ForecastPanelShell: React.FC<ForecastPanelShellProps> = ({
             data-testid={refreshTestId}
             onClick={onRefresh}
             disabled={refreshDisabled || refreshing}
-            className="ml-auto inline-flex items-center gap-1 rounded-md border border-border/50 px-2 py-1 text-[10px] text-muted-text transition hover:border-primary/40 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            className="ml-auto inline-flex items-center gap-1 rounded-md border border-border/50 px-2 py-1 text-caption text-muted-text transition hover:border-primary/40 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
           >
             {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
             {refreshLabel}
           </button>
         ) : null}
-        {meta ? <span className={cn('text-[10px] text-muted-text', onRefresh ? '' : 'ml-auto')}>{meta}</span> : null}
+        {meta ? <span className={cn('text-caption text-muted-text', onRefresh ? '' : 'ml-auto')}>{meta}</span> : null}
       </header>
 
       {state === 'ready' ? <div className="min-w-0">{body}</div> : body}

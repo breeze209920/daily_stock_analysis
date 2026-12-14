@@ -30,7 +30,7 @@ async function dismissDeviceNoticeIfPresent(page: import('@playwright/test').Pag
 }
 
 /**
- * 受保护路由（问股 / 持仓 / 模拟 / 禅静室）需要登录会话。
+ * 受保护路由（问股 / 持仓 / 模拟）需要登录会话。
  * 本地 http 下 trial 会话 cookie 带 Secure 标记不会被回传，因此优先用密码登录；
  * 未提供密码时退回 trial 流程（HTTPS 实例可用）。
  */

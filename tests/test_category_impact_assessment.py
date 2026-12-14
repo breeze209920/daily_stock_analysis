@@ -255,8 +255,8 @@ def test_predict_ohlc_gate_blocks_without_assessment(monkeypatch):
 
 
 def test_build_all_gate_blocks_and_writes_nothing(monkeypatch, tmp_path):
-    from src.services.quant import next_day_four_price_all as fp_all
     from src.services.quant import jiayi_composite_score as score
+    from src.services.quant import next_day_four_price_all as fp_all
 
     monkeypatch.setenv("NEXT_DAY_CATEGORY_ASSESSMENT_GATE", "1")
     monkeypatch.setattr(
@@ -274,8 +274,8 @@ def test_build_all_gate_blocks_and_writes_nothing(monkeypatch, tmp_path):
 
 
 def test_build_all_rejects_output_when_consistency_fails(monkeypatch, tmp_path):
-    from src.services.quant import next_day_four_price_all as fp_all
     from src.services.quant import jiayi_composite_score as score
+    from src.services.quant import next_day_four_price_all as fp_all
 
     assessment = _ready_assessment()
     as_of, target = _contract_dates()

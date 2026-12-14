@@ -1020,7 +1020,7 @@ const StockScreeningPage: React.FC = () => {
                     </span>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-bold text-foreground">{item.name || item.topic}</p>
-                      <span className={`mt-1 inline-flex rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${strength.className}`}>
+                      <span className={`mt-1 inline-flex rounded-md px-1.5 py-0.5 text-labelToken font-semibold ${strength.className}`}>
                         {strength.label}
                       </span>
                     </div>
@@ -1029,7 +1029,7 @@ const StockScreeningPage: React.FC = () => {
                     {formatNumber(item.heatScore, 0)}
                   </span>
                 </div>
-                <div className="mt-4 grid max-w-[72%] gap-1 text-[11px] text-secondary-text">
+                <div className="mt-4 grid max-w-[72%] gap-1 text-labelToken text-secondary-text">
                   <span>{uiText('auto.components.704')} <strong className="font-semibold text-foreground">{formatHotspotMetric(item.changePct)}%</strong></span>
                   <span>{uiText('auto.components.627')} <strong className="font-semibold text-foreground">{formatHotspotMetric(item.trendScore)}</strong> {uiText('auto.pages.397')} <strong className="font-semibold text-foreground">{formatHotspotMetric(item.persistenceScore)}</strong></span>
                   <span>{getHotspotSampleText(item)} {uiText('auto.pages.398')} {getHotspotLeadersText(item)}</span>
@@ -1054,7 +1054,7 @@ const StockScreeningPage: React.FC = () => {
                   {loadingHotspotDetail ? uiText('auto.pages.399') : hotspotDetail?.summary || uiText('auto.pages.400')}
                 </p>
                 {hotspotDetail?.canonicalTopic && hotspotDetail.canonicalTopic !== selectedHotspotTopic ? (
-                  <p className="mt-1 text-[11px] text-secondary-text">{uiText('auto.pages.401')}{hotspotDetail.canonicalTopic}</p>
+                  <p className="mt-1 text-labelToken text-secondary-text">{uiText('auto.pages.401')}{hotspotDetail.canonicalTopic}</p>
                 ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1108,10 +1108,10 @@ const StockScreeningPage: React.FC = () => {
                       <div key={`${item.title}-${index}`} className="relative pb-4 last:pb-0">
                         <span className="absolute -left-4 top-1 h-2.5 w-2.5 rounded-full border border-orange-400 bg-card" />
                         <div className="rounded-lg border border-border/70 bg-card/80 p-3">
-                          <p className="text-[11px] font-semibold text-orange-500">{getRouteTimeLabel(item)}</p>
+                          <p className="text-labelToken font-semibold text-orange-500">{getRouteTimeLabel(item)}</p>
                           <p className="mt-1 text-xs font-semibold text-foreground">{item.title}</p>
                           <p className="mt-1 text-xs leading-5 text-secondary-text">{item.description}</p>
-                          {item.source ? <p className="mt-2 text-[11px] text-secondary-text">{uiText('auto.components.703')} {item.source}</p> : null}
+                          {item.source ? <p className="mt-2 text-labelToken text-secondary-text">{uiText('auto.components.703')} {item.source}</p> : null}
                         </div>
                       </div>
                     ))}
@@ -1125,17 +1125,17 @@ const StockScreeningPage: React.FC = () => {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate text-xs font-semibold text-foreground">{stock.name || stock.code || '-'}</p>
-                            <p className="mt-1 text-[11px] text-secondary-text">{stock.code || '-'}</p>
+                            <p className="mt-1 text-labelToken text-secondary-text">{stock.code || '-'}</p>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
-                            <span className="rounded-full bg-cyan/10 px-2 py-1 text-[11px] font-semibold text-cyan">
+                            <span className="rounded-full bg-cyan/10 px-2 py-1 text-labelToken font-semibold text-cyan">
                               {stock.role || uiText('auto.pages.403')}
                             </span>
                             {stock.code ? (
                               <button
                                 type="button"
                                 aria-label={`分析 ${stock.name || stock.code}`}
-                                className="inline-flex h-7 items-center gap-1 rounded-full border border-cyan/30 bg-cyan/10 px-2 text-[11px] font-semibold text-cyan transition-colors hover:border-cyan hover:bg-cyan/15 hover:text-foreground"
+                                className="inline-flex h-7 items-center gap-1 rounded-full border border-cyan/30 bg-cyan/10 px-2 text-labelToken font-semibold text-cyan transition-colors hover:border-cyan hover:bg-cyan/15 hover:text-foreground"
                                 onClick={() => handleAnalyzeHotspotStock(stock)}
                               >
                                 <Play className="h-3 w-3" />
@@ -1144,11 +1144,11 @@ const StockScreeningPage: React.FC = () => {
                             ) : null}
                           </div>
                         </div>
-                        <p className="mt-2 text-[11px] text-secondary-text">
+                        <p className="mt-2 text-labelToken text-secondary-text">
                           {uiText('auto.components.704')} {formatStockChangeText(stock.changePct)} {uiText('auto.pages.408')} {formatNumber(stock.hotStockScore, 0)}
                         </p>
                         {stock.source || stock.sourceConfidence != null || stock.fallbackUsed ? (
-                          <p className="mt-1 text-[11px] text-secondary-text">
+                          <p className="mt-1 text-labelToken text-secondary-text">
                             {uiText('auto.components.703')} {stock.source || '-'}
                             {stock.sourceConfidence != null ? ` · 置信 ${formatPercent(stock.sourceConfidence)}` : ''}
                             {stock.fallbackUsed ? ' ' + uiText('auto.pages.409') : ''}
@@ -1518,7 +1518,7 @@ const StockScreeningPage: React.FC = () => {
                                   onClick={() => void handleLock(item)}
                                 >
                                   <div className="flex items-center">
-                                    <span className="text-[12px] mr-1">🔒</span> {uiText('auto.pages.456')}
+                                    <span className="text-xsToken mr-1">🔒</span> {uiText('auto.pages.456')}
                                   </div>
                                 </Button>
                               </div>

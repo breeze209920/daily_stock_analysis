@@ -85,7 +85,7 @@ function makeResponse(config: InternalAxiosRequestConfig, data: unknown,
  */
 export function createStaticAdapter(options: StaticAdapterOptions = {}): AxiosAdapter {
   const base = (options.base ?? '').replace(/\/$/, '');
-  let cache = new Map<string, Promise<AxiosResponse>>();
+  const cache = new Map<string, Promise<AxiosResponse>>();
 
   return async function staticAdapter(config: InternalAxiosRequestConfig): Promise<AxiosResponse> {
     const method = (config.method ?? 'get').toLowerCase();

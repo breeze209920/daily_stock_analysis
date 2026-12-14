@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notification } from '../../common/Message';
 import { useAlertLogStore } from '../../../stores/alertLogStore';
@@ -154,7 +154,12 @@ describe('StockBar 实时风控预警', () => {
         message: expect.stringContaining('强力止盈'),
       }));
     });
-    expect(await screen.findByText('🛡️ 今日风控预警日志 (1)')).toBeInTheDocument();
+    // 日志展示已迁至主页页眉；个股栏只负责写入全局 store
+    await waitFor(() => {
+      expect(useAlertLogStore.getState().logs).toEqual([
+        expect.objectContaining({ code: '600519', type: 'profit' }),
+      ]);
+    });
   });
 
   it('浮盈 +8%~15% 触发第一止盈线', async () => {
@@ -289,38 +294,8 @@ describe('StockBar 实时风控预警', () => {
     expect(sendNotificationMock).not.toHaveBeenCalled();
   });
 
-  it('预警日志可清空', async () => {
-    quotesRef.value = new Map([['600519', { price: 115, changePct: 2, volumeRatio: 1.2 }]]);
-    renderBar([baseItem('600519', '贵州茅台')]);
-    await waitFor(() => {
-      expect(screen.getAllByText((_, el) => el?.textContent?.includes('今日风控预警日志 (1)') ?? false).length).toBeGreaterThan(0);
-    });
-
-    const clearBtn = screen.getByText('清空');
-    fireEvent.click(clearBtn);
-
-    await waitFor(() => {
-      expect(screen.queryByText(/今日风控预警日志/)).not.toBeInTheDocument();
-    });
-  });
-
-  it('点击预警日志个股条目可打开该股控制台详情', async () => {
-    const onSelectAlertLog = vi.fn();
-    // 清掉此前用例遗留的模块级分组浮窗，避免同名个股条目干扰查询
-    notification.destroy();
-    quotesRef.value = new Map([['600519', { price: 88, changePct: -3, volumeRatio: 1 }]]);
-    renderBar([baseItem('600519', '贵州茅台')], { onSelectAlertLog });
-
-    await waitFor(() => {
-      expect(notification.error).toHaveBeenCalledWith(expect.objectContaining({
-        message: expect.stringContaining('铁律止损'),
-      }));
-    });
-    // 同类提醒会聚合为分组浮窗（其中也含同名个股条目），按预警日志行的 title 精确定位
-    const logEntry = await screen.findByTitle('点击打开该股控制台详情');
-    fireEvent.click(logEntry);
-    expect(onSelectAlertLog).toHaveBeenCalledWith(expect.objectContaining({ code: '600519', name: '贵州茅台' }));
-  });
+  // 预警日志的展示 / 清空 / 点击打开个股，已迁至主页页眉 HeaderAlertTicker（见其独立测试）。
+  // 个股栏仍负责把风控事件写入全局 store；这里只验证写入结果。
 
   // ── 预测四价高低点（LH）分级预警 ──────────────────────────────────────
   const PREDICTION = (extra: Record<string, unknown> = {}) => ({
@@ -345,7 +320,9 @@ describe('StockBar 实时风控预警', () => {
         message: expect.stringContaining('接近LH上沿'),
       }));
     });
-    expect(await screen.findByText('LH接近')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(useAlertLogStore.getState().logs.some((log) => log.type === 'lh_near')).toBe(true);
+    });
   });
 
   it('现价即将到达预测最高 H（0.3% 内）触发更紧迫的 LH 预警', async () => {
@@ -359,7 +336,9 @@ describe('StockBar 实时风控预警', () => {
         message: expect.stringContaining('即将到达LH上沿'),
       }));
     });
-    expect(await screen.findByText('LH即将到达')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(useAlertLogStore.getState().logs.some((log) => log.type === 'lh_imminent')).toBe(true);
+    });
   });
 
   it('现价接近预测最低 L（1% 内）触发下沿接近预警', async () => {

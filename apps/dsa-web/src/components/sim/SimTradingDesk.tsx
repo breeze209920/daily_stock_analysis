@@ -154,7 +154,7 @@ const SourceBadge: React.FC<{ source: string }> = ({ source }) => {
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold',
+        'inline-flex items-center rounded border px-1.5 py-0.5 text-caption font-semibold',
         source === 'follow'
           ? 'border-cyan/30 bg-cyan/10 text-cyan'
           : 'border-border/50 bg-background/50 text-muted-text',
@@ -173,11 +173,11 @@ const MetricCell: React.FC<{
   loading?: boolean;
 }> = ({ label, value, hint, tone = 'text-foreground', loading = false }) => (
   <div className="min-w-0 bg-background/24 px-3 py-2.5">
-    <div className="truncate text-[10px] text-muted-text">{label}</div>
+    <div className="truncate text-caption text-muted-text">{label}</div>
     <div className={cn('mt-1 truncate font-mono text-sm font-semibold tabular-nums', tone)}>
       {loading ? <span className="inline-block h-4 w-20 animate-pulse rounded bg-muted/60" /> : value}
     </div>
-    {hint ? <div className="mt-0.5 truncate text-[10px] text-muted-text">{hint}</div> : null}
+    {hint ? <div className="mt-0.5 truncate text-caption text-muted-text">{hint}</div> : null}
   </div>
 );
 
@@ -189,7 +189,7 @@ const PanelTitle: React.FC<{
   <header className="flex flex-col gap-2 border-b border-border/50 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
     <div className="min-w-0">
       <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-      {subtitle ? <p className="mt-0.5 text-[10px] leading-4 text-muted-text">{subtitle}</p> : null}
+      {subtitle ? <p className="mt-0.5 text-caption leading-4 text-muted-text">{subtitle}</p> : null}
     </div>
     {actions ? <div className="flex shrink-0 flex-wrap items-center gap-1.5">{actions}</div> : null}
   </header>
@@ -590,7 +590,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
         actions={
           <>
             {signals.length > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-[10px] font-medium text-warning">
+              <span className="inline-flex items-center gap-1 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-caption font-medium text-warning">
                 <ShieldAlert className="h-3 w-3" />
                 {signals.length} 条交易信号
               </span>
@@ -630,7 +630,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                   className="text-left"
                 >
                   <span className="block text-xs font-semibold text-foreground">{position.name || position.symbol}</span>
-                  <span className="mt-0.5 block font-mono text-[10px] text-muted-text">{position.symbol}</span>
+                  <span className="mt-0.5 block font-mono text-caption text-muted-text">{position.symbol}</span>
                 </button>
               </Cell>
               <Cell className="font-mono font-semibold">{money(position.livePrice)}</Cell>
@@ -652,7 +652,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                   <span
                     data-tooltip={position.signal.reason}
                     className={cn(
-                      'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold',
+                      'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-caption font-semibold',
                       signalTone(position.signal.action),
                     )}
                   >
@@ -664,7 +664,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                     {position.signal.label}
                   </span>
                 ) : (
-                  <span className="text-[10px] text-muted-text">{uiText('auto.components.1491')}</span>
+                  <span className="text-caption text-muted-text">{uiText('auto.components.1491')}</span>
                 )}
               </Cell>
               <Cell>
@@ -748,25 +748,25 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
           const canCancel = order.status === 'pending' || order.status === 'partially_filled';
           return (
             <Row key={order.id}>
-              <Cell className="text-[11px] text-secondary-text">{formatDateTime(order.createdAt)}</Cell>
+              <Cell className="text-labelToken text-secondary-text">{formatDateTime(order.createdAt)}</Cell>
               <Cell>
                 <span className="block text-xs font-semibold text-foreground">{order.name || order.symbol}</span>
-                <span className="mt-0.5 block font-mono text-[10px] text-muted-text">{order.symbol}</span>
+                <span className="mt-0.5 block font-mono text-caption text-muted-text">{order.symbol}</span>
               </Cell>
               <Cell>
                 <span
                   className={cn(
-                    'inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold',
+                    'inline-flex rounded px-1.5 py-0.5 text-caption font-semibold',
                     order.side === 'buy' ? 'bg-red-500/10 text-red-500' : 'bg-emerald-500/10 text-emerald-500',
                   )}
                 >
                   {sideLabel(order.side)}
                 </span>
               </Cell>
-              <Cell className="font-mono text-[11px]">
+              <Cell className="font-mono text-labelToken">
                 {order.orderType === 'limit' ? `限价 ${money(order.limitPrice)}` : uiText('auto.components.2342')}
               </Cell>
-              <Cell className="font-mono text-[11px]">
+              <Cell className="font-mono text-labelToken">
                 {qty(order.quantity)} / {qty(order.quantityFilled)}
               </Cell>
               <Cell className="font-mono">{order.quantityFilled > 0 ? money(order.avgFillPrice) : '--'}</Cell>
@@ -775,7 +775,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               <Cell>
                 <div className="flex items-center gap-1.5">
                   <OrderStatusTag status={order.status} />
-                  {order.undoReverted ? <span className="text-[10px] text-warning">{uiText('auto.components.2425')}</span> : null}
+                  {order.undoReverted ? <span className="text-caption text-warning">{uiText('auto.components.2425')}</span> : null}
                 </div>
               </Cell>
               <Cell>
@@ -789,12 +789,12 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                       <Button size="xsm" variant="ghost" onClick={() => setCancelTarget(order)}>
                         {uiText('auto.components.2427')}
                       </Button>
-                      <span className="font-mono text-[10px] text-muted-text">
+                      <span className="font-mono text-caption text-muted-text">
                         {Math.floor(undoRemaining / 60)}:{String(undoRemaining % 60).padStart(2, '0')}
                       </span>
                     </>
                   ) : (
-                    <span className="text-[10px] text-muted-text">--</span>
+                    <span className="text-caption text-muted-text">--</span>
                   )}
                 </div>
               </Cell>
@@ -811,7 +811,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
         title={uiText('auto.components.2428')}
         subtitle={uiText('auto.components.2429')}
         actions={
-          <span className="font-mono text-[10px] text-muted-text">
+          <span className="font-mono text-caption text-muted-text">
             今日 {todayTrades.length} 笔 · 成交额 {money(todayNotional)}
           </span>
         }
@@ -825,15 +825,15 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
       >
         {trades.map((trade) => (
           <Row key={trade.id}>
-            <Cell className="text-[11px] text-secondary-text">{formatDateTime(trade.createdAt)}</Cell>
+            <Cell className="text-labelToken text-secondary-text">{formatDateTime(trade.createdAt)}</Cell>
             <Cell>
               <span className="block text-xs font-semibold text-foreground">{trade.name || trade.symbol}</span>
-              <span className="mt-0.5 block font-mono text-[10px] text-muted-text">{trade.symbol}</span>
+              <span className="mt-0.5 block font-mono text-caption text-muted-text">{trade.symbol}</span>
             </Cell>
             <Cell>
               <span
                 className={cn(
-                  'inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold',
+                  'inline-flex rounded px-1.5 py-0.5 text-caption font-semibold',
                   trade.side === 'buy' ? 'bg-red-500/10 text-red-500' : 'bg-emerald-500/10 text-emerald-500',
                 )}
               >
@@ -875,7 +875,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                     aria-pressed={selected}
                     onClick={() => setOpportunityMode(item.value)}
                     className={cn(
-                      'inline-flex h-7 items-center gap-1 rounded px-2 text-[10px] font-medium transition-colors',
+                      'inline-flex h-7 items-center gap-1 rounded px-2 text-caption font-medium transition-colors',
                       selected ? 'bg-card text-foreground shadow-sm' : 'text-muted-text hover:text-foreground',
                     )}
                   >
@@ -911,17 +911,17 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
             <Row key={candidate.code}>
               <Cell>
                 <span className="block text-xs font-semibold text-foreground">{candidate.name || candidate.code}</span>
-                <span className="mt-0.5 block font-mono text-[10px] text-muted-text">{candidate.code}</span>
+                <span className="mt-0.5 block font-mono text-caption text-muted-text">{candidate.code}</span>
               </Cell>
               <Cell className="font-mono font-semibold">{money(candidate.close)}</Cell>
               <Cell className={cn('font-mono', pnlClass(candidate.changePct))}>{pct(candidate.changePct)}</Cell>
               <Cell className="font-mono">{money(candidate.score, 1)}</Cell>
               <Cell className="font-mono">{money(candidate.probabilityPct, 1)}%</Cell>
               <Cell>
-                <span className="text-[11px] text-secondary-text">{candidate.entryLabel || '--'}</span>
-                <span className="ml-1 font-mono text-[10px] text-muted-text">{money(candidate.entryScore, 0)}</span>
+                <span className="text-labelToken text-secondary-text">{candidate.entryLabel || '--'}</span>
+                <span className="ml-1 font-mono text-caption text-muted-text">{money(candidate.entryScore, 0)}</span>
               </Cell>
-              <Cell className="max-w-[260px] truncate text-[10px] text-muted-text">
+              <Cell className="max-w-[260px] truncate text-caption text-muted-text">
                 <span className="block truncate" data-tooltip={candidate.reason}>
                   {candidate.reason || candidate.fourPrice?.engineTier || uiText('auto.components.2432')}
                 </span>
@@ -968,15 +968,15 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
             <Row key={stock.code}>
               <Cell>
                 <span className="block text-xs font-semibold text-foreground">{stock.name || stock.code}</span>
-                <span className="mt-0.5 block font-mono text-[10px] text-muted-text">{stock.code}</span>
+                <span className="mt-0.5 block font-mono text-caption text-muted-text">{stock.code}</span>
               </Cell>
               <Cell>
-                <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-500">
+                <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-caption font-semibold text-amber-500">
                   {stock.boardCount > 1 ? `${stock.boardCount} 连板` : uiText('auto.components.729')}
                 </span>
               </Cell>
               <Cell className="font-mono font-semibold text-danger">{money(stock.price)}</Cell>
-              <Cell className="max-w-[150px] truncate text-[11px] text-secondary-text">{stock.industry || '--'}</Cell>
+              <Cell className="max-w-[150px] truncate text-labelToken text-secondary-text">{stock.industry || '--'}</Cell>
               <Cell className="font-mono">{money(stock.compositeScore ?? stock.promoteScore, 1)}</Cell>
               <Cell className="font-mono">
                 {stock.limitUpProb == null ? '--' : `${stock.limitUpProb.toFixed(1)}%`}
@@ -1054,20 +1054,20 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               <h2 className="text-sm font-semibold text-foreground sm:text-base">
                 {uiText('auto.components.2435')}
               </h2>
-              <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-[10px] text-muted-text">
+              <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-caption text-muted-text">
                 <span className={cn('h-1.5 w-1.5 rounded-full', account ? 'bg-success' : 'bg-warning')} />
                 {account?.name || (accountLoading ? uiText('auto.components.2436') : uiText('auto.components.2437'))}
               </span>
-              <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-[10px] text-muted-text">
+              <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-caption text-muted-text">
                 <Bot className={cn('h-3 w-3', autoRunning ? 'text-success' : 'text-muted-text')} />
                 {uiText('auto.components.672')} {autoRunning ? uiText('auto.components.673') : uiText('auto.components.674')}
               </span>
-              <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-[10px] text-muted-text">
+              <span className="inline-flex items-center gap-1 rounded border border-border/60 bg-background/45 px-1.5 py-0.5 text-caption text-muted-text">
                 <Activity className={cn('h-3 w-3', quotesLoading || accountValidating ? 'animate-pulse text-primary' : 'text-success')} />
                 {selectedQuote ? marketPhaseLabel(selectedQuote.marketPhase) : uiText('auto.components.2438')}
               </span>
             </div>
-            <p className="mt-0.5 text-[10px] text-muted-text">
+            <p className="mt-0.5 text-caption text-muted-text">
               {uiText('auto.components.2439')}
             </p>
           </div>
@@ -1139,7 +1139,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
       </div>
 
       {signals.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-warning">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-labelToken text-warning">
           <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
           <span className="font-medium">{uiText('auto.components.2442')} {signals.length} {uiText('auto.components.2443')}</span>
           {signals.slice(0, 2).map((position) => (
@@ -1153,7 +1153,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                 reason: position.signal?.reason,
                 name: position.name,
               })}
-              className="rounded border border-warning/30 bg-background/30 px-1.5 py-0.5 text-[10px] hover:bg-warning/15"
+              className="rounded border border-warning/30 bg-background/30 px-1.5 py-0.5 text-caption hover:bg-warning/15"
             >
               {position.name || position.symbol} · {position.signal?.label}
             </button>
@@ -1161,7 +1161,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
           <button
             type="button"
             onClick={() => setActivePanel('positions')}
-            className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-medium hover:underline"
+            className="ml-auto inline-flex items-center gap-0.5 text-caption font-medium hover:underline"
           >
             {uiText('auto.components.2444')}
             <ChevronRight className="h-3 w-3" />
@@ -1180,7 +1180,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               className="min-w-0"
             />
             {activePanel === 'opportunities' ? (
-              <span className="inline-flex items-center gap-1 text-[10px] text-muted-text">
+              <span className="inline-flex items-center gap-1 text-caption text-muted-text">
                 <Target className="h-3 w-3" />
                 {uiText('auto.components.2446')} {candidates.length} {uiText('auto.components.292')}
               </span>
@@ -1216,7 +1216,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               onSubmit={handleTicketSubmit}
             />
             {mode === 'page' ? (
-              <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-border/50 bg-background/30 px-2.5 py-2 text-[10px] leading-4 text-muted-text">
+              <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-border/50 bg-background/30 px-2.5 py-2 text-caption leading-4 text-muted-text">
                 <ArrowRight className="mt-0.5 h-3 w-3 shrink-0" />
                 <span>
                   {uiText('auto.components.2447')}
@@ -1267,7 +1267,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                 <span className="font-mono text-xs text-muted-text">{pendingDraft.symbol}</span>
                 <span
                   className={cn(
-                    'ml-auto rounded px-1.5 py-0.5 text-[10px] font-semibold',
+                    'ml-auto rounded px-1.5 py-0.5 text-caption font-semibold',
                     pendingDraft.side === 'buy'
                       ? 'bg-red-500/10 text-red-500'
                       : 'bg-emerald-500/10 text-emerald-500',
@@ -1290,13 +1290,13 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               </div>
             </div>
             {pendingAdvice?.warnings?.length ? (
-              <div className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-[11px] text-warning">
+              <div className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-labelToken text-warning">
                 {pendingAdvice.warnings.slice(0, 3).map((warning) => (
                   <div key={warning}>· {warning}</div>
                 ))}
               </div>
             ) : null}
-            <p className="text-[11px] leading-5 text-muted-text">
+            <p className="text-labelToken leading-5 text-muted-text">
               {uiText('auto.components.2454')}
             </p>
           </div>

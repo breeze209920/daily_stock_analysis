@@ -111,12 +111,12 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
       {(stock.is_top_pick || stock.is_holding) && (
         <div className="mb-2 flex items-center gap-1.5">
           {stock.is_top_pick && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-600 px-2.5 py-0.5 text-[10px] font-bold text-black shadow-sm">
+            <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-600 px-2.5 py-0.5 text-caption font-bold text-black shadow-sm">
               {uiText('auto.components.1331')}
             </span>
           )}
           {stock.is_holding && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-caption font-bold text-emerald-500">
               {uiText('auto.components.1332')}
             </span>
           )}
@@ -128,7 +128,7 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <span className="font-bold text-foreground truncate">{cleanCategoryOrIndustryName(stock.name, stock.code)}</span>
           <span
-            className="shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded border leading-none"
+            className="shrink-0 text-microToken font-semibold px-1.5 py-0.5 rounded border leading-none"
             style={{
               color: resolvedCat.category_color,
               backgroundColor: `${resolvedCat.category_color}18`,
@@ -140,7 +140,7 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <div className="flex flex-col items-end">
-            <span className="font-mono text-[11px] text-muted-text">{stock.code}</span>
+            <span className="font-mono text-labelToken text-muted-text">{stock.code}</span>
             <span className="font-mono text-sm font-bold text-danger">
               ¥{stock.current_price > 0 ? stock.current_price.toFixed(2) : '--'}
             </span>
@@ -171,26 +171,26 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
           <div className="absolute -top-1 -right-1 opacity-10 group-hover/pred:opacity-25 transition-opacity">
             <Zap className="w-9 h-9 text-amber-500" />
           </div>
-          <div className="text-[10px] font-semibold text-amber-500/80 mb-1 flex items-center gap-1">
+          <div className="text-caption font-semibold text-amber-500/80 mb-1 flex items-center gap-1">
             <TrendingUp className="w-3 h-3" /> {uiText('auto.components.1333')}
           </div>
           <div className="flex justify-between items-baseline relative z-10">
             <span className={clsx('text-sm font-black', getPctColor(stock.predicted_3d_increase))}>
               {stock.predicted_3d_increase}
             </span>
-            <span className={clsx('text-[10px] font-bold px-1.5 py-0.5 rounded', getWinRateColor(stock.predicted_3d_up_prob))}>
+            <span className={clsx('text-caption font-bold px-1.5 py-0.5 rounded', getWinRateColor(stock.predicted_3d_up_prob))}>
               {Math.round(stock.predicted_3d_up_prob * 100)}{uiText('auto.components.1334')}
             </span>
           </div>
         </div>
         {/* 5 天 */}
         <div className="rounded-lg border border-border/40 bg-surface/50 p-2">
-          <div className="text-[10px] text-muted-text mb-1">{uiText('auto.components.1335')}</div>
+          <div className="text-caption text-muted-text mb-1">{uiText('auto.components.1335')}</div>
           <div className="flex justify-between items-baseline">
             <span className={clsx('text-xs font-bold', getPctColor(stock.predicted_5d_increase))}>
               {stock.predicted_5d_increase}
             </span>
-            <span className={clsx('text-[10px] font-semibold px-1.5 py-0.5 rounded', getWinRateColor(stock.predicted_5d_up_prob))}>
+            <span className={clsx('text-caption font-semibold px-1.5 py-0.5 rounded', getWinRateColor(stock.predicted_5d_up_prob))}>
               {Math.round(stock.predicted_5d_up_prob * 100)}{uiText('auto.components.1334')}
             </span>
           </div>
@@ -198,7 +198,7 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
       </div>
 
       {/* 准确率 & 置信 */}
-      <div className="flex items-center justify-between text-[10px] text-muted-text mb-2">
+      <div className="flex items-center justify-between text-caption text-muted-text mb-2">
         <span className="flex items-center gap-1">
           {uiText('auto.components.1336')}
           <span className="text-foreground/70 font-mono">{stock.confidence_interval}</span>
@@ -214,14 +214,14 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setReasonOpen(v => !v); }}
-            className="flex items-center gap-1 text-[10px] text-muted-text hover:text-foreground/80 transition-colors w-full"
+            className="flex items-center gap-1 text-caption text-muted-text hover:text-foreground/80 transition-colors w-full"
           >
             <span className="text-primary">💡</span>
             <span className="font-semibold text-foreground/70">{uiText('auto.components.1338')}</span>
             {reasonOpen ? <ChevronUp className="w-3 h-3 ml-auto" /> : <ChevronDown className="w-3 h-3 ml-auto" />}
           </button>
           {reasonOpen && (
-            <p className="mt-1.5 text-[11px] leading-relaxed text-secondary-text bg-surface/30 rounded-lg p-2">
+            <p className="mt-1.5 text-labelToken leading-relaxed text-secondary-text bg-surface/30 rounded-lg p-2">
               {stock.reason}
             </p>
           )}
@@ -229,7 +229,7 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
       )}
 
       {/* 操作提示 */}
-      <div className="mt-2 flex items-center gap-1 text-[10px] text-muted-text/60 group-hover:text-amber-500/60 transition-colors">
+      <div className="mt-2 flex items-center gap-1 text-caption text-muted-text/60 group-hover:text-amber-500/60 transition-colors">
         <ExternalLink className="w-3 h-3" />
         <span>{uiText('auto.components.1339')}</span>
       </div>
@@ -365,7 +365,7 @@ export const TodayRecommendWidget: React.FC = () => {
           >
             <Sparkles className="w-4 h-4 text-amber-400 group-hover:text-amber-300 transition-colors shrink-0" />
             {data?.stocks?.length ? (
-              <span className="absolute -top-1 -right-1 px-1 min-w-4 h-4 flex items-center justify-center rounded-full bg-amber-500 text-slate-950 text-[9px] font-bold leading-none shadow-sm">
+              <span className="absolute -top-1 -right-1 px-1 min-w-4 h-4 flex items-center justify-center rounded-full bg-amber-500 text-slate-950 text-microToken font-bold leading-none shadow-sm">
                 {data.stocks.length}
               </span>
             ) : null}
@@ -383,7 +383,7 @@ export const TodayRecommendWidget: React.FC = () => {
               <div>
                 <h3 className="font-bold text-amber-500 text-sm leading-tight">{uiText('auto.components.1342')}</h3>
                 {fetchedAtStr && (
-                  <span className="text-[10px] text-muted-text">
+                  <span className="text-caption text-muted-text">
                     {data?.source === 'realtime' ? uiText('auto.components.1343') : uiText('auto.components.1344')} · {fetchedAtStr} {uiText('auto.components.304')}
                   </span>
                 )}
@@ -434,10 +434,10 @@ export const TodayRecommendWidget: React.FC = () => {
             <div className="flex items-center justify-between bg-surface/40 px-3 py-2 rounded-xl border border-border/40">
               <div className="flex items-center gap-2">
                 <span className="text-xs text-muted-text">{uiText('auto.components.1346')}</span>
-                <span className="text-[10px] text-amber-500/70">{uiText('auto.components.1347')}</span>
+                <span className="text-caption text-amber-500/70">{uiText('auto.components.1347')}</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-[10px] text-muted-text">
+                <span className="text-caption text-muted-text">
                   {useCache ? <span className="text-success">{uiText('auto.components.565')}</span> : <span className="text-warning animate-pulse font-semibold">{uiText('auto.components.407')}</span>}
                 </span>
                 <button
@@ -487,7 +487,7 @@ export const TodayRecommendWidget: React.FC = () => {
               <>
                 {/* 行情概览 */}
                 <div className="text-xs text-secondary-text leading-relaxed bg-gradient-to-r from-primary/8 to-transparent p-2.5 rounded-xl border-l-2 border-primary/60">
-                  <span className="font-bold text-primary flex items-center gap-1 mb-1 text-[11px]">
+                  <span className="font-bold text-primary flex items-center gap-1 mb-1 text-labelToken">
                     <LineChart className="w-3.5 h-3.5" /> {uiText('auto.components.1351')}
                   </span>
                   {data.market_overview}
@@ -510,7 +510,7 @@ export const TodayRecommendWidget: React.FC = () => {
                 </div>
 
                 {/* 免责声明 */}
-                <div className="text-[10px] text-muted-text/70 bg-danger/4 p-2.5 rounded-xl border border-danger/10 leading-relaxed">
+                <div className="text-caption text-muted-text/70 bg-danger/4 p-2.5 rounded-xl border border-danger/10 leading-relaxed">
                   <span className="font-bold text-danger/70">{uiText('auto.components.1352')}</span>
                   {data.risk_warning}
                 </div>

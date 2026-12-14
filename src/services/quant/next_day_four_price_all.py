@@ -164,9 +164,9 @@ def _collect_composite_tables(
     import numpy as np
 
     from src.core.kline_predictor import (
+        _COMPOSITE_TABLE_POINTS,
         COMPOSITE_FACTORS,
         COMPOSITE_TABLE_MIN_SAMPLES,
-        _COMPOSITE_TABLE_POINTS,
         composite_from_factor_values,
         compute_composite_factors,
     )

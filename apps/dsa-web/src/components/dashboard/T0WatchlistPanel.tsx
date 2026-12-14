@@ -1,3 +1,4 @@
+import { getVisibilityToggleAriaLabel, getVisibilityToggleTone } from '../../utils/visibilityToggle';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useSWR from 'swr';
@@ -140,7 +141,7 @@ function T0PctBand({ label, points, upOnly = false }: { label: string; points: P
 
   return (
     <div className="flex min-w-0 items-start gap-1">
-      <span className="hidden w-6 shrink-0 pt-0.5 text-[9px] font-semibold text-muted-text @[210px]:inline">{label}</span>
+      <span className="hidden w-6 shrink-0 pt-0.5 text-microToken font-semibold text-muted-text @[210px]:inline">{label}</span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         {rows.map(({ tone, list }) => (
           <div
@@ -148,18 +149,18 @@ function T0PctBand({ label, points, upOnly = false }: { label: string; points: P
             data-testid={`t0-pct-row-${tone}`}
             className="flex flex-nowrap items-center gap-0.5 overflow-x-auto no-scrollbar"
           >
-            <span className={`shrink-0 text-[9px] font-bold ${tone === 'up' ? 'text-danger' : 'text-success'}`}>
+            <span className={`shrink-0 text-microToken font-bold ${tone === 'up' ? 'text-danger' : 'text-success'}`}>
               {tone === 'up' ? '↑' : '↓'}
             </span>
             {list.length === 0 ? (
-              <span className="shrink-0 px-1 py-0.5 font-mono text-[9px] text-muted-text/60">—</span>
+              <span className="shrink-0 px-1 py-0.5 font-mono text-microToken text-muted-text/60">—</span>
             ) : list.map((point) => {
               const flat = point.pct == null || point.pct === 0;
               return (
                 <span
                   key={point.key}
                   data-testid={`t0-pct-${tone}-${point.key}`}
-                  className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[9px] tabular-nums ring-1 ${
+                  className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-mono text-microToken tabular-nums ring-1 ${
                     flat
                       ? 'bg-black/10 text-muted-text ring-border/30 dark:bg-white/5'
                       : tone === 'up'
@@ -167,7 +168,7 @@ function T0PctBand({ label, points, upOnly = false }: { label: string; points: P
                         : 'bg-success/10 text-success ring-success/20'
                   }`}
                 >
-                  <span className="text-[8px] opacity-70">{point.label}</span>
+                  <span className="text-nanoToken opacity-70">{point.label}</span>
                   <span className="font-semibold">
                     {point.pct == null ? '--' : `${point.pct > 0 ? '+' : ''}${point.pct.toFixed(2)}%`}
                   </span>
@@ -292,21 +293,21 @@ const LedgerTrackCard = ({ track }: { track: T0LedgerTrack }) => {
   return (
     <div className="rounded-lg border border-border/30 bg-black/10 dark:bg-white/5 px-2 py-1.5">
       <div className="flex items-center justify-between gap-1">
-        <span className="text-[10px] font-bold text-foreground">{track.label}</span>
-        <span className="truncate text-[9px] font-semibold text-primary">
+        <span className="text-caption font-bold text-foreground">{track.label}</span>
+        <span className="truncate text-microToken font-semibold text-primary">
           {track.direction}
           {track.score != null ? ` · ${track.score.toFixed(0)}` : ''}
         </span>
       </div>
       {track.state === 'active' ? (
-        <div className="mt-1 grid grid-cols-[42px_minmax(0,1fr)] gap-x-1 gap-y-0.5 text-[9px] leading-tight">
+        <div className="mt-1 grid grid-cols-[42px_minmax(0,1fr)] gap-x-1 gap-y-0.5 text-microToken leading-tight">
           <span className="text-muted-text">{prefix}{uiText('auto.components.1245')}</span><span className="min-w-0 text-foreground/90 break-words">{track.entry}</span>
           <span className="text-muted-text">{prefix}{uiText('auto.components.1246')}</span><span className="min-w-0 text-amber-400 break-words">{track.stop}</span>
           <span className="text-muted-text">{prefix}{uiText('auto.components.1247')}</span><span className="min-w-0 text-danger/90 break-words">{track.target}</span>
           {track.risk ? <><span className="text-muted-text">{prefix}{uiText('auto.components.1248')}</span><span className="min-w-0 text-muted-text break-words">{track.risk}</span></> : null}
         </div>
       ) : null}
-      <p className={`text-[9px] leading-tight text-muted-text ${track.state === 'active' ? 'mt-1 line-clamp-2' : 'mt-1.5'}`}>
+      <p className={`text-microToken leading-tight text-muted-text ${track.state === 'active' ? 'mt-1 line-clamp-2' : 'mt-1.5'}`}>
         {track.detail}
       </p>
     </div>
@@ -689,20 +690,20 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           }`}
         >
           <BellRing className="w-3 h-3 shrink-0 animate-pulse" />
-          <span className="shrink-0 text-[10px] font-bold">
+          <span className="shrink-0 text-caption font-bold">
             {uiText('auto.components.2611')}{hlAlert.tone === 'high' ? 'H' : 'L'} {hlAlert.threshold.toFixed(2)}
           </span>
-          <span className="min-w-0 truncate font-mono text-[9px] opacity-80">
+          <span className="min-w-0 truncate font-mono text-microToken opacity-80">
             {uiText('auto.components.2614')} {hlAlert.price.toFixed(2)}
           </span>
-          <span className="ml-auto shrink-0 font-mono text-[9px] opacity-70">
+          <span className="ml-auto shrink-0 font-mono text-microToken opacity-70">
             {new Date(hlAlert.time).toLocaleTimeString('zh-CN', { hour12: false, timeZone: QUOTE_TIME_ZONE })}
           </span>
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onAcknowledgeHlAlert?.(code, hlAlert.tone); }}
             aria-label={uiText('auto.components.2612')}
-            className="inline-flex shrink-0 items-center justify-center rounded bg-black/15 px-1.5 py-0.5 text-[9px] font-bold hover:bg-black/25 dark:bg-white/15 dark:hover:bg-white/25"
+            className="inline-flex shrink-0 items-center justify-center rounded bg-black/15 px-1.5 py-0.5 text-microToken font-bold hover:bg-black/25 dark:bg-white/15 dark:hover:bg-white/25"
           >
             <Check className="h-3 w-3" aria-hidden="true" />
             <span className="hidden sm:inline">{uiText('auto.components.2612')}</span>
@@ -712,7 +713,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
 
       {/* 首行：股票名称（左） + 展开/收起 + 股票代码固定在最右边 */}
       <div className="flex items-center justify-between gap-2 min-w-0 relative z-10">
-        <span className="font-bold text-foreground text-[15px] leading-tight group-hover:text-primary transition-colors truncate min-w-0 flex-1">
+        <span className="font-bold text-foreground text-lgToken leading-tight group-hover:text-primary transition-colors truncate min-w-0 flex-1">
           {quote?.stockName || code}
         </span>
         <Tooltip content={locked ? uiText('auto.components.2533') : uiText('auto.components.2534')}>
@@ -741,7 +742,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         >
           <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
         </button>
-        <span className="text-[9px] text-muted-text font-mono bg-black/10 dark:bg-white/10 px-1 py-0.5 rounded shadow-inner shrink-0">
+        <span className="text-microToken text-muted-text font-mono bg-black/10 dark:bg-white/10 px-1 py-0.5 rounded shadow-inner shrink-0">
           {code}
         </span>
       </div>
@@ -749,7 +750,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       {/* 第二行：最新价格与涨跌 + 迷你走势图 */}
       <div className="flex items-center justify-between gap-2 mt-0.5 relative z-10">
         <div className="flex items-baseline gap-2 min-w-0">
-          <span className={`text-[22px] leading-none font-mono font-bold ${colorClass}`}>
+          <span className={`text-4xlToken leading-none font-mono font-bold ${colorClass}`}>
             {quote?.price ? quote.price.toFixed(2) : '--'}
           </span>
           <span className={`text-sm font-mono font-semibold ${colorClass} flex items-center shrink-0`}>
@@ -779,8 +780,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           className="relative z-10 flex items-center gap-1.5"
         >
           {/* 卡片宽度不足时隐藏「预测」行标，优先保证 OHLC 四个价格完整显示（容器查询，非视口断点） */}
-          <span className="hidden w-6 shrink-0 text-[9px] font-semibold text-primary/80 @[210px]:inline">{uiText('auto.components.110')}</span>
-          <div className="grid flex-1 grid-cols-4 gap-0.5 font-mono text-[9px] tabular-nums">
+          <span className="hidden w-6 shrink-0 text-microToken font-semibold text-primary/80 @[210px]:inline">{uiText('auto.components.110')}</span>
+          <div className="grid flex-1 grid-cols-4 gap-0.5 font-mono text-microToken tabular-nums">
             {predOhlc.map((point) => {
               const pointTone = point.value == null || prediction?.prevClose == null
                 ? 'text-foreground'
@@ -806,7 +807,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           {predictionDate && (
             <span
               data-testid={`t0-pred-date-${code}`}
-              className="ml-auto hidden shrink-0 font-mono text-[8px] text-primary/70 @[260px]:inline"
+              className="ml-auto hidden shrink-0 font-mono text-nanoToken text-primary/70 @[260px]:inline"
             >
               {predictionDate.slice(5)}
             </span>
@@ -820,8 +821,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           data-testid={`t0-day-ohlc-${code}`}
           className="relative z-10 flex items-center gap-1.5"
         >
-          <span className="hidden w-6 shrink-0 text-[9px] font-semibold text-muted-text @[210px]:inline">{uiText('auto.components.407')}</span>
-          <div className="grid flex-1 grid-cols-4 gap-0.5 font-mono text-[9px] tabular-nums">
+          <span className="hidden w-6 shrink-0 text-microToken font-semibold text-muted-text @[210px]:inline">{uiText('auto.components.407')}</span>
+          <div className="grid flex-1 grid-cols-4 gap-0.5 font-mono text-microToken tabular-nums">
             {dayOhlc.map((point) => {
               const pointTone = point.value == null || quote?.prevClose == null
                 ? 'text-foreground'
@@ -854,7 +855,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           className="relative z-10 flex w-full flex-col gap-1 rounded-md border border-border/25 bg-black/5 px-1 py-1 dark:bg-white/[0.03]"
         >
           <T0PctBand label={viewOption.short} points={viewPoints} upOnly={viewMode === 'predLC'} />
-          <div className="grid grid-cols-2 gap-1 px-0.5 font-mono text-[9px] text-muted-text">
+          <div className="grid grid-cols-2 gap-1 px-0.5 font-mono text-microToken text-muted-text">
             <div className="flex min-w-0 items-center justify-between gap-1">
               <span className="truncate">{uiText('auto.components.1250')}</span>
               <span className="shrink-0 font-semibold text-foreground/80">
@@ -881,7 +882,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         {signal && signalStyle ? (
           <span
             data-testid={`t0-status-${code}`}
-            className={`flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-sm ring-1 shrink-0 whitespace-nowrap ${
+            className={`flex items-center gap-0.5 text-microToken font-bold px-1.5 py-0.5 rounded-sm ring-1 shrink-0 whitespace-nowrap ${
               signal.action === 'BUY_T'
                 ? 'bg-success/15 text-success ring-success/40'
                 : signal.action === 'SELL_T'
@@ -901,12 +902,12 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         ) : null}
 
         {isHot && (
-          <span className="flex items-center gap-0.5 text-[9px] font-medium bg-danger/10 text-danger px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
+          <span className="flex items-center gap-0.5 text-microToken font-medium bg-danger/10 text-danger px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
             <Activity className="w-2.5 h-2.5" /> {uiText('auto.components.1256')} {quote?.volumeRatio?.toFixed(1)}
           </span>
         )}
         {isDead && !isHot && (
-          <span className="text-[9px] font-medium bg-surface text-muted-text px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
+          <span className="text-microToken font-medium bg-surface text-muted-text px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
             {uiText('auto.components.1257')}
           </span>
         )}
@@ -918,18 +919,18 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       {expanded && (<>
       {/* ── 引擎评分列：本系统日线多周期信号（看多/中性/看空） ─────────── */}
       {engineSignal?.available && engineSignal.score != null && (
-        <div className="relative z-10 flex items-center justify-between text-[10px] px-2 py-1 rounded-md bg-black/10 dark:bg-white/5 gap-1">
+        <div className="relative z-10 flex items-center justify-between text-caption px-2 py-1 rounded-md bg-black/10 dark:bg-white/5 gap-1">
           <div className="flex items-center gap-1 min-w-0">
             <span className="font-bold font-mono text-xs shrink-0" style={{ color: engineScoreColor }}>
               {engineSignal.score.toFixed(0)}
             </span>
-            <span className="text-muted-text text-[9px] shrink-0">{uiText('auto.components.426')}</span>
-            <span className="text-foreground/90 font-medium text-[9px] truncate">
+            <span className="text-muted-text text-microToken shrink-0">{uiText('auto.components.426')}</span>
+            <span className="text-foreground/90 font-medium text-microToken truncate">
               {engineSignal.action_label ?? '--'}
               {engineSignal.bias ? ` · ${engineSignal.bias}` : ''}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0 text-[9px]">
+          <div className="flex items-center gap-1.5 shrink-0 text-microToken">
             {engineSignal.medium_score != null && (
               <span
                 className="font-mono font-semibold"
@@ -956,7 +957,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       {signal && signalStyle && (
         <div className={`relative z-10 rounded-lg border px-2.5 py-2 flex flex-col gap-1.5 ${signalStyle.bar}`}>
           <div className="flex items-center justify-between gap-2">
-            <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ring-1 flex items-center gap-1 ${signalStyle.chip}`}>
+            <span className={`text-labelToken font-bold px-1.5 py-0.5 rounded ring-1 flex items-center gap-1 ${signalStyle.chip}`}>
               {signal.action === 'SELL_T' && '↓ 高抛'}
               {signal.action === 'BUY_T' && '↑ 低吸'}
               {signal.action === 'HOLD' && '· 观望'}
@@ -964,7 +965,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
               {signal.action === 'BACK_VWAP' && '↔ 贴均操作'}
               {signal.action === 'NO_TRADE' && '⏸ 休市'}
             </span>
-            <span className="text-[10px] text-muted-text font-mono flex items-center gap-1">
+            <span className="text-caption text-muted-text font-mono flex items-center gap-1">
               {uiText('auto.components.1260')}
               <span className={`font-bold ${signal.score >= 70 ? 'text-danger' : signal.score >= 50 ? 'text-amber-400' : 'text-muted-text'}`}>
                 {signal.score}
@@ -972,26 +973,26 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             </span>
           </div>
 
-          <p className="text-[10px] text-muted-text leading-snug line-clamp-2">
+          <p className="text-caption text-muted-text leading-snug line-clamp-2">
             {signal.reason}
           </p>
 
           {signal.gridsFromVwap !== 0 && (
-            <div className="flex flex-col gap-1 text-[9px] border-t border-border/20 pt-1.5 mt-0.5">
+            <div className="flex flex-col gap-1 text-microToken border-t border-border/20 pt-1.5 mt-0.5">
               <div className="flex items-center justify-between font-mono">
                 <span className="text-muted-text">{uiText('auto.components.1261')}</span>
-                <span className="font-bold text-foreground bg-black/10 dark:bg-white/10 px-1.5 py-0.5 rounded text-[9px]">
+                <span className="font-bold text-foreground bg-black/10 dark:bg-white/10 px-1.5 py-0.5 rounded text-microToken">
                   {signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}{uiText('auto.components.1262')}
                 </span>
               </div>
               {(signal.entryHint || signal.exitHint) && (
-                <div className="flex items-start gap-1 text-[9px] leading-tight text-foreground/90 bg-danger/5 dark:bg-danger/10 p-1.5 rounded">
+                <div className="flex items-start gap-1 text-microToken leading-tight text-foreground/90 bg-danger/5 dark:bg-danger/10 p-1.5 rounded">
                   <span className="text-danger font-bold shrink-0">{uiText('auto.components.1263')}</span>
                   <span className="break-all">{signal.entryHint || signal.exitHint}</span>
                 </div>
               )}
               {signal.stopHint && (
-                <div className="flex items-start gap-1 text-[9px] leading-tight text-muted-text bg-amber-500/5 dark:bg-amber-500/10 p-1.5 rounded">
+                <div className="flex items-start gap-1 text-microToken leading-tight text-muted-text bg-amber-500/5 dark:bg-amber-500/10 p-1.5 rounded">
                   <span className="text-amber-400 font-bold shrink-0">{uiText('auto.components.1264')}</span>
                   <span className="break-all">{signal.stopHint}</span>
                 </div>
@@ -999,7 +1000,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             </div>
           )}
           {signal.vwap != null && (
-            <div className="grid grid-cols-3 gap-0.5 text-[9px] font-mono text-muted-text/80 mt-1 bg-black/5 dark:bg-white/5 p-1 rounded text-center">
+            <div className="grid grid-cols-3 gap-0.5 text-microToken font-mono text-muted-text/80 mt-1 bg-black/5 dark:bg-white/5 p-1 rounded text-center">
               <div className="truncate">{uiText('auto.components.1265')} <span className="text-foreground font-semibold">{signal.vwap.toFixed(2)}</span></div>
               <div className="truncate">{uiText('auto.components.1266')} <span className="text-foreground font-semibold">{signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}{uiText('auto.components.1262')}</span></div>
               <div className="truncate">{uiText('auto.components.591')} <span className="text-foreground font-semibold">{signal.amplitudePct.toFixed(2)}%</span></div>
@@ -1011,16 +1012,16 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       {/* ── 换手率盘中趋势（轮询累积，随行情更新） ────────────────────── */}
       {turnoverHistory.length >= 2 && (
         <div className="relative z-10 flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 bg-black/5 dark:bg-white/5">
-          <span className="text-[9px] text-muted-text shrink-0">{uiText('auto.components.1267')}</span>
+          <span className="text-microToken text-muted-text shrink-0">{uiText('auto.components.1267')}</span>
           <SimpleSparkline data={turnoverHistory} color={turnoverStroke} width={44} height={20} />
-          <span className="text-[9px] font-mono text-muted-text shrink-0 text-right truncate">
+          <span className="text-microToken font-mono text-muted-text shrink-0 text-right truncate">
             {uiText('auto.components.1268')} {turnoverRate.toFixed(2)}{uiText('auto.components.1269')} {Math.max(...turnoverHistory).toFixed(2)}%
           </span>
         </div>
       )}
 
       {/* 底部信息栏：左侧「话题XXX」，右侧「换手XXX」（移除已在个股栏标签） */}
-      <div className="relative z-10 flex items-center justify-between gap-2 text-[9px] bg-black/5 dark:bg-white/5 p-1.5 rounded-lg mt-auto">
+      <div className="relative z-10 flex items-center justify-between gap-2 text-microToken bg-black/5 dark:bg-white/5 p-1.5 rounded-lg mt-auto">
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-medium truncate min-w-0 shrink-0">
             {uiText('auto.components.1270')} {engineSignal?.bias ? `${engineSignal.bias}` : engineSignal?.action_label ? `${engineSignal.action_label}` : tracked ? uiText('auto.components.1271') : uiText('auto.components.1272')}
@@ -1032,7 +1033,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           )}
         </div>
         {turnoverRate > 0 ? (
-          <span className={`flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded-sm ring-1 shrink-0 ${turnoverBadgeClass}`}>
+          <span className={`flex items-center gap-0.5 text-microToken font-medium px-1.5 py-0.5 rounded-sm ring-1 shrink-0 ${turnoverBadgeClass}`}>
             {turnoverAlert && <span className="animate-pulse">⚠</span>} {uiText('auto.components.1274')} {turnoverRate.toFixed(2)}%
           </span>
         ) : (
@@ -1047,7 +1048,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           type="button"
           onClick={(e) => { e.stopPropagation(); setSettingsOpen((v) => !v); }}
           aria-label={`${code} 功能设置`}
-          className={`flex items-center gap-1 text-[9px] font-semibold px-2 py-1 rounded-md ring-1 transition-all shrink-0 ${
+          className={`flex items-center gap-1 text-microToken font-semibold px-2 py-1 rounded-md ring-1 transition-all shrink-0 ${
             settingsOpen
               ? 'bg-primary/20 text-primary ring-primary/40'
               : 'bg-primary/10 text-primary/80 ring-primary/20 hover:bg-primary/15'
@@ -1058,12 +1059,12 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           <ChevronDown className={`w-2.5 h-2.5 transition-transform ${settingsOpen ? 'rotate-180' : ''}`} />
         </button>
         {hasActiveAlert && (
-          <span className="flex items-center gap-0.5 text-[9px] font-semibold bg-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded-sm ring-1 ring-amber-500/40 shrink-0">
+          <span className="flex items-center gap-0.5 text-microToken font-semibold bg-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded-sm ring-1 ring-amber-500/40 shrink-0">
             <BellRing className="w-2.5 h-2.5 animate-pulse" /> {uiText('auto.components.127')} {activeAlertRules.length}
           </span>
         )}
         {isExitReached && (
-          <span className="flex items-center gap-0.5 text-[9px] font-semibold bg-danger/20 text-danger px-1.5 py-0.5 rounded-sm ring-1 ring-danger/40 animate-pulse shrink-0">
+          <span className="flex items-center gap-0.5 text-microToken font-semibold bg-danger/20 text-danger px-1.5 py-0.5 rounded-sm ring-1 ring-danger/40 animate-pulse shrink-0">
             <ShieldAlert className="w-2.5 h-2.5" /> {uiText('auto.components.1277')}
           </span>
         )}
@@ -1089,26 +1090,26 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-1">
-          <div className="text-[11px] font-bold text-foreground flex items-center gap-1">
+          <div className="text-labelToken font-bold text-foreground flex items-center gap-1">
             <BellRing className={`w-3.5 h-3.5 ${hasActiveAlert ? 'text-amber-400' : 'text-sky-400'}`} />
             {uiText('auto.components.1279')} {quote?.stockName || code}
           </div>
           {hasActiveAlert && (
-            <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 ring-1 ring-amber-500/30 font-semibold shrink-0">
+            <span className="text-microToken px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 ring-1 ring-amber-500/30 font-semibold shrink-0">
               {uiText('auto.components.1280')}
             </span>
           )}
         </div>
-        <div className="text-[10px] text-muted-text mb-2">
+        <div className="text-caption text-muted-text mb-2">
           {uiText('auto.components.1281')} {quote?.price != null ? quote.price.toFixed(2) : '--'}{uiText('auto.components.1282')}
         </div>
 
         {/* 已设置生效的预警规则列表 */}
         {activeAlertRules.length > 0 && (
           <div className="mb-2.5 max-h-28 overflow-y-auto flex flex-col gap-1 border-b border-border/40 pb-2">
-            <div className="text-[9px] font-semibold text-muted-text">{uiText('auto.components.1283')}{activeAlertRules.length})</div>
+            <div className="text-microToken font-semibold text-muted-text">{uiText('auto.components.1283')}{activeAlertRules.length})</div>
             {activeAlertRules.map((rule) => (
-              <div key={rule.id} className="flex items-center justify-between text-[10px] bg-black/10 dark:bg-white/5 px-2 py-1 rounded gap-1">
+              <div key={rule.id} className="flex items-center justify-between text-caption bg-black/10 dark:bg-white/5 px-2 py-1 rounded gap-1">
                 <span className="truncate min-w-0 font-mono text-amber-400">{rule.name}</span>
                 <button
                   type="button"
@@ -1119,7 +1120,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
                       onAlertRuleChanged?.();
                     } catch { /* ignore */ }
                   }}
-                  className="text-danger hover:underline text-[9px] shrink-0 font-medium"
+                  className="text-danger hover:underline text-microToken shrink-0 font-medium"
                 >
                   {uiText('auto.components.1284')}
                 </button>
@@ -1146,14 +1147,14 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             placeholder={uiText('auto.components.1287')}
             className="w-full rounded-lg border border-border/50 bg-background px-2 py-1.5 text-xs font-mono focus:border-primary/60 focus:outline-none"
           />
-          <span className="text-[10px] text-muted-text shrink-0">{uiText('auto.components.263')}</span>
+          <span className="text-caption text-muted-text shrink-0">{uiText('auto.components.263')}</span>
         </div>
-        {alertMsg && <div className="mt-2 text-[10px] text-foreground/90">{alertMsg}</div>}
+        {alertMsg && <div className="mt-2 text-caption text-foreground/90">{alertMsg}</div>}
         <div className="flex items-center justify-between gap-1.5 mt-2.5">
           <button
             type="button"
             onClick={() => setAlertOpen(false)}
-            className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
+            className="px-2 py-1 rounded-md text-caption text-muted-text hover:bg-surface"
           >
             {uiText('auto.components.295')}
           </button>
@@ -1161,7 +1162,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             type="button"
             onClick={() => void submitAlert()}
             disabled={alertBusy}
-            className="px-3 py-1 rounded-md text-[10px] font-semibold bg-sky-500/20 text-sky-400 hover:bg-sky-500/30 disabled:opacity-50"
+            className="px-3 py-1 rounded-md text-caption font-semibold bg-sky-500/20 text-sky-400 hover:bg-sky-500/30 disabled:opacity-50"
           >
             {alertBusy ? uiText('auto.components.1288') : uiText('auto.components.1289')}
           </button>
@@ -1179,17 +1180,17 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-1">
-          <div className="text-[11px] font-bold text-foreground flex items-center gap-1">
+          <div className="text-labelToken font-bold text-foreground flex items-center gap-1">
             <Settings2 className="w-3.5 h-3.5 text-danger" />
             {uiText('auto.components.1290')} {quote?.stockName || code}
           </div>
         </div>
-        <div className="text-[10px] text-muted-text mb-2 leading-snug">
+        <div className="text-caption text-muted-text mb-2 leading-snug">
           {uiText('auto.components.1291')} {quote?.price ? quote.price.toFixed(2) : '--'}{uiText('auto.components.1292')}
         </div>
 
         <div className="flex items-center gap-1.5 mb-2">
-          <span className="text-[10px] text-muted-text shrink-0">{uiText('auto.components.1293')}</span>
+          <span className="text-caption text-muted-text shrink-0">{uiText('auto.components.1293')}</span>
           <input
             type="number"
             min={0.1}
@@ -1201,7 +1202,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             autoFocus
             className="w-full rounded-lg border border-border/50 bg-background px-2 py-1 text-xs font-mono focus:border-primary/60 focus:outline-none"
           />
-          <span className="text-[10px] text-muted-text shrink-0">{uiText('auto.components.1295')}</span>
+          <span className="text-caption text-muted-text shrink-0">{uiText('auto.components.1295')}</span>
         </div>
 
         <div className="flex items-center gap-1 mb-2.5">
@@ -1210,7 +1211,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
               key={v}
               type="button"
               onClick={() => setExitInput(String(v))}
-              className={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${
+              className={`px-1.5 py-0.5 rounded text-microToken font-mono border ${
                 parseFloat(exitInput) === v
                   ? 'bg-danger/20 text-danger border-danger/40 font-bold'
                   : 'bg-surface hover:bg-surface/80 border-border/40 text-muted-text'
@@ -1225,7 +1226,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           <button
             type="button"
             onClick={() => setExitOpen(false)}
-            className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
+            className="px-2 py-1 rounded-md text-caption text-muted-text hover:bg-surface"
           >
             {uiText('auto.components.295')}
           </button>
@@ -1236,7 +1237,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
               onSetExitAlertPct?.(code, Number.isFinite(v) && v > 0 ? v : 2.0);
               setExitOpen(false);
             }}
-            className="px-3 py-1 rounded-md text-[10px] font-semibold bg-danger/20 text-danger hover:bg-danger/30"
+            className="px-3 py-1 rounded-md text-caption font-semibold bg-danger/20 text-danger hover:bg-danger/30"
           >
             {uiText('auto.components.1296')}
           </button>
@@ -1255,22 +1256,22 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
               style={{ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="px-2 py-1 text-[9px] font-bold text-muted-text uppercase tracking-wider">
+              <div className="px-2 py-1 text-microToken font-bold text-muted-text uppercase tracking-wider">
                 {uiText('auto.components.1297')} {quote?.stockName || code}
               </div>
               <button
                 type="button"
                 onClick={openSettingsAlert}
-                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-sky-500/10"
+                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-caption font-semibold text-foreground/90 hover:bg-sky-500/10"
               >
                 <Bell className="w-3 h-3 text-sky-400" />
                 {uiText('auto.components.1298')}
-                {hasActiveAlert ? <span className="ml-auto text-[9px] text-amber-400">({activeAlertRules.length})</span> : null}
+                {hasActiveAlert ? <span className="ml-auto text-microToken text-amber-400">({activeAlertRules.length})</span> : null}
               </button>
               <button
                 type="button"
                 onClick={openSettingsExit}
-                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-danger/10"
+                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-caption font-semibold text-foreground/90 hover:bg-danger/10"
               >
                 <ShieldCheck className="w-3 h-3 text-danger" />
                 {uiText('auto.components.1299')} <span className="font-mono text-muted-text">±{effectiveExitPct}%</span>
@@ -1278,11 +1279,11 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
               <button
                 type="button"
                 onClick={openSettingsTurnover}
-                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-amber-500/10"
+                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-caption font-semibold text-foreground/90 hover:bg-amber-500/10"
               >
                 <Activity className="w-3 h-3 text-amber-400" />
                 {uiText('auto.components.1300')}
-                {turnoverAlertPct != null ? <span className="ml-auto font-mono text-[9px] text-muted-text">{turnoverAlertPct}%</span> : null}
+                {turnoverAlertPct != null ? <span className="ml-auto font-mono text-microToken text-muted-text">{turnoverAlertPct}%</span> : null}
               </button>
             </div>,
             document.body,
@@ -1864,7 +1865,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             🎯
           </span>
           <h2 className="text-sm font-bold tracking-wider text-primary">{uiText('auto.components.1301')}</h2>
-          <span className="rounded-md bg-surface/80 px-2 py-0.5 text-[11px] font-semibold text-muted-text ring-1 ring-border/50">
+          <span className="rounded-md bg-surface/80 px-2 py-0.5 text-labelToken font-semibold text-muted-text ring-1 ring-border/50">
             {uiText('auto.components.839')}
           </span>
         </div>
@@ -1906,7 +1907,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           {/* 行情刷新状态：最后更新时刻 + 手动刷新 + 断流提示（旧写法失败时完全静默） */}
           {lastQuoteLabel && (
             <Tooltip content={uiText('auto.components.1304')}>
-              <span className="hidden sm:inline text-[10px] font-mono text-muted-text tabular-nums whitespace-nowrap">
+              <span className="hidden sm:inline text-caption font-mono text-muted-text tabular-nums whitespace-nowrap">
                 {uiText('auto.components.304')} {lastQuoteLabel}
               </span>
             </Tooltip>
@@ -1916,7 +1917,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
               <button
                 type="button"
                 onClick={handleManualRefresh}
-                className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 ring-1 ring-rose-500/30"
+                className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-caption font-medium bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 ring-1 ring-rose-500/30"
                 aria-label={uiText('auto.components.1305')}
               >
                 <TriangleAlert className="w-3.5 h-3.5" />
@@ -1928,7 +1929,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             <button
               type="button"
               onClick={handleManualRefresh}
-              className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium bg-surface/60 text-muted-text hover:text-foreground border border-border/40 transition-all"
+              className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-caption font-medium bg-surface/60 text-muted-text hover:text-foreground border border-border/40 transition-all"
               aria-label={uiText('auto.components.1307')}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${quotesRefreshing ? 'animate-spin' : ''}`} />
@@ -1939,20 +1940,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             <button
               type="button"
               onClick={onToggleVisibility}
-              aria-label={
-                visibilityMode === 'auto'
-                  ? uiText('auto.components.2518')
-                  : visibilityMode === 'pinned-closed'
-                    ? uiText('auto.components.2519')
-                    : uiText('auto.components.2520')
-              }
-              className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
-                visibilityMode === 'auto'
-                  ? 'bg-primary/10 text-primary hover:bg-primary/20'
-                  : visibilityMode === 'pinned-open'
-                    ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
-                    : 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
-              }`}
+              aria-label={getVisibilityToggleAriaLabel(visibilityMode)}
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-caption font-medium transition-all ${getVisibilityToggleTone(visibilityMode)}`}
             >
               {visibilityMode === 'auto'
                 ? <Sparkles className="w-3.5 h-3.5" />
@@ -1971,7 +1960,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 type="button"
                 onClick={openViewMenu}
                 aria-label={`卡片涨跌口径：${T0_VIEW_MODES[viewMode].label}（点击切换）`}
-                className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+                className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-caption font-medium transition-all ${
                   viewMode === 'predLC'
                     ? 'bg-primary/10 text-primary hover:bg-primary/20 ring-1 ring-primary/25'
                     : 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 ring-1 ring-amber-500/25'
@@ -1987,8 +1976,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 className="fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-2"
                 style={{ top: viewAnchor.top, right: viewAnchor.right }}
               >
-                <div className="px-1 pb-1.5 text-[11px] font-bold text-foreground">{uiText('auto.components.1308')}</div>
-                <div className="px-1 pb-2 text-[10px] leading-snug text-muted-text">
+                <div className="px-1 pb-1.5 text-labelToken font-bold text-foreground">{uiText('auto.components.1308')}</div>
+                <div className="px-1 pb-2 text-caption leading-snug text-muted-text">
                   {uiText('auto.components.1309')}
                 </div>
                 <div className="flex flex-col gap-0.5">
@@ -2008,8 +1997,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                         }`}
                       >
                         <span className="min-w-0">
-                          <span className="block text-[10px] font-semibold">{option.label}</span>
-                          <span className="block text-[9px] leading-snug text-muted-text">{option.hint}</span>
+                          <span className="block text-caption font-semibold">{option.label}</span>
+                          <span className="block text-microToken leading-snug text-muted-text">{option.hint}</span>
                         </span>
                         {active && <Check className="mt-0.5 w-3 h-3 shrink-0" />}
                       </button>
@@ -2030,7 +2019,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 ? uiText('auto.components.2539')
                 : `卡片排序：${sortMode === 'locked' ? uiText('auto.components.1310') : uiText('auto.components.1311')}（点击切换）`
             }
-            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-caption font-medium transition-all ${
               forceValueDesc ? 'opacity-40 cursor-default' : ''
             } ${
               sortMode === 'locked'
@@ -2047,7 +2036,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             type="button"
             onClick={toggleAllExpanded}
             aria-label={allExpanded ? uiText('auto.components.2540') : uiText('auto.components.2541')}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-caption font-medium transition-all ${
               allExpanded
                 ? 'bg-primary/15 text-primary hover:bg-primary/25 ring-1 ring-primary/30'
                 : 'bg-surface/60 text-muted-text hover:text-foreground border border-border/40'
@@ -2062,7 +2051,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             <button
               type="button"
               onClick={openTurnoverSettings}
-              className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-caption font-medium transition-all ${
                 turnoverAlertPct != null
                   ? 'bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 ring-1 ring-amber-500/30'
                   : 'bg-surface/60 text-muted-text hover:text-foreground border border-border/40'
@@ -2078,8 +2067,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 className="fixed z-[9999] w-56 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
                 style={{ top: turnoverAnchor.top, right: turnoverAnchor.right }}
               >
-                <div className="text-[11px] font-bold text-foreground mb-2">{uiText('auto.components.1315')}</div>
-                <div className="text-[10px] text-muted-text leading-snug mb-2.5">
+                <div className="text-labelToken font-bold text-foreground mb-2">{uiText('auto.components.1315')}</div>
+                <div className="text-caption text-muted-text leading-snug mb-2.5">
                   {uiText('auto.components.1316')}
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -2094,13 +2083,13 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                     autoFocus
                     className="w-full rounded-lg border border-border/50 bg-background px-2 py-1.5 text-xs font-mono focus:border-primary/60 focus:outline-none"
                   />
-                  <span className="text-[10px] text-muted-text shrink-0">%</span>
+                  <span className="text-caption text-muted-text shrink-0">%</span>
                 </div>
                 <div className="flex items-center justify-between gap-1.5 mt-2.5">
                   <button
                     type="button"
                     onClick={() => { setTurnoverAlertPct(null); setTurnoverSettingsOpen(false); }}
-                    className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
+                    className="px-2 py-1 rounded-md text-caption text-muted-text hover:bg-surface"
                   >
                     {uiText('auto.components.207')}
                   </button>
@@ -2111,7 +2100,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                       setTurnoverAlertPct(Number.isFinite(v) && v > 0 ? v : null);
                       setTurnoverSettingsOpen(false);
                     }}
-                    className="px-3 py-1 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-400 hover:bg-amber-500/30"
+                    className="px-3 py-1 rounded-md text-caption font-semibold bg-amber-500/20 text-amber-400 hover:bg-amber-500/30"
                   >
                     {uiText('auto.components.1318')}
                   </button>
@@ -2138,7 +2127,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             <button
               type="button"
               onClick={() => setHlLogOpen((v) => !v)}
-              className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-caption font-medium transition-all ${
                 hlLogOpen
                   ? 'bg-primary/20 text-primary ring-1 ring-primary/35'
                   : 'bg-surface/60 text-muted-text hover:text-foreground border border-border/40'
@@ -2272,14 +2261,14 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             >
               <BellRing className="h-5 w-5 shrink-0 animate-pulse" />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-bold leading-tight">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-smToken font-bold leading-tight">
                   <span className="truncate">{alert.name}</span>
-                  <span className="font-mono text-[10px] font-normal opacity-80">{alert.code}</span>
-                  <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-black">
+                  <span className="font-mono text-caption font-normal opacity-80">{alert.code}</span>
+                  <span className="rounded bg-white/20 px-1.5 py-0.5 text-caption font-black">
                     {uiText('auto.components.2611')}{alert.tone === 'high' ? 'H' : 'L'} {alert.threshold.toFixed(2)}
                   </span>
                 </div>
-                <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] font-mono opacity-95">
+                <div className="mt-0.5 flex flex-wrap gap-x-3 text-labelToken font-mono opacity-95">
                   <span>{uiText('auto.components.2614')} {alert.price.toFixed(2)}</span>
                   <span>
                     {uiText('auto.components.2616')} {new Date(alert.time).toLocaleTimeString('zh-CN', { hour12: false, timeZone: QUOTE_TIME_ZONE })}
@@ -2289,7 +2278,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
               <button
                 type="button"
                 onClick={() => acknowledgeHlAlert(alert.code, alert.tone)}
-                className="shrink-0 rounded-lg bg-white/20 px-2.5 py-1 text-[11px] font-bold hover:bg-white/30"
+                className="shrink-0 rounded-lg bg-white/20 px-2.5 py-1 text-labelToken font-bold hover:bg-white/30"
               >
                 {uiText('auto.components.2612')}
               </button>
@@ -2299,7 +2288,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             <button
               type="button"
               onClick={acknowledgeAllHlAlerts}
-              className="pointer-events-auto rounded-full bg-black/70 px-3 py-1 text-[11px] font-semibold text-white ring-1 ring-white/30 hover:bg-black"
+              className="pointer-events-auto rounded-full bg-black/70 px-3 py-1 text-labelToken font-semibold text-white ring-1 ring-white/30 hover:bg-black"
             >
               {uiText('auto.components.2618')}
             </button>
@@ -2315,21 +2304,21 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           className="fixed right-3 top-14 z-[10000] flex max-h-[70vh] w-[min(380px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-border/50 bg-elevated shadow-2xl"
         >
           <div className="flex items-center justify-between border-b border-border/40 px-3 py-2">
-            <span className="flex items-center gap-1 text-[12px] font-bold text-foreground">
+            <span className="flex items-center gap-1 text-xsToken font-bold text-foreground">
               <History className="h-3.5 w-3.5 text-primary" />
               {uiText('auto.components.2619')}
             </span>
             <button
               type="button"
               onClick={() => setHlLogOpen(false)}
-              className="rounded px-1.5 py-0.5 text-[10px] text-muted-text hover:bg-surface hover:text-foreground"
+              className="rounded px-1.5 py-0.5 text-caption text-muted-text hover:bg-surface hover:text-foreground"
             >
               {uiText('auto.components.2620')}
             </button>
           </div>
           <div className="flex-1 overflow-y-auto p-2">
             {hlLog.length === 0 ? (
-              <div className="px-2 py-6 text-center text-[11px] text-muted-text/70">
+              <div className="px-2 py-6 text-center text-labelToken text-muted-text/70">
                 {uiText('auto.components.2617')}
               </div>
             ) : (
@@ -2338,7 +2327,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                   <div
                     key={`${entry.code}-${entry.tone}-${entry.time}`}
                     data-testid="t0-hl-log-entry"
-                    className="flex items-center gap-1.5 rounded-md bg-black/5 px-2 py-1 text-[10px] dark:bg-white/5"
+                    className="flex items-center gap-1.5 rounded-md bg-black/5 px-2 py-1 text-caption dark:bg-white/5"
                   >
                     <span className={`shrink-0 font-bold ${entry.tone === 'high' ? 'text-danger' : 'text-success'}`}>
                       {uiText('auto.components.2611')}{entry.tone === 'high' ? 'H' : 'L'}
@@ -2347,7 +2336,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                     <span className="shrink-0 font-mono text-muted-text">
                       {uiText('auto.components.2614')} {entry.price.toFixed(2)}
                     </span>
-                    <span className="ml-auto shrink-0 font-mono text-[9px] text-muted-text/80">
+                    <span className="ml-auto shrink-0 font-mono text-microToken text-muted-text/80">
                       {new Date(entry.time).toLocaleTimeString('zh-CN', { hour12: false, timeZone: QUOTE_TIME_ZONE })}
                     </span>
                   </div>

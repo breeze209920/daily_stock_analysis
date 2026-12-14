@@ -2,7 +2,7 @@
 
 > 目的：防重复新增——每个服务/工具的单点职责与引用方边界在此登记；新增功能前先查本表，职责已存在则复用，不另起平行实现。
 > 维护规则：新增/合并模块时同步更新本表；与代码扫描不一致时以代码为准并修正本表。
-> 更新日期：2026-11-13（移除交易平台、暗盘交易、网格与解套、资讯速记；禅静室收敛为单模块）
+> 更新日期：2026-12-14（移除禅静室 / Sanctum 整个模块；此前已移除交易平台、暗盘交易、网格与解套、资讯速记）
 
 ---
 
@@ -45,7 +45,6 @@
 | 指标数学 | `src/utils/indicators.py` | **口径已统一**的指标在此保留唯一实现（当前收录 `wilder_rsi`、`macd`、`annualized_volatility`、`atr`、`sharpe_ratio`）。只做纯数学：不取数、不读配置、不做业务判定。**凡依赖指标绝对幅度的阈值必须写成 `基准值 * 缩放因子`**（如 MACD 背离阈值取 `0.02 * MACD_HIST_SCALE`），这样调整缩放因子时判定结果会一并保持，不会悄悄改变触发率。**当某指标的口径发生变更（如 RSI 由 rolling SMA 统一到 Wilder）时，按旧口径调出的阈值必须一并迁移**——两者通常不存在线性换算，此时用**分位数等值映射**（取新口径下越界比例相同的值）保持触发率，并把映射表与实测依据写进测试文件（`tests/test_metric_convergence.py` 的 `RSI14_SMA_TO_WILDER` 即此约定的样板）。仅当某指标在全仓收敛为单一口径后才可收录——此前审计出的 5 组「同名却算出不同数」的分叉（RSI / MACD 柱 / ATR / 年化波动率 / 夏普）已全部收敛，7 处内联 MACD 与 3 处内联 ATR 也已清理；有意不动的只有 `alert_indicators` 的 DIF−DEA 差值（非柱）与 `core/backtest/engine.py` 的 vectorbt 第三方口径。**除本行声明的口径外，禁止在别处新起第二种口径**，以免造成「看起来已统一」的假象 |
 | 多用户身份与数据隔离 | `src/stock_platform/`（identity 部分） | 多用户身份、会话、许可、按用户数据隔离（watchlist / favorites / settings / notepad / sync）的唯一边界；使用 `sp_*` 独立表。交易下单、券商适配、策略回测与 worker 已从本仓库移除 |
 | 股票行情 Provider | `data_provider/equity/` | CN/HK/US 实时报价和多周期 K 线的唯一新 provider 链；provider 只返回标准化 `EquityQuote`/`EquityBar`，fallback、缓存和落库由 `EquityMarketDataService` 统一处理，禁止在 API 层直接调用第三方数据源 |
-| 禅静室 | `api/v1/endpoints/sanctum.py` + `apps/dsa-web/src/pages/sanctum/` | 空间预约、投研工作台、在线交流统一入口；前端单路由 `/sanctum` + Tab，后端统一 `/api/v1/sanctum/*`，由 `SANCTUM_ENABLED` 统一门控 |
 
 ## 2. 前端工具族矩阵（apps/dsa-web/src/utils，43 文件）
 

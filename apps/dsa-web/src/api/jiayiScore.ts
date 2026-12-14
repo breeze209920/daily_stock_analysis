@@ -108,8 +108,10 @@ export interface FourPriceRankItem {
   amplitudePct: number | null;
   probUp: number | null;
   /**
-   * engine（确定性引擎档）/ kronos（面板档，近30日 close MAPE 4.98%、收盘区间包住率 72.7%）/
-   * fallback（兜底档：没有全市场量化快照的次新/北交所票）/ None（台账未写档位）
+   * 历史台账行的来源档位标注，不代表当前可切换口径：engine（确定性引擎）/
+   * kronos（面板，历史分层实测 close MAPE 4.9%、高低包住率 38%）/
+   * random（随机游走基线）/ fallback（没有全市场量化快照的次新/北交所票）/
+   * None（台账未写档位）。当前预测来源口径由 FORECAST_ENGINE_MODE 单选严格决定。
    */
   engineTier: string | null;
   targetDate: string | null;
@@ -120,11 +122,11 @@ export interface FourPriceRankItem {
   devLowPct?: number | null;
   /** 该股最近 3 期的预测精度摘要；台账里没有记录时为 null */
   recentAccuracy?: FourPriceRecentAccuracy | null;
-  /** 三口径全样本百分位（0~100）：开了哪一列就代表该口径的「名次位置」，可跨口径对照 */
+  /** 三条涨幅各自的全样本百分位（0~100）：同一份全量样本上归一，可跨排序依据对照 */
   pctPrevClose?: number | null;
   pctOpenToClose?: number | null;
   pctLowToClose?: number | null;
-  /** 综合强度 = 可用口径百分位的等权平均（0~100）；缺字段的口径不参与 */
+  /** 综合强度 = 可用涨幅百分位的等权平均（0~100）；缺字段的依据不参与 */
   compositeScore?: number | null;
   /** 综合名次（1 起，按 compositeScore 降序，在全量样本内排名） */
   compositeRank?: number | null;
@@ -132,7 +134,8 @@ export interface FourPriceRankItem {
 
 export type FourPriceSelfCheckLevel = 'ok' | 'warn' | 'fail';
 
-/** 档位过滤：all=全收（兜底档带徽标）；strict=只要引擎/面板两档 */
+/** 历史档位过滤契约（前端固定 all）：all=全收并带来源徽标；strict=只要引擎/面板两档。
+ * 与系统预测来源口径无关——来源由 FORECAST_ENGINE_MODE 单选严格决定。 */
 export type FourPriceTier = 'all' | 'strict' | 'kronos';
 
 export interface FourPriceSelfCheckItem {
@@ -220,9 +223,9 @@ export interface FourPriceRank {
    * 无关的旁路读数，用来判断"低点整体挂得深不深"。
    */
   stats?: FourPriceRankStats | null;
-  /** 当前档位口径：all（全收）/ strict（已剔除兜底、未标档） */
+  /** 历史档位过滤结果：all（全收）/ strict（已剔除兜底、未标档）；不是预测来源口径 */
   tier?: FourPriceTier | null;
-  /** 本次榜单的排序口径 */
+  /** 本次榜单的排序依据（四种之一，均基于同一预测来源口径与同一份全量样本） */
   basis?: FourPriceRankBasis | null;
   /**
    * 实际参与排名的只数（排除排序依据缺失的行，如缺预测开盘）。
@@ -534,6 +537,16 @@ export interface JiayiForecastContext {
       reason: string;
     } | null;
   } | null;
+  /** 五类因子 + 日内衍生特征的逐项贡献（因子明细，供核对与权重迭代） */
+  contributions?: Array<{
+    key: string;
+    category: string;
+    value: number | null;
+    weight: number;
+    contribution: number;
+    detail: string;
+  }>;
+  dimensionHints?: Record<string, string>;
 }
 
 /** 动态预测四价 vs 固定预测的偏离（%） */
@@ -583,12 +596,46 @@ export interface JiayiLiveMonitor {
   forecastContext?: JiayiForecastContext | null;
   /** 计算引擎耗时与数据质量元信息 */
   engine?: {
-    version: string;
-    computedAt: string;
-    computeMs: number;
-    quoteAgeMs: number | null;
-    outlierFilter: string;
-    guardOk: boolean;
+    version?: string;
+    computedAt?: string;
+    computeMs?: number;
+    quoteAgeMs?: number | null;
+    outlierFilter?: string;
+    guardOk?: boolean;
+    /** 全链路计算耗时（ms），与 engine.computeMs 交叉核对 */
+    pipelineLatencyMs?: number;
+    /** 增量计算是否生效 */
+    incremental?: boolean;
+    /** ML 钩子是否参与（默认关闭） */
+    mlActive?: boolean;
+  } | null;
+  /** 全链路实时处理元信息（数据源→特征→预测→打分→校验→风控→信号） */
+  pipeline?: {
+    latencyMs?: number | null;
+    budgetMs?: number | null;
+    budgetOk?: boolean | null;
+    stages?: Array<{ key: string; label: string; status: string; latencyMs: number; detail: string }>;
+    risk?: { passed: boolean; blockedBy?: string[] } | null;
+    dedupKey?: string | null;
+    version?: string;
+  } | null;
+  /** 回测 / 实盘有效性的区分结论（两套标准，见后端 validation_standards） */
+  validation?: {
+    mode?: string;
+    backtestEffective?: boolean;
+    liveEffective?: boolean;
+    standards?: Record<string, unknown>;
+    note?: string;
+  } | null;
+  /** 风控后输出的关注级信号（非下单指令） */
+  signal?: {
+    action?: string;
+    label?: string;
+    score?: number;
+    confidence?: number;
+    suppressed?: boolean;
+    suppressedBy?: string[];
+    isOrderInstruction?: boolean;
   } | null;
   warnings: JiayiLiveWarning[];
 }

@@ -404,7 +404,7 @@ const RankingList: React.FC<{
       </div>
       <ul className="space-y-0">
         {rows.slice(0, 5).map((item, index) => (
-          <li key={`${item.name}-${index}`} className="flex items-center justify-between gap-3 text-[13px] leading-4">
+          <li key={`${item.name}-${index}`} className="flex items-center justify-between gap-3 text-smToken leading-4">
             <span className="min-w-0 truncate text-foreground">{item.name}</span>
             <span className={`shrink-0 font-mono ${getMarketColor(coerceFiniteNumber(item.changePct))}`}>
               {formatRankingChange(item.changePct)}
@@ -682,7 +682,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
           {insightCards.map(({ label, value }) => (
             <Card key={label} variant="bordered" padding="sm" className="text-left">
               <p className="label-uppercase">{label}</p>
-              <p className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-foreground">{value}</p>
+              <p className="mt-0.5 line-clamp-2 text-smToken leading-5 text-foreground">{value}</p>
             </Card>
           ))}
         </div>
@@ -747,7 +747,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
                       )}
                       {marketData.indices.length > 0 ? (
                         <div className="overflow-x-auto">
-                          <table className="min-w-full text-[13px] leading-4">
+                          <table className="min-w-full text-smToken leading-4">
                             <thead className="text-left text-xs text-muted-text">
                               <tr>
                                 <th className="py-0.5 pr-3 font-normal">{marketReviewText.index}</th>

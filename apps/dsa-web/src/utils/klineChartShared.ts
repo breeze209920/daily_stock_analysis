@@ -12,8 +12,6 @@ import type { KLinePeriod } from '../api/kline';
 import { calcMA5Strategy, type BarSignal } from './ma5Strategy';
 import { barDisplayKey } from './klineNormalize';
 
-/** A股全天分时槽数：9:30-11:30 (121) + 13:01-15:00 (120) = 241（同花顺口径，开盘到收盘全天） */
-export const INTRADAY_SLOTS = 241;
 
 /** K 线周期全集与中文标签（单一事实源：K线抽屉/历史趋势抽屉共用） */
 export const ALL_KLINE_PERIODS: readonly KLinePeriod[] = ['1min', '5min', '15min', '30min', '60min', 'day', 'week', 'month'];

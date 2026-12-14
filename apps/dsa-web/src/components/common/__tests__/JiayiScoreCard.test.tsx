@@ -498,10 +498,11 @@ describe('JiayiScoreCard Kronos 四价对照行', () => {
   });
 
   it('公共池四价与详情页同源（两行完全相同）时退化为单行，不再显示自相矛盾的对照表', () => {
-    const sameFour = { ...kronosPrediction, source: undefined };
+    // 后端同源快照可能不带 source，测试用 undefined 模拟；运行时仅用于比较，显式放宽类型。
+    const sameFour = { ...kronosPrediction, source: undefined } as unknown as JiayiPrediction;
     render(
       <JiayiScoreCard
-        item={{ ...item, prediction: { ...item.prediction!, ...sameFour, source: undefined } }}
+        item={{ ...item, prediction: { ...item.prediction!, ...sameFour } as JiayiPrediction }}
         kronosPrediction={sameFour}
       />,
     );

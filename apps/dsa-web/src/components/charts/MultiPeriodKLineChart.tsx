@@ -2257,9 +2257,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           >
             {/* OHLC 悬浮信息 */}
             {predHoveredBar && (
-              <div className="flex items-center gap-2.5 text-[11px] font-mono tracking-tight bg-card/60 px-2 py-0.5 rounded shadow-sm backdrop-blur-md border border-border/50">
+              <div className="flex items-center gap-2.5 text-labelToken font-mono tracking-tight bg-card/60 px-2 py-0.5 rounded shadow-sm backdrop-blur-md border border-border/50">
                 {predHoveredBar.isPrediction ? (
-                  <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-bold text-violet-500">
+                  <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-microToken font-bold text-violet-500">
                     {uiText('auto.components.110')}
                   </span>
                 ) : null}
@@ -2305,9 +2305,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 className="absolute bottom-[30px] left-[64px] z-10 pointer-events-none select-none flex items-baseline gap-1.5 rounded-md border border-border/25 bg-card/50 px-2 py-1 backdrop-blur-sm"
               >
                 {stockName && stockName !== stockCode && (
-                  <span className="text-[13px] font-bold leading-none text-foreground/85">{stockName}</span>
+                  <span className="text-smToken font-bold leading-none text-foreground/85">{stockName}</span>
                 )}
-                <span className="text-[10px] font-mono leading-none text-muted-text/80">{stockCode}</span>
+                <span className="text-caption font-mono leading-none text-muted-text/80">{stockCode}</span>
               </div>
             )}
 
@@ -2398,7 +2398,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             <AlertTriangle className={`h-4 w-4 relative z-10 ${t0Result.currentStatus === 'HOLD' ? 'opacity-60' : ''}`} />
           </div>
           <div className="flex flex-col min-w-0 relative z-10">
-            <span className="text-[10px] uppercase tracking-wider opacity-60 font-bold mb-0.5">{uiText('auto.components.116')}</span>
+            <span className="text-caption uppercase tracking-wider opacity-60 font-bold mb-0.5">{uiText('auto.components.116')}</span>
             <span className="text-sm font-bold tracking-wide truncate">{t0Result.currentDesc}</span>
           </div>
         </div>
@@ -2421,7 +2421,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           </div>
           <div className="flex flex-col min-w-0 gap-0.5">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] uppercase tracking-wider opacity-60 font-bold">{uiText('auto.components.117')}</span>
+              <span className="text-caption uppercase tracking-wider opacity-60 font-bold">{uiText('auto.components.117')}</span>
               <span className={`text-sm font-bold ${
                 t0LiveStatus.action === 'B' ? 'text-green-500' :
                 t0LiveStatus.action === 'S' ? 'text-red-500' : ''
@@ -2431,7 +2431,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               </span>
               <span className="text-xs opacity-80">{uiText('auto.components.121')} {t0LiveStatus.dayPosPct.toFixed(0)}%</span>
               {t0LiveStatus.action === 'B' && isSettlementPhaseNow() && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-500 border border-amber-500/40">
+                <span className="text-caption px-1.5 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-500 border border-amber-500/40">
                   {uiText('auto.components.122')}
                 </span>
               )}
@@ -2475,14 +2475,14 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               style={{ color: ces.color, background: `${ces.color}20`, border: `1px solid ${ces.color}40` }}
             >{ces.score}<span className="opacity-60">/100</span></span>
             <span
-              className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+              className="text-caption px-1.5 py-0.5 rounded-full font-medium"
               style={{
                 color: ces.riskLevel === 'low' ? '#10b981' : ces.riskLevel === 'high' ? '#ef4444' : '#f59e0b',
                 background: ces.riskLevel === 'low' ? '#10b98118' : ces.riskLevel === 'high' ? '#ef444418' : '#f59e0b18',
                 border: `1px solid ${ces.riskLevel === 'low' ? '#10b98140' : ces.riskLevel === 'high' ? '#ef444440' : '#f59e0b40'}`,
               }}
             >{ces.riskLabel}</span>
-            <span className="text-[10px] text-secondary-text opacity-70 ml-auto">{ces.confidenceLabel}</span>
+            <span className="text-caption text-secondary-text opacity-70 ml-auto">{ces.confidenceLabel}</span>
           </div>
           {/* 第2行：入场时机建议 */}
           <div className="text-xs opacity-80" style={{ color: ces.color }}>
@@ -2491,7 +2491,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           {/* 第3行：4维信号速览 */}
           <div className="flex flex-wrap gap-x-3 gap-y-0.5">
             {ces.signals.map((sig) => (
-              <span key={sig.label} className="text-[10px] text-secondary-text flex items-center gap-0.5">
+              <span key={sig.label} className="text-caption text-secondary-text flex items-center gap-0.5">
                 <span>{sigStatusIcon(sig.status)}</span>
                 <span className="font-medium"
                   style={{ color: sig.status === 'positive' ? '#10b981' : sig.status === 'negative' ? '#f87171' : undefined }}
@@ -2621,7 +2621,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       {!isPredictionMode && chip?.mainForceDesc ? (
         <div
           data-testid="chip-data-note"
-          className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md border px-1.5 py-1 text-[10px] leading-snug ${
+          className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md border px-1.5 py-1 text-caption leading-snug ${
             /样本偏少|精度有限/.test(chip.mainForceDesc)
               ? 'border-amber-500/35 bg-amber-500/10 text-amber-500'
               : 'border-border/30 bg-background/40 text-muted-text/80'
@@ -2664,14 +2664,14 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         {(stockName || stockCode) && (
           <div className="absolute right-2 top-2 z-10 pointer-events-none select-none flex items-center gap-1.5 rounded-lg bg-card/60 backdrop-blur-sm px-2 py-1 border border-border/30">
             {stockName && (
-              <span className="text-[13px] font-bold text-foreground/80 leading-none">{stockName}</span>
+              <span className="text-smToken font-bold text-foreground/80 leading-none">{stockName}</span>
             )}
-            <span className="text-[10px] font-mono text-muted-text/70 leading-none">{stockCode}</span>
+            <span className="text-caption font-mono text-muted-text/70 leading-none">{stockCode}</span>
           </div>
         )}
         {tooltip && (
           <div
-            className="absolute left-2 top-2 z-10 rounded shadow-sm border border-border/50 bg-card/80 px-2 py-1 text-[11px] font-mono tracking-tight backdrop-blur-md cursor-pointer flex flex-wrap items-center gap-x-2.5 gap-y-0.5 max-w-[90%]"
+            className="absolute left-2 top-2 z-10 rounded shadow-sm border border-border/50 bg-card/80 px-2 py-1 text-labelToken font-mono tracking-tight backdrop-blur-md cursor-pointer flex flex-wrap items-center gap-x-2.5 gap-y-0.5 max-w-[90%]"
             onClick={handleTooltipClick}
             aria-label={uiText('auto.components.135')}
           >
@@ -2708,11 +2708,11 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
                 <span className="text-xs font-bold text-emerald-400">{uiText('auto.components.137')}</span>
               </div>
-              <span className="flex items-center gap-1 text-[10px]">
+              <span className="flex items-center gap-1 text-caption">
                 <span className="font-black text-sm leading-none" style={{ color: '#10d9a0' }}>↑</span>
                 <span className="text-secondary-text">{uiText('auto.components.138')}</span>
               </span>
-              <span className="flex items-center gap-1 text-[10px]">
+              <span className="flex items-center gap-1 text-caption">
                 <span className="font-black text-sm leading-none" style={{ color: '#ff6b6b' }}>↓</span>
                 <span className="text-secondary-text">{uiText('auto.components.139')}</span>
               </span>
@@ -2732,15 +2732,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
                   <span className="text-xs font-bold" style={{ color: '#22c55e' }}>{uiText('auto.components.140')}</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#16a34a', background: '#22c55e20', border: '1px solid #22c55e40' }}>{uiText('auto.components.141')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#16a34a', background: '#22c55e20', border: '1px solid #22c55e40' }}>{uiText('auto.components.141')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="flex items-center gap-0.5 text-[10px]">
+                  <span className="flex items-center gap-0.5 text-caption">
                     <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
                     <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.142')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.143')}</span>
                   </span>
-                  <span className="flex items-center gap-0.5 text-[10px]">
+                  <span className="flex items-center gap-0.5 text-caption">
                     <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
                     <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.144')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.145')}</span>
@@ -2756,15 +2756,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
                   <span className="text-xs font-bold" style={{ color: '#3b82f6' }}>{uiText('auto.components.146')}</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#2563eb', background: '#3b82f620', border: '1px solid #3b82f640' }}>{uiText('auto.components.147')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#2563eb', background: '#3b82f620', border: '1px solid #3b82f640' }}>{uiText('auto.components.147')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="flex items-center gap-0.5 text-[10px]">
+                  <span className="flex items-center gap-0.5 text-caption">
                     <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
                     <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.148')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.149')}</span>
                   </span>
-                  <span className="flex items-center gap-0.5 text-[10px]">
+                  <span className="flex items-center gap-0.5 text-caption">
                     <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
                     <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.150')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.145')}</span>
@@ -2780,15 +2780,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
                   <span className="text-xs font-bold" style={{ color: '#f87171' }}>{uiText('auto.components.151')}</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#dc2626', background: '#f8717120', border: '1px solid #f8717140' }}>{uiText('auto.components.152')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#dc2626', background: '#f8717120', border: '1px solid #f8717140' }}>{uiText('auto.components.152')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="flex items-center gap-0.5 text-[10px]">
+                  <span className="flex items-center gap-0.5 text-caption">
                     <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
                     <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.153')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.154')}</span>
                   </span>
-                  <span className="flex items-center gap-0.5 text-[10px]">
+                  <span className="flex items-center gap-0.5 text-caption">
                     <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
                     <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.155')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.156')}</span>
@@ -2804,10 +2804,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
                   <span className="text-xs font-bold" style={{ color: '#f59e0b' }}>{uiText('auto.components.157')}</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#d97706', background: '#f59e0b20', border: '1px solid #f59e0b40' }}>{uiText('auto.components.158')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#d97706', background: '#f59e0b20', border: '1px solid #f59e0b40' }}>{uiText('auto.components.158')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="flex items-center gap-0.5 text-[10px]">
+                  <span className="flex items-center gap-0.5 text-caption">
                     <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
                     <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.158')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.159')}</span>
@@ -2823,9 +2823,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
                   <span className="text-xs font-bold" style={{ color: '#a78bfa' }}>{uiText('auto.components.160')}</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#7c3aed', background: '#a78bfa20', border: '1px solid #a78bfa40' }}>{uiText('auto.components.161')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#7c3aed', background: '#a78bfa20', border: '1px solid #a78bfa40' }}>{uiText('auto.components.161')}</span>
                 </div>
-                <span className="text-[10px] text-secondary-text opacity-70">{uiText('auto.components.162')}</span>
+                <span className="text-caption text-secondary-text opacity-70">{uiText('auto.components.162')}</span>
               </div>
             </div>
 
@@ -2836,10 +2836,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
                   <span className="text-xs font-bold" style={{ color: '#ef4444' }}>{uiText('auto.components.163')}</span>
-                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#b91c1c', background: '#ef444420', border: '1px solid #ef444440' }}>{uiText('auto.components.164')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#b91c1c', background: '#ef444420', border: '1px solid #ef444440' }}>{uiText('auto.components.164')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <span className="flex items-center gap-0.5 text-[10px]">
+                  <span className="flex items-center gap-0.5 text-caption">
                     <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
                     <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.164')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.165')}</span>
@@ -2891,9 +2891,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               ×
             </button>
           </div>
-          <p className="mt-0.5 text-[11px] leading-snug text-foreground/90">{t0Toast.text}</p>
+          <p className="mt-0.5 text-labelToken leading-snug text-foreground/90">{t0Toast.text}</p>
           {t0Toast.reasons && t0Toast.reasons.length > 0 && (
-            <p className="mt-0.5 text-[10px] leading-snug text-muted-text">{t0Toast.reasons.join('；')}</p>
+            <p className="mt-0.5 text-caption leading-snug text-muted-text">{t0Toast.reasons.join('；')}</p>
           )}
         </div>
       )}

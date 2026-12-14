@@ -48,7 +48,7 @@ import type { SimAutoCandidate, SimFourPriceTrace, SimOrder, SimPosition } from 
 import { useRealtimeQuotesBatch } from '../../hooks';
 import { useCapitalStrategy } from '../../hooks/useCapitalStrategy';
 import { formatDateTimeIntl } from '../../utils/format';
-import { BOARD_LADDER_EXPANDED_KEY, readPersistedFlag, writePersistedFlag } from '../../utils/persistedFlag';
+import { BOARD_FILTERS, useBoardLadder } from '../../utils/boardFilter';
 import {
   calcT0WatchlistSignal,
   type T0CardAction,
@@ -124,15 +124,7 @@ const changeClass = (value: number | null | undefined) =>
       : 'text-success'
     : 'text-secondary-text';
 
-/** 打板个股筛选维度：全部 / 连板 / 首板 / 炸板回封 */
-type BoardFilter = 'all' | 'continuous' | 'first' | 'resealed';
 
-const BOARD_FILTERS: Array<{ key: BoardFilter; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'continuous', label: '连板' },
-  { key: 'first', label: '首板' },
-  { key: 'resealed', label: '炸板回封' },
-];
 
 /** 次日打板潜力分档位配色：高 / 中 / 低 */
 const promoteClass = (level: string) =>
@@ -215,11 +207,11 @@ const fmtTime = (iso?: string | null): string => {
 /** 成交单来源标签 */
 const SourceTag: React.FC<{ source: TradeSource | 'unknown' }> = ({ source }) => {
   if (source === 'unknown') {
-    return <span className="text-[10px] text-muted-text">--</span>;
+    return <span className="text-caption text-muted-text">--</span>;
   }
   const meta = SOURCE_META[source];
   return (
-    <span className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${meta.tone}`}>
+    <span className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-caption font-semibold ${meta.tone}`}>
       {source === 'auto' ? <Bot className="h-2.5 w-2.5" /> : <UserRound className="h-2.5 w-2.5" />}
       {meta.label}
     </span>
@@ -285,21 +277,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
     { refreshInterval: 5 * 60 * 1000, revalidateOnFocus: false, dedupingInterval: 5 * 60 * 1000 },
   );
   const boardStocks: BoardStock[] = boardLadder?.boardStocks ?? [];
-  const [boardFilter, setBoardFilter] = useState<BoardFilter>('all');
-  // 打板梯队默认只露 4~5 行（否则一张 69 只的表把整屏撑满），可滚动、可一键展开；偏好与量化雷达共用。
-  const [boardExpanded, setBoardExpanded] = useState(() => readPersistedFlag(BOARD_LADDER_EXPANDED_KEY, false));
-  const toggleBoardExpanded = () => {
-    setBoardExpanded((prev) => {
-      writePersistedFlag(BOARD_LADDER_EXPANDED_KEY, !prev);
-      return !prev;
-    });
-  };
-  const filteredBoardStocks = useMemo(() => {
-    if (boardFilter === 'first') return boardStocks.filter((s) => s.boardCount === 1);
-    if (boardFilter === 'continuous') return boardStocks.filter((s) => s.boardCount >= 2);
-    if (boardFilter === 'resealed') return boardStocks.filter((s) => s.resealed);
-    return boardStocks;
-  }, [boardStocks, boardFilter]);
+  const { boardFilter, setBoardFilter, boardExpanded, toggleBoardExpanded, filteredBoardStocks } = useBoardLadder(boardStocks);
   const [boardTarget, setBoardTarget] = useState<BoardStock | null>(null);
   const [boardQty, setBoardQty] = useState('100');
   const [boardBusy, setBoardBusy] = useState(false);
@@ -662,12 +640,12 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           <h3 className="text-sm font-bold text-foreground md:text-base">
             {uiText('auto.components.670')}
           </h3>
-          <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400">
+          <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-caption font-semibold text-sky-400">
             {uiText('auto.components.671')}
           </span>
           <Tooltip content={`量化自动操盘：${autoRunning ? uiText('auto.components.673') : uiText('auto.components.674')}｜策略 ${autoStrategyLabel}`}>
             <span
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+              className={`rounded border px-1.5 py-0.5 text-caption font-semibold ${
                 autoRunning
                   ? 'border-violet-500/30 bg-violet-500/10 text-violet-400'
                   : 'border-border/60 bg-card/60 text-muted-text'
@@ -678,13 +656,13 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
             </span>
           </Tooltip>
           <Tooltip content={uiText('auto.components.675')}>
-            <span className="rounded border border-border/60 bg-card/60 px-1.5 py-0.5 text-[10px] text-muted-text">
+            <span className="rounded border border-border/60 bg-card/60 px-1.5 py-0.5 text-caption text-muted-text">
               <PlugZap className="mr-0.5 inline h-3 w-3 align-[-2px]" />
               {thsBridge.capabilities.label}
             </span>
           </Tooltip>
         </div>
-        <div className="flex items-center gap-2 text-[10px] text-muted-text">
+        <div className="flex items-center gap-2 text-caption text-muted-text">
           <span className="inline-flex items-center gap-1">
             <Radio className={`h-3 w-3 ${accountValidating ? 'animate-pulse text-primary' : 'text-success'}`} />
             {uiText('auto.components.676')} {accountValidating ? uiText('auto.components.677') : uiText('auto.components.407')}
@@ -711,30 +689,30 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       {/* 资金概览 */}
       <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-5">
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">{uiText('auto.components.679')}</div>
+          <div className="text-caption text-muted-text">{uiText('auto.components.679')}</div>
           <div className="text-sm font-bold text-foreground">{fmt2(totalEquity)}</div>
         </div>
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">{uiText('auto.components.680')}</div>
+          <div className="text-caption text-muted-text">{uiText('auto.components.680')}</div>
           <div className="text-sm font-bold text-foreground">{fmt2(cashAvailable)}</div>
         </div>
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">{uiText('auto.components.681')}</div>
+          <div className="text-caption text-muted-text">{uiText('auto.components.681')}</div>
           <div className="text-sm font-bold text-foreground">{fmt2(totalMarketValue)}</div>
         </div>
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">{uiText('auto.components.682')}</div>
+          <div className="text-caption text-muted-text">{uiText('auto.components.682')}</div>
           <div className={`text-sm font-bold ${changeClass(totalUnrealized)}`}>
             {totalUnrealized > 0 ? '+' : ''}
             {fmt2(totalUnrealized)}
           </div>
         </div>
         <div className="rounded-xl border border-border/50 bg-background/40 p-2.5">
-          <div className="text-[10px] text-muted-text">{uiText('auto.components.683')}</div>
+          <div className="text-caption text-muted-text">{uiText('auto.components.683')}</div>
           <div className="text-sm font-bold text-foreground">
             {todayFilled} {uiText('auto.components.684')}
             {todayRealizedPnl !== 0 && (
-              <span className={`ml-1 text-[10px] font-semibold ${changeClass(todayRealizedPnl)}`}>
+              <span className={`ml-1 text-caption font-semibold ${changeClass(todayRealizedPnl)}`}>
                 ({todayRealizedPnl > 0 ? '+' : ''}
                 {fmt2(todayRealizedPnl)})
               </span>
@@ -745,15 +723,15 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
 
       {/* 自动量化操盘：持仓盈亏明细（模拟盘持仓 ∪ 自动候选）+ 自动 / 人工对齐 */}
       <div className="mb-3">
-        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-foreground">
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-labelToken font-semibold text-foreground">
           <Bot className="h-3.5 w-3.5 text-violet-400" />
           {uiText('auto.components.685')}
-          <span className="text-[10px] font-normal text-muted-text">
+          <span className="text-caption font-normal text-muted-text">
             {uiText('auto.components.686')} {autoRunning ? uiText('auto.components.673') : uiText('auto.components.674')}｜{autoStrategyLabel}｜{autoUniverseLabel}{' '}
             {autoStatus?.universeSize ?? candidateList.length} {uiText('auto.components.687')} {autoSnapshotDate}）
           </span>
         </div>
-        <div className="mb-2 text-[10px] leading-relaxed text-muted-text">
+        <div className="mb-2 text-caption leading-relaxed text-muted-text">
           {uiText('auto.components.688')}
         </div>
 
@@ -763,7 +741,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         {autoStatus ? (
           <div
             data-testid="sim-selection-basis"
-            className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]"
+            className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption"
           >
             <span
               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold ring-1 ${
@@ -791,10 +769,10 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
 
         <div className="mb-2 grid gap-2 md:grid-cols-2">
           <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-violet-400">
+            <div className="flex items-center gap-1.5 text-caption font-semibold text-violet-400">
               <Bot className="h-3 w-3" /> {uiText('auto.components.694')}
             </div>
-            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px]">
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-labelToken">
               <span className="text-secondary-text">
                 {uiText('auto.components.695')} <b className="font-mono text-foreground">{sourceStats.auto.count}</b> {uiText('auto.components.684')}
               </span>
@@ -811,10 +789,10 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
             </div>
           </div>
           <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-400">
+            <div className="flex items-center gap-1.5 text-caption font-semibold text-amber-400">
               <UserRound className="h-3 w-3" /> {uiText('auto.components.698')}
             </div>
-            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px]">
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-labelToken">
               <span className="text-secondary-text">
                 {uiText('auto.components.695')} <b className="font-mono text-foreground">{sourceStats.manual.count}</b> {uiText('auto.components.684')}
               </span>
@@ -833,7 +811,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         </div>
 
         {alignedRows.length === 0 ? (
-          <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-[11px] text-muted-text">
+          <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-labelToken text-muted-text">
             {accountLoading
               ? uiText('auto.components.699')
               : accountError
@@ -842,7 +820,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-border/50">
-            <table className="w-full min-w-[1180px] border-collapse text-[11px]">
+            <table className="w-full min-w-[1180px] border-collapse text-labelToken">
               <thead className="bg-background/50 text-muted-text">
                 <tr>
                   <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.702')}</th>
@@ -871,14 +849,14 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                     >
                       <td className="px-2 py-1.5">
                         <div className="font-semibold text-foreground">{row.name}</div>
-                        <div className="font-mono text-[9px] text-muted-text">{row.code}</div>
+                        <div className="font-mono text-microToken text-muted-text">{row.code}</div>
                       </td>
                       <td className="px-2 py-1.5 text-center">
                         <SourceTag source={row.source} />
                       </td>
                       <td className="px-2 py-1.5 text-center">
                         <span
-                          className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-caption font-bold ${
                             held
                               ? 'bg-primary/15 text-primary'
                               : 'bg-background/60 text-muted-text border border-border/50'
@@ -912,16 +890,16 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                       <td className="px-2 py-1.5 text-right font-mono text-secondary-text">
                         {row.score !== null ? row.score.toFixed(1) : '--'}
                         {row.probabilityPct !== null ? (
-                          <span className="ml-1 text-[10px] text-muted-text">
+                          <span className="ml-1 text-caption text-muted-text">
                             {row.probabilityPct.toFixed(1)}%
                           </span>
                         ) : null}
                       </td>
-                      <td className="px-2 py-1.5 text-[10px] text-muted-text">
+                      <td className="px-2 py-1.5 text-caption text-muted-text">
                         {row.fourPrice ? (
                           <div
                             data-testid={`sim-four-price-${row.code}`}
-                            className="mb-0.5 flex flex-wrap items-center gap-x-1 text-[9px] font-semibold text-amber-400"
+                            className="mb-0.5 flex flex-wrap items-center gap-x-1 text-microToken font-semibold text-amber-400"
                           >
                             <Target className="h-2.5 w-2.5 shrink-0" />
                             <span>{uiText('auto.components.713')}{row.fourPrice.rank}</span>
@@ -952,15 +930,15 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
 
       {/* 买卖信号提醒 */}
       <div className="mb-3">
-        <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+        <div className="mb-1.5 flex items-center gap-1.5 text-labelToken font-semibold text-foreground">
           <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
           {uiText('auto.components.716')}
-          <span className="text-[10px] font-normal text-muted-text">
+          <span className="text-caption font-normal text-muted-text">
             {uiText('auto.components.717')}{strategy.t0BatchPct}{uiText('auto.components.718')}
           </span>
         </div>
         {actionableRows.length === 0 ? (
-          <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-[11px] text-muted-text">
+          <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-labelToken text-muted-text">
             {positionList.length === 0
               ? uiText('auto.components.719')
               : uiText('auto.components.720')}
@@ -982,7 +960,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                     <span className="text-xs font-bold">
                       {row.name}（{row.code}）
                     </span>
-                    <span className="text-[10px] font-bold">
+                    <span className="text-caption font-bold">
                       {side === 'buy' ? (
                         <TrendingUp className="inline h-3 w-3 align-[-2px]" />
                       ) : (
@@ -991,14 +969,14 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                       {row.signal?.label ?? sideText}
                     </span>
                   </div>
-                  <div className="mt-1 text-[10px] leading-relaxed">
+                  <div className="mt-1 text-caption leading-relaxed">
                     <div>
                       {uiText('auto.components.374')}{sideText}：<b>{fmtQty(row.suggestQuantity)}</b> {uiText('auto.components.724')} <b>{fmt2(row.price)}</b>
                       {row.signal?.entryHint ? `｜${row.signal.entryHint}` : ''}
                       {row.signal?.exitHint ? `｜${row.signal.exitHint}` : ''}
                       {row.signal?.stopHint ? `｜${row.signal.stopHint}` : ''}
                     </div>
-                    <div className="text-[10px] opacity-90">{uiText('auto.components.725')}{row.signal?.reason ?? '-'}</div>
+                    <div className="text-caption opacity-90">{uiText('auto.components.725')}{row.signal?.reason ?? '-'}</div>
                   </div>
                 </div>
               );
@@ -1009,10 +987,10 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
 
       {/* 打板个股：全量涨停梯队（东财涨停池），支持按涨停价打板 */}
       <div className="mb-3">
-        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-foreground">
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-labelToken font-semibold text-foreground">
           <Flame className="h-3.5 w-3.5 text-red-500" />
           {uiText('auto.components.726')}
-          <span className="text-[10px] font-normal text-muted-text">
+          <span className="text-caption font-normal text-muted-text">
             {uiText('auto.components.727')}
             {boardLadder?.compositeMeta?.generatedAt
               ? ` · 评分数据 ${formatDateTimeIntl(boardLadder.compositeMeta.generatedAt, {
@@ -1032,15 +1010,15 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           </span>
           {boardLadder?.boardStats ? (
             <>
-              <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400">
+              <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-caption font-semibold text-amber-400">
                 {uiText('auto.components.728')} {boardLadder.boardStats.continuous}
               </span>
-              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400">
+              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-caption font-semibold text-sky-400">
                 {uiText('auto.components.729')} {boardLadder.boardStats.firstBoard}
               </span>
               <Tooltip
                 content={uiText('auto.components.730')}
-                className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary"
+                className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-caption font-semibold text-primary"
               >
                 {uiText('auto.components.731')} {boardLadder.boardStats.resealed}
               </Tooltip>
@@ -1048,7 +1026,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           ) : null}
         </div>
         {boardLadder?.promotionStats?.length ? (
-          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-text">
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-caption text-muted-text">
             <Tooltip content={uiText('auto.components.732')}>
               {uiText('auto.components.733')}
             </Tooltip>
@@ -1065,7 +1043,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
               key={item.key}
               type="button"
               onClick={() => setBoardFilter(item.key)}
-              className={`rounded-md px-1.5 py-0.5 text-[11px] transition-colors ${
+              className={`rounded-md px-1.5 py-0.5 text-labelToken transition-colors ${
                 boardFilter === item.key
                   ? 'bg-primary/15 text-primary ring-1 ring-primary/30'
                   : 'text-secondary-text hover:bg-hover hover:text-foreground'
@@ -1074,25 +1052,25 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
               {item.label}
             </button>
           ))}
-          <span className="ml-1 text-[10px] text-muted-text">{uiText('auto.components.541')} {filteredBoardStocks.length} {uiText('auto.components.292')}</span>
+          <span className="ml-1 text-caption text-muted-text">{uiText('auto.components.541')} {filteredBoardStocks.length} {uiText('auto.components.292')}</span>
           <button
             type="button"
             onClick={toggleBoardExpanded}
             aria-expanded={boardExpanded}
             aria-controls="fund-board-ladder-table"
-            className="ml-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+            className="ml-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
           >
             {boardExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
             {boardExpanded ? uiText('auto.components.102') : `展开全部 ${filteredBoardStocks.length} 只`}
           </button>
         </div>
         {boardNotice ? (
-          <div className="mb-2 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-[10px] text-primary">
+          <div className="mb-2 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-caption text-primary">
             {boardNotice}
           </div>
         ) : null}
         {filteredBoardStocks.length === 0 ? (
-          <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-[11px] text-muted-text">
+          <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-labelToken text-muted-text">
             {boardLadder ? uiText('auto.components.735') : uiText('auto.components.736')}
           </div>
         ) : (
@@ -1102,7 +1080,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
               boardExpanded ? 'overflow-x-auto' : 'max-h-[236px] overflow-auto'
             }`}
           >
-            <table className="w-full min-w-[1260px] border-collapse text-[11px]">
+            <table className="w-full min-w-[1260px] border-collapse text-labelToken">
               <thead className={`${boardExpanded ? 'bg-background/50' : 'sticky top-0 z-10 bg-card'} text-muted-text`}>
                 <tr>
                   <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.737')}</th>
@@ -1130,7 +1108,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                     >
                       <td className="px-2 py-1.5 align-top">
                         <span
-                          className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex rounded px-1.5 py-0.5 text-caption font-bold ${
                             s.boardCount >= 5
                               ? 'bg-red-500/15 text-red-400'
                               : s.boardCount >= 2
@@ -1142,7 +1120,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                         </span>
                         {s.resealed ? (
                           <div className="mt-0.5">
-                            <Tooltip content={uiText('auto.components.749')} className="text-[9px] text-amber-400">
+                            <Tooltip content={uiText('auto.components.749')} className="text-microToken text-amber-400">
                               {uiText('auto.components.731')}
                             </Tooltip>
                           </div>
@@ -1150,22 +1128,22 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                       </td>
                       <td className="px-2 py-1.5">
                         <div className="font-semibold text-foreground">{s.name}</div>
-                        <div className="font-mono text-[9px] text-muted-text">{s.code}</div>
+                        <div className="font-mono text-microToken text-muted-text">{s.code}</div>
                       </td>
                       <td className="px-2 py-1.5">
-                        <div className="max-w-[120px] truncate text-[10px] text-secondary-text">{s.industry || '--'}</div>
+                        <div className="max-w-[120px] truncate text-caption text-secondary-text">{s.industry || '--'}</div>
                         {s.sectorZtCount >= 2 ? (
-                          <div className="text-[9px] text-muted-text">{uiText('auto.components.750')} {s.sectorZtCount} {uiText('auto.components.292')}</div>
+                          <div className="text-microToken text-muted-text">{uiText('auto.components.750')} {s.sectorZtCount} {uiText('auto.components.292')}</div>
                         ) : null}
                       </td>
                       <td className="px-2 py-1.5 text-right">
                         <Tooltip
                           content={s.promoteReasons?.join('；') || uiText('auto.components.239')}
-                          className={`font-mono text-[12px] font-bold ${promoteClass(s.promoteLevel)}`}
+                          className={`font-mono text-xsToken font-bold ${promoteClass(s.promoteLevel)}`}
                         >
                           {s.promoteScore.toFixed(0)}
                         </Tooltip>
-                        <div className={`text-[9px] ${promoteClass(s.promoteLevel)}`}>{s.promoteLevel}</div>
+                        <div className={`text-microToken ${promoteClass(s.promoteLevel)}`}>{s.promoteLevel}</div>
                       </td>
                       <td className="px-2 py-1.5 text-right">
                         <JiayiScoreCard item={inlineScoreToItem(s, s.code, s.name)} compact className="items-end" />
@@ -1221,18 +1199,18 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                       <td className="px-2 py-1.5 text-right font-mono text-secondary-text">
                         {s.sealAmountYi != null ? `${s.sealAmountYi.toFixed(2)} 亿` : '--'}
                       </td>
-                      <td className="px-2 py-1.5 text-center font-mono text-[10px] text-secondary-text">
+                      <td className="px-2 py-1.5 text-center font-mono text-caption text-secondary-text">
                         <div>{s.firstSealTime || '--'}</div>
                         {s.lastSealTime && s.lastSealTime !== s.firstSealTime ? (
-                          <div className="text-[9px] text-amber-400">{uiText('auto.components.752')} {s.lastSealTime}</div>
+                          <div className="text-microToken text-amber-400">{uiText('auto.components.752')} {s.lastSealTime}</div>
                         ) : null}
                       </td>
-                      <td className="px-2 py-1.5 text-center font-mono text-[10px]">
+                      <td className="px-2 py-1.5 text-center font-mono text-caption">
                         <span className={s.brokenCount > 0 ? 'text-amber-400' : 'text-muted-text'}>
                           {s.brokenCount}
                         </span>
                       </td>
-                      <td className="px-2 py-1.5 text-center font-mono text-[10px] text-secondary-text">
+                      <td className="px-2 py-1.5 text-center font-mono text-caption text-secondary-text">
                         {s.limitStat || '--'}
                       </td>
                       <td className="px-2 py-1.5 text-center">
@@ -1246,7 +1224,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                             setBoardQty('100');
                             setBoardTarget(s);
                           }}
-                          className="rounded border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold text-red-400 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="rounded border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-caption font-semibold text-red-400 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           {uiText('auto.components.753')}
                         </button>
@@ -1255,7 +1233,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                     {boardTarget?.code === s.code ? (
                       <tr className="border-t border-border/40 bg-primary/5">
                         <td colSpan={13} className="px-2 py-2">
-                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-2 text-labelToken">
                             <span className="text-secondary-text">
                               {s.price && s.price > 0 ? (
                                 <>
@@ -1275,7 +1253,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                                 value={boardQty}
                                 onChange={(event) => setBoardQty(event.target.value)}
                                 aria-label={uiText('auto.components.757')}
-                                className="h-7 w-20 rounded border border-border/60 bg-background px-1.5 text-center font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
+                                className="h-7 w-20 rounded border border-border/60 bg-background px-1.5 text-center font-mono text-labelToken text-foreground outline-none focus:border-primary/50"
                               />
                               {uiText('auto.components.40')}
                             </label>
@@ -1288,7 +1266,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                               type="button"
                               disabled={boardBusy}
                               onClick={() => void submitBoardOrder()}
-                              className="rounded-lg border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-red-400 hover:bg-red-500/25 disabled:opacity-50"
+                              className="rounded-lg border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-labelToken font-semibold text-red-400 hover:bg-red-500/25 disabled:opacity-50"
                             >
                               {boardBusy ? uiText('auto.components.758') : uiText('auto.components.759')}
                             </button>
@@ -1296,7 +1274,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                               type="button"
                               disabled={boardBusy}
                               onClick={() => setBoardTarget(null)}
-                              className="rounded-lg border border-border/60 px-2.5 py-1 text-[11px] text-secondary-text hover:bg-hover"
+                              className="rounded-lg border border-border/60 px-2.5 py-1 text-labelToken text-secondary-text hover:bg-hover"
                             >
                               {uiText('auto.components.295')}
                             </button>
@@ -1311,7 +1289,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           </div>
         )}
         {boardLadder?.limitUpProbNote ? (
-          <div className="mt-1.5 text-[10px] leading-relaxed text-muted-text">
+          <div className="mt-1.5 text-caption leading-relaxed text-muted-text">
             <span className="font-medium text-secondary-text">{uiText('auto.components.760')}</span>
             {boardLadder.limitUpProbNote}
           </div>
@@ -1320,20 +1298,20 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
 
       {/* 今日成交明细（对齐量化模拟交易：无持仓时也展示今日已成交个股） */}
       <div className="mb-3">
-        <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+        <div className="mb-1.5 flex items-center gap-1.5 text-labelToken font-semibold text-foreground">
           <Receipt className="h-3.5 w-3.5 text-primary" />
           {uiText('auto.components.761')}
-          <span className="text-[10px] font-normal text-muted-text">
+          <span className="text-caption font-normal text-muted-text">
             {uiText('auto.components.762')}
           </span>
         </div>
         {todayTrades.length === 0 ? (
-          <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-[11px] text-muted-text">
+          <div className="rounded-xl border border-border/50 bg-background/30 p-2.5 text-labelToken text-muted-text">
             {uiText('auto.components.763')}
           </div>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-border/50">
-            <table className="w-full min-w-[760px] border-collapse text-[11px]">
+            <table className="w-full min-w-[760px] border-collapse text-labelToken">
               <thead className="bg-background/50 text-muted-text">
                 <tr>
                   <th className="px-2 py-1.5 text-left font-medium">{uiText('auto.components.702')}</th>
@@ -1362,14 +1340,14 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                     >
                       <td className="px-2 py-1.5">
                         <div className="font-semibold text-foreground">{t.name || t.symbol}</div>
-                        <div className="font-mono text-[9px] text-muted-text">{t.symbol}</div>
+                        <div className="font-mono text-microToken text-muted-text">{t.symbol}</div>
                       </td>
                       <td className="px-2 py-1.5 text-center">
                         <SourceTag source={sourceOf(t.source) ?? 'unknown'} />
                       </td>
                       <td className="px-2 py-1.5 text-center">
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          className={`rounded px-1.5 py-0.5 text-caption font-bold ${
                             isBuy
                               ? 'bg-red-500/15 text-red-400'
                               : 'bg-emerald-500/15 text-emerald-400'
@@ -1384,10 +1362,10 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                       <td className={`px-2 py-1.5 text-right font-mono ${changeClass(pnl)}`}>
                         {pnl !== 0 ? (pnl > 0 ? '+' : '') + fmt2(pnl) : '--'}
                       </td>
-                      <td className="px-2 py-1.5 text-center text-[10px] text-muted-text">
+                      <td className="px-2 py-1.5 text-center text-caption text-muted-text">
                         {t.status === 'filled' ? uiText('auto.components.767') : uiText('auto.components.768')}
                       </td>
-                      <td className="px-2 py-1.5 text-center font-mono text-[10px] text-secondary-text">
+                      <td className="px-2 py-1.5 text-center font-mono text-caption text-secondary-text">
                         {fmtTime(t.filledAt ?? t.createdAt)}
                       </td>
                     </tr>
@@ -1403,7 +1381,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       <SimFollowPanel accountId={accountId ?? null} onChanged={async () => { await reloadAccount(); }} />
 
       {/* 通道预留说明 */}
-      <div className="mt-2 flex items-start gap-1.5 text-[10px] leading-relaxed text-muted-text">
+      <div className="mt-2 flex items-start gap-1.5 text-caption leading-relaxed text-muted-text">
         <Activity className="mt-0.5 h-3 w-3 shrink-0" />
         <span>
           {uiText('auto.components.769')}<span className="font-mono">/api/v1/sim</span>{uiText('auto.components.770')}<b>{uiText('auto.components.771')}</b>{uiText('auto.components.772')} {thsBridge.capabilities.supportsAutoWatch ? '✓' : '✗'}{uiText('auto.components.773')} {thsBridge.capabilities.supportsAutoTrade ? '✓' : '✗'}{uiText('auto.components.774')}
@@ -1432,7 +1410,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
               {line}
             </div>
           ))}
-          <div className="pt-1 text-[10px] text-muted-text">
+          <div className="pt-1 text-caption text-muted-text">
             {uiText('auto.components.775')}
           </div>
         </div>

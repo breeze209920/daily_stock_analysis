@@ -6,6 +6,7 @@
 校验作为质量门决定最终是否能作为「有效预测」展示。
 """
 
+from src.services.monitor_agents import service  # noqa: F401 - API 层统一通过 service 门面调用
 from src.services.monitor_agents.base import (
     AGENT_STATUS_ERROR,
     AGENT_STATUS_INSUFFICIENT,
@@ -18,11 +19,10 @@ from src.services.monitor_agents.base import (
     MonitorAgent,
 )
 from src.services.monitor_agents.metrics import METRICS, AgentMetrics
-from src.services.monitor_agents.policy import SchedulerConfig, load_scheduler_config
 from src.services.monitor_agents.pipeline import MonitorAgentPipeline
+from src.services.monitor_agents.policy import SchedulerConfig, load_scheduler_config
 from src.services.monitor_agents.registry import AGENT_RUN_ORDER, REGISTRY, AgentRegistry
 from src.services.monitor_agents.scheduler import DagScheduler, build_layers
-from src.services.monitor_agents import service  # noqa: F401 - API 层统一通过 service 门面调用
 
 __all__ = [
     "AGENT_RUN_ORDER",

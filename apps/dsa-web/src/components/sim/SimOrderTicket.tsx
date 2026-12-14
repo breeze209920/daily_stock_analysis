@@ -272,9 +272,9 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
       <header className="flex items-center justify-between border-b border-border/60 px-3 py-2.5">
         <div>
           <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.2357')}</h3>
-          <p className="mt-0.5 text-[10px] text-muted-text">{uiText('auto.components.2358')}</p>
+          <p className="mt-0.5 text-caption text-muted-text">{uiText('auto.components.2358')}</p>
         </div>
-        <span className="rounded bg-background/70 px-2 py-1 font-mono text-[10px] text-muted-text">
+        <span className="rounded bg-background/70 px-2 py-1 font-mono text-caption text-muted-text">
           {uiText('auto.components.2359')} {LOT_SIZE} {uiText('auto.components.40')}
         </span>
       </header>
@@ -312,7 +312,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-secondary-text">{uiText('auto.components.1854')}</label>
+          <label className="mb-1 block text-labelToken font-medium text-secondary-text">{uiText('auto.components.1854')}</label>
           <StockAutocomplete
             value={symbol}
             onChange={handleSymbolChange}
@@ -331,11 +331,11 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
                   <span className="truncate text-sm font-semibold text-foreground">
                     {quote?.stockName || position?.name || fallbackName || normalizedSymbol}
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] text-muted-text">
+                  <span className="shrink-0 font-mono text-labelToken text-muted-text">
                     {normalizedSymbol}
                   </span>
                 </div>
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-text">
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-caption text-muted-text">
                   <span>{uiText('auto.components.1730')} {fmtMoney(quote?.open)}</span>
                   <span>{uiText('auto.components.268')} {fmtMoney(quote?.high)}</span>
                   <span>{uiText('auto.components.269')} {fmtMoney(quote?.low)}</span>
@@ -357,7 +357,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
                 </div>
                 <div
                   className={cn(
-                    'font-mono text-[11px]',
+                    'font-mono text-labelToken',
                     displayChangePct > 0
                       ? 'text-danger'
                       : displayChangePct < 0
@@ -369,7 +369,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
                 </div>
               </div>
             </div>
-            <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/40 pt-2 text-[10px]">
+            <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/40 pt-2 text-caption">
               <span className="text-muted-text">
                 {isBuy ? `可买 ${maxBuyQuantity} 股` : `可卖 ${availableQuantity} 股`}
               </span>
@@ -386,7 +386,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
 
         <div className="grid grid-cols-[1fr_1fr] gap-2">
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-secondary-text">{uiText('auto.components.2361')}</label>
+            <label className="mb-1 block text-labelToken font-medium text-secondary-text">{uiText('auto.components.2361')}</label>
             <div className="grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-background/45 p-1">
               {(['market', 'limit'] as const).map((value) => (
                 <button
@@ -412,7 +412,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-secondary-text">
+            <label className="mb-1 block text-labelToken font-medium text-secondary-text">
               {orderType === 'limit' ? uiText('auto.components.2362') : uiText('auto.components.2363')}
             </label>
             {orderType === 'limit' ? (
@@ -456,10 +456,10 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
 
         <div>
           <div className="mb-1 flex items-center justify-between">
-            <label htmlFor="sim-order-quantity" className="text-[11px] font-medium text-secondary-text">
+            <label htmlFor="sim-order-quantity" className="text-labelToken font-medium text-secondary-text">
               {uiText('auto.components.2366')}
             </label>
-            <span className="font-mono text-[10px] text-muted-text">{uiText('auto.components.2367')} {maxQuantity} {uiText('auto.components.40')}</span>
+            <span className="font-mono text-caption text-muted-text">{uiText('auto.components.2367')} {maxQuantity} {uiText('auto.components.40')}</span>
           </div>
           <div className="flex h-10 overflow-hidden rounded-lg border border-border/60 bg-background/45">
             <button
@@ -502,7 +502,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
                 key={item.label}
                 type="button"
                 onClick={() => applyRatio(item.ratio)}
-                className="h-7 rounded-md border border-border/50 bg-background/30 text-[10px] font-medium text-secondary-text transition-colors hover:border-primary/30 hover:text-foreground"
+                className="h-7 rounded-md border border-border/50 bg-background/30 text-caption font-medium text-secondary-text transition-colors hover:border-primary/30 hover:text-foreground"
               >
                 {item.label}
               </button>
@@ -511,7 +511,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
         </div>
 
         <div>
-          <label htmlFor="sim-order-reason" className="mb-1 block text-[11px] font-medium text-secondary-text">
+          <label htmlFor="sim-order-reason" className="mb-1 block text-labelToken font-medium text-secondary-text">
             {uiText('auto.components.1699')}
           </label>
           <input
@@ -524,7 +524,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
           />
         </div>
 
-        <div className="rounded-lg border border-border/50 bg-background/35 px-3 py-2 text-[11px]">
+        <div className="rounded-lg border border-border/50 bg-background/35 px-3 py-2 text-labelToken">
           <div className="flex items-center justify-between">
             <span className="text-muted-text">{uiText('auto.components.2371')}</span>
             <span className="font-mono font-semibold text-foreground">{fmtMoney(estimatedAmount)}</span>
@@ -537,7 +537,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
             <button
               type="button"
               onClick={() => onOrderTypeChange(strategyHint as SimOrderType)}
-              className="mt-2 flex w-full items-center justify-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] font-medium text-primary transition-colors hover:bg-primary/15"
+              className="mt-2 flex w-full items-center justify-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-caption font-medium text-primary transition-colors hover:bg-primary/15"
               title={advice?.reasons.join('；')}
             >
               <Sparkles className="h-3 w-3" />
@@ -549,13 +549,13 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
         {displayError ? (
           <div
             role="alert"
-            className="flex items-start gap-1.5 rounded-md border border-danger/30 bg-danger/10 px-2 py-1.5 text-[11px] text-danger"
+            className="flex items-start gap-1.5 rounded-md border border-danger/30 bg-danger/10 px-2 py-1.5 text-labelToken text-danger"
           >
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{displayError}</span>
           </div>
         ) : advice?.ok ? (
-          <div className="flex items-center gap-1 text-[10px] text-success">
+          <div className="flex items-center gap-1 text-caption text-success">
             <Check className="h-3 w-3" />
             {uiText('auto.components.2374')}
             {adviceLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
@@ -563,7 +563,7 @@ export const SimOrderTicket: React.FC<SimOrderTicketProps> = ({
         ) : null}
 
         {advice?.warnings?.length ? (
-          <div className="space-y-1 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-[10px] text-warning">
+          <div className="space-y-1 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-caption text-warning">
             {advice.warnings.slice(0, 2).map((warning) => (
               <div key={warning} className="flex items-start gap-1.5">
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />

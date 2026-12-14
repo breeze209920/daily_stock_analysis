@@ -2157,13 +2157,12 @@ async def forecast_klines(
     _FORECAST_TIMEOUT_S = 240
     try:
         from api.v1.schemas.analysis import ForecastSummary
-        from src.services.kronos.service import forecast_service
-
         from src.services.kronos.forecast_mode import (
             MODE_ENGINE,
             MODE_RANDOM,
             get_forecast_mode,
         )
+        from src.services.kronos.service import forecast_service
 
         loop = asyncio.get_event_loop()
         mode = get_forecast_mode()

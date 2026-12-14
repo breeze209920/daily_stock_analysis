@@ -13,8 +13,31 @@ from __future__ import annotations
 from fastapi import APIRouter, Query
 
 from src.services.trading_monitor import get_service, load_config
+from src.services.trading_monitor.universe import UniverseProvider
 
 router = APIRouter()
+
+
+@router.get("/universe", summary="关注池：持仓 ∪ 四价选股 ∪ 自选盯盘（打通对齐数据源）")
+def get_universe(refresh: bool = Query(default=False, description="true=跳过缓存立即重建")) -> dict:
+    """返回当前关注池代码、来源标签与计数。复用服务层缓存，避免前端每次都读库/台账。"""
+    config = load_config()
+    service = get_service()
+    # provider 持有 service 构造时的配置；若环境变量在运行期变化，必须一并对齐，
+    # 否则会出现「config 说 focused，universe 却仍按 all 构建为空」的自相矛盾。
+    if service.config != config:
+        service.config = config
+    if getattr(service.universe_provider, "config", None) != config:
+        service.universe_provider = UniverseProvider(config)
+    universe = service.universe_provider.get(refresh=refresh)
+    payload = universe.as_dict()
+    payload["config"] = {
+        "include_holdings": config.include_holdings,
+        "include_picks": config.include_picks,
+        "picks_limit": config.picks_limit,
+        "watch_codes": config.watch_codes,
+    }
+    return {"success": True, "data": payload}
 
 
 @router.get("/snapshot", summary="交易监控最新快照")
@@ -59,5 +82,10 @@ def get_config() -> dict:
             "notify_strong": config.notify_strong,
             "alert_log_path": str(config.alert_log_path),
             "cooldown_seconds": config.cooldown_seconds,
+            "universe_mode": config.universe_mode,
+            "include_holdings": config.include_holdings,
+            "include_picks": config.include_picks,
+            "picks_limit": config.picks_limit,
+            "watch_codes": config.watch_codes,
         },
     }

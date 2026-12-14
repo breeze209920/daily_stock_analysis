@@ -116,7 +116,7 @@ export const RobotFloatingWidget: React.FC = () => {
             />
             <Bot className="w-4 h-4 text-indigo-400 group-hover:text-indigo-300 transition-colors shrink-0" />
             {activeTaskCount > 0 && (
-              <span className="absolute -top-1 -right-1 px-1 min-w-4 h-4 flex items-center justify-center rounded-full bg-indigo-500 text-white text-[9px] font-bold leading-none shadow-sm">
+              <span className="absolute -top-1 -right-1 px-1 min-w-4 h-4 flex items-center justify-center rounded-full bg-indigo-500 text-white text-microToken font-bold leading-none shadow-sm">
                 {activeTaskCount}
               </span>
             )}
@@ -139,7 +139,7 @@ export const RobotFloatingWidget: React.FC = () => {
               <span className="font-bold text-sm text-slate-800 dark:text-slate-100 drop-shadow-sm flex items-center gap-1">
                 {uiText('auto.components.1974')}
                 {activeTaskCount > 0 && (
-                  <span className="text-[9px] bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-300 px-1.5 py-0.5 rounded-full ml-1">
+                  <span className="text-microToken bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-300 px-1.5 py-0.5 rounded-full ml-1">
                     {activeTaskCount} {uiText('auto.components.857')}
                   </span>
                 )}
@@ -203,7 +203,7 @@ export const RobotFloatingWidget: React.FC = () => {
                   messageHistory.map(msg => (
                     <div key={msg.id} className="text-xs bg-slate-50 dark:bg-slate-800/50 p-2 rounded border border-slate-100 dark:border-slate-700">
                       <div className="text-slate-400 mb-1 flex justify-between">
-                        <span className="text-[10px]">{msg.time}</span>
+                        <span className="text-caption">{msg.time}</span>
                       </div>
                       <div className="text-slate-600 dark:text-slate-300 leading-snug whitespace-pre-wrap">{msg.content}</div>
                     </div>

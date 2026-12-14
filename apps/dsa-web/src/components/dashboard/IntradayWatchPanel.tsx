@@ -1,3 +1,4 @@
+import { formatShanghaiTimeOfDay } from '../../utils/format';
 /**
  * 分钟级动态预测面板（中控台 TAB「分钟预测」）
  *
@@ -92,14 +93,6 @@ const num = (value?: number | null, digits = 2): string => (
 
 const price = (value?: number | null): string => num(value, 3);
 
-const timeOf = (value?: string | null): string => {
-  if (!value) return '--';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return '--';
-  return parsed.toLocaleTimeString('zh-CN', {
-    timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  });
-};
 
 /** 引擎方向 → 文字与配色（A 股口径：看涨红、看跌绿） */
 const toneOfAction = (action?: string | null): 'up' | 'down' | 'flat' => {
@@ -203,7 +196,7 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
             className="flex min-w-0 flex-col text-left"
           >
             <span className="font-mono text-xs font-semibold text-foreground">{row.code}</span>
-            <span className="max-w-[9rem] truncate text-[11px] text-muted-text">{row.name || '--'}</span>
+            <span className="max-w-[9rem] truncate text-labelToken text-muted-text">{row.name || '--'}</span>
           </button>
         </td>
         <td className="py-1.5 pr-3 font-mono text-xs tabular-nums text-foreground">{price(row.price)}</td>
@@ -211,27 +204,27 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
           <span className={`font-mono text-xs font-bold tabular-nums ${toneClass[tone]}`}>
             {num(row.score, 1)}
           </span>
-          <span className="ml-1 text-[10px] text-muted-text">{ACTION_LABEL[String(row.action)] || '--'}</span>
+          <span className="ml-1 text-caption text-muted-text">{ACTION_LABEL[String(row.action)] || '--'}</span>
         </td>
         <td className="py-1.5 pr-3 font-mono text-xs tabular-nums text-muted-text">{num(row.volRatio, 2)}</td>
         <td className="py-1.5 pr-3 font-mono text-xs tabular-nums text-muted-text">
           {typeof row.probabilityUp === 'number' ? `${(row.probabilityUp * 100).toFixed(0)}%` : '--'}
         </td>
-        <td className="py-1.5 pr-3 font-mono text-[11px] tabular-nums text-success">{price(row.stopLoss)}</td>
-        <td className="py-1.5 pr-3 font-mono text-[11px] tabular-nums text-danger">{price(row.targetPrice)}</td>
+        <td className="py-1.5 pr-3 font-mono text-labelToken tabular-nums text-success">{price(row.stopLoss)}</td>
+        <td className="py-1.5 pr-3 font-mono text-labelToken tabular-nums text-danger">{price(row.targetPrice)}</td>
         <td className="py-1.5 pr-3">
           {entry.eligible ? (
-            <span className="rounded border border-danger/35 bg-danger/10 px-1.5 py-px font-mono text-[11px] font-bold text-danger">
+            <span className="rounded border border-danger/35 bg-danger/10 px-1.5 py-px font-mono text-labelToken font-bold text-danger">
               {uiText('auto.components.829')} {num(entry.positionPct, 0)}%
             </span>
           ) : (
-            <span className="text-[11px] text-muted-text">
+            <span className="text-labelToken text-muted-text">
               {row.holding ? uiText('auto.components.830') : uiText('auto.components.831')}
               {entry.envFloor != null ? ` · 门槛 ${num(entry.envFloor, 0)}` : ''}
             </span>
           )}
         </td>
-        <td className="py-1.5 pr-2 text-[10px] leading-snug text-muted-text">
+        <td className="py-1.5 pr-2 text-caption leading-snug text-muted-text">
           <span className="line-clamp-2">
             {row.error ? `取数失败：${row.error}` : (notes.join('；') || row.pattern || '--')}
           </span>
@@ -244,31 +237,31 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
     <div
       key={`${sig.code}-${sig.signalType}-${sig.id ?? sig.createdAt ?? ''}`}
       data-testid={`intraday-signal-${sig.signalType}`}
-      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-border/40 bg-background/40 px-2 py-1 text-[11px]"
+      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-border/40 bg-background/40 px-2 py-1 text-labelToken"
     >
-      <span className="font-mono text-[10px] text-muted-text">{timeOf(sig.createdAt)}</span>
+      <span className="font-mono text-caption text-muted-text">{formatShanghaiTimeOfDay(sig.createdAt)}</span>
       <button
         type="button"
         onClick={() => onSelectStock?.(sig.code, sig.name ?? undefined)}
-        className="font-mono text-[11px] font-bold text-foreground hover:text-primary"
+        className="font-mono text-labelToken font-bold text-foreground hover:text-primary"
       >
         {sig.code}
       </button>
-      <span className={`rounded border px-1 py-px text-[10px] font-bold ${SIGNAL_TONE[sig.signalType] ?? 'border-border/50 text-muted-text'}`}>
+      <span className={`rounded border px-1 py-px text-caption font-bold ${SIGNAL_TONE[sig.signalType] ?? 'border-border/50 text-muted-text'}`}>
         {SIGNAL_LABEL[sig.signalType] ?? sig.signalType}
       </span>
-      <span className="font-mono text-[10px] tabular-nums text-muted-text">{uiText('auto.components.25')} {price(sig.currentPrice)}</span>
+      <span className="font-mono text-caption tabular-nums text-muted-text">{uiText('auto.components.25')} {price(sig.currentPrice)}</span>
       {sig.entryLow != null && sig.entryHigh != null ? (
-        <span className="font-mono text-[10px] tabular-nums text-muted-text">
+        <span className="font-mono text-caption tabular-nums text-muted-text">
           {uiText('auto.components.452')} {price(sig.entryLow)}~{price(sig.entryHigh)}
         </span>
       ) : null}
-      <span className="font-mono text-[10px] tabular-nums text-muted-text">
+      <span className="font-mono text-caption tabular-nums text-muted-text">
         {uiText('auto.components.832')} <span className="text-success">{price(sig.stopLoss)}</span>
         {' / '}
         {uiText('auto.components.17')} <span className="text-danger">{price(sig.targetPrice)}</span>
       </span>
-      <span className="min-w-0 flex-1 truncate text-[10px] text-muted-text" data-tooltip={sig.reason ?? undefined}>
+      <span className="min-w-0 flex-1 truncate text-caption text-muted-text" data-tooltip={sig.reason ?? undefined}>
         {sig.reason || ''}
       </span>
     </div>
@@ -287,7 +280,7 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
           <>
             <span
               data-testid="intraday-session"
-              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+              className={`rounded-md border px-1.5 py-0.5 text-caption font-bold ${
                 status?.inSession
                   ? 'border-danger/35 bg-danger/10 text-danger'
                   : 'border-border/50 bg-background/60 text-muted-text'
@@ -295,8 +288,8 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
             >
               {status?.inSession ? (SESSION_LABEL[String(status.session)] ?? '盘中') : '非交易时段'}
             </span>
-            <span className="font-mono text-[10px] text-muted-text">
-              {snapshot ? `数据 ${timeOf(snapshot.generatedAt)}` : '--'}
+            <span className="font-mono text-caption text-muted-text">
+              {snapshot ? `数据 ${formatShanghaiTimeOfDay(snapshot.generatedAt)}` : '--'}
             </span>
             <button
               type="button"
@@ -313,7 +306,7 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
       {status && !status.enabled ? (
         <div
           data-testid="intraday-disabled"
-          className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-500"
+          className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-labelToken leading-snug text-amber-500"
         >
           {uiText('auto.components.834')} <span className="font-mono">INTRADAY_EXECUTION_ENABLED=true</span> {uiText('auto.components.835')}
         </div>
@@ -329,7 +322,7 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
             <button
               type="button"
               onClick={() => void mutate()}
-              className="rounded-md border border-border/50 bg-background/60 px-2 py-1 text-[11px] text-muted-text hover:text-foreground"
+              className="rounded-md border border-border/50 bg-background/60 px-2 py-1 text-labelToken text-muted-text hover:text-foreground"
             >
               重试
             </button>
@@ -350,22 +343,22 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
             <div className="mb-2 flex flex-wrap items-center gap-1.5">
               {marketChips.map((chip) => (
                 <Tooltip key={chip.key} content={chip.tip ?? ''}>
-                  <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${chip.cls}`}>
+                  <span className={`rounded-md border px-1.5 py-0.5 text-caption font-medium ${chip.cls}`}>
                     {chip.text}
                   </span>
                 </Tooltip>
               ))}
               {status ? (
                 <Tooltip
-                  content={`最近一轮 ${timeOf(status.lastRunAt)}（用时 ${status.lastDurationMs ?? '--'}ms，覆盖 ${status.lastWatched ?? '--'} 只，信号 ${status.lastSignals ?? '--'} 条）；累计 ${status.cycles} 轮。`}
+                  content={`最近一轮 ${formatShanghaiTimeOfDay(status.lastRunAt)}（用时 ${status.lastDurationMs ?? '--'}ms，覆盖 ${status.lastWatched ?? '--'} 只，信号 ${status.lastSignals ?? '--'} 条）；累计 ${status.cycles} 轮。`}
                 >
-                  <span className="cursor-help rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-text">
+                  <span className="cursor-help rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-caption text-muted-text">
                     {uiText('auto.components.841')} {status.cycles} {uiText('auto.components.842')}
                   </span>
                 </Tooltip>
               ) : null}
               {snapshot?.cache?.hit ? (
-                <span className="text-[10px] text-muted-text">
+                <span className="text-caption text-muted-text">
                   {uiText('auto.components.565')} {snapshot.cache.ageSeconds.toFixed(0)}s/{snapshot.cache.ttlSeconds}s
                 </span>
               ) : null}
@@ -375,7 +368,7 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
           <div className="-mx-1 overflow-x-auto">
             <table className="w-full min-w-[46rem] border-collapse text-left">
               <thead>
-                <tr className="border-b border-border/50 text-[10px] uppercase tracking-wide text-muted-text">
+                <tr className="border-b border-border/50 text-caption uppercase tracking-wide text-muted-text">
                   <th className="py-1 pr-3 font-medium">{uiText('auto.components.336')}</th>
                   <th className="py-1 pr-3 font-medium">{uiText('auto.components.25')}</th>
                   <th className="py-1 pr-3 font-medium">{uiText('auto.components.843')}</th>
@@ -393,11 +386,11 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
 
           <div className="mt-3">
             <div className="mb-1 flex items-center gap-2">
-              <span className="text-[10px] font-bold tracking-wide text-muted-text">{uiText('auto.components.847')}</span>
-              <span className="font-mono text-[10px] text-muted-text">{signals.length}</span>
+              <span className="text-caption font-bold tracking-wide text-muted-text">{uiText('auto.components.847')}</span>
+              <span className="font-mono text-caption text-muted-text">{signals.length}</span>
             </div>
             {signals.length === 0 ? (
-              <div className="text-[11px] text-muted-text">
+              <div className="text-labelToken text-muted-text">
                 {uiText('auto.components.848')}
               </div>
             ) : (
@@ -407,7 +400,7 @@ export const IntradayWatchPanel: React.FC<IntradayWatchPanelProps> = ({
             )}
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/30 pt-2 text-[10px] text-muted-text">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/30 pt-2 text-caption text-muted-text">
             <span className="inline-flex items-center gap-1">
               {toneOfAction(stocks[0]?.action) === 'down'
                 ? <ArrowDownRight className="h-3 w-3 text-success" />

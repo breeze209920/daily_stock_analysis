@@ -15,7 +15,6 @@ const EMPTY: UiTextOverridesByLanguage = { zh: {}, en: {} };
 
 let overrides: UiTextOverridesByLanguage = EMPTY;
 let currentVersion = 0;
-let updatedAt: string | null = null;
 let inFlight: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -38,9 +37,6 @@ export function getUiTextOverrideVersion(): number {
   return currentVersion;
 }
 
-export function getUiTextUpdatedAt(): string | null {
-  return updatedAt;
-}
 
 /** 本地立即应用（保存成功后可先热替换，再等服务端 bundle 拉取做一次对齐）。 */
 export function applyUiTextOverrides(
@@ -53,9 +49,6 @@ export function applyUiTextOverrides(
   };
   if (typeof meta?.version === 'number') {
     currentVersion = Math.max(currentVersion, meta.version);
-  }
-  if (meta?.updated_at !== undefined) {
-    updatedAt = meta.updated_at;
   }
   emit();
 }
@@ -72,7 +65,6 @@ export async function refreshUiTextOverrides(force = false): Promise<void> {
       if (!force && bundle.version === currentVersion) return;
       overrides = normalizeBundle(bundle);
       currentVersion = bundle.version;
-      updatedAt = bundle.updated_at;
       emit();
     } catch {
       // 文案覆盖是增强能力：接口不可用时保持现有值（默认文案 fallback），不打断界面

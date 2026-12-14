@@ -64,13 +64,15 @@ class LockedStockService:
                     close_price = float(realtime_data[ls.code].get('price', 0.0))
                     daily_pct_chg = float(realtime_data[ls.code].get('change_percent', 0.0))
 
-                # 2. If realtime fails, try daily snapshot
+                # 2. If realtime fails, fall back to the latest daily snapshot
+                #    on/before the reconciliation date. StockRepository has no
+                #    get_daily_data(); get_start_daily() is the real API and
+                #    returns a StockDaily dataclass (not a DataFrame).
                 if close_price <= 0:
-                    daily_data = self.stock_repo.get_daily_data(ls.code)
-                    if daily_data is not None and not daily_data.empty:
-                        latest_row = daily_data.iloc[-1]
-                        close_price = float(latest_row.get('close', 0.0))
-                        daily_pct_chg = float(latest_row.get('pct_chg', 0.0))
+                    daily = self.stock_repo.get_start_daily(code=ls.code, analysis_date=record_date)
+                    if daily is not None:
+                        close_price = float(daily.close or 0.0)
+                        daily_pct_chg = float(daily.pct_chg or 0.0)
 
                 if close_price <= 0:
                     logger.warning(f"No valid price found for {ls.code}")

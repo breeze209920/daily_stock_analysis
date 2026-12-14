@@ -78,7 +78,7 @@ def set_action_quantile_bounds(bounds: Optional[Dict[str, float]]) -> None:
                 n, ACTION_QUANTILE_MIN_SAMPLES,
             )
             return
-        if any(a > b for a, b in zip(ordered, ordered[1:])):
+        if any(a > b for a, b in zip(ordered, ordered[1:], strict=False)):
             logger.warning("[KLinePredictor] 分位边界非单调，忽略注入: %r", bounds)
             return
         clean = {"n": float(n), **values}
@@ -182,7 +182,7 @@ def set_composite_factor_tables(tables: Optional[Dict[str, Any]]) -> None:
             if not all(np.isfinite(points)):
                 logger.warning("[KLinePredictor] 合成因子断点含非有限值(%s)，忽略注入", name)
                 return
-            if any(a > b for a, b in zip(points, points[1:])):
+            if any(a > b for a, b in zip(points, points[1:], strict=False)):
                 logger.warning("[KLinePredictor] 合成因子断点非升序(%s)，忽略注入", name)
                 return
         clean = raw

@@ -585,7 +585,40 @@ class RuntimeSchedulerService:
         tasks.extend(self._current_agent_event_monitor_background_tasks(config))
         tasks.extend(self._current_pre_market_check_background_tasks(config))
         tasks.extend(self._current_stock_category_sync_background_tasks(config))
+        tasks.extend(self._current_global_strategy_background_tasks(config))
         return tasks
+
+    def _current_global_strategy_background_tasks(self, config: Config) -> List[Dict[str, Any]]:
+        """全局策略预览周期：默认关闭，开启后只跑 dry-run，不建提醒规则。"""
+        from src.services.quant.global_strategy_schedule import (
+            TASK_NAME,
+            build_global_strategy_background_tasks,
+        )
+
+        name = TASK_NAME
+        if not getattr(config, "global_strategy_schedule_enabled", False):
+            self._background_task_cache.pop(name, None)
+            self._background_task_registered_names.discard(name)
+            return []
+
+        cached = self._background_task_cache.get(name)
+        if cached is None:
+            entries = build_global_strategy_background_tasks(
+                config, config_provider=self._reload_config
+            )
+            if not entries:
+                return []
+            cached = dict(entries[0])
+            cached["name"] = name
+            self._background_task_cache[name] = cached
+
+        # 不在服务启动时立即跑全市场候选，避免启动阻塞；首轮按 interval 到期再执行。
+        return [{
+            "task": cached["task"],
+            "interval_seconds": int(cached["interval_seconds"]),
+            "run_immediately": False,
+            "name": name,
+        }]
 
     def _current_stock_category_sync_background_tasks(self, config: Config) -> List[Dict[str, Any]]:
         if not bool(getattr(config, "stock_category_sync_enabled", False)):

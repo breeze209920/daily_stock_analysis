@@ -21,6 +21,9 @@ const { chatPageShouldThrow, setCurrentRoute, useAgentChatStoreMock } = vi.hoist
 vi.mock('./contexts/AuthContext', () => ({
   AuthProvider: ({ children }: { children: ReactNode }) => children,
   useAuth: vi.fn(),
+  // WebBrowserDeviceNotice 在 Shell 内消费可选认证；此前 mock 缺此导出导致
+  // App 路由测试整体在渲染阶段失败（与路由变更无关），补一个"未登录"默认值。
+  useOptionalAuth: () => null,
 }));
 
 vi.mock('./hooks/useSyncManager', () => ({
@@ -107,6 +110,7 @@ function makeAuthState(overrides: Partial<AuthState> = {}): AuthState {
     isLoading: false,
     loadError: null,
     login: vi.fn().mockResolvedValue({ success: true }),
+    register: vi.fn().mockResolvedValue({ success: true }),
     activateWithRegistrationCode: vi.fn().mockResolvedValue({ success: true }),
     startTrial: vi.fn().mockResolvedValue({ success: true }),
     changePassword: vi.fn().mockResolvedValue({ success: true }),

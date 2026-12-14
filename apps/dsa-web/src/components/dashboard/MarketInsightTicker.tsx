@@ -58,10 +58,10 @@ export const MarketInsightTicker: React.FC = () => {
     >
       {insightLines.map((line) => (
         <React.Fragment key={line}>
-          <span className="whitespace-nowrap text-[11px] font-medium text-foreground/85 sm:text-[12px]">
+          <span className="whitespace-nowrap text-labelToken font-medium text-foreground/85 sm:text-xsToken">
             {line}
           </span>
-          <span className="mx-2.5 text-[10px] text-primary/40" aria-hidden="true">◆</span>
+          <span className="mx-2.5 text-caption text-primary/40" aria-hidden="true">◆</span>
         </React.Fragment>
       ))}
     </div>
@@ -84,7 +84,7 @@ export const MarketInsightTicker: React.FC = () => {
           </div>
         }
       >
-        <span className="inline-flex items-center gap-1 rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+        <span className="inline-flex items-center gap-1 rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-caption font-semibold text-primary">
           <Lightbulb className="h-2.5 w-2.5" aria-hidden="true" />
           {t('dashboard.insight.label')}
         </span>

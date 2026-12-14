@@ -9,11 +9,12 @@ API v1 路由聚合
 2. 统一添加 /api/v1 前缀
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
 from api import locked_stocks
 from api.v1.endpoints import (
     acceptance,
+    accumulation_monitor,
     agent,
     alerts,
     alphasift,
@@ -26,6 +27,7 @@ from api.v1.endpoints import (
     decision_signals,
     dragon_catch,
     evaluation_metrics,
+    global_strategy,
     health,
     history,
     internal_stock_members,
@@ -59,7 +61,6 @@ from api.v1.endpoints import (
     reconciliation,
     risk,
     robot,
-    sanctum,
     screening,
     short_term_review,
     sim,
@@ -81,7 +82,6 @@ from api.v1.endpoints import (
     weight_trend_logs,
     youzi,
 )
-from src.services.sanctum_service import _require_sanctum_enabled as _sanctum_gate
 
 # 创建 v1 版本主路由。
 # /api/v1 前缀在 api.app 挂载，避免新版 FastAPI 误判子路由 "" 为 empty path。
@@ -268,6 +268,11 @@ router.include_router(
     tags=["Capital Accumulation"],
 )
 router.include_router(
+    accumulation_monitor.router,
+    prefix="/accumulation-monitor",
+    tags=["Accumulation Monitor"],
+)
+router.include_router(
     tracked_prediction.router, prefix="/predictions/track", tags=["prediction"]
 )
 
@@ -341,6 +346,12 @@ router.include_router(
     alerts.router,
     prefix="/alerts",
     tags=["Alerts"]
+)
+
+router.include_router(
+    global_strategy.router,
+    prefix="/global-strategy",
+    tags=["GlobalStrategy"]
 )
 
 router.include_router(
@@ -455,13 +466,3 @@ router.include_router(
     tags=["Prompts"],
 )
 
-# ---------------------------------------------------------------
-# 静研堂 (Sanctum) —— 空间预约 / 投研工作台 / 在线交流统一模块
-# ---------------------------------------------------------------
-# 通过 SANCTUM_ENABLED 统一门控：关闭时所有 /sanctum/* 返回 503
-router.include_router(
-    sanctum.router,
-    prefix="/sanctum",
-    tags=["Sanctum"],
-    dependencies=[Depends(_sanctum_gate)],
-)

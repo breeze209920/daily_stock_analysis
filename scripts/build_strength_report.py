@@ -43,9 +43,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.services.kronos import range_probability as rp  # noqa: E402
-from src.services.quant import industry_map  # noqa: E402
+from src.services.quant import (
+    industry_map,  # noqa: E402
+    strength_config,  # noqa: E402
+)
 from src.services.quant import relative_strength as rs  # noqa: E402
-from src.services.quant import strength_config  # noqa: E402
 
 DEFAULT_OUT_DIR = ROOT / "reports"
 SWEEP_LEVELS = (0.60, 0.70, 0.80, 0.90)
@@ -303,7 +305,7 @@ def strength_bias(items: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     industries: Dict[str, Dict[str, Any]] = {}
     demoted_total = 0
     mapped = 0
-    for code, item in items.items():
+    for _code, item in items.items():
         global_band = str(item.get("rel_strength_band") or "")
         if global_band:
             global_bands[global_band] = global_bands.get(global_band, 0) + 1

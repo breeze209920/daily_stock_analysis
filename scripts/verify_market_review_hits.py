@@ -25,9 +25,9 @@ import argparse
 import json
 import logging
 import re
+import sys
 from datetime import date
 from pathlib import Path
-import sys
 from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent

@@ -111,7 +111,7 @@ export const ServerFilesPage: React.FC<{ embedded?: boolean }> = ({ embedded = f
             <Hash className="w-3.5 h-3.5" /> MD5
           </label>
           {!path && (
-            <span className="text-[10px] text-muted-text/70">{uiText('auto.pages.339')}</span>
+            <span className="text-caption text-muted-text/70">{uiText('auto.pages.339')}</span>
           )}
         </div>
       </div>
@@ -159,7 +159,7 @@ export const ServerFilesPage: React.FC<{ embedded?: boolean }> = ({ embedded = f
                   <td className="px-3 py-2 text-xs text-muted-text font-mono">{formatSize(entry.size)}</td>
                   <td className="px-3 py-2 text-xs text-muted-text">{formatTime(entry.mtime)}</td>
                   {showHash && (
-                    <td className="px-3 py-2 text-[11px] text-muted-text font-mono">{entry.md5 ?? '—'}</td>
+                    <td className="px-3 py-2 text-labelToken text-muted-text font-mono">{entry.md5 ?? '—'}</td>
                   )}
                 </tr>
               ))}

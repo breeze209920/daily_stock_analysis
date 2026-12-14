@@ -18,10 +18,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
-import json
 import time
 from collections import deque
 from datetime import datetime

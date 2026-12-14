@@ -27,6 +27,7 @@ import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.services.industry_flow_enrichment import enrich_industry_nodes
 from src.services.industry_heatmap_service import (
     DEFAULT_WAREHOUSE_PATH,
     _load_industry_map,
@@ -35,7 +36,6 @@ from src.services.industry_hierarchy_service import (
     aggregate_hierarchy,
     load_hierarchy,
 )
-from src.services.industry_flow_enrichment import enrich_industry_nodes
 from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)

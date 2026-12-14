@@ -3,7 +3,6 @@ import {
   Suspense,
   type ComponentProps,
   type ComponentType,
-  type ReactNode,
 } from 'react';
 import { uiText } from '../../i18n/translate';
 
@@ -59,6 +58,11 @@ export const FourPriceRankPanel = lazyHomePanel(() =>
 export const TradingMonitorPanel = lazyHomePanel(() =>
   import('../../components/dashboard/TradingMonitorPanel').then((m) => ({
     default: m.TradingMonitorPanel,
+  })), { minHeight: 240 });
+
+export const AccumMonitorPanel = lazyHomePanel(() =>
+  import('../../components/dashboard/AccumMonitorPanel').then((m) => ({
+    default: m.AccumMonitorPanel,
   })), { minHeight: 240 });
 
 export const AllGoodZhuangPanel = lazyHomePanel(() =>
@@ -219,8 +223,3 @@ export const ReportSummary = lazyHomePanel(() =>
     default: m.ReportSummary,
   })), { minHeight: 320 });
 
-export const HomeOverlayBoundary: React.FC<{ children: ReactNode }> = ({ children }) => (
-  <Suspense fallback={<HomePanelSkeleton minHeight={240} />}>
-    {children}
-  </Suspense>
-);

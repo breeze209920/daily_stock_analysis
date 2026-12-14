@@ -223,7 +223,7 @@ class EngineSignalService:
             timeout=BATCH_TIMEOUT_SECONDS + 5,
         )
         # 保持原契约：返回长度与顺序逐条对齐入参（含重复代码）。
-        by_code = dict(zip(unique_codes, computed))
+        by_code = dict(zip(unique_codes, computed, strict=False))
         return [by_code.get(str(c).strip()) or self._empty_item(c, "计算失败") for c in codes]
 
     def _compute_signals(self, codes: List[str]) -> List[Dict[str, Any]]:

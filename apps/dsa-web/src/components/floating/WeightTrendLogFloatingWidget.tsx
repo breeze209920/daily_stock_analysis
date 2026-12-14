@@ -153,11 +153,11 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
               <div>
                 <h3 className="font-bold text-sm text-foreground flex items-center gap-1.5">
                   <span>{uiText('auto.components.1393')}</span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary font-normal">
+                  <span className="text-caption px-1.5 py-0.2 rounded-full bg-primary/10 text-primary font-normal">
                     {uiText('auto.components.1394')}
                   </span>
                 </h3>
-                <span className="text-[10px] text-muted-text">
+                <span className="text-caption text-muted-text">
                   {uiText('auto.components.1395')}
                 </span>
               </div>
@@ -269,7 +269,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                       key={tr}
                       type="button"
                       onClick={() => setSelectedTimeRange(tr)}
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                      className={`px-2 py-0.5 rounded-md text-labelToken font-medium transition-colors ${
                         selectedTimeRange === tr
                           ? 'bg-primary text-primary-foreground shadow-xs'
                           : 'text-secondary-text hover:text-foreground'
@@ -293,7 +293,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                   <option value="002230">{uiText('auto.components.1410')}</option>
                 </select>
 
-                <label className="flex items-center gap-1 cursor-pointer select-none text-[11px] text-secondary-text hover:text-foreground">
+                <label className="flex items-center gap-1 cursor-pointer select-none text-labelToken text-secondary-text hover:text-foreground">
                   <input
                     type="checkbox"
                     checked={onlyAlerts}
@@ -311,7 +311,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                     key={tab.key}
                     type="button"
                     onClick={() => setSelectedDimension(tab.key)}
-                    className={`px-2 py-1 rounded-lg text-[10.5px] font-medium shrink-0 flex items-center gap-1 transition-colors ${
+                    className={`px-2 py-1 rounded-lg text-captionHalfToken font-medium shrink-0 flex items-center gap-1 transition-colors ${
                       selectedDimension === tab.key
                         ? 'bg-primary/15 text-primary border border-primary/30 font-bold'
                         : 'bg-card/70 text-secondary-text border border-border/40 hover:text-foreground'
@@ -326,12 +326,12 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
 
             {/* ── 时序权重迭代日志列表 ── */}
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-secondary-text text-[11px]">
+              <div className="flex items-center justify-between text-secondary-text text-labelToken">
                 <span className="font-semibold flex items-center gap-1">
                   <Clock className="w-3 h-3 text-primary" />
                   <span>{uiText('auto.components.1412')}{logs.length} {uiText('auto.components.1413')}</span>
                 </span>
-                <span className="text-[10px] text-muted-text">
+                <span className="text-caption text-muted-text">
                   {uiText('auto.components.1414')} {data?.evaluated_at?.split(' ')[1] || uiText('auto.components.1415')}
                 </span>
               </div>
@@ -346,34 +346,34 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold text-foreground text-xs">{log.stock_name}</span>
-                      <span className="text-[10px] text-muted-text">({log.stock_code})</span>
+                      <span className="text-caption text-muted-text">({log.stock_code})</span>
                       {log.is_holding && (
-                        <span className="px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-500 text-[9.5px] font-bold border border-amber-500/20">
+                        <span className="px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-500 text-microHalfToken font-bold border border-amber-500/20">
                           {uiText('auto.components.1197')}
                         </span>
                       )}
                     </div>
-                    <span className="text-[10px] text-muted-text font-mono">{log.time_label}</span>
+                    <span className="text-caption text-muted-text font-mono">{log.time_label}</span>
                   </div>
 
                   {/* 综合评分与变动值 */}
                   <div className="p-2 rounded-lg bg-surface/50 border border-border/30 flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-secondary-text">{uiText('auto.components.1416')}</span>
+                      <span className="text-labelToken text-secondary-text">{uiText('auto.components.1416')}</span>
                       <span className="font-bold text-sm text-foreground">{log.composite_score} {uiText('auto.components.35')}</span>
                     </div>
 
                     <div className="flex items-center gap-1">
                       {log.composite_delta > 0 ? (
-                        <span className="inline-flex items-center text-[10.5px] font-bold text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                        <span className="inline-flex items-center text-captionHalfToken font-bold text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded">
                           <ArrowUpRight className="w-3 h-3" /> +{log.composite_delta}
                         </span>
                       ) : log.composite_delta < 0 ? (
-                        <span className="inline-flex items-center text-[10.5px] font-bold text-rose-500 bg-rose-500/10 px-1.5 py-0.5 rounded">
+                        <span className="inline-flex items-center text-captionHalfToken font-bold text-rose-500 bg-rose-500/10 px-1.5 py-0.5 rounded">
                           <ArrowDownRight className="w-3 h-3" /> {log.composite_delta}
                         </span>
                       ) : (
-                        <span className="text-[10px] text-muted-text">{uiText('auto.components.1417')}</span>
+                        <span className="text-caption text-muted-text">{uiText('auto.components.1417')}</span>
                       )}
                     </div>
                   </div>
@@ -389,14 +389,14 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                           key={dim.dimension_key}
                           className="p-1.5 rounded-lg bg-surface/30 border border-border/20 space-y-0.5"
                         >
-                          <div className="flex items-center justify-between text-[10px] text-secondary-text">
+                          <div className="flex items-center justify-between text-caption text-secondary-text">
                             <span className="flex items-center gap-0.5">
                               <span>{dim.icon}</span>
                               <span className="truncate max-w-[70px]">{dim.dimension_name}</span>
                             </span>
                             <span className="font-bold text-foreground">{dim.score}</span>
                           </div>
-                          <div className="flex items-center justify-between text-[9.5px]">
+                          <div className="flex items-center justify-between text-microHalfToken">
                             <span className="text-muted-text">{uiText('auto.components.1418')}</span>
                             <span
                               className={`font-semibold ${
@@ -416,7 +416,7 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                   </div>
 
                   {/* 操作指引 */}
-                  <div className="text-[10.5px] text-secondary-text flex items-center justify-between border-t border-border/30 pt-1.5">
+                  <div className="text-captionHalfToken text-secondary-text flex items-center justify-between border-t border-border/30 pt-1.5">
                     <span className="truncate max-w-[280px]">
                       {uiText('auto.components.1419')} <strong className="text-primary">{log.action_advice}</strong>
                     </span>

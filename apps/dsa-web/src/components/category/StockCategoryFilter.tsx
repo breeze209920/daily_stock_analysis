@@ -70,7 +70,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
       return (
         <div className="p-1 text-xs text-secondary-text max-w-[200px]">
           <div className="font-semibold text-foreground">{cat.name} ({cat.code})</div>
-          <div className="text-[11px] text-muted-text mt-1">{cat.description || uiText('auto.components.72')}</div>
+          <div className="text-labelToken text-muted-text mt-1">{cat.description || uiText('auto.components.72')}</div>
         </div>
       );
     }
@@ -85,13 +85,13 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
             <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: cat.color }} />
             <span>{cat.name} {uiText('auto.components.73')}</span>
           </div>
-          <span className="text-[10px] text-muted-text">{insight.stock_count} {uiText('auto.components.74')}</span>
+          <span className="text-caption text-muted-text">{insight.stock_count} {uiText('auto.components.74')}</span>
         </div>
 
         {/* 行情涨跌指标 */}
         <div className="grid grid-cols-2 gap-2 bg-muted/20 p-1.5 rounded">
           <div>
-            <div className="text-[10px] text-muted-text">{uiText('auto.components.75')}</div>
+            <div className="text-caption text-muted-text">{uiText('auto.components.75')}</div>
             <div
               className={`text-xs font-semibold font-mono flex items-center gap-0.5 ${
                 isAvgUp ? 'text-danger' : isAvgDown ? 'text-success' : 'text-muted-text'
@@ -102,7 +102,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-text">{uiText('auto.components.76')}</div>
+            <div className="text-caption text-muted-text">{uiText('auto.components.76')}</div>
             <div className="text-xs font-medium font-mono">
               <span className="text-danger">{insight.up_count}</span>
               <span className="text-muted-text mx-0.5">/</span>
@@ -114,10 +114,10 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
         {/* 领涨强势股 */}
         {insight.strong_stocks && Array.isArray(insight.strong_stocks) && insight.strong_stocks.length > 0 && (
           <div className="space-y-1">
-            <div className="text-[10px] text-muted-text font-medium">{uiText('auto.components.77')}</div>
+            <div className="text-caption text-muted-text font-medium">{uiText('auto.components.77')}</div>
             <div className="space-y-0.5">
               {insight.strong_stocks.map((st) => (
-                <div key={st.code} className="flex items-center justify-between text-[11px]">
+                <div key={st.code} className="flex items-center justify-between text-labelToken">
                   <span className="text-foreground">{st.name}</span>
                   <span className={`font-mono font-medium ${st.change_pct >= 0 ? 'text-danger' : 'text-success'}`}>
                     {formatSignedPct(st.change_pct)}
@@ -131,10 +131,10 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
         {/* 覆盖行业：与「行业热力图（势力图）」同一份数据，逐条对上，红涨绿跌 */}
         {Array.isArray(insight.matched_industries) && insight.matched_industries.length > 0 && (
           <div className="space-y-1 border-t border-border/40 pt-1.5">
-            <div className="text-[10px] text-muted-text font-medium">{uiText('auto.components.78')}</div>
+            <div className="text-caption text-muted-text font-medium">{uiText('auto.components.78')}</div>
             <div className="space-y-0.5">
               {insight.matched_industries.map((row) => (
-                <div key={row.name} className="flex items-center justify-between text-[11px]">
+                <div key={row.name} className="flex items-center justify-between text-labelToken">
                   <span className="min-w-0 truncate text-foreground">{row.name}</span>
                   <span className={`ml-2 shrink-0 font-mono font-medium ${row.change_pct >= 0 ? 'text-danger' : 'text-success'}`}>
                     {formatSignedPct(row.change_pct)}
@@ -171,11 +171,11 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
         >
           <span className="flex min-w-0 items-center gap-1">
             <Layers className="h-3 w-3 shrink-0 opacity-80" />
-            <span className="truncate text-[10.5px] tracking-wide">{uiText('auto.components.79')}</span>
+            <span className="truncate text-captionHalfToken tracking-wide">{uiText('auto.components.79')}</span>
           </span>
           <span
             data-testid="category-momentum-all"
-            className={`truncate font-mono text-[10px] font-bold leading-none ${
+            className={`truncate font-mono text-caption font-bold leading-none ${
               selectedCategory === 'all' ? 'text-white/90' : MOMENTUM_TONE_TEXT[momentumTone(marketAvgChangePct)]
             }`}
             aria-label={marketAvgChangePct != null ? `全市场当日平均涨跌 ${formatSignedPct(marketAvgChangePct)}` : uiText('auto.components.2472')}
@@ -184,7 +184,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
           </span>
           {typeof totalCount === 'number' && (
             <span
-              className={`absolute -top-1.5 -right-1.5 text-[9px] min-w-[16px] h-[16px] px-1 flex items-center justify-center rounded-full font-bold shadow-sm border ${
+              className={`absolute -top-1.5 -right-1.5 text-microToken min-w-[16px] h-[16px] px-1 flex items-center justify-center rounded-full font-bold shadow-sm border ${
                 selectedCategory === 'all'
                   ? 'bg-white text-primary border-transparent'
                   : 'bg-primary text-primary-foreground border-primary'
@@ -227,12 +227,12 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${isSelected ? 'bg-white' : ''}`}
                   style={{ backgroundColor: isSelected ? '#ffffff' : cat.color }}
                 />
-                <span className="truncate text-[10.5px] tracking-wide">{cat.name}</span>
+                <span className="truncate text-captionHalfToken tracking-wide">{cat.name}</span>
               </span>
               {liveChangePct != null ? (
                 <span
                   data-testid={`category-momentum-${cat.code}`}
-                  className={`truncate font-mono text-[10px] font-bold leading-none ${
+                  className={`truncate font-mono text-caption font-bold leading-none ${
                     isSelected ? 'text-white/90' : MOMENTUM_TONE_TEXT[liveTone]
                   }`}
                   aria-label={`${cat.name} 当日 ${formatSignedPct(liveChangePct)}，涨 ${liveInsight?.up_count ?? 0} / 跌 ${liveInsight?.down_count ?? 0}`}
@@ -241,17 +241,17 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
                 </span>
               ) : trend ? (
                 <span
-                  className={`truncate text-[10px] leading-none ${isSelected ? 'text-white/90' : 'opacity-90'}`}
+                  className={`truncate text-caption leading-none ${isSelected ? 'text-white/90' : 'opacity-90'}`}
                   aria-label={`${trend.trend_label}：${trend.trend_reason}`}
                 >
                   {trend.trend_label}
                 </span>
               ) : (
-                <span className="truncate text-[10px] leading-none text-muted-text">—</span>
+                <span className="truncate text-caption leading-none text-muted-text">—</span>
               )}
               {count > 0 && (
                 <span
-                  className={`absolute -top-1.5 -right-1.5 text-[9px] min-w-[16px] h-[16px] px-1 flex items-center justify-center rounded-full font-bold shadow-sm border ${
+                  className={`absolute -top-1.5 -right-1.5 text-microToken min-w-[16px] h-[16px] px-1 flex items-center justify-center rounded-full font-bold shadow-sm border ${
                     isSelected 
                       ? 'bg-white border-transparent' 
                       : 'bg-primary text-primary-foreground border-primary'
@@ -287,7 +287,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
             }`}
           >
             <TagIcon className="w-3 h-3" />
-            <span className="text-[11px]">{uiText('auto.components.80')}</span>
+            <span className="text-labelToken">{uiText('auto.components.80')}</span>
             {safeSelectedSubTags.length > 0 && (
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
             )}
@@ -318,7 +318,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
       {/* 2. 二级题材概念与个性化标签过滤条：自动换行平铺全显示 */}
       {showSubTags && safeSubTags.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 py-1 px-1 bg-muted/20 rounded-lg border border-border/40 animate-fadeIn">
-          <div className="flex items-center gap-1 text-[11px] text-muted-text shrink-0 mr-1">
+          <div className="flex items-center gap-1 text-labelToken text-muted-text shrink-0 mr-1">
             <Sparkles className="w-3 h-3 text-amber-500" />
             <span>{uiText('auto.components.83')}</span>
           </div>
@@ -329,7 +329,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
                 key={tag}
                 type="button"
                 onClick={() => onToggleSubTag?.(tag)}
-                className={`text-[10px] px-2 py-0.5 rounded-full font-medium transition-all shrink-0 border ${
+                className={`text-caption px-2 py-0.5 rounded-full font-medium transition-all shrink-0 border ${
                   isSelected
                     ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
                     : 'bg-surface/80 text-secondary-text hover:text-foreground border-border/60 hover:bg-surface'

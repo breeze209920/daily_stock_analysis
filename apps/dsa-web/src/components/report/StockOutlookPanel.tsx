@@ -82,12 +82,12 @@ const DimensionBar: React.FC<{ item: OutlookDimension }> = ({ item }) => (
   >
     <div className="flex min-w-0 items-center gap-1.5 rounded-md border border-border/35 bg-background/35 px-1.5 py-1">
       <span className={`shrink-0 ${IMPACT_CLASS[item.impact]}`}>{DIMENSION_ICONS[item.key]}</span>
-      <span className="min-w-0 truncate text-[10px] font-medium text-secondary-text">{item.label}</span>
+      <span className="min-w-0 truncate text-caption font-medium text-secondary-text">{item.label}</span>
       {/* 计权与否必须看得见：面板展示 10 维，但方向分只由计权维（按可用项归一化）决定 */}
-      <span className="shrink-0 text-[9px] text-muted-text">
+      <span className="shrink-0 text-microToken text-muted-text">
         {item.counted ? `${Math.round(item.weight * 100)}%` : uiText('auto.components.1939')}
       </span>
-      <span className={`ml-auto shrink-0 font-mono text-[11px] font-bold ${IMPACT_CLASS[item.impact]}`}>
+      <span className={`ml-auto shrink-0 font-mono text-labelToken font-bold ${IMPACT_CLASS[item.impact]}`}>
         {item.score}
       </span>
       <span className="h-1 w-7 shrink-0 overflow-hidden rounded-full bg-border/40">
@@ -296,10 +296,10 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
           </span>
           <div>
             <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.1911')}</h3>
-            <p className="text-[10px] text-muted-text">{uiText('auto.components.1942')}</p>
+            <p className="text-caption text-muted-text">{uiText('auto.components.1942')}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2 text-[10px]">
+        <div className="flex items-center gap-2 text-caption">
           <span className="rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-muted-text">
             {uiText('auto.components.1943')} <span className="font-mono font-bold text-foreground">{outlook.completeness}%</span>
           </span>
@@ -308,20 +308,20 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
       </div>
 
       <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1.5 ${standardTone}`}>
-        <span className="text-[10px] font-semibold">{uiText('auto.components.1945')}</span>
+        <span className="text-caption font-semibold">{uiText('auto.components.1945')}</span>
         {standard.available ? (
           <>
-            <span className="rounded border border-current/25 px-1.5 py-px text-[10px] font-bold">
+            <span className="rounded border border-current/25 px-1.5 py-px text-caption font-bold">
               {standard.grade}
             </span>
-            <span className="text-[10px] text-muted-text">
+            <span className="text-caption text-muted-text">
               {uiText('auto.components.1946')} <span className="font-mono font-semibold text-foreground">{standard.qualityScore ?? '--'}</span>
             </span>
-            <span className="font-mono text-[10px] text-muted-text">
+            <span className="font-mono text-caption text-muted-text">
               {standard.tradeDate || '--'} → {standard.targetTradeDate || '--'}
             </span>
             {standard.strictOpportunity ? (
-              <span className="rounded-full bg-danger/10 px-1.5 py-px text-[10px] font-semibold text-danger">
+              <span className="rounded-full bg-danger/10 px-1.5 py-px text-caption font-semibold text-danger">
                 {uiText('auto.components.954')}
               </span>
             ) : (
@@ -332,19 +332,19 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
                     : uiText('auto.components.2581')
                 }
               >
-                <span className="cursor-help rounded-full bg-warning/10 px-1.5 py-px text-[10px] font-semibold text-warning">
+                <span className="cursor-help rounded-full bg-warning/10 px-1.5 py-px text-caption font-semibold text-warning">
                   {uiText('auto.components.1947')}{standard.hardFilterReasons.length > 0 ? ` (${standard.hardFilterReasons.length})` : ''}
                 </span>
               </Tooltip>
             )}
           </>
         ) : (
-          <span className="text-[10px] text-muted-text">
+          <span className="text-caption text-muted-text">
             {isMarketQuantLoading ? uiText('auto.components.1948') : uiText('auto.components.1949')}
           </span>
         )}
         {standard.available && !standard.strictOpportunity ? (
-          <span className="ml-auto text-[9px] text-muted-text">
+          <span className="ml-auto text-microToken text-muted-text">
             {uiText('auto.components.1950')}{lowCoverage ? ` · 覆盖 ${outlook.completeness}%` : ''}
           </span>
         ) : null}
@@ -354,7 +354,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
             <span className="text-caption font-semibold text-secondary-text">{uiText('auto.components.1951')}</span>
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-caption font-semibold text-primary">
               {outlook.shortTerm.entryStatus}
             </span>
           </div>
@@ -370,7 +370,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
               style={{ width: `${outlook.shortTerm.successProbability}%` }}
             />
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
+          <div className="mt-3 grid grid-cols-2 gap-2 text-caption">
             <div className="rounded-lg bg-background/45 p-2">
               <div className="text-muted-text">{uiText('auto.components.1953')}</div>
               <div className={`mt-0.5 font-mono text-sm font-bold ${outlook.shortTerm.expectedReturnPct >= 0 ? 'text-danger' : 'text-success'}`}>
@@ -382,7 +382,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
               <div className="mt-0.5 text-xs font-semibold text-foreground">{outlook.shortTerm.holdingPeriod}</div>
             </div>
           </div>
-          <div className="mt-3 space-y-1.5 text-[10px]">
+          <div className="mt-3 space-y-1.5 text-caption">
             <div className="flex justify-between gap-2">
               <span className="text-muted-text">{uiText('auto.components.1955')}</span>
               <span className="font-mono text-foreground">
@@ -398,7 +398,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
               <span className="font-mono font-semibold text-success">{outlook.shortTerm.stopLoss?.toFixed(2) ?? '--'}</span>
             </div>
           </div>
-          <div className="mt-3 border-t border-border/30 pt-2 text-[10px] leading-snug text-muted-text">
+          <div className="mt-3 border-t border-border/30 pt-2 text-caption leading-snug text-muted-text">
             {outlook.shortTerm.reasons.join(' · ')}
           </div>
         </div>
@@ -406,7 +406,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
             <span className="text-caption font-semibold text-secondary-text">{uiText('auto.components.1958')}</span>
-            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">
+            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-caption font-semibold text-warning">
               {outlook.longTerm.trend}
             </span>
           </div>
@@ -416,7 +416,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
             </span>
             <span className="pb-0.5 text-xs text-muted-text">{uiText('auto.components.1959')}</span>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
+          <div className="mt-3 grid grid-cols-2 gap-2 text-caption">
             <div className="rounded-lg bg-background/45 p-2">
               <div className="text-muted-text">{uiText('auto.components.1960')}</div>
               <div className="mt-0.5 font-mono text-sm font-bold text-primary">{outlook.longTerm.targetPrice?.toFixed(2) ?? '--'}</div>
@@ -426,7 +426,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
               <div className="mt-0.5 font-mono text-sm font-bold text-foreground">{outlook.longTerm.confidence}%</div>
             </div>
           </div>
-          <div className="mt-3 space-y-1.5 text-[10px]">
+          <div className="mt-3 space-y-1.5 text-caption">
             <div className="flex justify-between gap-2">
               <span className="text-muted-text">{uiText('auto.components.1962')}</span>
               <span className="font-mono text-foreground">{outlook.longTerm.score}/100</span>
@@ -440,7 +440,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
               <span className="text-foreground">{outlook.longTerm.horizon}</span>
             </div>
           </div>
-          <div className="mt-3 border-t border-border/30 pt-2 text-[10px] leading-snug text-muted-text">
+          <div className="mt-3 border-t border-border/30 pt-2 text-caption leading-snug text-muted-text">
             {outlook.longTerm.reasons.join(' · ')}
           </div>
         </div>
@@ -448,17 +448,17 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
             <span className="text-caption font-semibold text-secondary-text">{uiText('auto.components.1965')}</span>
-            <span className="text-[10px] text-muted-text">{uiText('auto.components.1966')}</span>
+            <span className="text-caption text-muted-text">{uiText('auto.components.1966')}</span>
           </div>
           <ProjectionChart outlook={outlook} />
           {outlook.dataWarnings.length > 0 ? (
             <Tooltip content={outlook.dataWarnings.join('；')} className="w-full">
-              <div className="line-clamp-2 text-left text-[10px] leading-snug text-muted-text">
+              <div className="line-clamp-2 text-left text-caption leading-snug text-muted-text">
                 {uiText('auto.components.1967')}{outlook.dataWarnings.join('、')}
               </div>
             </Tooltip>
           ) : (
-            <div className="text-[10px] text-success">{uiText('auto.components.1968')}</div>
+            <div className="text-caption text-success">{uiText('auto.components.1968')}</div>
           )}
         </div>
       </div>
@@ -469,9 +469,9 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
           <span className="text-xs font-semibold text-foreground">{uiText('auto.components.1969')}</span>
           {/* 口径写清楚：方向分 = 计权维度按"有数据的那些"归一化；波动/成交额/估值只作风险与质量标签 */}
           <Tooltip content={uiText('auto.components.1970')}>
-            <span className="cursor-help text-[10px] text-muted-text">{uiText('auto.components.220')}</span>
+            <span className="cursor-help text-caption text-muted-text">{uiText('auto.components.220')}</span>
           </Tooltip>
-          <span className="ml-auto shrink-0 rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-[10px] text-muted-text">
+          <span className="ml-auto shrink-0 rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-caption text-muted-text">
             {outlook.usableDimensionCount}/{outlook.countedDimensionCount} {uiText('auto.components.1971')} {outlook.directionCoverage}%
           </span>
         </div>

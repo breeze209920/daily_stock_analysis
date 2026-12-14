@@ -288,7 +288,7 @@ const MarketForceContextDetails: React.FC<{
                 data-testid="market-force-pe-ttm"
                 className="flex flex-col justify-center leading-none"
               >
-                <span className="text-[9px] text-muted-text">{uiText('auto.components.2659')}</span>
+                <span className="text-microToken text-muted-text">{uiText('auto.components.2659')}</span>
                 <span className="mt-0.5 font-mono text-xs font-bold tabular-nums text-foreground">
                   {peTtmLabel}
                 </span>
@@ -307,13 +307,13 @@ const MarketForceContextDetails: React.FC<{
               </div>
             ))}
           </div>
-          <div className="flex items-center gap-1.5 border-t border-border/35 px-2.5 py-1 text-[9px] text-muted-text">
+          <div className="flex items-center gap-1.5 border-t border-border/35 px-2.5 py-1 text-microToken text-muted-text">
             <Loader2 className="h-3 w-3 animate-spin" />
             {uiText('auto.components.868')}
           </div>
         </>
       ) : error || !snapshot ? (
-        <div className="border-t border-border/35 px-2.5 py-2 text-[10px] text-muted-text">
+        <div className="border-t border-border/35 px-2.5 py-2 text-caption text-muted-text">
           {uiText('auto.components.869')}
         </div>
       ) : (
@@ -322,20 +322,20 @@ const MarketForceContextDetails: React.FC<{
             {rows.map((row) => (
               <div key={row.key} className="min-w-0 bg-background/20 px-2 py-1.5">
                 <div className="flex items-center justify-between gap-1.5">
-                  <span className="truncate text-[9px] text-muted-text">{row.label}</span>
+                  <span className="truncate text-microToken text-muted-text">{row.label}</span>
                   <span
-                    className={`font-mono text-[11px] font-bold tabular-nums ${
+                    className={`font-mono text-labelToken font-bold tabular-nums ${
                       row.tone === 'neutral' ? 'text-foreground' : toneClass(row.raw)
                     }`}
                   >{row.value}</span>
                 </div>
-                <div className="mt-0.5 truncate text-[9px] text-muted-text">{row.detail}</div>
+                <div className="mt-0.5 truncate text-microToken text-muted-text">{row.detail}</div>
               </div>
             ))}
           </div>
           <div
             data-testid="market-force-context-meta"
-            className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/35 px-2.5 py-1 text-[9px] leading-4"
+            className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/35 px-2.5 py-1 text-microToken leading-4"
           >
             <span className="shrink-0 font-semibold text-foreground">{uiText('auto.components.870')}</span>
             <span className="shrink-0">{relativeStrength != null && relativeStrength < 0 ? uiText('auto.components.871') : uiText('auto.components.872')}</span>

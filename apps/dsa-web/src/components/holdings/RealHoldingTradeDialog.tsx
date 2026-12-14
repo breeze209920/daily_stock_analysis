@@ -1,3 +1,4 @@
+import { formatLocalToday } from '../../utils/format';
 import { useEffect, useState } from 'react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
@@ -19,12 +20,6 @@ export interface RealHoldingTradeDialogProps {
   onDone: () => void;
 }
 
-function todayStr(): string {
-  const d = new Date();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
-}
 
 function toPositiveNumber(value: string): number {
   const n = Number(value);
@@ -55,7 +50,7 @@ export function RealHoldingTradeDialog({
   const title = mode === 'close' ? '平仓' : mode === 'add' ? '增仓' : mode === 't0' ? '做T' : '新增持仓';
 
   const [symbol, setSymbol] = useState('');
-  const [tradeDate, setTradeDate] = useState(todayStr());
+  const [tradeDate, setTradeDate] = useState(formatLocalToday());
   const [quantity, setQuantity] = useState('');
   const [price, setPrice] = useState('');
   const [buyPrice, setBuyPrice] = useState('');
@@ -69,7 +64,7 @@ export function RealHoldingTradeDialog({
     if (!open) return;
     setError(null);
     setBusy(false);
-    setTradeDate(todayStr());
+    setTradeDate(formatLocalToday());
     const fallback = holding?.price ?? holding?.avgCost ?? 0;
     setSymbol(mode === 'new' ? '' : holding?.portfolioSymbol ?? holding?.code ?? '');
     setQuantity(mode === 'close' && holding ? String(holding.availableQuantity) : '');
@@ -230,11 +225,11 @@ export function RealHoldingTradeDialog({
         </div>
         <Input label="备注（可选）" value={note} onChange={(e) => setNote(e.target.value)} placeholder={`${title}登记`} />
         {holding ? (
-          <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] leading-5 text-muted-text">
+          <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-labelToken leading-5 text-muted-text">
             当前持仓 {holding.quantity} 股 · 成本 {holding.avgCost.toFixed(3)} · 现价 {holding.price.toFixed(3)} · 可用 {holding.availableQuantity} 股
           </div>
         ) : null}
-        {error ? <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div> : null}
+        {error ? <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xsToken text-danger">{error}</div> : null}
       </div>
     </Modal>
   );

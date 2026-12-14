@@ -68,9 +68,7 @@ const zh = {
   'layout.nav.tools': '工具',
   'layout.navSection.market': '行情分析',
   'layout.navSection.trading': '持仓与交易',
-  'layout.navSection.sanctum': '禅静室',
   'layout.navSection.system': '系统',
-  'layout.nav.sanctum': '禅静室',
   'layout.navSearch.placeholder': '搜索页面 / 功能',
   'layout.navSearch.empty': '没有匹配的页面',
   'layout.backToTop': '回到顶部',
@@ -1082,8 +1080,8 @@ const zh = {
   'uiText.versionUnknownOperator': '未知操作人',
 
   // ── 首页 · 四价强弱榜覆盖说明 ──
-  'dashboard.fourPrice.scopeFull': '全市场口径：全市场 {universe} 只，本榜合并台账与全量预测后覆盖 {count} 只（{pct}%），台账行优先。「综合强度」= 开→收 / 低→收（预LC）/ 前收→收三条口径各自的全量百分位（0~100）等权平均，默认展示，行内并列展示「低→收」原始涨幅（不参与排序）；单看某一口径时行内也带综合分与三口径分位，名次在同一份全量样本上归一后可直接横向对照。',
-  'dashboard.fourPrice.scopePartial': '全市场口径未就绪：当前只聚合台账里 {count} 只已有预测记录的标的（全量预测文件缺失或未覆盖该目标日），不代表 A 股全量个股。「综合强度」仍按三口径全量百分位等权平均排序，单口径榜行内也标综合分；但样本未覆盖全市场时，名次只在这批标的内部可比，不宜外推。',
+  'dashboard.fourPrice.scopeFull': '全市场口径：全市场 {universe} 只，本榜合并台账与全量预测后覆盖 {count} 只（{pct}%），台账行优先。预测来源口径只有一个（FORECAST_ENGINE_MODE 单选严格，选中口径不可用直接报缺失、不静默降级），榜内四种「口径」只是同一份全量样本上的排序依据：默认「综合强度」= 开→收 / 低→收（预LC）/ 前收→收三条涨幅各自的全量百分位（0~100）等权平均，行内并列展示「低→收」原始涨幅（不参与排序）；切到任一单条排序依据时，行内仍带综合分与三条百分位，名次都在同一份全量样本上归一后可直接横向对照。',
+  'dashboard.fourPrice.scopePartial': '全市场口径未就绪：当前只聚合台账里 {count} 只已有预测记录的标的（全量预测文件缺失或未覆盖该目标日），不代表 A 股全量个股。预测来源口径仍只有一个，四种排序依据都基于这批样本：默认「综合强度」按三条涨幅的全量百分位等权平均排序，切到单条依据时行内也标综合分；但样本未覆盖全市场时，名次只在这批标的内部可比，不宜外推。',
   'dashboard.fourPrice.scopeFallback': '目标日 {date} 不是台账最新日 {latest}：{latest} 目前只有 {samples} 只可用样本，未达到全市场覆盖门槛（需 ≥ {threshold} 只，约全市场的 90%，当前进度约 {progress}%）。通常是该批次还没跑满——次日全市场任务未完成、或当天行情尚未入库；已改用最近一个达到门槛的批次 {date} 出榜，{latest} 补齐后会自动切回。',
 
   // ── 首页推理中枢 · 交易五律滚动字幕 ──
@@ -1171,9 +1169,7 @@ const en: Record<keyof typeof zh, string> = {
   'layout.nav.tools': 'Tools',
   'layout.navSection.market': 'Market',
   'layout.navSection.trading': 'Positions & Trading',
-  'layout.navSection.sanctum': 'Zen Sanctum',
   'layout.navSection.system': 'System',
-  'layout.nav.sanctum': 'Zen Sanctum',
   'layout.navSearch.placeholder': 'Search pages / features',
   'layout.navSearch.empty': 'No matching page',
   'layout.backToTop': 'Back to top',
@@ -2181,8 +2177,8 @@ const en: Record<keyof typeof zh, string> = {
   'uiText.versionLoadFailed': 'Failed to load version history',
   'uiText.versionUnknownOperator': 'Unknown operator',
 
-  'dashboard.fourPrice.scopeFull': 'Full-market basis: {count} of {universe} symbols covered ({pct}%) after merging the ledger with the full-market forecast file (ledger rows win). Composite strength is the equal-weight average of each symbol\'s full-sample percentile (0–100) across open→close, low→close (predLC) and prev-close→close, and is the default view. Single-basis rows still carry the composite score and all three percentiles, so ranks are comparable within the same full-market sample.',
-  'dashboard.fourPrice.scopePartial': 'Full-market basis not ready: this list only aggregates {count} symbols with forecast records in the ledger (the full-market forecast file is missing or does not cover this target date), so it is not the full A-share universe. Composite strength still ranks by the equal-weight average of the three full-sample percentiles and single-basis rows show the composite score, but ranks are only comparable within this partial sample and should not be extrapolated.',
+  'dashboard.fourPrice.scopeFull': 'Full-market scope: {count} of {universe} symbols covered ({pct}%) after merging the ledger with the full-market forecast file (ledger rows win). There is only one forecast source (FORECAST_ENGINE_MODE is a strict single choice: an unavailable engine is reported as missing, never silently swapped), so the four "modes" here are ranking keys over the same full sample. Default "Composite strength" is the equal-weight average of each symbol\'s full-sample percentile (0–100) across open→close, low→close (predLC) and prev-close→close; rows also show the raw low→close gain for reference (not used for ranking). Switching to any single ranking key keeps the composite score and all three percentiles in the row, so ranks stay comparable on the same full sample.',
+  'dashboard.fourPrice.scopePartial': 'Full-market scope not ready: this list only aggregates {count} symbols with forecast records in the ledger (the full-market forecast file is missing or does not cover this target date), so it is not the full A-share universe. The forecast source is still a single strict choice and all four ranking keys use this same sample: Composite strength ranks by the equal-weight average of the three full-sample percentiles, and single-key rows still show the composite score. With an incomplete universe, ranks are only comparable within this partial sample and should not be extrapolated.',
   'dashboard.fourPrice.scopeFallback': 'Target date {date} is not the latest ledger date {latest}: {latest} currently has only {samples} usable samples, below the full-market threshold (≥ {threshold}, about 90% of the universe, roughly {progress}% complete). This usually means the batch has not finished — the next-day full-market job is still running or the day’s quotes are not ingested yet. The most recent qualifying batch ({date}) is used instead; it will switch back to {latest} once that batch is complete.',
 
   'dashboard.insight.label': 'Five rules',

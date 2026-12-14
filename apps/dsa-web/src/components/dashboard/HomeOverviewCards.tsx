@@ -138,18 +138,18 @@ const OverviewCard: React.FC<OverviewCardProps> = ({
       >
         {/* 标题、取值、按需取数动作压在同一行：这四个指标各只有一个数字，
             原先「标题行 + 大字数值 + 副行」三行卡片（桌面 131px / 移动端两行 262px）纯属浪费纵向空间。 */}
-        <span className="flex min-w-0 items-center gap-1 text-[10px] leading-none text-muted-text">
+        <span className="flex min-w-0 items-center gap-1 text-caption leading-none text-muted-text">
           <span className="truncate">{title}</span>
           <ArrowRight className="h-3 w-3 shrink-0 text-muted-text transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
           {actionLabel && onAction ? (
-            <span className="ml-auto shrink-0 rounded border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-semibold leading-none text-primary">
+            <span className="ml-auto shrink-0 rounded border border-primary/30 bg-primary/10 px-1 py-px text-microToken font-semibold leading-none text-primary">
               {busy ? uiText('auto.components.776') : actionLabel}
             </span>
           ) : null}
         </span>
         <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{primary}</span>
-          {secondary ? <span className="min-w-0 truncate text-[10px] text-muted-text">{secondary}</span> : null}
+          {secondary ? <span className="min-w-0 truncate text-caption text-muted-text">{secondary}</span> : null}
           {extra}
         </span>
       </button>

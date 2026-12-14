@@ -118,8 +118,8 @@ describe('useHoldingsOverview', () => {
       pageSize: 100,
     });
     quotesRef.current = new Map([
-      ['600519', { stockCode: '600519', price: 11.2, prevClose: 11, changePct: 1.82 }],
-      ['00700', { stockCode: '00700', price: 290, prevClose: 300, changePct: -3.33 }],
+      ['600519', { stockCode: '600519', price: 11.2, prevClose: 11, changePct: 1.82, isTrading: true, updatedAt: '' }],
+      ['00700', { stockCode: '00700', price: 290, prevClose: 300, changePct: -3.33, isTrading: true, updatedAt: '' }],
     ]);
 
     const { result } = renderHook(() => useHoldingsOverview(7), { wrapper });
@@ -233,8 +233,8 @@ describe('useHoldingsOverview', () => {
       ],
     });
     quotesRef.current = new Map([
-      ['600519', { stockCode: '600519', price: 11, prevClose: 10.8, changePct: 1.85 }],
-      ['300750', { stockCode: '300750', price: 190, prevClose: 200, changePct: -5 }],
+      ['600519', { stockCode: '600519', price: 11, prevClose: 10.8, changePct: 1.85, isTrading: true, updatedAt: '' }],
+      ['300750', { stockCode: '300750', price: 190, prevClose: 200, changePct: -5, isTrading: true, updatedAt: '' }],
     ]);
 
     const { result } = renderHook(() => useHoldingsOverview(7), { wrapper });

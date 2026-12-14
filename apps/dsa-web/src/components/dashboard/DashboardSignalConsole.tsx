@@ -26,14 +26,14 @@ export const DashboardSignalConsole: React.FC = () => {
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/45 bg-background/25 px-2.5 py-1.5">
         <Radio className="h-3.5 w-3.5 text-primary" />
         <span className="text-xs font-semibold text-foreground">{uiText('auto.components.615')}</span>
-        <span className="font-mono text-[11px] text-muted-text">
+        <span className="font-mono text-labelToken text-muted-text">
           {isLoading ? uiText('auto.components.616') : `${data?.total ?? items.length} 条`}
         </span>
         {isLoading ? <Loader2 className="h-3 w-3 animate-spin text-muted-text" /> : null}
         <button
           type="button"
           onClick={() => navigate('/decision-signals')}
-          className="ml-auto flex items-center gap-1 rounded-md border border-border/50 px-2 py-0.5 text-[10px] text-muted-text transition-colors hover:border-primary/40 hover:text-primary"
+          className="ml-auto flex items-center gap-1 rounded-md border border-border/50 px-2 py-0.5 text-caption text-muted-text transition-colors hover:border-primary/40 hover:text-primary"
         >
           {uiText('auto.components.617')}
           <ArrowRight className="h-3 w-3" />

@@ -266,7 +266,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           <span className="text-sm font-extrabold tracking-wide text-foreground">
             {uiText('auto.components.244')}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-violet-500">
+          <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-caption font-bold leading-none text-violet-500">
             <span className="h-1 w-1 rounded-full bg-violet-500" />
             {uiText('auto.components.110')}
           </span>
@@ -279,7 +279,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             </span>
           ) : null}
         </div>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-text">
           <span>
             {uiText('auto.components.245')} <span className="font-mono font-semibold text-foreground/90">{dataDateText}</span>
           </span>
@@ -293,16 +293,16 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         {hasTodayQuote ? (
           <div data-testid="kronos-today-prediction" className="mt-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
+              <span className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-microToken font-bold text-primary">
                 {uiText('auto.components.247')}
               </span>
-              <span className="text-[10px] text-muted-text">{uiText('auto.components.248')}</span>
+              <span className="text-caption text-muted-text">{uiText('auto.components.248')}</span>
               {todayPredictionLabel ? (
-                <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-medium text-violet-500">
+                <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-microToken font-medium text-violet-500">
                   {todayPredictionLabel}
                 </span>
               ) : null}
-              <span className="text-[9px] text-muted-text/70">
+              <span className="text-microToken text-muted-text/70">
                 {uiText('auto.components.249')}
               </span>
             </div>
@@ -311,13 +311,13 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 const tone = directionTone(row.value ?? undefined, todayOpen ?? undefined);
                 return (
                   <div key={row.label} className="min-w-0 rounded-lg border border-border/40 bg-card/60 px-2 py-1.5">
-                    <div className="text-[10px] font-bold tracking-wider text-muted-text">{row.label}</div>
+                    <div className="text-caption font-bold tracking-wider text-muted-text">{row.label}</div>
                     <div className={`mt-0.5 font-mono text-xl font-extrabold leading-none tabular-nums ${directionClass[tone]}`}>
                       {formatPrice(row.value ?? undefined)}
                     </div>
                     <div
                       data-testid={`kronos-today-${row.label}-pct`}
-                      className={`mt-1 font-mono text-[11px] font-bold tabular-nums ${directionClass[tone]}`}
+                      className={`mt-1 font-mono text-labelToken font-bold tabular-nums ${directionClass[tone]}`}
                     >
                       {formatPctBetween(row.value, todayOpen)}
                     </div>
@@ -327,7 +327,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             </div>
             <div
               data-testid="kronos-next-day-blocked"
-              className="mt-2 rounded-md border border-border/50 bg-background/50 px-2 py-1.5 text-[10px] leading-snug text-muted-text"
+              className="mt-2 rounded-md border border-border/50 bg-background/50 px-2 py-1.5 text-caption leading-snug text-muted-text"
             >
               {uiText('auto.components.250')}
               <span className="font-bold text-foreground">{uiText('auto.components.251')}</span>
@@ -337,12 +337,12 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         ) : (
           <div
             data-testid="kronos-next-day-blocked"
-            className="mt-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2.5 text-[11px] leading-snug text-muted-text"
+            className="mt-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2.5 text-labelToken leading-snug text-muted-text"
           >
             {uiText('auto.components.253')}
             <span className="font-bold text-foreground">{uiText('auto.components.254')}</span>
             {uiText('auto.components.255')}
-            <span className="mt-1 block text-[10px] text-muted-text/80">
+            <span className="mt-1 block text-caption text-muted-text/80">
               {uiText('auto.components.256')}
             </span>
           </div>
@@ -428,7 +428,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           <span className="text-sm font-extrabold tracking-wide text-foreground">
             {uiText('auto.components.244')}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-violet-500">
+          <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-caption font-bold leading-none text-violet-500">
             <span className="h-1 w-1 rounded-full bg-violet-500" />
             {uiText('auto.components.110')}
           </span>
@@ -436,13 +436,13 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             “{predictionDateText}”
           </span>
         </div>
-        <div className="flex items-center gap-1.5 text-[10px] text-muted-text">
+        <div className="flex items-center gap-1.5 text-caption text-muted-text">
           {summary && detailItems.length > 0 ? (
             <button
               type="button"
               onClick={() => setShowDetails((v) => !v)}
               aria-expanded={showDetails}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-caption font-bold transition-colors ${
                 showDetails
                   ? 'border-violet-500/30 bg-violet-500/15 text-violet-500'
                   : 'border-border/50 bg-background/60 text-muted-text hover:text-foreground hover:border-border'
@@ -454,7 +454,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           ) : null}
         </div>
       </div>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-text">
         <span>
           {uiText('auto.components.245')} <span className="font-mono font-semibold text-foreground/90">{dataDateText}</span>
         </span>
@@ -474,7 +474,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
       {intradayDegraded ? (
         <div
           data-testid="kronos-intraday-degraded-hint"
-          className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-500"
+          className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-caption leading-snug text-amber-500"
         >
           {uiText('auto.components.258')}
           <span className="font-mono font-bold">{dataDateText}</span>
@@ -485,12 +485,12 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
       {hasQuote ? (
         <>
           <div className="mt-2 flex items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
+            <span className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-microToken font-bold text-primary">
               {uiText('auto.components.260')}
             </span>
-            <span className="text-[10px] text-muted-text">{uiText('auto.components.248')}</span>
+            <span className="text-caption text-muted-text">{uiText('auto.components.248')}</span>
             {sourceBadge ? (
-              <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-medium text-violet-500">
+              <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-microToken font-medium text-violet-500">
                 {sourceBadge}
               </span>
             ) : null}
@@ -498,13 +498,13 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               <Tooltip content={ohlcIssueText || uiText('auto.components.2638')}>
                 <span
                   data-testid="kronos-ohlc-warning"
-                  className="cursor-help rounded border border-amber-500/30 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500"
+                  className="cursor-help rounded border border-amber-500/30 bg-amber-500/10 px-1 py-px text-microToken font-bold text-amber-500"
                 >
                   {uiText('auto.components.2639')}
                 </span>
               </Tooltip>
             ) : null}
-            <span className="text-[9px] text-muted-text/70">
+            <span className="text-microToken text-muted-text/70">
               {uiText('auto.components.261')}
             </span>
           </div>
@@ -519,7 +519,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 {/* 开盘（左） */}
                 <div className="min-w-0">
-                  <div className="text-[10px] font-bold tracking-wider text-muted-text">
+                  <div className="text-caption font-bold tracking-wider text-muted-text">
                     {uiText('auto.components.262')}
                   </div>
                   <div
@@ -539,7 +539,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                     </span>
                     {referenceOpenVal != null
                       && (openVal == null || Math.abs(referenceOpenVal - openVal) >= 0.005) ? (
-                      <div data-testid="kronos-model-raw-open" className="mt-1 text-[10px] text-muted-text">
+                      <div data-testid="kronos-model-raw-open" className="mt-1 text-caption text-muted-text">
                         {uiText('auto.components.264')}{' '}
                         <span className="font-mono text-foreground/80">{formatPrice(referenceOpenVal)}</span>
                         <span className="ml-1 font-mono text-foreground/80">
@@ -551,7 +551,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 </div>
                 {/* 收盘（右） */}
                 <div className="min-w-0 border-l border-border/30 pl-2 sm:pl-3">
-                  <div className="text-[10px] font-bold tracking-wider text-muted-text">
+                  <div className="text-caption font-bold tracking-wider text-muted-text">
                     {uiText('auto.components.265')}
                   </div>
                   <div
@@ -574,7 +574,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   </div>
                   {referenceCloseVal != null
                     && (closeVal == null || Math.abs(referenceCloseVal - closeVal) >= 0.005) ? (
-                    <div data-testid="kronos-model-raw-close" className="mt-1 text-[10px] text-muted-text">
+                    <div data-testid="kronos-model-raw-close" className="mt-1 text-caption text-muted-text">
                       {uiText('auto.components.264')}{' '}
                       <span className="font-mono text-foreground/80">{formatPrice(referenceCloseVal)}</span>
                       <span className="ml-1 font-mono text-foreground/80">
@@ -592,16 +592,16 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 sm:px-3 sm:py-2"
             >
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
-                <span className="shrink-0 text-[9px] font-bold tracking-wider text-muted-text">{uiText('auto.components.266')}</span>
+                <span className="shrink-0 text-microToken font-bold tracking-wider text-muted-text">{uiText('auto.components.266')}</span>
                 <span
                   data-testid="kronos-fixed-immutable"
-                  className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium leading-none text-muted-text"
+                  className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-microToken font-medium leading-none text-muted-text"
                 >
                   {uiText('auto.components.267')}
                 </span>
               </div>
               <div className="flex items-baseline justify-between gap-1.5">
-                <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">{uiText('auto.components.268')}</span>
+                <span className="shrink-0 text-caption font-bold tracking-wider text-muted-text">{uiText('auto.components.268')}</span>
                 <span
                   data-tone={highTone}
                   className={`ml-auto font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} ${directionClass[highTone]}`}
@@ -625,7 +625,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 </div>
               ) : null}
               <div className="mt-2 flex items-baseline justify-between gap-1.5">
-                <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">{uiText('auto.components.269')}</span>
+                <span className="shrink-0 text-caption font-bold tracking-wider text-muted-text">{uiText('auto.components.269')}</span>
                 <span
                   data-tone={lowTone}
                   className={`ml-auto font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} ${directionClass[lowTone]}`}
@@ -665,10 +665,10 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
 
           {/* ── 带 C：脚注（置信度 / 预测区间 / 高波动提示）；口径、融合、硬风险已收进「详情」──
               降级为小字，不与上面三层争视觉。 */}
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/30 pt-2 text-[10px]">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/30 pt-2 text-caption">
             {summary?.nextDayConfidence != null ? (
               <span className="font-medium text-muted-text">
-                {uiText('auto.components.270')} <span className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-extrabold ${confidenceClass}`}>{summary.nextDayConfidence.toFixed(0)}%</span>
+                {uiText('auto.components.270')} <span className={`rounded-md px-1.5 py-0.5 font-mono text-labelToken font-extrabold ${confidenceClass}`}>{summary.nextDayConfidence.toFixed(0)}%</span>
               </span>
             ) : null}
             {summary?.nextDayRangeLow != null && summary?.nextDayRangeHigh != null ? (
@@ -688,7 +688,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               <span className="font-medium text-muted-text">
                 {uiText('prediction.rps.prob', { prob: summary.nextDayProbUp.toFixed(1) })}
                 {summary.nextDayProbCalibration && summary.nextDayProbCalibration !== 'identity' ? (
-                  <span className="ml-1 text-[9px] text-muted-text/70">· {summary.nextDayProbCalibration}</span>
+                  <span className="ml-1 text-microToken text-muted-text/70">· {summary.nextDayProbCalibration}</span>
                 ) : null}
               </span>
             ) : null}
@@ -735,7 +735,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               >
                 <span
                   data-testid="kronos-non-trading-signal"
-                  className="rounded-md border border-border/50 bg-background/60 px-2 py-1 text-[11px] font-bold text-muted-text"
+                  className="rounded-md border border-border/50 bg-background/60 px-2 py-1 text-labelToken font-bold text-muted-text"
                 >
                   {uiText('auto.components.273')}
                 </span>
@@ -751,7 +751,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             && summary?.nextDayPredAmplitudePct != null ? (
             <div
               data-testid="kronos-amplitude-risk-hint"
-              className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-500"
+              className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-caption leading-snug text-amber-500"
             >
               {uiText('auto.components.274')}{' '}
               <span className="font-mono font-bold">{summary.nextDayRecentAmplitudePct.toFixed(2)}%</span>
@@ -774,7 +774,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           >
             <div
               data-testid="kronos-intraday-range-explainer"
-              className="inline-flex items-center gap-1 text-[9px] leading-none text-muted-text/70"
+              className="inline-flex items-center gap-1 text-microToken leading-none text-muted-text/70"
             >
               <Info className="h-3 w-3 shrink-0" />
               <span>{uiText('auto.components.277')}</span>
@@ -782,7 +782,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           </Tooltip>
         </>
       ) : (
-        <div className="mt-3 flex items-center justify-center rounded-lg border border-dashed border-border/50 py-3 text-[10px] text-muted-text">
+        <div className="mt-3 flex items-center justify-center rounded-lg border border-dashed border-border/50 py-3 text-caption text-muted-text">
           {uiText('auto.components.278')}
         </div>
       )}
@@ -795,8 +795,8 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               key={item.label}
               className="rounded-md border border-border/40 bg-background/40 px-2 py-1.5 min-w-0"
             >
-              <div className="text-[9px] font-bold tracking-wider text-muted-text uppercase">{item.label}</div>
-              <div className="mt-0.5 truncate text-[11px] font-bold text-foreground">{item.value}</div>
+              <div className="text-microToken font-bold tracking-wider text-muted-text uppercase">{item.label}</div>
+              <div className="mt-0.5 truncate text-labelToken font-bold text-foreground">{item.value}</div>
             </div>
           ))}
         </div>

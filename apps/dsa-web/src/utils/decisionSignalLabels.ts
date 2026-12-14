@@ -4,6 +4,7 @@ import type {
   DecisionSignalMarket,
   DecisionSignalPlanQuality,
   DecisionSignalSourceType,
+  DecisionSignalStatus,
 } from '../types/decisionSignals';
 import type { UiTextKey } from '../i18n/uiText';
 
@@ -43,6 +44,15 @@ const PLAN_QUALITY_LABEL_KEYS: Record<DecisionSignalPlanQuality, UiTextKey> = {
   partial: 'decisionSignals.planQuality.partial',
   minimal: 'decisionSignals.planQuality.minimal',
   unknown: 'decisionSignals.planQuality.unknown',
+};
+
+/** 决策信号状态文案键：统一 DecisionSignalDisplay / Timeline / Page 三处重复的常量表。 */
+export const DECISION_SIGNAL_STATUS_LABEL_KEYS: Record<DecisionSignalStatus, UiTextKey> = {
+  active: 'decisionSignals.active',
+  expired: 'decisionSignals.expired',
+  invalidated: 'decisionSignals.invalidated',
+  closed: 'decisionSignals.closed',
+  archived: 'decisionSignals.archived',
 };
 
 const SOURCE_TYPE_LABEL_KEYS: Record<DecisionSignalSourceType, UiTextKey> = {

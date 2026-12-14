@@ -1,6 +1,5 @@
 import type React from 'react';
 import {
-  Armchair,
   BriefcaseBusiness,
   Home,
   MessageSquareQuote,
@@ -23,13 +22,13 @@ export interface NavItem {
 }
 
 export interface NavSection {
-  key: 'market' | 'trading' | 'sanctum' | 'system';
+  key: 'market' | 'trading' | 'system';
   labelKey: UiTextKey;
   items: readonly NavItem[];
 }
 
 /**
- * 单一导航真源：4 个业务域 + 域内二级入口。
+ * 单一导航真源：3 个业务域 + 域内二级入口。
  *
  * 所有 path 保持不变（与 `PAGE_LOADERS` / 路由表一一对应），只调整分组与呈现，
  * 避免书签、深链和外部跳转失效。低频模块（决策信号、操盘手册、告警、机器人看板、
@@ -53,13 +52,6 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     items: [
       { key: 'portfolio', labelKey: 'layout.nav.portfolio', to: '/portfolio', icon: BriefcaseBusiness },
       { key: 'sim', labelKey: 'layout.nav.simTrading', to: '/sim', icon: Wallet },
-    ],
-  },
-  {
-    key: 'sanctum',
-    labelKey: 'layout.navSection.sanctum',
-    items: [
-      { key: 'sanctum', labelKey: 'layout.nav.sanctum', to: '/sanctum', icon: Armchair },
     ],
   },
   {

@@ -390,7 +390,7 @@ export const CompactKronosChart: React.FC<CompactKronosChartProps> = ({
       className="@container relative overflow-hidden rounded-md border border-border/45 bg-background/30"
       data-testid={`compact-kronos-chart-${stockCode}`}
     >
-      <div className="pointer-events-none absolute left-2 right-2 top-1.5 z-10 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden text-[9px] font-medium text-muted-text">
+      <div className="pointer-events-none absolute left-2 right-2 top-1.5 z-10 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden text-microToken font-medium text-muted-text">
         <span className="shrink-0 rounded bg-background/75 px-1.5 py-0.5">
           {period === '1min' ? uiText('auto.components.410') : uiText('auto.components.2058')}
         </span>

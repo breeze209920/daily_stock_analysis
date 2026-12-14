@@ -231,7 +231,7 @@ const DeviceNoticeContent: React.FC<{ onOpenDetail: () => void }> = ({ onOpenDet
               <p className="text-xs font-medium text-foreground">
                 {t('webDeviceNotice.contactButton')}
               </p>
-              <p className="mt-1 text-[11px] text-muted-text">
+              <p className="mt-1 text-labelToken text-muted-text">
                 {t('webDeviceNotice.contactHint')}
               </p>
             </div>
@@ -247,7 +247,7 @@ const DeviceNoticeContent: React.FC<{ onOpenDetail: () => void }> = ({ onOpenDet
             </Button>
           </div>
           {contactResult ? (
-            <p className="mt-2 text-[11px] text-muted-text">{contactResult}</p>
+            <p className="mt-2 text-labelToken text-muted-text">{contactResult}</p>
           ) : null}
         </div>
       ) : null}

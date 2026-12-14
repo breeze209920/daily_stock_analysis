@@ -29,8 +29,7 @@ export const PAGE_LOADERS = {
   '/tools': () => import('../pages/ToolsPage'),
   '/notepad': () => import('../pages/NotepadPage'),
   '/settings': () => import('../pages/SettingsPage'),
-  // 禅静室：所有子功能收敛到单一模块与单一入口
-  '/sanctum': () => import('../pages/sanctum/SanctumPage'),
+  '/global-strategy': namedDefault(() => import('../pages/GlobalStrategyPage'), 'GlobalStrategyPage'),
   '/force-map-preview': namedDefault(() => import('../pages/ForceMapPreviewPage'), 'ForceMapPreviewPage'),
 } satisfies Record<string, PageLoader>;
 

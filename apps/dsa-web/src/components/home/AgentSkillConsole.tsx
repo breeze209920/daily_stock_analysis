@@ -120,8 +120,8 @@ function FeatureList({ features }: { features: Record<string, unknown> }) {
     <dl className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-3">
       {entries.map(([key, value]) => (
         <div key={key} className="flex items-baseline justify-between gap-2 border-b border-border/40 pb-0.5">
-          <dt className="truncate text-[10px] text-muted-foreground">{key}</dt>
-          <dd className="font-mono text-[10px] text-foreground">
+          <dt className="truncate text-caption text-muted-foreground">{key}</dt>
+          <dd className="font-mono text-caption text-foreground">
             {typeof value === 'number' ? Number(value.toFixed(4)) : String(value)}
           </dd>
         </div>
@@ -143,26 +143,26 @@ function DebugDetail({
   return (
     <div className="mt-2 rounded-lg border border-border/60 bg-background/70 p-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-semibold text-foreground">
+        <span className="text-labelToken font-semibold text-foreground">
           {uiText('auto.components.1570')} {agent.label}
-          <span className="ml-1 font-mono text-[10px] text-muted-foreground">{agent.key}</span>
+          <span className="ml-1 font-mono text-caption text-muted-foreground">{agent.key}</span>
         </span>
-        <span className="text-[10px] text-muted-foreground">{describe(agent)}</span>
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-caption text-muted-foreground">{describe(agent)}</span>
+        <span className="text-caption text-muted-foreground">
           {uiText('auto.components.270')} {agent.confidence.toFixed(2)} {uiText('auto.components.1571')} {agent.elapsedMs.toFixed(0)}ms
         </span>
-        {loading ? <span className="text-[10px] text-amber-500">{uiText('auto.components.1572')}</span> : null}
+        {loading ? <span className="text-caption text-amber-500">{uiText('auto.components.1572')}</span> : null}
         <button
           type="button"
           onClick={onClose}
-          className="ml-auto rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+          className="ml-auto rounded border border-border/60 px-1.5 py-0.5 text-caption text-muted-foreground hover:text-foreground"
         >
           {uiText('auto.components.207')}
         </button>
       </div>
 
       {agent.notes.length > 0 ? (
-        <ul className="mt-1.5 space-y-0.5 text-[10px] text-muted-foreground">
+        <ul className="mt-1.5 space-y-0.5 text-caption text-muted-foreground">
           {agent.notes.map((note) => (
             <li key={note}>· {note}</li>
           ))}
@@ -170,24 +170,24 @@ function DebugDetail({
       ) : null}
 
       {agent.error ? (
-        <p className="mt-1.5 text-[10px] text-rose-500">{uiText('auto.components.1573')}{agent.error}</p>
+        <p className="mt-1.5 text-caption text-rose-500">{uiText('auto.components.1573')}{agent.error}</p>
       ) : null}
 
       <div className="mt-2">
-        <p className="mb-1 text-[10px] font-semibold text-muted-foreground">{uiText('auto.components.1574')}</p>
+        <p className="mb-1 text-caption font-semibold text-muted-foreground">{uiText('auto.components.1574')}</p>
         <FeatureList features={agent.features} />
       </div>
 
       <details className="mt-2">
-        <summary className="cursor-pointer text-[10px] font-semibold text-muted-foreground">
+        <summary className="cursor-pointer text-caption font-semibold text-muted-foreground">
           {uiText('auto.components.1575')}
         </summary>
-        <pre className="mt-1 max-h-52 overflow-auto rounded bg-muted/60 p-2 text-[10px] leading-snug text-foreground">
+        <pre className="mt-1 max-h-52 overflow-auto rounded bg-muted/60 p-2 text-caption leading-snug text-foreground">
 {JSON.stringify(agent.payload, null, 2)}
         </pre>
       </details>
 
-      <p className="mt-2 text-[10px] text-muted-foreground">
+      <p className="mt-2 text-caption text-muted-foreground">
         {uiText('auto.components.1576')}{debug.trace.map((item) => `${item.label}(${STATUS_LABEL[item.status]})`).join(' → ')}
       </p>
     </div>
@@ -249,31 +249,31 @@ export function AgentSkillConsole({
           <span className={`h-1.5 w-1.5 rounded-full ${overallDot}`} />
           {uiText('auto.components.1578')}
           <span className="font-normal text-muted-foreground">{headline}</span>
-          <span aria-hidden className="text-[10px] text-muted-foreground">{open ? '▲' : '▼'}</span>
+          <span aria-hidden className="text-caption text-muted-foreground">{open ? '▲' : '▼'}</span>
         </button>
 
         {run ? (
-          <span className={`text-[10px] ${overall === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : overall === 'blocked' ? 'text-rose-500' : 'text-amber-600 dark:text-amber-400'}`}>
+          <span className={`text-caption ${overall === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : overall === 'blocked' ? 'text-rose-500' : 'text-amber-600 dark:text-amber-400'}`}>
             {overallLabel}
             {summary?.verdict ? ` · 校验 ${summary.verdict}` : ''}
           </span>
         ) : null}
 
         {forecastText ? (
-          <span className="font-mono text-[10px] text-muted-foreground">{forecastText}</span>
+          <span className="font-mono text-caption text-muted-foreground">{forecastText}</span>
         ) : null}
 
         <span className="ml-auto inline-flex items-center gap-2">
           {error ? (
             <Tooltip content={error} side="top">
-              <span className="max-w-[240px] truncate text-[10px] text-rose-500">{error}</span>
+              <span className="max-w-[240px] truncate text-caption text-rose-500">{error}</span>
             </Tooltip>
           ) : null}
           <button
             type="button"
             disabled={disabled || loading}
             onClick={() => onRefresh(true)}
-            className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+            className="rounded border border-border/60 px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
           >
             {uiText('auto.components.547')}
           </button>
@@ -300,8 +300,8 @@ export function AgentSkillConsole({
                     aria-label={`运行 ${agent.label}（自动带上游依赖）`}
                   >
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[agent.status]}`} />
-                    <span className="truncate text-[11px] font-medium text-foreground">{agent.label}</span>
-                    <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">
+                    <span className="truncate text-labelToken font-medium text-foreground">{agent.label}</span>
+                    <span className="ml-auto shrink-0 font-mono text-caption text-muted-foreground">
                       {scoreText(agent.score)}
                     </span>
                   </button>
@@ -311,7 +311,7 @@ export function AgentSkillConsole({
                     aria-label={`${agent.label}${enabled ? uiText('auto.components.2569') : uiText('auto.components.2570')}`}
                     onClick={() => onToggle(agent.key, !enabled)}
                     disabled={disabled}
-                    className={`shrink-0 rounded px-1 py-0.5 text-[10px] transition-colors disabled:opacity-40 ${
+                    className={`shrink-0 rounded px-1 py-0.5 text-caption transition-colors disabled:opacity-40 ${
                       enabled
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
@@ -321,16 +321,16 @@ export function AgentSkillConsole({
                   </button>
                   {contribution ? (
                     <div
-                      className="w-full pl-3 font-mono text-[9px] text-muted-foreground"
-                      title={`票权占比 ${(contribution.weight_share * 100).toFixed(1)}%，对收盘漂移（65% 倾向通道）的贡献`}
+                      className="w-full pl-3 font-mono text-microToken text-muted-foreground"
+                      data-tooltip={`票权占比 ${(contribution.weight_share * 100).toFixed(1)}%，对收盘漂移（65% 倾向通道）的贡献`}
                     >
                       票权 {(contribution.weight_share * 100).toFixed(0)}% · 对OHLC {driftText(contribution.drift_pct)}
                     </div>
                   ) : null}
                   {agent.key === 'ohlc' && kronos ? (
                     <div
-                      className="w-full pl-3 font-mono text-[9px] text-muted-foreground"
-                      title={`Kronos 台账目标日 ${kronos.target_date ?? '--'}，按 ${(kronos.weight * 100).toFixed(0)}% 权重与多单元集成漂移混合`}
+                      className="w-full pl-3 font-mono text-microToken text-muted-foreground"
+                      data-tooltip={`Kronos 台账目标日 ${kronos.target_date ?? '--'}，按 ${(kronos.weight * 100).toFixed(0)}% 权重与多单元集成漂移混合`}
                     >
                       Kronos 校准 {driftText(kronos.change_pct ?? 0)} · 权重 {(kronos.weight * 100).toFixed(0)}%
                     </div>
@@ -341,7 +341,7 @@ export function AgentSkillConsole({
           </div>
 
           {agents.length === 0 ? (
-            <p className="mt-2 text-[10px] text-muted-foreground">
+            <p className="mt-2 text-caption text-muted-foreground">
               {disabled ? uiText('auto.components.1581') : uiText('auto.components.1582')}
             </p>
           ) : null}

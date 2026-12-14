@@ -79,7 +79,7 @@ export const NextTradingDayAdvice: React.FC<NextTradingDayAdviceProps> = React.m
     ].filter(Boolean).join(' · ');
 
     return (
-      <div className="mx-3 mt-1.5 rounded-lg border border-primary/20 bg-card/60 px-2.5 py-1 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[10px] sm:text-[11px] leading-tight">
+      <div className="mx-3 mt-1.5 rounded-lg border border-primary/20 bg-card/60 px-2.5 py-1 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-caption sm:text-labelToken leading-tight">
         {/* 标题 */}
         <span className="shrink-0 font-semibold tracking-wide text-muted-text">
           {uiText('auto.components.260')}{nextTradingDate ? `（${formatNextTradingDay(nextTradingDate)}）` : ''}{uiText('auto.components.374')}

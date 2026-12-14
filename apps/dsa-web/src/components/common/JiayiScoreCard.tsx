@@ -178,7 +178,7 @@ export const JiayiPredictionLine: React.FC<{
   className?: string;
 }> = ({ prediction, compact = false, showUpside = false, boardMode = false, className = '' }) => {
   if (!prediction) {
-    return <span className={cn('text-[10px] text-muted-text', className)}>{uiText('auto.components.214')}</span>;
+    return <span className={cn('text-caption text-muted-text', className)}>{uiText('auto.components.214')}</span>;
   }
   const cells: Array<[string, number | null]> = boardMode
     ? [['高', prediction.high], ['低', prediction.low]]
@@ -202,7 +202,7 @@ export const JiayiPredictionLine: React.FC<{
         <Tooltip
           content={`幅度参考：开盘 ${fmtPrice(prediction.open)} · 收盘 ${fmtPrice(prediction.close)}（连续价格口径，不作封板依据）。${prediction.note}`}
         >
-          <span className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
+          <span className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-microToken font-medium text-muted-text">
             {uiText('auto.components.215')}
           </span>
         </Tooltip>
@@ -211,13 +211,13 @@ export const JiayiPredictionLine: React.FC<{
         <Tooltip
           content={`上行空间 = 预测最高 ${fmtPrice(prediction.high)} / 昨收 ${fmtPrice(prediction.prevClose)} − 1；四价为融合口径（Kronos 基准 + 多维市场/新闻修正），已按该股板块涨跌停裁剪到 [跌停, 涨停]，故不会出现物理上不可能的价位。模型对次日幅度信息量有限，不构成精度承诺。`}
         >
-          <span className="whitespace-nowrap rounded border border-danger/40 bg-danger/10 px-1 py-px text-[9px] font-medium text-danger">
+          <span className="whitespace-nowrap rounded border border-danger/40 bg-danger/10 px-1 py-px text-microToken font-medium text-danger">
             {uiText('auto.components.216')} {upside >= 0 ? '+' : ''}{upside.toFixed(2)}%
             <span className="ml-1 font-normal text-muted-text">{uiText('auto.components.217')}</span>
           </span>
         </Tooltip>
       ) : null}
-      <span className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
+      <span className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-microToken font-medium text-muted-text">
         {sourceLabel(prediction.source)}
       </span>
     </>
@@ -225,7 +225,7 @@ export const JiayiPredictionLine: React.FC<{
 
   if (compact) {
     return (
-      <span className={cn('inline-flex flex-col items-center gap-y-0.5 font-mono tabular-nums text-[9px]', className)}>
+      <span className={cn('inline-flex flex-col items-center gap-y-0.5 font-mono tabular-nums text-microToken', className)}>
         <span className="flex flex-wrap items-center justify-center gap-x-1.5">{priceGroup}</span>
         <span className="flex flex-wrap items-center justify-center gap-x-1">
           {metaGroup}
@@ -237,7 +237,7 @@ export const JiayiPredictionLine: React.FC<{
   return (
     <span
       className={cn(
-        'inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-[11px]',
+        'inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-labelToken',
         className,
       )}
     >
@@ -294,7 +294,7 @@ export const JiayiFourPriceCompare: React.FC<{
       data-testid="jiayi-kronos-compare"
       className={cn('mt-1 overflow-hidden rounded-md border border-border/40', className)}
     >
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border/40 bg-background/50 px-2 py-1 text-[10px] text-muted-text">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border/40 bg-background/50 px-2 py-1 text-caption text-muted-text">
         <span className="font-medium text-foreground/80">{uiText('auto.components.218')}</span>
         <Tooltip content={FOUR_PRICE_CALIBER_TOOLTIP} className="min-w-0">
           <span className="inline-flex items-center gap-1">
@@ -303,9 +303,9 @@ export const JiayiFourPriceCompare: React.FC<{
           </span>
         </Tooltip>
       </div>
-      <table className="w-full border-collapse text-[11px] tabular-nums">
+      <table className="w-full border-collapse text-labelToken tabular-nums">
         <thead>
-          <tr className="text-[10px] text-muted-text">
+          <tr className="text-caption text-muted-text">
             <th scope="col" className="px-2 py-1 text-left font-medium">{uiText('auto.components.220')}</th>
             {FOUR_PRICE_COLUMNS.map((label) => (
               <th key={label} scope="col" className="px-2 py-1 text-right font-medium">{label}</th>
@@ -333,7 +333,7 @@ export const JiayiFourPriceCompare: React.FC<{
                 </span>
                 <span
                   className={cn(
-                    'ml-1 rounded border px-1 py-px text-[9px] font-bold',
+                    'ml-1 rounded border px-1 py-px text-microToken font-bold',
                     row.base
                       ? 'border-violet-500/30 bg-violet-500/10 text-violet-500'
                       : row.key === 'fused'
@@ -361,7 +361,7 @@ export const JiayiFourPriceCompare: React.FC<{
       {fused ? (
         <div
           data-testid="jiayi-compare-fused-note"
-          className="border-t border-border/30 bg-background/40 px-2 py-1 text-[10px] text-muted-text"
+          className="border-t border-border/30 bg-background/40 px-2 py-1 text-caption text-muted-text"
         >
           {fused.consistency === 'aligned'
             ? `两档同向 · 按面板 ${Math.round(fused.panelWeight * 100)}% 加权平均`
@@ -441,7 +441,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
 
   if (!item) {
     if (compact) {
-      return <span className={cn('text-[10px] text-muted-text', className)}>{uiText('auto.components.223')}</span>;
+      return <span className={cn('text-caption text-muted-text', className)}>{uiText('auto.components.223')}</span>;
     }
     return (
       <div
@@ -452,7 +452,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
         )}
       >
         {overviewContent}
-        <div className="flex items-center justify-center py-1 text-[11px] text-muted-text">{uiText('auto.components.223')}</div>
+        <div className="flex items-center justify-center py-1 text-labelToken text-muted-text">{uiText('auto.components.223')}</div>
         {predictionContent}
         {auxiliaryContent}
       </div>
@@ -489,20 +489,20 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
     return (
       <div className={cn('flex flex-col gap-0.5', className)}>
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          <span className="font-mono text-[13px] font-extrabold tabular-nums text-foreground">
+          <span className="font-mono text-smToken font-extrabold tabular-nums text-foreground">
             {item.compositeScore == null ? '--' : item.compositeScore.toFixed(1)}
           </span>
-          <span className={cn('rounded border px-1 py-px text-[9px] font-bold', ratingTone)}>
+          <span className={cn('rounded border px-1 py-px text-microToken font-bold', ratingTone)}>
             {item.rating ?? '--'}
           </span>
           {item.ratingLabel ? (
-            <span className="text-[9px] text-muted-text">{item.ratingLabel}</span>
+            <span className="text-microToken text-muted-text">{item.ratingLabel}</span>
           ) : null}
           {supplemental ? (
             <Tooltip content={supplementTooltip} className="shrink-0">
               <span
                 data-testid="jiayi-score-supplement"
-                className="rounded border border-sky-500/35 bg-sky-500/10 px-1 py-px text-[9px] font-semibold text-sky-500"
+                className="rounded border border-sky-500/35 bg-sky-500/10 px-1 py-px text-microToken font-semibold text-sky-500"
               >
                 {uiText('auto.components.224')}
               </span>
@@ -510,7 +510,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           ) : null}
           {predictionNote ? (
             <Tooltip content={predictionNote} className="shrink-0">
-              <span className="rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
+              <span className="rounded border border-border/50 bg-background/60 px-1 py-px text-microToken font-medium text-muted-text">
                 {uiText('auto.components.220')}
               </span>
             </Tooltip>
@@ -529,11 +529,11 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
     >
       {overviewContent}
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-bold text-muted-text">
+        <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-caption font-bold text-muted-text">
           {item.compositeScore == null ? uiText('auto.components.225') : uiText('auto.components.226')}
         </span>
         {item.rating ? (
-          <span className={cn('rounded-md border px-2 py-0.5 text-[10px] font-bold', ratingTone)}>
+          <span className={cn('rounded-md border px-2 py-0.5 text-caption font-bold', ratingTone)}>
             {item.rating} · {item.ratingLabel || '—'}
           </span>
         ) : null}
@@ -541,14 +541,14 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           <Tooltip content={supplementTooltip}>
             <span
               data-testid="jiayi-score-supplement"
-              className="rounded-md border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-500"
+              className="rounded-md border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-caption font-semibold text-sky-500"
             >
               {uiText('auto.components.227')}
             </span>
           </Tooltip>
         ) : null}
         {generatedText ? (
-          <span className="text-[10px] text-muted-text">
+          <span className="text-caption text-muted-text">
             {uiText('auto.components.21')} <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
           </span>
         ) : null}
@@ -559,10 +559,10 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           <span className="font-mono text-2xl font-extrabold leading-none tabular-nums text-foreground">
             {item.compositeScore.toFixed(1)}
           </span>
-          <span className="pb-0.5 text-[10px] text-muted-text">{uiText('auto.components.228')}</span>
+          <span className="pb-0.5 text-caption text-muted-text">{uiText('auto.components.228')}</span>
         </div>
       ) : (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded border border-border/35 bg-background/40 px-2 py-1 text-[10px] text-muted-text">
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded border border-border/35 bg-background/40 px-2 py-1 text-caption text-muted-text">
           <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-semibold text-sky-500">
             {uiText('auto.components.229')}
           </span>
@@ -588,7 +588,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           <JiayiPredictionLine prediction={item.prediction} />
         )}
         {predictionNote ? (
-          <div className="mt-1 flex items-start gap-1 text-[10px] leading-snug text-muted-text">
+          <div className="mt-1 flex items-start gap-1 text-caption leading-snug text-muted-text">
             <span className="shrink-0 rounded border border-border/50 bg-background/60 px-1 py-px font-medium">
               {uiText('auto.components.220')}
             </span>
@@ -596,7 +596,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           </div>
         ) : null}
         {rawCloseDiffers ? (
-          <div className="mt-1 text-[10px] leading-snug text-muted-text">
+          <div className="mt-1 text-caption leading-snug text-muted-text">
             {uiText('auto.components.231')}{fmtPrice(shownClose)} / {fmtPrice(rawClose)}
             {uiText('auto.components.232')}
           </div>
@@ -605,7 +605,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
 
       {fundamentals ? (
         <div className="mt-2 rounded-md border border-border/40 bg-background/40 px-2 py-1.5">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-secondary-text">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-secondary-text">
             <span className="font-semibold text-muted-text">{uiText('auto.components.233')}</span>
             {fundamentals.roe != null ? (
               // 与列表页 ROE 列同源：悬停展示具体数值 + 报告期 + 数据来源 + 其它基本面指标
@@ -693,7 +693,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
                   key={key}
                   className="min-w-0 rounded-md border border-border/40 bg-background/40 px-2 py-1.5"
                 >
-                  <div className="flex items-center justify-between gap-1 text-[10px] text-muted-text">
+                  <div className="flex items-center justify-between gap-1 text-caption text-muted-text">
                     <span>{label}</span>
                     <span className="font-mono">{uiText('auto.components.240')} {((dimension?.weight ?? 0) * 100).toFixed(0)}%</span>
                   </div>
@@ -708,7 +708,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
                     </span>
                   </Tooltip>
                   {dimension?.proxy ? (
-                    <div className="text-[9px] text-sky-500">{uiText('auto.components.241')}</div>
+                    <div className="text-microToken text-sky-500">{uiText('auto.components.241')}</div>
                   ) : null}
                 </div>
               );
@@ -716,7 +716,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           </div>
 
           {missing.length > 0 ? (
-            <div className="mt-1.5 text-[10px] leading-snug text-amber-500">
+            <div className="mt-1.5 text-caption leading-snug text-amber-500">
               {uiText('auto.components.242')}{missing.map((key) => JIAYI_DIMENSION_LABELS[key] ?? key).join('、')}
               {uiText('auto.components.243')}
             </div>

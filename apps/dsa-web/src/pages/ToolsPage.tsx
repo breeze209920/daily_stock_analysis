@@ -116,7 +116,7 @@ export const ToolsPage: React.FC = () => {
       <nav className="space-y-2" aria-label={uiText('auto.pages.459')}>
         {!query.trim() && recentTools.length > 0 ? (
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-secondary-text sm:w-16">
+            <span className="shrink-0 text-labelToken font-semibold uppercase tracking-[0.18em] text-secondary-text sm:w-16">
               {uiText('layout.tools.recent')}
             </span>
             <div className="flex flex-wrap gap-1.5">{recentTools.map(renderChip)}</div>
@@ -125,7 +125,7 @@ export const ToolsPage: React.FC = () => {
 
         {filteredGroups.map((group) => (
           <div key={group.domain} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-secondary-text sm:w-16">
+            <span className="shrink-0 text-labelToken font-semibold uppercase tracking-[0.18em] text-secondary-text sm:w-16">
               {group.domain}
             </span>
             <div className="flex flex-wrap gap-1.5">{group.items.map(renderChip)}</div>

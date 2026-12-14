@@ -37,13 +37,13 @@ export function HoldingAlertBanner({ overview, className }: HoldingAlertBannerPr
       <span className="flex items-center gap-1 text-xs font-semibold text-danger">
         <BellRing className="h-3.5 w-3.5" />
         {uiText('auto.components.2700')}
-        <span className="rounded bg-danger/20 px-1 font-mono text-[10px]">{unreadAlertCount} {uiText('auto.components.2701')}</span>
+        <span className="rounded bg-danger/20 px-1 font-mono text-caption">{unreadAlertCount} {uiText('auto.components.2701')}</span>
       </span>
-      <ul className="min-w-0 flex-1 space-y-0.5 text-[11px] text-secondary-text">
+      <ul className="min-w-0 flex-1 space-y-0.5 text-labelToken text-secondary-text">
         {latest.map((item) => (
           <li key={item.id} className="truncate">
-            <span className="font-mono text-[10px] text-muted-text">{timeText(item.triggeredAt)}</span>{' '}
-            <span className="text-foreground">{item.message || `${item.target} 触发阈值`}</span>
+            <span className="font-mono text-caption text-muted-text">{timeText(item.triggeredAt)}</span>{' '}
+            <span className="text-foreground">{item.reason || `${item.target} 触发阈值`}</span>
           </li>
         ))}
       </ul>

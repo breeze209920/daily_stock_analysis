@@ -21,7 +21,7 @@ if (!window.matchMedia) {
   });
 }
 
-const { getLockedStocksMock, lockStockMock, addTransactionMock, unlockStockMock, upsertMock, ensureT0Mock, removeT0Mock } = vi.hoisted(() => ({
+const { getLockedStocksMock, lockStockMock, addTransactionMock, unlockStockMock, upsertMock, ensureT0Mock, removeT0Mock, bootstrapMock } = vi.hoisted(() => ({
   getLockedStocksMock: vi.fn(),
   lockStockMock: vi.fn(),
   addTransactionMock: vi.fn(),
@@ -29,6 +29,7 @@ const { getLockedStocksMock, lockStockMock, addTransactionMock, unlockStockMock,
   upsertMock: vi.fn(),
   ensureT0Mock: vi.fn(),
   removeT0Mock: vi.fn(),
+  bootstrapMock: vi.fn(),
 }));
 
 vi.mock('../../../api/lockedStocks', () => ({
@@ -46,6 +47,11 @@ vi.mock('../../../api/watchlist', () => ({
 
 vi.mock('../../../stores/t0Store', () => ({
   useT0Store: { getState: () => ({ ensureT0: ensureT0Mock, removeT0: removeT0Mock }) },
+}));
+
+// 盯盘数据初始化（止盈止损规则 + 真实账户记账）：单测聚焦弹窗主流程，副作用独立测试
+vi.mock('../../../utils/holdingBootstrap', () => ({
+  bootstrapHoldingWatch: bootstrapMock,
 }));
 
 const ACTIVE_STOCK: LockedStock = {
@@ -81,6 +87,7 @@ describe('StockLockActionModal', () => {
     addTransactionMock.mockResolvedValue({ success: true, data: {} });
     unlockStockMock.mockResolvedValue({ success: true, data: {} });
     upsertMock.mockResolvedValue({});
+    bootstrapMock.mockResolvedValue({ stopRuleCreated: true, takeRuleCreated: true, portfolioTraded: true, warnings: [] });
   });
 
   it('未锁定：先读取锁定数据，展示真实买入价格/股数表单', async () => {
@@ -127,6 +134,9 @@ describe('StockLockActionModal', () => {
     });
     expect(upsertMock).toHaveBeenCalledWith({ symbol: '600519', level: 'special' });
     expect(ensureT0Mock).toHaveBeenCalledWith('600519');
+    expect(bootstrapMock).toHaveBeenCalledWith({
+      code: '600519', name: '贵州茅台', buyPrice: 1388.66, volume: 500,
+    });
     expect(baseProps.onChanged).toHaveBeenCalled();
     expect(baseProps.onClose).toHaveBeenCalled();
   });
@@ -148,6 +158,7 @@ describe('StockLockActionModal', () => {
     });
     expect(lockStockMock).not.toHaveBeenCalled();
     expect(upsertMock).not.toHaveBeenCalled();
+    expect(bootstrapMock).not.toHaveBeenCalled();
     expect(baseProps.onChanged).toHaveBeenCalled();
     expect(baseProps.onClose).toHaveBeenCalled();
   });
@@ -213,5 +224,70 @@ describe('StockLockActionModal', () => {
     expect(baseProps.onChanged).toHaveBeenCalled();
     expect(baseProps.onClose).toHaveBeenCalled();
     confirmSpy.mockRestore();
+  });
+
+  it('手动录入模式（新增持仓路口）：录入代码/名称后走同一个 lockStock 接口', async () => {
+    // 持仓模块「新增持仓」与个股「标记已买入」共用一个弹窗与接口；无预设代码时展示代码/名称输入
+    const onChanged = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <StockLockActionModal
+        visible
+        stockCode=""
+        stockName=""
+        currentPrice={null}
+        allowManualEntry
+        onClose={onClose}
+        onChanged={onChanged}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('新增持仓（记录买入）')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('如 688112'), { target: { value: '688112' } });
+    fireEvent.change(screen.getByPlaceholderText('如 黑鸭科技'), { target: { value: '黑鸭科技' } });
+    fireEvent.change(screen.getByPlaceholderText('如 12.35'), { target: { value: '55.22' } });
+    fireEvent.change(screen.getByPlaceholderText('如 1000'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: /确认锁定买入/ }));
+
+    await waitFor(() => {
+      expect(lockStockMock).toHaveBeenCalledWith({
+        code: '688112',
+        name: '黑鸭科技',
+        buy_price: 55.22,
+        lock_price: 55.22,
+        volume: 100,
+        priority: 'N1',
+        is_today: true,
+      });
+    });
+    expect(upsertMock).toHaveBeenCalledWith({ symbol: '688112', level: 'special' });
+    expect(ensureT0Mock).toHaveBeenCalledWith('688112');
+    expect(onChanged).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('手动录入模式：代码为空时阻止提交，不调用 lockStock', async () => {
+    render(
+      <StockLockActionModal
+        visible
+        stockCode=""
+        stockName=""
+        allowManualEntry
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('新增持仓（记录买入）')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('如 12.35'), { target: { value: '10' } });
+    fireEvent.change(screen.getByPlaceholderText('如 1000'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: /确认锁定买入/ }));
+
+    expect(lockStockMock).not.toHaveBeenCalled();
   });
 });

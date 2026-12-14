@@ -89,7 +89,7 @@ function rankItemToPrediction(item: FourPriceRankItem) {
     prevClose: item.anchorClose ?? null,
     probUp: item.probUp ?? null,
     confidence: null, // 榜单行不带模型置信度，只用档位 + 精度摘要评估可信度
-    source: tier === 'engine' ? 'engine' : 'panel',
+    source: (tier === 'engine' ? 'engine' : 'panel') as 'engine' | 'panel',
     asOfDate: null,
     targetDate: item.targetDate ?? null,
     note: `四价强弱榜 ${tier || '未标档'}`,
@@ -315,7 +315,7 @@ export function buildHoldingDecisionFromRankless(
     prediction: {
       open: null, high: null, low: null, close: null,
       prevClose: holding.prevClose ?? null, probUp: null, confidence: null,
-      source: 'unlisted', asOfDate: null, targetDate: null, note: '持仓未入四价榜',
+      source: 'panel', asOfDate: null, targetDate: null, note: '持仓未入四价榜',
     },
     currentPrice: holding.price || null,
   });

@@ -368,7 +368,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                     type="button"
                     onClick={() => toggleT0(stockCode)}
                     aria-pressed={isT0Enabled}
-                    className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium ring-1 transition-all ${
+                    className={`flex items-center gap-1 rounded-lg px-2 py-1 text-labelToken font-medium ring-1 transition-all ${
                       isT0Enabled
                         ? 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/40'
                         : 'text-secondary-text ring-border/40 hover:ring-border hover:text-foreground'
@@ -380,7 +380,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                   <button
                     type="button"
                     onClick={() => setLockModalVisible(true)}
-                    className="flex items-center gap-1 rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/40 px-2 py-1 text-[11px] font-medium transition-all hover:bg-amber-500/25"
+                    className="flex items-center gap-1 rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/40 px-2 py-1 text-labelToken font-medium transition-all hover:bg-amber-500/25"
                   >
                     {uiText('auto.components.173')}
                   </button>

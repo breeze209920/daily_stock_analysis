@@ -59,6 +59,10 @@ const holding = (over: Partial<HoldingView> = {}): HoldingView => ({
   stopState: 'normal',
   takeState: 'normal',
   alertState: 'normal',
+  portfolioBacked: true,
+  portfolioSymbol: null,
+  portfolioMarket: null,
+  pendingImport: false,
   ...over,
 });
 

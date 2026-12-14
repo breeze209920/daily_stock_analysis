@@ -10,7 +10,7 @@
  */
 
 import apiClient from './index';
-import { toCamelCase } from './utils';
+import { unwrapEnvelope } from './utils';
 
 export type AcceptanceLevel = 'ok' | 'warn' | 'fail';
 
@@ -77,21 +77,7 @@ export interface AcceptanceAuditRecord {
   ok: boolean;
 }
 
-interface Envelope<T> {
-  success?: boolean;
-  data?: T;
-  detail?: string | { message?: string };
-}
 
-function unwrap<T>(payload: unknown): T {
-  const parsed = toCamelCase<Envelope<T>>(payload);
-  if (!parsed || parsed.data === undefined) {
-    const detail = parsed?.detail;
-    const message = typeof detail === 'string' ? detail : detail?.message;
-    throw new Error(message || '接口返回缺少 data 字段');
-  }
-  return parsed.data;
-}
 
 export const acceptanceApi = {
   async getStatus(): Promise<AcceptanceStatus> {
@@ -99,7 +85,7 @@ export const acceptanceApi = {
       '/api/v1/acceptance/status',
       { silent: true },
     );
-    return unwrap<AcceptanceStatus>(response.data);
+    return unwrapEnvelope<AcceptanceStatus>(response.data);
   },
 
   async getAudit(limit = 20, day?: string): Promise<AcceptanceAuditRecord[]> {
@@ -107,7 +93,7 @@ export const acceptanceApi = {
       '/api/v1/acceptance/audit',
       { params: { limit, ...(day ? { day } : {}) }, silent: true },
     );
-    return unwrap<{ records: AcceptanceAuditRecord[] }>(response.data).records ?? [];
+    return unwrapEnvelope<{ records: AcceptanceAuditRecord[] }>(response.data).records ?? [];
   },
 
   async run(module: 'all' | 'market_ledger' | 'next_day_prediction' = 'all'): Promise<{
@@ -119,6 +105,6 @@ export const acceptanceApi = {
       undefined,
       { params: { module }, silent: true },
     );
-    return unwrap<{ module: string; started: string[] }>(response.data);
+    return unwrapEnvelope<{ module: string; started: string[] }>(response.data);
   },
 };

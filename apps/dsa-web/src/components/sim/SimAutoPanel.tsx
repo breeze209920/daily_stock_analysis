@@ -901,7 +901,7 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
           ) : (
             <>
               {status?.compositeMeta?.generatedAt ? (
-                <div className="mb-2 text-[10px] text-muted-text">
+                <div className="mb-2 text-caption text-muted-text">
                   {uiText('auto.components.2209')}{' '}
                   <span className="font-mono font-semibold text-foreground/90">
                     {formatDateTimeIntl(status.compositeMeta.generatedAt, {

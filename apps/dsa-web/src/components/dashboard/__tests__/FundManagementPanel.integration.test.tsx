@@ -17,7 +17,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { SWRConfig, useSWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FundManagementPanel } from '../FundManagementPanel';
-import { StockBarAlertLogs } from '../../history/StockBarAlertLogs';
+import { HeaderAlertTicker } from '../../../pages/home/HeaderAlertTicker';
 import { useAlertLogStore } from '../../../stores/alertLogStore';
 
 const {
@@ -273,13 +273,12 @@ const BindMutate: React.FC<{ mutate: unknown; onBind: (m: unknown) => void }> = 
 
 const PanelWithAlertLogs: React.FC = () => {
   const { mutate } = useSWRConfig();
-  const logs = useAlertLogStore((s) => s.logs);
-  const clearLogs = useAlertLogStore((s) => s.clearLogs);
   return (
     <>
       <BindMutate mutate={mutate} onBind={handleMutateBind} />
       <FundManagementPanel />
-      <StockBarAlertLogs logs={logs} onClear={clearLogs} />
+      {/* 预警日志展示已迁至主页页眉，集成测试按新位置断言跨模块写入 */}
+      <HeaderAlertTicker />
     </>
   );
 };
@@ -391,7 +390,7 @@ describe('资金管理（模拟盘）集成 · 持仓与自动/人工对齐', ()
     expect(screen.queryByText('1650.00')).not.toBeInTheDocument();
   });
 
-  it('持仓信号写入「今日风控预警日志」，并在个股栏日志中展示（跨模块）', async () => {
+  it('持仓信号写入「今日风控预警日志」，并在页眉滚动条中展示（跨模块）', async () => {
     listPositionsMock.mockResolvedValue([position()]);
     quotesStore.value = new Map([['600519', quote('600519', 10, 1.2)]]);
     calcSignalMock.mockReturnValue({
@@ -403,14 +402,15 @@ describe('资金管理（模拟盘）集成 · 持仓与自动/人工对齐', ()
 
     renderHarness();
 
-    // 信号 → 全局 store → 个股栏日志组件
-    expect(await screen.findByText('🛡️ 今日风控预警日志 (1)')).toBeInTheDocument();
-    expect(screen.getByText('贵州茅台 (600519)')).toBeInTheDocument();
-    expect(screen.getByText('交易信号')).toBeInTheDocument();
-    expect(screen.getByText(/建议买入 1500 股 @ 10\.00/)).toBeInTheDocument();
-    // 交易明细行：价格 / 数量
-    expect(screen.getByText(/价 10\.00/)).toBeInTheDocument();
-    expect(screen.getByText(/量 1500/)).toBeInTheDocument();
+    // 信号 → 全局 store → 主页页眉滚动日志组件
+    const ticker = await screen.findByTestId('header-alert-ticker');
+    expect(within(ticker).getByText('预警')).toBeInTheDocument();
+    expect(screen.getAllByText('贵州茅台 (600519)').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('交易信号').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/建议买入 1500 股 @ 10\.00/).length).toBeGreaterThan(0);
+    // 交易明细行：价格 / 数量（滚动副本会渲染两份）
+    expect(screen.getAllByText(/价 10\.00/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/量 1500/).length).toBeGreaterThan(0);
   });
 
   it('新成交按来源写入预警日志（人工单标注「人工」），并展示价格/数量/盈亏', async () => {
@@ -420,7 +420,7 @@ describe('资金管理（模拟盘）集成 · 持仓与自动/人工对齐', ()
 
     // 首次加载只做「已见」登记，不写日志
     expect(await screen.findByText('宏昌科技')).toBeInTheDocument();
-    expect(screen.queryByText(/今日风控预警日志/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('header-alert-ticker')).not.toBeInTheDocument();
 
     // 二次拉取出现一笔新的人工成交 → 触发写入
     listOrdersMock.mockResolvedValue([
@@ -431,15 +431,15 @@ describe('资金管理（模拟盘）集成 · 持仓与自动/人工对齐', ()
       await capturedMutate?.(['sim-orders', 1]);
     });
 
-    expect(await screen.findByText('🛡️ 今日风控预警日志 (1)')).toBeInTheDocument();
-    // 预警日志块内断言，避免与「今日成交明细」的方向徽标重名
-    const logBlock = screen.getByText('🛡️ 今日风控预警日志 (1)').closest('div[class*="rounded-xl"]');
-    expect(logBlock).not.toBeNull();
-    expect(screen.getByText('平安银行 (000001)')).toBeInTheDocument();
-    expect(within(logBlock as HTMLElement).getByText('卖出')).toBeInTheDocument();
-    expect(screen.getByText(/人工卖出成交 100 股 @ 51\.63/)).toBeInTheDocument();
+    // 页眉滚动条内断言，避免与「今日成交明细」的方向徽标重名
+    const ticker = await screen.findByTestId('header-alert-ticker');
+    expect(within(ticker).getByText('预警')).toBeInTheDocument();
+    expect(ticker).not.toBeNull();
+    expect(within(ticker).getAllByText('平安银行 (000001)').length).toBeGreaterThan(0);
+    expect(within(ticker).getAllByText('卖出').length).toBeGreaterThan(0);
+    expect(within(ticker).getAllByText(/人工卖出成交 100 股 @ 51\.63/).length).toBeGreaterThan(0);
     // 明细行以「盈亏」开头（消息里也含「已实现盈亏」，故用行首锚定）
-    expect(screen.getByText(/^盈亏 -260\.16/)).toBeInTheDocument();
+    expect(within(ticker).getAllByText(/^盈亏 -260\.16/).length).toBeGreaterThan(0);
   });
 
   it('自动 / 人工 成交分别统计，且持仓来源按最近成交归因到持仓盈亏明细表', async () => {

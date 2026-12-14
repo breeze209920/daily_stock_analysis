@@ -113,8 +113,6 @@ export const LENS_MAX_PUSH = 46;
  */
 export const LENS_MIN_READABLE_RADIUS = 19;
 export const LENS_MAX_SCALE_CHILD = 8;
-/** 二级节点被放得够大时才顺带写出名字，避免镜片边缘又糊成一片。 */
-export const LENS_LABEL_SCALE = 2;
 const LENS_RADIUS_RATIO = 0.2;
 const LENS_RADIUS_MIN = 60;
 const LENS_RADIUS_MAX = 150;
@@ -481,10 +479,6 @@ export function hitTest(state: GraphState, x: number, y: number, padding = 3): G
   return null;
 }
 
-/** 有序绘制顺序：一级/中枢在下，二级浮在它们之上。 */
-export function drawOrder(state: GraphState): GraphNode[] {
-  return [...state.nodes].sort((left, right) => left.level - right.level);
-}
 
 export function formatAmountYi(value: number): string {
   if (!Number.isFinite(value)) return '--';

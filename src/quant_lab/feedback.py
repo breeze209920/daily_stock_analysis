@@ -66,7 +66,7 @@ def rank_ic(scores: Sequence[float], returns: Sequence[float]) -> Optional[float
     """Spearman 秩相关；样本不足或常量输入返回 None（不伪造 0）。"""
     pairs = [
         (float(score), float(ret))
-        for score, ret in zip(scores, returns)
+        for score, ret in zip(scores, returns, strict=False)
         if score is not None and ret is not None
         and math.isfinite(float(score)) and math.isfinite(float(ret))
     ]

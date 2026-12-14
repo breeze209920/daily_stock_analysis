@@ -80,7 +80,9 @@ export const HUB_ROUTES: readonly HubRoute[] = [
   {
     key: 'screening', label: '智能选股', path: '/screening', group: 'market',
     endpoint: '/api/v1/screening/execute',
-    probe: '/api/v1/screening/prompts',
+    // /prompts 会在每次探测时写预设并等待 Mongo 3s 选主，超时会被误判为离线；
+    // /health 只读、1s 内返回，Mongo 不可达时快速 503 → 中枢显示「异常」。
+    probe: '/api/v1/screening/health',
     hint: '策略选股与任务调度',
   },
   {
@@ -141,6 +143,12 @@ export const HUB_ROUTES: readonly HubRoute[] = [
     hint: '策略历史回测实验（无轻量 GET）',
   },
   {
+    key: 'global-strategy', label: '全局策略', path: '/global-strategy', group: 'research',
+    endpoint: '/api/v1/global-strategy/cycles',
+    probe: '/api/v1/global-strategy/config',
+    hint: '选股 → 盯盘 → 止盈止损 → T+1 复盘闭环',
+  },
+  {
     key: 'usage', label: '用量统计', path: '/usage', group: 'research',
     endpoint: '/api/v1/usage/dashboard',
     probe: '/api/v1/usage/dashboard',
@@ -153,12 +161,6 @@ export const HUB_ROUTES: readonly HubRoute[] = [
     hint: '随账号同步的文字笔记',
   },
   // ── 系统运维 ────────────────────────────────────────────────────────────
-  {
-    key: 'sanctum', label: '静研堂', path: '/sanctum', group: 'system',
-    endpoint: '/api/v1/sanctum/hub/online',
-    probe: '/api/v1/sanctum/hub/online',
-    hint: '席位 / 工作台 / 在线协同',
-  },
   {
     key: 'tools', label: '工具箱', path: '/tools', group: 'system',
     endpoint: '/api/v1/acceptance/status',

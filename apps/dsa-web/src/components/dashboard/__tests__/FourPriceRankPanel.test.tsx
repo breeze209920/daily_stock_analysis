@@ -117,7 +117,7 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(within(losers).getAllByText('兜底').length).toBe(1);
     expect(within(losers).getAllByText('未标档').length).toBe(1);
     expect(within(losers).queryByText('兜底')?.getAttribute('class')).toContain('text-muted-text');
-    // 顶部提示要把"兜底档最不可信"说出来，而不是只讲面板档
+    // 顶部说明要同时覆盖「口径单选严格」与「兜底档是历史来源标注」，不只讲面板档
     expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('兜底');
   });
 
@@ -216,8 +216,8 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(bar.innerHTML).not.toContain('bg-success');
   });
 
-  it('档位开关：切到「引擎+面板」时按 strict 重新取数，导出链接也跟着换口径', async () => {
-    getFourPriceRankMock.mockResolvedValue(payload({ excludedFallback: 11 }));
+  it('口径去重：档位固定单一来源，首屏请求与导出链接只带一个口径', async () => {
+    getFourPriceRankMock.mockResolvedValue(payload());
 
     renderPanel();
 
@@ -228,24 +228,11 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
       basis: 'composite',
       accuracy: 'high',
     });
+    // 档位切换组已移除，排序口径收进唯一的下拉入口
+    expect(screen.queryByTestId('four-price-tier-filter')).not.toBeInTheDocument();
+    expect(screen.getByTestId('four-price-basis-menu')).toBeInTheDocument();
     expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
       '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&basis=composite&accuracy=high',
-    );
-
-    fireEvent.click(screen.getByTestId('four-price-tier-strict'));
-
-    await waitFor(() => {
-      expect(getFourPriceRankMock).toHaveBeenCalledWith({
-        limit: 10,
-        tier: 'strict',
-        basis: 'composite',
-        accuracy: 'high',
-      });
-    });
-    expect(screen.getByTestId('four-price-tier-strict').getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('four-price-tier-all').getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
-      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&tier=strict&basis=composite&accuracy=high',
     );
   });
 
@@ -517,16 +504,17 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(screen.getByText('高精度 · 综合强度前 5（全量百分位均值）')).toBeInTheDocument();
   });
 
-  it('档位与涨幅口径选项都位于台账自检摘要行内', async () => {
+  it('口径去重：自检摘要行只留一个口径入口，档位切换不再出现', async () => {
     getFourPriceRankMock.mockResolvedValue(payload());
 
     renderPanel();
 
     const selfCheckRow = await screen.findByTestId('four-price-self-check');
-    expect(within(selfCheckRow).getByTestId('four-price-tier-filter')).toBeInTheDocument();
+    expect(within(selfCheckRow).queryByTestId('four-price-tier-filter')).not.toBeInTheDocument();
     expect(within(selfCheckRow).getByTestId('four-price-gain-mode')).toBeInTheDocument();
-    expect(within(selfCheckRow).getByText('同时全部')).toBeInTheDocument();
-    expect(within(selfCheckRow).getByText('引擎+面板')).toBeInTheDocument();
+    expect(within(selfCheckRow).getByTestId('four-price-basis-menu')).toBeInTheDocument();
+    expect(within(selfCheckRow).queryByText('同时全部')).not.toBeInTheDocument();
+    expect(within(selfCheckRow).queryByText('引擎+面板')).not.toBeInTheDocument();
     expect(within(selfCheckRow).getByText('综合 全口径')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('日内 开→收')).toBeInTheDocument();
     expect(within(selfCheckRow).getByText('日内 低→收（预LC）')).toBeInTheDocument();
@@ -563,20 +551,26 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(failRow.textContent).toContain('写入跨度：同一目标日写入跨度 27.4 小时');
   });
 
-  it('两档都收：逐行给「引擎/面板」档位徽标，并在顶部标明面板档实测精度', async () => {
+  it('默认面板档不再逐行标「面板」，非默认档（引擎）保留；历史分层实测收进 ? 帮助弹窗', async () => {
     getFourPriceRankMock.mockResolvedValue(payload());
 
     renderPanel();
 
     const gainers = await screen.findByTestId('four-price-rank-gainers');
+    // 引擎档是历史来源、精度与面板档不同，仍保留徽标
     expect(within(gainers).getAllByText('引擎').length).toBeGreaterThan(0);
-    expect(within(gainers).getAllByText('面板').length).toBeGreaterThan(0);
-    // 顶部精度提示（用户指定的口径：面板档 MAPE 4.9% / 包住率 38%）
-    expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('close MAPE 4.9%');
-    expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('包住率 38%');
+    // 系统已收敛为单一口径（默认面板级 Kronos），kronos 行（301041）不再逐行标「面板」
+    expect(within(gainers).queryByText('面板')).toBeNull();
+    // 长说明不再常驻占页面：标题栏 ? 帮助打开后才给出历史分层实测（面板档 MAPE 4.9% / 包住率 38%）
+    const panel = screen.getByTestId('four-price-rank-panel');
+    expect(panel.textContent).not.toContain('close MAPE 4.9%');
+    fireEvent.click(screen.getByTestId('four-price-rank-help-trigger'));
+    const helpContent = await screen.findByTestId('four-price-rank-help-content');
+    expect(helpContent.textContent).toContain('close MAPE 4.9%');
+    expect(helpContent.textContent).toContain('包住率 38%');
     // 头部元信息
-    expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('2026-10-19');
-    expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('5361');
+    expect(panel.textContent).toContain('2026-10-19');
+    expect(panel.textContent).toContain('5361');
   });
 
   it('默认不显示单独收盘涨幅；缺概率显示 --，切回前收口径后恢复排序涨幅', async () => {

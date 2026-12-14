@@ -633,7 +633,7 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
 
   return (
     <div className={`relative ${className}`} data-testid="industry-flow-graph">
-      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-caption">
         <div className="flex h-6 items-center overflow-hidden rounded-full border border-border/50 bg-elevated">
           {PERIODS.map((item) => (
             <button
@@ -691,7 +691,7 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
             {uiText('auto.components.787')} {selectedLabel}{uiText('auto.components.788')}
           </span>
         ) : null}
-        <span className="ml-auto font-mono text-[9px] text-muted-text/70">{fps} FPS</span>
+        <span className="ml-auto font-mono text-microToken text-muted-text/70">{fps} FPS</span>
       </div>
 
       <div
@@ -716,7 +716,7 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
         {tooltip ? (
           <div
             data-testid="industry-flow-tooltip"
-            className="pointer-events-none absolute z-10 w-56 rounded-md border border-border/60 bg-background/95 p-2 text-[10px] shadow-xl backdrop-blur"
+            className="pointer-events-none absolute z-10 w-56 rounded-md border border-border/60 bg-background/95 p-2 text-caption shadow-xl backdrop-blur"
             style={{
               left: Math.min(tooltip.x + 14, Math.max(0, (wrapRef.current?.clientWidth ?? 640) - 232)),
               top: Math.min(tooltip.y + 14, Math.max(0, (wrapRef.current?.clientHeight ?? 420) - 150)),
@@ -741,7 +741,7 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
                   <span>{uiText('auto.components.791')}</span>
                   <span className="truncate text-right">{tooltip.node.node.leader?.name || '--'}</span>
                 </div>
-                <div className="pt-0.5 text-[9px] text-muted-text/80">{uiText('auto.components.792')} {data.generatedAt?.replace('T', ' ').slice(0, 19)}</div>
+                <div className="pt-0.5 text-microToken text-muted-text/80">{uiText('auto.components.792')} {data.generatedAt?.replace('T', ' ').slice(0, 19)}</div>
               </div>
             ) : tooltip.flow ? (
               <div className="space-y-1">
@@ -755,14 +755,14 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
                   <span>{uiText('auto.components.794')}</span><span className="text-right font-mono">{(tooltip.flow.strength * 100).toFixed(0)}%</span>
                   <span>{uiText('auto.components.795')}</span><span className="text-right">{data.period}</span>
                 </div>
-                <div className="pt-0.5 text-[9px] text-muted-text/80">{uiText('auto.components.796')}</div>
+                <div className="pt-0.5 text-microToken text-muted-text/80">{uiText('auto.components.796')}</div>
               </div>
             ) : null}
           </div>
         ) : null}
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px] text-muted-text">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-microToken text-muted-text">
         <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-500" />{uiText('auto.components.781')}</span>
         <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />{uiText('auto.components.782')}</span>
         <span>{uiText('auto.components.797')}</span>

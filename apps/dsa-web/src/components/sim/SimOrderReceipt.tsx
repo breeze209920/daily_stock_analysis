@@ -41,7 +41,7 @@ const Field: React.FC<{ label: string; value: React.ReactNode; tone?: string }> 
   tone = '',
 }) => (
   <div className="min-w-0 rounded-md border border-border/50 bg-background/35 px-2.5 py-2">
-    <div className="truncate text-[10px] text-muted-text">{label}</div>
+    <div className="truncate text-caption text-muted-text">{label}</div>
     <div className={cn('mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground', tone)}>
       {value}
     </div>
@@ -101,7 +101,7 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
               <h4 className={cn('text-base font-semibold', status.tone)}>{status.label}</h4>
               <span
                 className={cn(
-                  'rounded px-1.5 py-0.5 text-[10px] font-semibold',
+                  'rounded px-1.5 py-0.5 text-caption font-semibold',
                   isBuy ? 'bg-red-500/10 text-red-500' : 'bg-emerald-500/10 text-emerald-500',
                 )}
               >
@@ -122,7 +122,7 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
                     : order.errorMessage || order.reason || uiText('auto.components.2343')}
             </p>
           </div>
-          <span className="shrink-0 font-mono text-[10px] text-muted-text">#{order.id}</span>
+          <span className="shrink-0 font-mono text-caption text-muted-text">#{order.id}</span>
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -154,7 +154,7 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
               </div>
               <div className="pb-2">
                 <div className="text-xs font-medium text-foreground">{uiText('auto.components.2347')}</div>
-                <div className="mt-0.5 font-mono text-[10px] text-muted-text">
+                <div className="mt-0.5 font-mono text-caption text-muted-text">
                   {formatDateTime(order.createdAt)} {uiText('auto.components.2348')} {order.source === 'auto' ? uiText('auto.components.672') : order.source === 'follow' ? uiText('auto.components.2349') : uiText('auto.components.2350')}
                 </div>
               </div>
@@ -190,7 +190,7 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
                 >
                   {isFilled ? uiText('auto.components.2351') : order.status === 'rejected' ? uiText('auto.components.2352') : uiText('auto.components.2353')}
                 </div>
-                <div className="mt-0.5 font-mono text-[10px] text-muted-text">
+                <div className="mt-0.5 font-mono text-caption text-muted-text">
                   {order.filledAt ? formatDateTime(order.filledAt) : order.errorMessage || uiText('auto.components.2354')}
                 </div>
               </div>
@@ -202,7 +202,7 @@ export const SimOrderReceipt: React.FC<SimOrderReceiptProps> = ({
                 </span>
                 <div>
                   <div className="text-xs font-medium text-foreground">{uiText('auto.components.2355')}</div>
-                  <div className="mt-0.5 text-[10px] text-muted-text">
+                  <div className="mt-0.5 text-caption text-muted-text">
                     {uiText('auto.components.2356')}
                   </div>
                 </div>

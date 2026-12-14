@@ -1,29 +1,45 @@
 /**
- * 持仓行内的实时 OHLC 四价预测条（2026-12-12 迭代）
+ * 持仓行内的实时 OHLC 四价预测条（2026-12-14 标尺可读性 + 紧凑化迭代）
  *
  * 把「预测四价」以最直观的方式塞进持仓行：
- * 1) 开/高/低/收四个数字，收盘按涨跌着色（A股涨红跌绿）；
+ * 1) 开/高/低/收四个数字，收盘按涨跌着色（A股涨红跌绿），与结论行合并为一行；
  * 2) 直接给出「预测收盘相对我成本的盈亏」——这是持仓者最关心的结论；
- * 3) 一条价格标尺：以预测区间 [low, high] + 成本/现价 + 止损/止盈（有才画）为坐标，
- *    把各关键价位同轴定位；涨跌停带只是边界参考，不主导视觉；
+ * 3) 一条**常驻**的细价格标尺：**坐标只锚定预测区间 [low, high]，
+ *    两端各留 18% 余量，紫带恒定占轨道约 3/4，是标尺的视觉主体**；
+ *    轨道左右两端直接写出预测低 / 预测高，粗块是预测收盘，
+ *    成本/现价/止损/止盈只作为细竖线叠上去；**落在区间外的价位不再拉宽坐标**，
+ *    改用 ◀ / ▶ 在图例行标注，一眼可解释「成本为什么不在紫带里」。
  * 4) 置信度 / 自洽校验明确标注，低置信度给警示色，避免把面板档当确定结论。
+ *
+ * 与判断面板左右并排后，这里刻意不再自带边框/背景（由父容器统一给一张卡）。
+ * 结论+四价、标尺、校验明细共 3 行**全部常驻**，不设展开 / 收起开关。
  *
  * 纯展示组件：数据由 useHoldingsOhlcForecast 提供，不在这里发请求。
  */
 
+
 import type { OhlcForecast } from '../../api/dashboard';
 import type { HoldingView } from '../../hooks/useHoldingsOverview';
 import { cn } from '../../utils/cn';
+import { Tooltip } from '../common/Tooltip';
 import { fmtPrice, pctToneClass } from './formatters';
 
 export interface HoldingOhlcStripProps {
   forecast: OhlcForecast;
   holding: HoldingView;
-  /** 是否展开详细标尺；收起时只显示四价数字一行。 */
-  expanded?: boolean;
 }
 
-type Marker = { key: string; label: string; value: number; className: string; title: string };
+type Marker = {
+  key: string;
+  label: string;
+  value: number;
+  className: string;
+  /** 越界虚线/端点用同一颜色，与图例圆点一一对应 */
+  color: string;
+  title: string;
+  /** in = 画细竖线；left/right = 落在预测区间外，用 ◀/▶ 标注且不参与坐标 */
+  side: 'in' | 'left' | 'right';
+};
 
 /** 计算一组价位在标尺上的百分比位置（0~100），超出区间会 clamp 到两端。 */
 function pctOf(value: number, min: number, max: number): number {
@@ -43,6 +59,15 @@ function targetLabel(target?: string | null): string {
   return map[target] ?? target;
 }
 
+/** 越界 chip 的 hover 详情：明确「离预测区间边界差多少」，不再靠猜紫带为什么偏 */
+function outOfRangeHint(m: Marker, forecast: OhlcForecast): string {
+  const boundary = m.side === 'left' ? forecast.low : forecast.high;
+  const diff = Math.abs(m.value - boundary);
+  const pct = boundary > 0 ? (diff / boundary) * 100 : 0;
+  const where = m.side === 'left' ? '低于预测低' : '高于预测高';
+  return `${m.label} ${fmtPrice(m.value)} ${where} ${fmtPrice(boundary)}，差 ${diff.toFixed(2)}（${pct.toFixed(2)}%）。坐标只按预测区间铺开，该价位在标尺${m.side === 'left' ? '左' : '右'}端以 ${m.side === 'left' ? '◀' : '▶'} 和虚线示意。`;
+}
+
 /** 置信度徽标的颜色档：低=警示，中=中性，高=正向。 */
 function confidenceTone(level?: string | null): string {
   if (level === '低') return 'border-amber-500/50 text-amber-500';
@@ -50,7 +75,7 @@ function confidenceTone(level?: string | null): string {
   return 'border-border/60 text-muted-text';
 }
 
-export function HoldingOhlcStrip({ forecast, holding, expanded = false }: HoldingOhlcStripProps) {
+export function HoldingOhlcStrip({ forecast, holding }: HoldingOhlcStripProps) {
   if (!forecast.available) return null;
 
   const closeTone = pctToneClass(forecast.changePct);
@@ -70,77 +95,60 @@ export function HoldingOhlcStrip({ forecast, holding, expanded = false }: Holdin
   ];
 
   /**
-   * 标尺坐标：以预测四价区间 [low, high] 为骨架，叠加成本/现价/止损/止盈。
-   * 关键修正：不再把涨跌停带 band 纳入坐标（它是 ±10% 的边界，会把真正有用的
-   * 预测/成本/现价全挤在中间一小段，正是截图里"看不清"的根因）。
+   * 关键改动（2026-12-14）：坐标只由预测低/高决定。
+   * 旧版把成本/现价/止损/止盈一起纳入 min/max，成本离预测区间远时坐标被拉宽、
+   * 紫带只剩右侧一小段（分众传媒 002027：预测 5.63~5.70，成本 5.46），
+   * 用户看不懂「紫色标尺怎么读」。现在紫带恒定是标尺主体，越界价位改用箭头外置标注。
    */
-  const candidates = [
-    forecast.low,
-    forecast.high,
-    hasCost ? cost : null,
-    holding.price,
-    holding.stopLoss,
-    holding.takeProfit,
-  ].filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
-  const padRatio = 0.08;
-  const rawMin = candidates.length ? Math.min(...candidates) : forecast.low;
-  const rawMax = candidates.length ? Math.max(...candidates) : forecast.high;
-  const span = Math.max(rawMax - rawMin, rawMax * 0.01 || 1);
-  const min = rawMin - span * padRatio;
-  const max = rawMax + span * padRatio;
+  const rawSpan = forecast.high - forecast.low;
+  const span = Math.max(rawSpan, forecast.high * 0.004 || 0.01);
+  const min = forecast.low - span * 0.18;
+  const max = forecast.high + span * 0.18;
 
   // 只有真实存在的止损/止盈才进标记与图例，避免一排 "--"
   const markers: Marker[] = [
-    {
-      key: 'cost',
-      label: '成本',
-      value: cost,
-      className: 'bg-sky-400',
-      title: `成本 ${fmtPrice(cost)}`,
-    },
-    {
-      key: 'last',
-      label: '现价',
-      value: holding.price,
-      className: 'bg-foreground/70',
-      title: `现价 ${fmtPrice(holding.price)}`,
-    },
-    {
-      key: 'stop',
-      label: '止损',
-      value: holding.stopLoss,
-      className: 'bg-success',
-      title: `止损 ${fmtPrice(holding.stopLoss)}`,
-    },
-    {
-      key: 'target',
-      label: '止盈',
-      value: holding.takeProfit,
-      className: 'bg-danger',
-      title: `止盈 ${fmtPrice(holding.takeProfit)}`,
-    },
-  ].filter((m) => typeof m.value === 'number' && Number.isFinite(m.value) && m.value > 0);
+    { key: 'cost', label: '成本', value: cost, className: 'bg-sky-400', color: '#38bdf8', title: `成本 ${fmtPrice(cost)}` },
+    { key: 'last', label: '现价', value: holding.price, className: 'bg-foreground/70', color: 'hsl(var(--foreground) / 0.7)', title: `现价 ${fmtPrice(holding.price)}` },
+    { key: 'stop', label: '止损', value: holding.stopLoss, className: 'bg-success', color: 'hsl(var(--success))', title: `止损 ${fmtPrice(holding.stopLoss)}` },
+    { key: 'target', label: '止盈', value: holding.takeProfit, className: 'bg-danger', color: 'hsl(var(--destructive))', title: `止盈 ${fmtPrice(holding.takeProfit)}` },
+  ]
+    .filter((m): m is Omit<Marker, 'side'> => typeof m.value === 'number' && Number.isFinite(m.value) && m.value > 0)
+    .map((m) => ({
+      ...m,
+      side: m.value < min ? 'left' : m.value > max ? 'right' : 'in',
+    }));
 
   const closeMarker = pctOf(forecast.close, min, max);
   const bandLeft = pctOf(forecast.low, min, max);
   const bandRight = pctOf(forecast.high, min, max);
+  const hasLeftOut = markers.some((m) => m.side === 'left');
+  const hasRightOut = markers.some((m) => m.side === 'right');
 
   return (
-    <div
-      data-testid={`holding-ohlc-${holding.code}`}
-      className="col-span-2 mt-0.5 rounded border border-violet-500/20 bg-violet-500/[0.04] px-2 py-1.5 sm:col-span-full"
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
-        <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-medium text-violet-500">
+    <div data-testid={`holding-ohlc-${holding.code}`} className="min-w-0">
+      {/* 第 1 行：结论 + 一行四价（旧版两行合并，纵向少一行） */}
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption">
+        {vsCostPct != null ? (
+          <span
+            className={cn('shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-xs font-bold', vsCostTone, 'bg-muted/40')}
+            data-tooltip="预测收盘相对我的成本价"
+          >
+            较成本 {fmtPctSafe(vsCostPct)}
+          </span>
+        ) : null}
+        <span className="shrink-0 whitespace-nowrap rounded bg-violet-500/15 px-1.5 py-0.5 font-medium text-violet-500">
           预测 {targetLabel(forecast.target)}
         </span>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <span className={cn('shrink-0 whitespace-nowrap font-mono text-labelToken font-semibold', closeTone)}>
+          {fmtPctSafe(forecast.changePct)}
+        </span>
+        <span className="ml-auto flex flex-wrap items-baseline gap-x-1.5 text-caption">
           {fields.map((f) => (
             <span key={f.key} className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
               <span className="text-muted-text">{f.label}</span>
               <b
                 className={cn(
-                  'font-mono text-[11px] font-semibold',
+                  'font-mono text-labelToken font-semibold',
                   f.key === 'close' ? closeTone : 'text-foreground/85',
                 )}
               >
@@ -148,77 +156,117 @@ export function HoldingOhlcStrip({ forecast, holding, expanded = false }: Holdin
               </b>
             </span>
           ))}
-        </div>
-        <span className={cn('whitespace-nowrap font-mono text-[11px]', closeTone)}>{fmtPctSafe(forecast.changePct)}</span>
-        {vsCostPct != null ? (
-          <span
-            className={cn('whitespace-nowrap rounded px-1 py-px font-mono text-[11px]', vsCostTone, 'bg-muted/40')}
-            title="预测收盘相对我的成本价"
-          >
-            较成本 {fmtPctSafe(vsCostPct)}
-          </span>
-        ) : null}
+        </span>
+      </div>
+
+      {/* 第 2 行：紫带标尺。两端数字 = 预测低/高，粗块 = 预测收盘，◀/▶ = 区间外价位 */}
+      <div className="mt-1 flex min-w-0 items-center gap-1.5">
         <span
-          className={cn('whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px]', confidenceTone(forecast.confidence?.level))}
-          title="置信度来自动量与研判一致性；低置信度仅作参考"
+          className={cn('shrink-0 font-mono text-microToken', hasLeftOut ? 'text-violet-500' : 'text-muted-text')}
+          data-tooltip={hasLeftOut ? '预测低 · 紫带左端；◀ 表示有价位低于它' : '预测低 · 紫带左端'}
+        >
+          {fmtPrice(forecast.low)}
+        </span>
+        <div
+          className="relative h-3 min-w-0 flex-1"
+          data-tooltip={`紫带 = 预测区间 ${fmtPrice(forecast.low)} ~ ${fmtPrice(forecast.high)}；粗块 = 预测收盘 ${fmtPrice(forecast.close)}`}
+        >
+          <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border/50" />
+          {/* 越界价位：从轨道端点向紫带边界画一段同色虚线，端点圆点对应下方带箭头的图例 chip */}
+          {markers.filter((m) => m.side !== 'in').map((m) => {
+            const isLeft = m.side === 'left';
+            return (
+              <span
+                key={`out-${m.key}`}
+                className="absolute top-1/2 h-0 border-t border-dashed opacity-90"
+                style={{
+                  left: `${isLeft ? 0 : bandRight}%`,
+                  width: `${isLeft ? bandLeft : 100 - bandRight}%`,
+                  borderColor: m.color,
+                }}
+                data-tooltip={`${m.title} 在预测区间之外`}
+              >
+                <i
+                  className="absolute top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full"
+                  style={{ left: isLeft ? 0 : undefined, right: isLeft ? undefined : 0, backgroundColor: m.color }}
+                />
+              </span>
+            );
+          })}
+          <div
+            className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-violet-500/30"
+            style={{ left: `${bandLeft}%`, width: `${Math.max(bandRight - bandLeft, 1)}%` }}
+          />
+          {markers.filter((m) => m.side === 'in').map((m) => (
+            <span
+              key={m.key}
+              className={cn('absolute top-0.5 h-2 w-px', m.className)}
+              style={{ left: `${pctOf(m.value, min, max)}%` }}
+              data-tooltip={m.title}
+            />
+          ))}
+          <span
+            className={cn('absolute top-0 h-3 w-1.5 -translate-x-1/2 rounded-sm', closeBg)}
+            style={{ left: `${closeMarker}%` }}
+            data-tooltip={`预测收盘 ${fmtPrice(forecast.close)}`}
+          />
+          {hasLeftOut ? (
+            <span className="absolute -left-1 top-0 text-microToken leading-3 text-violet-500" data-tooltip="有价位低于预测区间，见下方 ◀ 标注">◀</span>
+          ) : null}
+          {hasRightOut ? (
+            <span className="absolute -right-1 top-0 text-microToken leading-3 text-violet-500" data-tooltip="有价位高于预测区间，见下方 ▶ 标注">▶</span>
+          ) : null}
+        </div>
+        <span
+          className={cn('shrink-0 font-mono text-microToken', hasRightOut ? 'text-violet-500' : 'text-muted-text')}
+          data-tooltip={hasRightOut ? '预测高 · 紫带右端；▶ 表示有价位高于它' : '预测高 · 紫带右端'}
+        >
+          {fmtPrice(forecast.high)}
+        </span>
+      </div>
+
+      {/* 第 3 行：校验元信息 + 价位图例 + 停板，全部常驻 */}
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-microToken text-muted-text">
+        <span
+          className={cn('whitespace-nowrap rounded border px-1 py-px', confidenceTone(forecast.confidence?.level))}
+          data-tooltip="置信度来自动量与研判一致性；低置信度仅作参考"
         >
           置信 {forecast.confidence?.level ?? '--'}
           {typeof forecast.confidence?.score === 'number' ? ` ${Math.round(forecast.confidence.score * 100)}%` : ''}
         </span>
         {forecast.valid ? (
-          <span className="whitespace-nowrap text-[10px] text-emerald-500" title="四价自洽校验通过">✓自洽</span>
+          <span className="whitespace-nowrap text-emerald-500" data-tooltip="四价自洽校验通过">✓自洽</span>
         ) : (
-          <span className="whitespace-nowrap text-[10px] text-amber-500" title={(forecast.issues ?? []).join('；')}>⚠校验</span>
+          <span className="whitespace-nowrap text-amber-500" data-tooltip={(forecast.issues ?? []).join('；')}>⚠校验</span>
         )}
-      </div>
-
-      {expanded ? (
-        <div className="mt-1.5 px-0.5">
-          {/* 价格标尺：预测区间为浅色带，收盘为强标记，成本/现价/止损/止盈为细标记 */}
-          <div className="relative h-7">
-            <div className="absolute inset-x-0 top-3.5 h-px bg-border/60" />
-            <div
-              className="absolute top-3 h-2 rounded-full bg-violet-500/25"
-              style={{ left: `${bandLeft}%`, width: `${Math.max(bandRight - bandLeft, 1)}%` }}
-              title={`预测区间 ${fmtPrice(forecast.low)} ~ ${fmtPrice(forecast.high)}`}
-            />
-            {markers.map((m) => {
-              const pos = pctOf(m.value, min, max);
-              return (
-                <span
-                  key={m.key}
-                  className={cn('absolute top-2 h-3.5 w-px', m.className)}
-                  style={{ left: `${pos}%` }}
-                  title={m.title}
-                />
-              );
-            })}
-            {/* 预测收盘：强标记 + 下方价位 */}
-            <span
-              className={cn('absolute top-1.5 h-5 w-2 -translate-x-1/2 rounded-sm', closeBg)}
-              style={{ left: `${closeMarker}%` }}
-              title={`预测收盘 ${fmtPrice(forecast.close)}`}
-            />
-            <span
-              className={cn('absolute top-[22px] -translate-x-1/2 font-mono text-[9px]', closeTone)}
-              style={{ left: `${closeMarker}%` }}
-            >
-              {fmtPrice(forecast.close)}
-            </span>
-          </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9px] text-muted-text">
-            {markers.map((m) => (
-              <span key={m.key} className="whitespace-nowrap">
+        <span className="h-2 w-px bg-border/50" aria-hidden="true" />
+        {markers.map((m) => {
+          const arrow = m.side === 'left' ? '◀' : m.side === 'right' ? '▶' : '';
+          if (!arrow) {
+            return (
+              <span key={m.key} className="whitespace-nowrap" data-tooltip={m.title}>
                 <i className={cn('mr-1 inline-block h-1.5 w-1.5 rounded-full', m.className)} />
                 {m.label}{fmtPrice(m.value)}
               </span>
-            ))}
-            <span className="ml-auto whitespace-nowrap" title="涨跌停边界，非预测区间">
-              停板 {fmtPrice(forecast.band?.low)}~{fmtPrice(forecast.band?.high)}
-            </span>
-          </div>
-        </div>
-      ) : null}
+            );
+          }
+          // 越界 chip：hover 展开「离预测区间边界差多少」，与标尺上的同色虚线一一对应
+          return (
+            <Tooltip key={m.key} content={outOfRangeHint(m, forecast)}>
+              <span
+                data-testid={`holding-out-chip-${holding.code}-${m.key}`}
+                className="inline-flex cursor-help items-center whitespace-nowrap rounded border border-dashed border-violet-500/45 bg-violet-500/[0.06] px-1 py-px text-violet-500"
+              >
+                <i className={cn('mr-1 inline-block h-1.5 w-1.5 rounded-full', m.className)} />
+                {arrow}{m.label}{fmtPrice(m.value)}
+              </span>
+            </Tooltip>
+          );
+        })}
+        <span className="ml-auto whitespace-nowrap" data-tooltip="涨跌停边界，非预测区间">
+          停板 {fmtPrice(forecast.band?.low)}~{fmtPrice(forecast.band?.high)}
+        </span>
+      </div>
     </div>
   );
 }

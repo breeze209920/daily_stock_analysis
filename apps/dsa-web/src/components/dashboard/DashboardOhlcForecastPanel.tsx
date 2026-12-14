@@ -1,3 +1,4 @@
+import { formatFixedPrice, formatSignedPercentFixed } from '../../utils/format';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Crosshair, ListTree, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react';
 
@@ -10,13 +11,6 @@ import { ForecastResultHeadline } from '../common/predict/ForecastResultHeadline
 import { OhlcFactorStrip } from '../common/predict/OhlcFactorStrip';
 import { ForecastPanelShell, type ForecastPanelState } from '../common/predict/ForecastPanelShell';
 
-const price = (value?: number | null): string => (
-  value == null || !Number.isFinite(value) ? '--' : value.toFixed(2)
-);
-
-const pct = (value?: number | null): string => (
-  value == null || !Number.isFinite(value) ? '--' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
-);
 /** 方向命中率相对恒定基线的边际，单位百分点（pt），不是百分比。 */
 const pt = (value?: number | null): string => (
   value == null || !Number.isFinite(value) ? '--' : `${value > 0 ? '+' : ''}${value.toFixed(2)}pt`
@@ -131,17 +125,17 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
         : 'border-danger/40 bg-danger/10 text-danger';
   const directionVerdict = hasVerdict ? (
     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-      <span className="text-[10px] font-semibold text-foreground">结果报告 · 方向能力</span>
+      <span className="text-caption font-semibold text-foreground">结果报告 · 方向能力</span>
       <span className="font-mono text-lg font-bold leading-none tabular-nums text-foreground">
-        {pct(stats!.directionHitRatePct)}
+        {formatSignedPercentFixed(stats!.directionHitRatePct)}
       </span>
-      <span className="text-[10px] text-muted-text">
-        vs 恒定基线 <b className="font-mono font-semibold text-foreground">{pct(diag!.baselineHitRatePct)}</b>
+      <span className="text-caption text-muted-text">
+        vs 恒定基线 <b className="font-mono font-semibold text-foreground">{formatSignedPercentFixed(diag!.baselineHitRatePct)}</b>
       </span>
-      <span className={cn('rounded border px-1.5 py-px font-mono text-[10px] font-bold', edgeTone)}>
+      <span className={cn('rounded border px-1.5 py-px font-mono text-caption font-bold', edgeTone)}>
         {pt(edgePct)}
       </span>
-      <span className="basis-full text-[10px] text-muted-text">{diag!.verdict}</span>
+      <span className="basis-full text-caption text-muted-text">{diag!.verdict}</span>
     </div>
   ) : undefined;
   const fields: Array<{ key: 'open' | 'high' | 'low' | 'close'; label: string }> = [
@@ -177,7 +171,7 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
         data-testid="dashboard-ohlc-details-toggle"
         aria-expanded={detailsOpen}
         onClick={() => setDetailsOpen((value) => !value)}
-        className="mb-2 flex w-full items-center gap-1.5 rounded-md border border-border/40 bg-background/20 px-2 py-1.5 text-left text-[10px] text-muted-text transition hover:border-primary/30 hover:text-foreground"
+        className="mb-2 flex w-full items-center gap-1.5 rounded-md border border-border/40 bg-background/20 px-2 py-1.5 text-left text-caption text-muted-text transition hover:border-primary/30 hover:text-foreground"
       >
         {detailsOpen
           ? <ChevronDown className="h-3 w-3 shrink-0 text-primary" />
@@ -189,13 +183,13 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
 
       {detailsOpen ? (
         <div data-testid="dashboard-ohlc-details" className="mb-2 rounded-md border border-border/30 bg-background/15 p-2">
-          <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-muted-text">
+          <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-muted-text">
             {fields.map((field) => {
               const value = view[field.key];
               const isClose = field.key === 'close';
               return (
                 <span key={field.key} className="inline-flex items-baseline gap-1 whitespace-nowrap">
-                  <span className="text-[9px]">{field.label}</span>
+                  <span className="text-microToken">{field.label}</span>
                   <b
                     className={cn(
                       'font-mono text-sm font-bold',
@@ -204,19 +198,19 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
                         : 'text-foreground',
                     )}
                   >
-                    {price(value)}
+                    {formatFixedPrice(value)}
                   </b>
                 </span>
               );
             })}
             <span className="mx-0.5 hidden h-3 w-px self-center bg-border/50 sm:inline-block" />
-            <span className="whitespace-nowrap">{uiText('auto.components.590')} {price(view.prevClose)}</span>
+            <span className="whitespace-nowrap">{uiText('auto.components.590')} {formatFixedPrice(view.prevClose)}</span>
             <span className={cn('whitespace-nowrap font-mono', view.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')}>
-              {pct(view.changePct)}
+              {formatSignedPercentFixed(view.changePct)}
             </span>
-            <span className="whitespace-nowrap">{uiText('auto.components.591')} {pct(view.rangePct)}</span>
-            <span className="whitespace-nowrap">{uiText('auto.components.452')} {price(view.band.low)} ~ {price(view.band.high)}</span>
-            <span className="whitespace-nowrap">{uiText('auto.components.592')}{price(view.limitPct)}%</span>
+            <span className="whitespace-nowrap">{uiText('auto.components.591')} {formatSignedPercentFixed(view.rangePct)}</span>
+            <span className="whitespace-nowrap">{uiText('auto.components.452')} {formatFixedPrice(view.band.low)} ~ {formatFixedPrice(view.band.high)}</span>
+            <span className="whitespace-nowrap">{uiText('auto.components.592')}{formatFixedPrice(view.limitPct)}%</span>
             <span className="whitespace-nowrap rounded border border-border/50 px-1.5 py-px">
               {uiText('auto.components.593')} {view.confidence.level} {Math.round(view.confidence.score * 100)}%
             </span>
@@ -231,18 +225,18 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-text">
+          <div className="flex flex-wrap items-center gap-2 text-caption text-muted-text">
             <span className="rounded border border-border/45 px-1.5 py-px">
               {uiText('auto.components.595')} {view.reasoning.score.toFixed(0)}/100
               {view.reasoning.action ? ` · ${view.reasoning.action}` : ''}
             </span>
             <span>{uiText('auto.components.596')} {view.reasoning.weeklyTrend === 'up' ? uiText('auto.components.597') : view.reasoning.weeklyTrend === 'down' ? uiText('auto.components.598') : uiText('auto.components.147')}</span>
-            <span className="font-mono">{uiText('auto.components.599')} {pct(view.reasoning.totalTiltPct)}</span>
+            <span className="font-mono">{uiText('auto.components.599')} {formatSignedPercentFixed(view.reasoning.totalTiltPct)}</span>
             <span>ATR {view.inputs.atrPct.toFixed(2)}%</span>
-            <span>{uiText('auto.components.600')} {pct(view.inputs.momentumPct)}</span>
+            <span>{uiText('auto.components.600')} {formatSignedPercentFixed(view.inputs.momentumPct)}</span>
             {view.market?.available ? (
               <span data-testid="dashboard-ohlc-market">
-                {uiText('auto.components.601')} {view.market.code ?? uiText('auto.components.602')} {pct(view.market.changePct ?? 0)}
+                {uiText('auto.components.601')} {view.market.code ?? uiText('auto.components.602')} {formatSignedPercentFixed(view.market.changePct ?? 0)}
                 {' · '}ATR {(view.market.atrPct ?? 0).toFixed(2)}%
               </span>
             ) : null}
@@ -256,7 +250,7 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
       ) : null}
 
       {loading ? (
-        <span className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted-text">
+        <span className="mt-1 inline-flex items-center gap-1 text-microToken text-muted-text">
           <Loader2 className="h-2.5 w-2.5 animate-spin" /> {uiText('auto.components.614')}
         </span>
       ) : null}
@@ -271,7 +265,7 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
       code={forecast?.code || code}
       badge={
         forecast ? (
-          <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1.5 py-px text-[10px] text-violet-500">
+          <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1.5 py-px text-caption text-violet-500">
             {uiText('auto.components.17')} {forecast.target}
           </span>
         ) : null
@@ -299,11 +293,11 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
             headline={directionVerdict}
             items={stats && stats.verified > 0 ? [
               { key: 'verified', label: uiText('auto.components.605'), value: stats.verified },
-              { key: 'mape', label: uiText('auto.components.328'), value: pct(stats.mapeMeanPct) },
-              { key: 'hit', label: uiText('auto.components.606'), value: pct(stats.hitRatePct) },
-              { key: 'direction', label: uiText('auto.components.607'), value: pct(stats.directionHitRatePct) },
-              { key: 'range', label: uiText('auto.components.329'), value: pct(stats.rangeCoveragePct) },
-              { key: 'anchor', label: uiText('auto.components.608'), value: pct(stats.anchorMapeMeanPct) },
+              { key: 'mape', label: uiText('auto.components.328'), value: formatSignedPercentFixed(stats.mapeMeanPct) },
+              { key: 'hit', label: uiText('auto.components.606'), value: formatSignedPercentFixed(stats.hitRatePct) },
+              { key: 'direction', label: uiText('auto.components.607'), value: formatSignedPercentFixed(stats.directionHitRatePct) },
+              { key: 'range', label: uiText('auto.components.329'), value: formatSignedPercentFixed(stats.rangeCoveragePct) },
+              { key: 'anchor', label: uiText('auto.components.608'), value: formatSignedPercentFixed(stats.anchorMapeMeanPct) },
             ] : []}
             grades={stats && stats.verified > 0 ? [
               { key: '精准', label: '精准', count: grades['精准'] ?? 0, className: GRADE_TONE['精准'] },

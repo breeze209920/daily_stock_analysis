@@ -257,6 +257,13 @@ class LiveMarketAuditService:
             real_price = getattr(quote, "price", 0.0) if quote else 0.0
             real_chg = getattr(quote, "change_pct", 0.0) if quote else 0.0
             vol_ratio = getattr(quote, "volume_ratio", 1.0) if quote else 1.0
+            # 对账有效性（2026-12-14 全链路评估 P0-2）：本服务的四项 check 验证的是
+            # 「预测内部自洽」，并非预测与真实行情比对。若实时行情没取到（real_price<=0），
+            # 这些 check 全部基于历史 K 线末值自我印证，把它计入对齐率就会出现
+            # 「真实价为 0 却判 100% 对齐」的自证假象。这里显式标记 verification_status，
+            # 对齐率分母只含 real_price>0 的真实行情样本（详见下方统计段）。
+            verified = real_price > 0
+            verification_status = "verified" if verified else "pending"
 
             # B. 抓取历史 K 线并对齐
             # get_daily_data 在全部源失败时是抛异常而非返回空；单只失败只跳过该样本，
@@ -335,13 +342,23 @@ class LiveMarketAuditService:
                 "pred_3d_pct": pred_3d_pct,
                 "is_below_ma60": is_below_ma60,
                 "checks": checks,
+                # 保留 aligned 原义（内部规则自洽结果），兼容既有消费者；
+                # verification_status 才是「是否真拿行情对过账」的判据。
                 "aligned": all_passed,
+                "verification_status": verification_status,
             }
             alignment_results.append(record)
 
         total_cnt = len(alignment_results)
-        passed_cnt = sum(1 for r in alignment_results if r["aligned"])
-        alignment_rate = (passed_cnt / total_cnt * 100.0) if total_cnt > 0 else 0.0
+        # 只把真实行情已到位的样本纳入对齐率；real_price=0 的样本标 pending，
+        # 不再贡献分子/分母，避免「自证式 100% 对齐」。
+        verified_results = [
+            r for r in alignment_results if r.get("verification_status") == "verified"
+        ]
+        pending_cnt = total_cnt - len(verified_results)
+        passed_cnt = sum(1 for r in verified_results if r["aligned"])
+        verified_cnt = len(verified_results)
+        alignment_rate = (passed_cnt / verified_cnt * 100.0) if verified_cnt > 0 else 0.0
 
         summary = {
             "audit_time": datetime.now().isoformat(),
@@ -351,6 +368,16 @@ class LiveMarketAuditService:
             "total_samples": total_cnt,
             "aligned_count": passed_cnt,
             "alignment_rate_pct": round(alignment_rate, 2),
+            # 对齐率口径（2026-12-14）：分母=真实行情到位的 verified 样本；
+            # pending 样本（real_price=0）不参与。0 个 verified 时对齐率为 0 并给出 note，
+            # 不再用「内部自洽」冒充「与实盘对齐」。
+            "alignment_basis": "real_quote_verified_only",
+            "verified_count": verified_cnt,
+            "pending_count": pending_cnt,
+            "alignment_note": (
+                f"{pending_cnt}/{total_cnt} 样本未取到实时行情，未参与对齐率计算"
+                if pending_cnt else "全部样本已由实时行情核验"
+            ),
             # 取数失败/数据不足被跳过的样本：只作说明，不影响 aligned 判定
             "skipped_count": len(skipped_samples),
             "skipped": skipped_samples,
@@ -363,5 +390,9 @@ class LiveMarketAuditService:
         with open(save_path, "w", encoding="utf-8") as f:
             json.dump(summary, f, ensure_ascii=False, indent=2)
 
-        logger.info("[LiveAudit] 对账完成: 样本=%d, 吻合=%d, 吻合率=%.1f%%, 报告已保存至 %s", total_cnt, passed_cnt, alignment_rate, save_path)
+        logger.info(
+            "[LiveAudit] 对账完成: 样本=%d, 行情核验=%d, pending=%d, 吻合=%d, 对齐率=%.1f%%"
+            "（分母仅含行情核验样本）, 报告已保存至 %s",
+            total_cnt, verified_cnt, pending_cnt, passed_cnt, alignment_rate, save_path,
+        )
         return summary

@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, RefreshCw, Target as TargetIcon } from 'lucide-react';
+import { formatLocalToday } from '../../utils/format';
+import { Suspense, lazy, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { HoldingsOverview, HoldingsSummary, HoldingView } from '../../hooks/useHoldingsOverview';
 import { cn } from '../../utils/cn';
 import { Button } from '../common/Button';
@@ -20,13 +21,36 @@ import {
   type HoldingDecision,
 } from '../../utils/holdingDecision';
 
-/** 与四价榜行内徽标同一套涨红跌绿配色（加仓红、减/清绿、持有灰、回避琥珀） */
+/** 与个股「标记已买入」共用同一个弹窗：持仓模块「新增持仓」走手动录入模式 */
+const StockLockActionModal = lazy(() =>
+  import('../lockedStocks/StockLockActionModal').then((module) => ({
+    default: module.StockLockActionModal,
+  })),
+);
+
+/** 与四价榜同一套涨红跌绿语义，但用个股卡的柔和色阶（加仓红、减/清绿、持有灰、回避琥珀） */
 const DECISION_TONE_CLASS: Record<'danger' | 'success' | 'warning' | 'muted', string> = {
-  danger: 'border-danger/40 bg-danger/10 text-danger',
-  success: 'border-success/40 bg-success/10 text-success',
+  danger: 'border-holding-up/40 bg-holding-up/10 text-holding-up',
+  success: 'border-holding-down/40 bg-holding-down/10 text-holding-down',
   warning: 'border-warning/40 bg-warning/10 text-warning',
   muted: 'border-border/60 bg-muted/10 text-muted-text',
 };
+
+/** 卡片左沿状态色条：无需读文字就知道这张卡要不要动手 */
+const ACTION_BAR_CLASS: Record<'danger' | 'success' | 'warning' | 'muted', string> = {
+  danger: 'bg-holding-up',
+  success: 'bg-holding-down',
+  warning: 'bg-warning',
+  muted: 'bg-border',
+};
+
+/** 个股卡专用涨跌配色：沿用 A 股涨红跌绿，但比全局语义色更浅、更低饱和 */
+function holdingPctTone(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'text-muted-text';
+  if (value > 0) return 'text-holding-up';
+  if (value < 0) return 'text-holding-down';
+  return 'text-secondary-text';
+}
 
 const DECISION_LABEL: Record<HoldingAction, string> = {
   add: '回踩加仓',
@@ -37,12 +61,6 @@ const DECISION_LABEL: Record<HoldingAction, string> = {
   avoid: '回避',
 };
 
-function todayStr(): string {
-  const d = new Date();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
-}
 
 export interface HoldingsSummaryBarProps {
   overview: HoldingsOverview;
@@ -60,15 +78,11 @@ export interface HoldingsSummaryBarProps {
    * 不传时行为与原来完全一致（T0 面板等共用方不受影响）。
    */
   decisions?: HoldingDecision[];
-  /** 决策摘要是否默认展开（执行位/止损/目标/理由） */
-  decisionsDefaultOpen?: boolean;
   /**
    * 可选：按股票代码索引的实时 OHLC 四价预测（useHoldingsOhlcForecast 的产出）。
    * 传入时在每行嵌一条预测条；不传的共用面板行为完全不变。
    */
   ohlcByCode?: Map<string, OhlcForecast> | null;
-  /** 四价预测条是否默认展开详细价格标尺 */
-  ohlcDefaultOpen?: boolean;
 }
 
 function ThresholdChip({
@@ -81,12 +95,47 @@ function ThresholdChip({
   state: HoldingView['stopState'];
   }) {
   const tone =
-    state === 'breach' ? 'border-danger/50 text-danger' : state === 'near' ? 'border-warning/50 text-warning' : 'border-border/60 text-muted-text';
+    state === 'breach' ? 'border-holding-up/50 text-holding-up' : state === 'near' ? 'border-warning/50 text-warning' : 'border-border/60 text-muted-text';
   return (
-    <span className={cn('rounded border px-1 py-0.5 text-[10px] tabular-nums', tone)}>
+    <span className={cn('rounded border px-1 py-0.5 text-caption tabular-nums', tone)}>
       {label} {value != null ? fmtPrice(value) : '--'}
       {state === 'breach' ? ' ' + uiText('auto.components.2706') : state === 'near' ? ' ' + uiText('auto.components.2707') : ''}
     </span>
+  );
+}
+
+/**
+ * 指标磁贴：小标签 + 大数字 + 小副值，构成每张卡第二层的统一节奏。
+ * 旧版是 6 列裸表格数字，字号/颜色几乎同级，6 只票连起来看非常累；
+ * 这里把「名称 → 数值 → 辅助」做成固定的三级字号差，扫视时先落到数字上。
+ * 副行恒定占位（\u00a0），保证四格等高、边界对齐。
+ */
+function MetricTile({
+  label,
+  value,
+  sub,
+  tone,
+  emphasize,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  tone?: string;
+  emphasize?: boolean;
+}) {
+  return (
+    <div
+      className={cn(
+        'min-w-0 rounded-lg border px-2 py-1',
+        emphasize ? 'border-border/50 bg-holding-tile' : 'border-border/30 bg-holding-inset/70',
+      )}
+    >
+      <div className="truncate text-microToken text-muted-text">{label}</div>
+      <div className={cn('mt-0.5 truncate font-mono tabular-nums text-lgToken font-bold leading-tight', tone ?? 'text-foreground')}>
+        {value}
+      </div>
+      <div className="mt-0.5 truncate font-mono text-microToken text-muted-text">{sub ?? '\u00a0'}</div>
+    </div>
   );
 }
 
@@ -94,17 +143,17 @@ function ThresholdChip({
 function GroupMetrics({ summary }: { summary: HoldingsSummary }) {
   return (
     <>
-      <span className="text-[11px] text-muted-text">
-        {uiText('auto.components.1859')} <span className={cn('font-mono tabular-nums', pctToneClass(summary.dayChangePct))}>{fmtPct(summary.dayChangePct)}</span>
+      <span className="text-caption text-muted-text">
+        {uiText('auto.components.1859')} <span className={cn('font-mono tabular-nums text-smToken font-semibold', pctToneClass(summary.dayChangePct))}>{fmtPct(summary.dayChangePct)}</span>
       </span>
-      <span className="text-[11px] text-muted-text">
-        {uiText('auto.components.2708')} <span className={cn('font-mono tabular-nums', pctToneClass(summary.pnlPct))}>{fmtPct(summary.pnlPct)}</span>
+      <span className="text-caption text-muted-text">
+        {uiText('auto.components.2708')} <span className={cn('font-mono tabular-nums text-smToken font-semibold', pctToneClass(summary.pnlPct))}>{fmtPct(summary.pnlPct)}</span>
       </span>
-      <span className="text-[11px] text-muted-text">
-        {uiText('auto.components.707')} <span className="font-mono tabular-nums text-foreground">{fmtCompactMoney(summary.marketValue)}</span>
+      <span className="text-caption text-muted-text">
+        {uiText('auto.components.707')} <span className="font-mono tabular-nums text-smToken font-semibold text-foreground">{fmtCompactMoney(summary.marketValue)}</span>
       </span>
       {summary.alertCount > 0 ? (
-        <span className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
+        <span className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-caption font-medium text-danger">
           {summary.alertCount} {uiText('auto.components.2709')}
         </span>
       ) : null}
@@ -141,42 +190,73 @@ function RealHoldingRowActions({
   );
 }
 
+/** 未入榜时逐票重复的样板长句：收敛成短标签，全文保留在 title 里可自查 */
+const UNRANKED_BOILERPLATE = '该持仓未进入四价榜 TOP10，无四价方向信号，仅按真实持仓风控判断';
+
 /**
- * 行内持仓决策：直接嵌在持仓行下方，与持仓信息同一板块（2026-12-12 合并重叠板块）。
- * 收起时一行结论（动作 + 档位 + 理由首句）；展开给执行位/止损/目标。
+ * 行内持仓判断：与预测条带左右并排，同属一张卡（2026-12-13 紧凑化）。
+ *
+ * 刻意不重复渲染 `actionLabel` / `headline`：主行已有「持有不动」徽标与股票名，
+ * 旧版在这里又各写一次，同一行出现三遍「持有不动」。这里改用语义色点传达动作，
+ * 首行直接给「理由结论」（持仓者真正要读的一句）。
+ * 明细（补充理由 / 执行位 / 止损 / 目标）**常驻显示**，不再做展开收起开关。
+ *
+ * 2026-12-14 可读性升级：把每只票重复的「未进入四价榜 TOP10…」长句压成短标签，
+ * 执行/止损/目标改为等宽小 token，灰字面积减少约一半，结论与数值更跳。
  */
-function HoldingDecisionDetail({
-  decision,
-  expanded,
-  onToggle,
-}: {
-  decision: HoldingDecision;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const tone = DECISION_TONE_CLASS[HOLDING_ACTION_TONE[decision.action]];
+function HoldingDecisionDetail({ decision }: { decision: HoldingDecision }) {
+  const dotTone: Record<'danger' | 'success' | 'warning' | 'muted', string> = {
+    danger: 'bg-holding-up',
+    success: 'bg-holding-down',
+    warning: 'bg-warning',
+    muted: 'bg-muted-text/60',
+  };
+  const [primaryReason, ...restReasons] = decision.reasons;
+  const detailText = restReasons.filter(Boolean).join('；');
+  const compactDetail = detailText.replace(UNRANKED_BOILERPLATE, '未入榜 · 仅按持仓风控');
   return (
-    <div
-      data-testid={`four-price-decision-detail-${decision.code}`}
-      className="col-span-2 mt-0.5 rounded border border-primary/20 bg-primary/[0.03] px-1.5 py-1 sm:col-span-full"
-    >
-      <button type="button" onClick={onToggle} className="flex w-full items-center gap-1 text-left">
-        <TargetIcon className="h-2.5 w-2.5 shrink-0 text-primary" />
-        <span className={cn('rounded border px-1 py-px text-[9px] font-bold', tone)}>{decision.actionLabel}</span>
-        <span className="truncate text-[10px] text-foreground/85">{decision.headline}</span>
-        <span className="ml-auto shrink-0 text-[9px] text-muted-text">{expanded ? '收起' : '展开'}</span>
-      </button>
-      {expanded ? (
-        <div className="mt-1 space-y-0.5">
-          <div className="text-[9px] leading-4 text-muted-text">{decision.reasons.join('；')}</div>
-          <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[9px]">
-            <span className="truncate text-secondary-text">{`执行：${decision.entry}`}</span>
-            <span className="truncate text-success">{`止损：${decision.stopLoss?.toFixed(2) ?? '--'}`}</span>
-            <span className="truncate text-danger">{`目标：${decision.targetPrice?.toFixed(2) ?? '--'}`}</span>
-            <span className="truncate text-muted-text">{decision.tierLabel}</span>
+    <div data-testid={`four-price-decision-detail-${decision.code}`} className="min-w-0">
+      <div className="flex w-full min-w-0 items-center gap-1.5">
+        <span
+          className={cn('h-2 w-2 shrink-0 rounded-full', dotTone[HOLDING_ACTION_TONE[decision.action]])}
+          data-tooltip={decision.actionLabel}
+        />
+        <span className="min-w-0 truncate text-caption font-medium text-foreground" data-tooltip={primaryReason}>
+          {primaryReason}
+        </span>
+        {/* 档位放在结论行，避免在执行行末尾被挤成孤零零一行；也说明「为什么没有四价方向信号」 */}
+        <span
+          className="shrink-0 rounded border border-border/40 px-1 py-px text-microToken text-muted-text"
+          data-tooltip="决策数据档位"
+        >
+          {decision.tierLabel}
+        </span>
+        {decision.blocked ? (
+          <span
+            className="shrink-0 rounded border border-danger/40 bg-danger/10 px-1 py-px text-microToken text-danger"
+            data-tooltip={decision.blockReason ?? undefined}
+          >
+            冻结
+          </span>
+        ) : null}
+      </div>
+      <div className="mt-1 space-y-1">
+        {compactDetail ? (
+          <div className="truncate text-microToken leading-4 text-muted-text/80" data-tooltip={detailText}>
+            {compactDetail}
           </div>
+        ) : null}
+        {/* 空值用淡色：一排红红绿绿的「--」比没有信息更吵 */}
+        <div className="flex flex-wrap gap-1 font-mono text-microToken">
+          <span className="min-w-0 truncate rounded bg-holding-inset px-1 py-px text-secondary-text" data-tooltip={decision.entry}>{`执行：${decision.entry}`}</span>
+          <span className={cn('rounded bg-holding-inset px-1 py-px', decision.stopLoss != null ? 'text-holding-down' : 'text-muted-text/50')}>
+            {`止损：${decision.stopLoss?.toFixed(2) ?? '--'}`}
+          </span>
+          <span className={cn('rounded bg-holding-inset px-1 py-px', decision.targetPrice != null ? 'text-holding-up' : 'text-muted-text/50')}>
+            {`目标：${decision.targetPrice?.toFixed(2) ?? '--'}`}
+          </span>
         </div>
-      ) : null}
+      </div>
     </div>
   );
 }
@@ -185,6 +265,12 @@ function HoldingDecisionDetail({
  * 持仓汇总条：四个盯盘模块共用。
  * 「我的持仓」按来源拆成两段——模拟账户仓位与持仓盯盘里标记的真实买入，
  * 两段各自汇总（不混算），收起时只看汇总，展开后是各自的持仓表。
+ *
+ * 2026-12-14 卡片化升级：每只个股 = 一张独立卡（边界 + 留白 + 左沿状态色条 + 序号），
+ * 卡内固定三层：① 身份 / 决策结论 / 阈值与操作 ② 四个指标磁贴 ③ 预测与判断洞察卡。
+ * 层级、字号、留白都拉开，不再靠一根 1px 分隔线串成一片灰色表格。
+ * 2026-12-14 紧凑化：阈值与快捷动作并入第①层标题条，删掉原第④层整行以节省卡片高度。
+ * 所有 data-testid 与交互（跳转、快捷交易、导入）保持原样。
  */
 export function HoldingsSummaryBar({
   overview,
@@ -195,13 +281,9 @@ export function HoldingsSummaryBar({
   className,
   onSelectStock,
   decisions,
-  decisionsDefaultOpen = false,
   ohlcByCode,
-  ohlcDefaultOpen = false,
 }: HoldingsSummaryBarProps) {
   const [open, setOpen] = useState(defaultOpen);
-  const [decisionOpen, setDecisionOpen] = useState(decisionsDefaultOpen);
-  const [ohlcOpen, setOhlcOpen] = useState(ohlcDefaultOpen);
   const decisionByCode = new Map((decisions ?? []).map((d) => [d.code, d]));
   const actionableCount = (decisions ?? []).filter(
     (d) => (d.action === 'sell' || d.action === 'reduce') && !d.blocked,
@@ -222,6 +304,8 @@ export function HoldingsSummaryBar({
   } = overview;
 
   const [tradeState, setTradeState] = useState<{ mode: RealTradeMode; holding: HoldingView | null } | null>(null);
+  /** 「新增持仓」与个股「标记已买入」统一路口：手动录入模式锁定弹窗 */
+  const [lockModalOpen, setLockModalOpen] = useState(false);
   const [cashOpen, setCashOpen] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
@@ -286,7 +370,7 @@ export function HoldingsSummaryBar({
       await portfolioApi.createTrade({
         accountId: realAccountId,
         symbol: holding.portfolioSymbol ?? holding.code,
-        tradeDate: todayStr(),
+        tradeDate: formatLocalToday(),
         side: 'buy',
         quantity: holding.quantity,
         price: price > 0 ? price : 0,
@@ -304,7 +388,7 @@ export function HoldingsSummaryBar({
   return (
     <section className={cn('rounded-xl border border-border/70 bg-card/70', className)}>
       <HoldingAlertBanner overview={overview} />
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
@@ -313,17 +397,17 @@ export function HoldingsSummaryBar({
         >
           {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           {title}
-          <span className="rounded bg-cyan/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan">
+          <span className="rounded bg-cyan/10 px-1.5 py-0.5 font-mono text-caption text-cyan">
             {totalCount} {uiText('auto.components.292')}
           </span>
           {decisions && actionableCount > 0 ? (
-            <span data-testid="four-price-actionable-count" className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-bold text-danger">
+            <span data-testid="four-price-actionable-count" className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-caption font-bold text-danger">
               今日需动手 {actionableCount}
             </span>
           ) : null}
         </button>
         {totalAlertCount > 0 ? (
-          <span className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
+          <span className="rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-caption font-medium text-danger">
             {uiText('auto.components.541')} {totalAlertCount} {uiText('auto.components.2709')}
           </span>
         ) : null}
@@ -343,170 +427,222 @@ export function HoldingsSummaryBar({
         </div>
       </header>
 
+      {/* 卡片自带字段标签，表头改为轻量图例：说明色条与涨红跌绿口径，不再与卡片错位 */}
       {open ? (
-        <div className="hidden grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,0.9fr))_minmax(0,1.6fr)] gap-2 border-t border-border/60 px-3 py-1.5 text-[10px] text-muted-text sm:grid">
-          <span>{uiText('auto.components.702')}</span>
-          <span className="text-right">{uiText('auto.components.2711')}</span>
-          <span className="text-right">{uiText('auto.components.2712')}</span>
-          <span className="text-right">{uiText('auto.components.1859')}</span>
-          <span className="text-right">{uiText('auto.components.2708')}</span>
-          <span>{uiText('auto.components.2713')}</span>
+        <div className="hidden items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5 text-caption text-muted-text sm:flex">
+          <span className="font-medium text-secondary-text">持仓明细 · 每张卡 1 只</span>
+          <span className="flex items-center gap-3">
+            <span className="flex items-center gap-1"><i className="inline-block h-1.5 w-1.5 rounded-full bg-holding-up" />涨 / 需动手</span>
+            <span className="flex items-center gap-1"><i className="inline-block h-1.5 w-1.5 rounded-full bg-holding-down" />跌</span>
+            <span className="text-muted-text/70">左沿色条 = 风控状态</span>
+          </span>
         </div>
       ) : null}
 
       {groups.map((group) => (
         <div key={group.key} className="border-t border-border/60">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
-            <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-medium', group.badgeClass)}>{group.label}</span>
-            <span className="font-mono text-[10px] text-muted-text">{group.groupSummary.count} {uiText('auto.components.292')}</span>
-            <GroupMetrics summary={group.groupSummary} />
-            {group.key === 'real' ? (
-              <>
-                {realAccount ? (
-                  <>
-                    <span className="text-[11px] text-muted-text">总资金 <span className="font-mono tabular-nums text-foreground">{fmtCompactMoney(realAccount.totalEquity)}</span></span>
-                    <span className="text-[11px] text-muted-text">可用现金 <span className="font-mono tabular-nums text-foreground">{fmtCompactMoney(realCash)}</span></span>
-                    <span className="text-[11px] text-muted-text">
-                      已实现{' '}
-                      <span className={cn('font-mono tabular-nums', realAccount.realizedPnl >= 0 ? 'text-emerald-400' : 'text-danger')}>
-                        {realAccount.realizedPnl >= 0 ? '+' : ''}
-                        {fmtCompactMoney(realAccount.realizedPnl)}
-                      </span>
+          {/* 分组汇总：第一行只读指标，第二行才是操作，避免指标与按钮挤成一条灰带 */}
+          <div className="bg-background/20 px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className={cn('rounded px-1.5 py-0.5 text-caption font-semibold', group.badgeClass)}>{group.label}</span>
+              <span className="font-mono text-caption text-muted-text">{group.groupSummary.count} {uiText('auto.components.292')}</span>
+              <span className="hidden h-3 w-px shrink-0 bg-border/60 sm:inline-block" />
+              <GroupMetrics summary={group.groupSummary} />
+              {group.key === 'real' && realAccount ? (
+                <>
+                  <span className="hidden h-3 w-px shrink-0 bg-border/60 sm:inline-block" />
+                  <span className="text-caption text-muted-text">总资金 <span className="font-mono tabular-nums text-smToken font-semibold text-foreground">{fmtCompactMoney(realAccount.totalEquity)}</span></span>
+                  <span className="text-caption text-muted-text">可用现金 <span className="font-mono tabular-nums text-smToken font-semibold text-foreground">{fmtCompactMoney(realCash)}</span></span>
+                  <span className="text-caption text-muted-text">
+                    已实现{' '}
+                    <span className={cn('font-mono tabular-nums text-smToken font-semibold', realAccount.realizedPnl >= 0 ? 'text-emerald-400' : 'text-danger')}>
+                      {realAccount.realizedPnl >= 0 ? '+' : ''}
+                      {fmtCompactMoney(realAccount.realizedPnl)}
                     </span>
-                  </>
-                ) : null}
-                <span className="ml-auto flex items-center gap-1.5">
-                  {!realAccountReady ? (
-                    <Button variant="primary" size="xsm" onClick={() => void createRealAccount()} isLoading={createBusy}>
-                      创建账户
+                  </span>
+                </>
+              ) : null}
+            </div>
+            {group.key === 'real' ? (
+              <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-border/30 pt-1.5">
+                {/* 「新增持仓」与个股「标记已买入」同一路口：lockedStocks.lockStock，不依赖 portfolio 账户 */}
+                <Button variant="outline" size="xsm" onClick={() => setLockModalOpen(true)}>
+                  新增持仓
+                </Button>
+                {!realAccountReady ? (
+                  <Button variant="primary" size="xsm" onClick={() => void createRealAccount()} isLoading={createBusy}>
+                    创建账户
+                  </Button>
+                ) : (
+                  <>
+                    <Button variant="outline" size="xsm" onClick={() => setCashOpen(true)}>
+                      资金管理
                     </Button>
-                  ) : (
-                    <>
-                      <Button variant="outline" size="xsm" onClick={() => setCashOpen(true)}>
-                        资金管理
+                    {pendingImportCount > 0 ? (
+                      <Button
+                        variant="outline"
+                        size="xsm"
+                        onClick={() => {
+                          const first = realHoldings.find((h) => h.pendingImport);
+                          if (first) void importHolding(first);
+                        }}
+                        isLoading={importBusy}
+                      >
+                        导入标记买入（{pendingImportCount}）
                       </Button>
-                      <Button variant="outline" size="xsm" onClick={() => openTrade('new', null)}>
-                        新增持仓
-                      </Button>
-                      {pendingImportCount > 0 ? (
-                        <Button
-                          variant="outline"
-                          size="xsm"
-                          onClick={() => {
-                            const first = realHoldings.find((h) => h.pendingImport);
-                            if (first) void importHolding(first);
-                          }}
-                          isLoading={importBusy}
-                        >
-                          导入标记买入（{pendingImportCount}）
-                        </Button>
-                      ) : null}
-                    </>
-                  )}
-                </span>
-              </>
+                    ) : null}
+                  </>
+                )}
+              </div>
             ) : null}
           </div>
 
           {open ? (
-            <ul className="divide-y divide-border/40">
-              {group.items.map((holding) => (
-                <li
-                  key={`${holding.source}-${holding.code}-${holding.lockedStockId ?? 'sim'}`}
-                  className={cn(
-                    'grid grid-cols-2 gap-x-2 gap-y-1 px-3 py-2 text-[11px] sm:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,0.9fr))_minmax(0,1.6fr)] sm:items-center',
-                    alertRowClass(holding.alertState),
-                  )}
-                >
-                  <div className="min-w-0 sm:col-span-1">
-                    <button
-                      type="button"
-                      data-testid={`holding-stock-${holding.code}`}
-                      aria-label={`${holding.name} ${holding.code}`}
-                      onClick={() => onSelectStock?.(holding.code, holding.name)}
-                      className="flex w-full min-w-0 items-center gap-1 text-left cursor-pointer hover:text-primary transition-colors"
-                    >
-                      <span className="truncate text-xs font-medium text-foreground">{holding.name}</span>
-                      {decisionByCode.has(holding.code) ? (
+            <ul className="space-y-1.5 px-1.5 pb-1.5">
+              {group.items.map((holding, index) => {
+                const decision = decisionByCode.get(holding.code);
+                const tone = decision ? HOLDING_ACTION_TONE[decision.action] : 'muted';
+                const barClass = holding.alertState === 'breach'
+                  ? 'bg-danger'
+                  : holding.alertState === 'near' ? 'bg-warning' : ACTION_BAR_CLASS[tone];
+                const hasOhlc = !!ohlcByCode?.has(holding.code);
+                return (
+                  <li
+                    key={`${holding.source}-${holding.code}-${holding.lockedStockId ?? 'sim'}`}
+                    className={cn(
+                      'group relative min-w-0 overflow-hidden rounded-xl border border-border/50 bg-holding-surface py-2 pl-3.5 pr-2.5 transition-colors hover:border-cyan/40 hover:bg-holding-surface-hover',
+                      alertRowClass(holding.alertState),
+                    )}
+                  >
+                    {/* 左沿色条 = 风控/决策状态，扫视时先落到色条再落到名字 */}
+                    <span className={cn('absolute inset-y-3 left-0 w-0.5 rounded-r-full', barClass)} aria-hidden="true" />
+
+                    {/* ① 身份层：序号 + 名称/代码 + 操作条 + 决策徽标。
+                        2026-12-14 紧凑化：原第④层「阈值 + 平仓/做T/增仓」整行上移到标题条空白处，
+                        每张卡少一整行高度；窄屏自动折行，交互与 data-testid 保持不变。 */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="shrink-0 font-mono text-caption text-muted-text/60">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`holding-stock-${holding.code}`}
+                        aria-label={`${holding.name} ${holding.code}`}
+                        onClick={() => onSelectStock?.(holding.code, holding.name)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-baseline gap-2 text-left transition-colors hover:text-primary"
+                      >
+                        <span className="truncate text-lgToken font-semibold text-foreground">{holding.name}</span>
+                        <span className="shrink-0 rounded bg-muted/30 px-1.5 py-px font-mono text-caption text-muted-text">{holding.code}</span>
+                      </button>
+                      {/* 阈值与快捷动作从卡片底部移入标题条，底部操作整行已移除 */}
+                      <div
+                        data-testid={`holding-row-actions-${holding.code}`}
+                        className="ml-auto flex flex-wrap items-center justify-end gap-1"
+                      >
+                        <div className="flex flex-wrap items-center gap-1">
+                          <ThresholdChip label={uiText('auto.components.2715')} value={holding.stopLoss} state={holding.stopState} />
+                          <ThresholdChip label={uiText('auto.components.2716')} value={holding.takeProfit} state={holding.takeState} />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {group.key === 'sim' && group.allowActions ? (
+                            <PositionQuickActions
+                              compact
+                              className="flex flex-wrap items-center gap-1"
+                              holding={holding}
+                              accountId={accountId}
+                              positions={positions}
+                              availableCash={availableCash}
+                              onChanged={() => void refresh()}
+                            />
+                          ) : group.key === 'real' ? (
+                            <RealHoldingRowActions
+                              holding={holding}
+                              onTrade={openTrade}
+                              onImport={(h) => void importHolding(h)}
+                              importBusy={importBusy}
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+                      {decision ? (
                         <span
                           data-testid={`holding-decision-badge-${holding.code}`}
                           className={cn(
-                            'shrink-0 rounded border px-1 py-px text-[9px] font-bold',
-                            DECISION_TONE_CLASS[HOLDING_ACTION_TONE[decisionByCode.get(holding.code)!.action]],
-                            decisionByCode.get(holding.code)!.blocked && 'line-through opacity-60',
+                            'shrink-0 rounded-md border px-2 py-0.5 text-caption font-semibold',
+                            DECISION_TONE_CLASS[tone],
+                            decision.blocked && 'line-through opacity-60',
                           )}
                         >
-                          {DECISION_LABEL[decisionByCode.get(holding.code)!.action]}
+                          {DECISION_LABEL[decision.action]}
                         </span>
                       ) : null}
-                    </button>
-                    <div className="font-mono text-[10px] text-muted-text">{holding.code}</div>
-                  </div>
-                  <div className="text-right font-mono tabular-nums">
-                    <div className="text-foreground">{fmtPrice(holding.avgCost)}</div>
-                    <div className="text-[10px] text-muted-text">{fmtPrice(holding.price)}</div>
-                  </div>
-                  <div className="text-right font-mono tabular-nums text-foreground">
-                    {fmtQty(holding.quantity)}
-                    <span className="ml-1 text-[10px] text-muted-text">({fmtQty(holding.availableQuantity)})</span>
-                  </div>
-                  <div className={cn('text-right font-mono tabular-nums', pctToneClass(holding.dayChangePct))}>
-                    {fmtPct(holding.dayChangePct)}
-                  </div>
-                  <div className={cn('text-right font-mono tabular-nums', pctToneClass(holding.pnlPct))}>
-                    {fmtPct(holding.pnlPct)}
-                  </div>
-                  <div className="col-span-2 flex flex-wrap items-center gap-1 sm:col-span-1 sm:justify-end">
-                    <ThresholdChip label={uiText('auto.components.2715')} value={holding.stopLoss} state={holding.stopState} />
-                    <ThresholdChip label={uiText('auto.components.2716')} value={holding.takeProfit} state={holding.takeState} />
-                    {group.key === 'sim' && group.allowActions ? (
-                      <PositionQuickActions
-                        compact
-                        className="flex flex-wrap items-center gap-1"
-                        holding={holding}
-                        accountId={accountId}
-                        positions={positions}
-                        availableCash={availableCash}
-                        onChanged={() => void refresh()}
-                      />
-                    ) : group.key === 'real' ? (
-                      <RealHoldingRowActions
-                        holding={holding}
-                        onTrade={openTrade}
-                        onImport={(h) => void importHolding(h)}
-                        importBusy={importBusy}
-                      />
-                    ) : null}
-                  </div>
-                  {ohlcByCode?.has(holding.code) ? (
-                    <div
-                      onClick={() => setOhlcOpen((v) => !v)}
-                      className="col-span-2 cursor-pointer sm:col-span-full"
-                      data-testid={`holding-ohlc-slot-${holding.code}`}
-                    >
-                      <HoldingOhlcStrip
-                        forecast={ohlcByCode.get(holding.code)!}
-                        holding={holding}
-                        expanded={ohlcOpen}
-                      />
                     </div>
-                  ) : null}
-                  {decisionByCode.has(holding.code) ? (
-                    <HoldingDecisionDetail
-                      decision={decisionByCode.get(holding.code)!}
-                      expanded={decisionOpen}
-                      onToggle={() => setDecisionOpen((v) => !v)}
-                    />
-                  ) : null}
-                </li>
-              ))}
+
+                    {/* ② 核心数据层：四个等高指标磁贴，大数字是唯一视觉焦点 */}
+                    <div className="mt-1.5 grid grid-cols-2 gap-1 sm:grid-cols-4">
+                      <MetricTile label="成本 / 现价" value={fmtPrice(holding.avgCost)} sub={`现价 ${fmtPrice(holding.price)}`} />
+                      <MetricTile label="数量 (可用)" value={fmtQty(holding.quantity)} sub={`可用 ${fmtQty(holding.availableQuantity)}`} />
+                      <MetricTile label="今日" value={fmtPct(holding.dayChangePct)} tone={holdingPctTone(holding.dayChangePct)} emphasize />
+                      <MetricTile label="浮盈" value={fmtPct(holding.pnlPct)} tone={holdingPctTone(holding.pnlPct)} emphasize />
+                    </div>
+
+                    {/* ③ 洞察层：预测条带（左）与持仓判断（右）合成一张卡，各自带分区标题 */}
+                    {hasOhlc || decision ? (
+                      <div
+                        data-testid={`holding-insight-pair-${holding.code}`}
+                        className="mt-1.5 grid min-w-0 grid-cols-1 items-start overflow-hidden rounded-lg border border-border/40 bg-holding-inset/60 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]"
+                      >
+                        {hasOhlc ? (
+                          <div
+                            className="min-w-0 px-2 py-1.5"
+                            data-testid={`holding-ohlc-slot-${holding.code}`}
+                          >
+                            <div className="mb-0.5 text-microToken font-semibold text-forecast">四价预测</div>
+                            <HoldingOhlcStrip
+                              forecast={ohlcByCode!.get(holding.code)!}
+                              holding={holding}
+                            />
+                          </div>
+                        ) : null}
+                        {decision ? (
+                          <div
+                            className={cn(
+                              'min-w-0 px-2 py-1.5',
+                              hasOhlc && 'border-t border-border/40 sm:border-l sm:border-t-0',
+                            )}
+                          >
+                            <div className="mb-0.5 text-microToken font-semibold text-secondary-text">持仓判断</div>
+                            <HoldingDecisionDetail decision={decision} />
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
         </div>
       ))}
 
       {actionError ? (
-        <div className="border-t border-danger/30 bg-danger/5 px-3 py-2 text-[11px] text-danger">{actionError}</div>
+        <div className="border-t border-danger/30 bg-danger/5 px-3 py-2 text-labelToken text-danger">{actionError}</div>
+      ) : null}
+
+      {/* 「新增持仓」与个股「标记已买入」同一路口：手动录入模式，走 lockedStocks.lockStock */}
+      {lockModalOpen ? (
+        <Suspense fallback={null}>
+          <StockLockActionModal
+            visible
+            stockCode=""
+            stockName=""
+            currentPrice={null}
+            allowManualEntry
+            onClose={() => setLockModalOpen(false)}
+            onChanged={() => void refresh()}
+          />
+        </Suspense>
       ) : null}
 
       <RealHoldingTradeDialog

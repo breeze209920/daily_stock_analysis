@@ -49,6 +49,11 @@ ignore = ["B008", "B009", "B010", "B011", "B024", "B027", "B028", "B904"]
 "bot/platforms/feishu_stream.py" = ["E402"]  # 可选 SDK 守卫后的导入为有意设计
 "bot/platforms/dingtalk_stream.py" = ["E402"]  # 可选 SDK 守卫后的导入为有意设计
 "src/services/portfolio_service.py" = ["E402"]  # 避免与 data_provider 循环导入的延迟导入
+"src/analyzer.py" = ["E402"]  # litellm 惰性代理需先定义，后续导入有意在其后
+"src/agent/llm_adapter.py" = ["E402"]  # litellm 惰性代理需先定义，后续导入有意在其后
+"src/agent_core/adapters/base.py" = ["E402"]  # 惰性/守卫后的导入
+"api/v1/endpoints/sim.py" = ["E402"]  # logger 初始化在导入块之前为有意设计
+"scripts/**" = ["E402"]  # 脚本统一先 sys.path.insert 再导入项目模块
 "src/feishu_doc.py" = ["F403", "F405"]  # lark SDK 无类型化 __all__，星号导入为官方推荐用法
 "src/services/kronos/model/kronos.py" = ["F403", "F405"]  # torch 模块星号 re-export 为有意设计
 

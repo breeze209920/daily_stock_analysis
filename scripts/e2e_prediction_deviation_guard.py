@@ -335,8 +335,8 @@ def run_guard_e2e(
     from src.services.prediction_deviation_guard import (
         active_alert_for,
         recent_alerts,
-        run_if_due,
         run_guard,
+        run_if_due,
         status,
     )
 

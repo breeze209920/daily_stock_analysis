@@ -88,8 +88,8 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
   const trendStatus = tag?.trend_status;
 
   const sizeClasses = {
-    xs: 'text-[10px] px-1.5 py-0.5 rounded',
-    sm: 'text-[11px] px-2 py-0.5 rounded-md font-medium',
+    xs: 'text-caption px-1.5 py-0.5 rounded',
+    sm: 'text-labelToken px-2 py-0.5 rounded-md font-medium',
     md: 'text-xs px-2.5 py-1 rounded-lg font-medium',
     lg: 'text-sm px-3 py-1.5 rounded-lg font-semibold',
   };
@@ -180,9 +180,9 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
             style={{ backgroundColor: color }}
           />
           <span>{name}</span>
-          <span className="text-[10px] text-muted-text font-normal">({code})</span>
+          <span className="text-caption text-muted-text font-normal">({code})</span>
         </div>
-        <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted/50 text-muted-text">
+        <span className="text-caption px-1.5 py-0.5 rounded bg-muted/50 text-muted-text">
           {src === 'manual' ? uiText('auto.components.94') : uiText('auto.components.95')}
         </span>
       </div>
@@ -191,15 +191,15 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
       {trendLabel && (
         <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
+            <span className="text-labelToken font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
               <span>{uiText('auto.components.96')}</span>
             </span>
-            <span className="text-[11px] font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-500">
+            <span className="text-labelToken font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-500">
               {trendLabel}
             </span>
           </div>
           {trendReason && (
-            <p className="text-[10.5px] leading-relaxed text-secondary-text">
+            <p className="text-captionHalfToken leading-relaxed text-secondary-text">
               {trendReason}
             </p>
           )}
@@ -207,21 +207,21 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
       )}
 
       {effectiveStockCode && (
-        <div className="text-[11px] text-muted-text">
+        <div className="text-labelToken text-muted-text">
           {uiText('auto.components.97')} <span className="font-mono text-foreground font-medium">{effectiveStockCode}</span>{' '}
           {effectiveStockName && <span className="text-foreground">({effectiveStockName})</span>}
         </div>
       )}
 
       {src === 'auto' && (
-        <div className="flex items-center justify-between text-[11px]">
+        <div className="flex items-center justify-between text-labelToken">
           <span className="text-muted-text">{uiText('auto.components.98')}</span>
           <span className="font-medium text-emerald-500">{Math.round(conf * 100)}%</span>
         </div>
       )}
 
       {reasonText && (
-        <div className="text-[11px] leading-relaxed text-gray-700 dark:text-gray-300 bg-gray-100/80 dark:bg-gray-800 p-1.5 rounded border border-gray-200 dark:border-gray-700 shadow-sm">
+        <div className="text-labelToken leading-relaxed text-gray-700 dark:text-gray-300 bg-gray-100/80 dark:bg-gray-800 p-1.5 rounded border border-gray-200 dark:border-gray-700 shadow-sm">
           <span className="text-gray-900 dark:text-gray-100 font-semibold">{uiText('auto.components.99')}</span>
           {reasonText}
         </div>
@@ -230,7 +230,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
       {/* 概念标签展示 */}
       {currentConceptTags.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[10px] text-muted-text flex items-center gap-1">
+          <div className="text-caption text-muted-text flex items-center gap-1">
             <Sparkles className="w-3 h-3 text-amber-500" />
             <span>{uiText('auto.components.100')}</span>
           </div>
@@ -238,7 +238,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
             {currentConceptTags.map((ct) => (
               <span
                 key={ct}
-                className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                className="text-caption px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
               >
                 {ct}
               </span>
@@ -249,7 +249,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
 
       {/* 自定义标签展示与编辑 */}
       <div className="space-y-1.5 pt-1 border-t border-border/40">
-        <div className="text-[10px] text-muted-text flex items-center justify-between">
+        <div className="text-caption text-muted-text flex items-center justify-between">
           <span className="flex items-center gap-1">
             <TagIcon className="w-3 h-3 text-primary" />
             <span>{uiText('auto.components.101')}</span>
@@ -260,7 +260,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
                 e.stopPropagation();
                 setIsTagInputOpen(!isTagInputOpen);
               }}
-              className="text-[10px] text-primary hover:underline"
+              className="text-caption text-primary hover:underline"
             >
               {isTagInputOpen ? uiText('auto.components.102') : uiText('auto.components.103')}
             </button>
@@ -272,7 +272,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
             {currentCustomTags.map((ut) => (
               <span
                 key={ut}
-                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20"
+                className="inline-flex items-center gap-1 text-caption px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20"
               >
                 {ut}
                 {editable && (
@@ -288,7 +288,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
             ))}
           </div>
         ) : (
-          <div className="text-[10px] text-muted-text/70 italic">{uiText('auto.components.104')}</div>
+          <div className="text-caption text-muted-text/70 italic">{uiText('auto.components.104')}</div>
         )}
 
         {/* 快速添加标签交互区 */}
@@ -306,13 +306,13 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
                   }
                 }}
                 placeholder={uiText('auto.components.105')}
-                className="flex-1 text-[11px] px-1.5 py-0.5 bg-background border border-border rounded text-foreground outline-none focus:border-primary"
+                className="flex-1 text-labelToken px-1.5 py-0.5 bg-background border border-border rounded text-foreground outline-none focus:border-primary"
               />
               <button
                 type="button"
                 disabled={!customTagInput.trim()}
                 onClick={() => handleToggleCustomTag(customTagInput)}
-                className="px-2 py-0.5 text-[10px] bg-primary text-white rounded disabled:opacity-50"
+                className="px-2 py-0.5 text-caption bg-primary text-white rounded disabled:opacity-50"
               >
                 {uiText('auto.components.106')}
               </button>
@@ -325,7 +325,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
                     key={pt}
                     type="button"
                     onClick={() => handleToggleCustomTag(pt)}
-                    className={`text-[9px] px-1.5 py-0.5 rounded transition-all ${
+                    className={`text-microToken px-1.5 py-0.5 rounded transition-all ${
                       isSelected
                         ? 'bg-primary text-white'
                         : 'bg-muted/60 text-secondary-text hover:bg-muted'
@@ -341,7 +341,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
       </div>
 
       {editable && (
-        <div className="pt-1 text-[10px] text-muted-text text-center">
+        <div className="pt-1 text-caption text-muted-text text-center">
           {uiText('auto.components.107')}
         </div>
       )}
@@ -368,7 +368,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
       <span className="max-w-[76px] truncate">{name}</span>
       {trendLabel && (
         <span
-          className="max-w-[96px] shrink-0 truncate text-[9px] font-bold px-1 py-0.2 rounded border leading-none bg-surface/60 shadow-xs"
+          className="max-w-[96px] shrink-0 truncate text-microToken font-bold px-1 py-0.2 rounded border leading-none bg-surface/60 shadow-xs"
           style={{
             borderColor: `${color}35`,
           }}
@@ -457,7 +457,7 @@ export const StockCategoryTagGroup: React.FC<StockCategoryTagGroupProps> = ({
       {visibleConcepts.map((ct) => (
         <span
           key={ct}
-          className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 font-normal shrink-0"
+          className="text-caption px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 font-normal shrink-0"
         >
           {ct}
         </span>
@@ -467,7 +467,7 @@ export const StockCategoryTagGroup: React.FC<StockCategoryTagGroupProps> = ({
       {visibleCustoms.map((ut) => (
         <span
           key={ut}
-          className="text-[10px] px-1.5 py-0.2 rounded bg-primary/10 text-primary border border-primary/20 font-medium shrink-0"
+          className="text-caption px-1.5 py-0.2 rounded bg-primary/10 text-primary border border-primary/20 font-medium shrink-0"
         >
           {ut}
         </span>
@@ -476,7 +476,7 @@ export const StockCategoryTagGroup: React.FC<StockCategoryTagGroupProps> = ({
       {/* 4. 溢出标签指示器 */}
       {remainingCount > 0 && (
         <span
-          className="text-[9px] px-1 py-0.2 rounded bg-muted/60 text-muted-text border border-border/40 font-mono"
+          className="text-microToken px-1 py-0.2 rounded bg-muted/60 text-muted-text border border-border/40 font-mono"
           aria-label={`还有 ${remainingCount} 个概念/自定义标签`}
         >
           +{remainingCount}

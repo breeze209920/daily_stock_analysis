@@ -95,7 +95,7 @@ export const T0SignalPanel: React.FC<T0SignalPanelProps> = React.memo(
     const liveSell = liveStatus?.action === 'S';
 
     return (
-      <div className="mx-3 mt-1.5 rounded-lg border border-border/60 bg-card/60 px-2.5 py-1.5 text-[10px] sm:text-[11px]">
+      <div className="mx-3 mt-1.5 rounded-lg border border-border/60 bg-card/60 px-2.5 py-1.5 text-caption sm:text-labelToken">
         {/* 头部：标题 + 实时状态 + 到价提醒 + 参数按钮 */}
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className="shrink-0 font-semibold tracking-wide text-muted-text">{uiText('auto.components.516')}</span>

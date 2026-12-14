@@ -928,7 +928,7 @@ export const AgentScreeningPanel: React.FC = () => {
               className={`p-3 rounded-xl border transition-all cursor-default ${prompt.is_active ? 'border-primary/40 bg-primary/5' : 'border-border/40 bg-surface/10 opacity-55'}`}>
               <div className="flex justify-between items-start gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className={`flex-shrink-0 flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold ${prompt.is_active ? 'bg-primary/20 text-primary' : 'bg-surface text-muted-text'}`}>
+                  <span className={`flex-shrink-0 flex items-center justify-center w-5 h-5 rounded-full text-caption font-bold ${prompt.is_active ? 'bg-primary/20 text-primary' : 'bg-surface text-muted-text'}`}>
                     {idx + 1}
                   </span>
                   <h4 className="font-medium text-xs text-foreground truncate">{prompt.name}</h4>
@@ -967,9 +967,9 @@ export const AgentScreeningPanel: React.FC = () => {
                   )}
                 </div>
               </div>
-              <p className="text-[11px] text-secondary-text line-clamp-2 mt-1.5 ml-7 leading-relaxed">{prompt.content}</p>
+              <p className="text-labelToken text-secondary-text line-clamp-2 mt-1.5 ml-7 leading-relaxed">{prompt.content}</p>
               {prompt.is_system && (
-                <span className="mt-1.5 ml-7 inline-block text-[10px] px-1.5 py-0.5 rounded bg-surface/80 text-muted-text border border-border/40">{uiText('auto.pages.9')}</span>
+                <span className="mt-1.5 ml-7 inline-block text-caption px-1.5 py-0.5 rounded bg-surface/80 text-muted-text border border-border/40">{uiText('auto.pages.9')}</span>
               )}
             </motion.div>
           ))}
@@ -1094,12 +1094,12 @@ export const AgentScreeningPanel: React.FC = () => {
               <button
                 onClick={() => { setPriceMinInput(''); setPriceMaxInput(''); }}
                 disabled={polling}
-                className="flex items-center gap-1 text-[11px] text-muted-text hover:text-red-400 transition-colors disabled:opacity-40"
+                className="flex items-center gap-1 text-labelToken text-muted-text hover:text-red-400 transition-colors disabled:opacity-40"
               >
                 <X className="h-3 w-3" /> {uiText('auto.components.1991')}
               </button>
             )}
-            <span className="text-[11px] text-muted-text ml-auto">
+            <span className="text-labelToken text-muted-text ml-auto">
               {uiText('auto.pages.19')}
             </span>
           </div>
@@ -1110,23 +1110,23 @@ export const AgentScreeningPanel: React.FC = () => {
               <div className="flex items-center gap-1.5 text-xs text-secondary-text">
                 <FileJson className="h-3.5 w-3.5 text-amber-400" />
                 <span>{uiText('auto.pages.20')}</span>
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 text-[10px] ring-1 ring-amber-500/25">{uiText('auto.pages.21')}</span>
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 text-caption ring-1 ring-amber-500/25">{uiText('auto.pages.21')}</span>
               </div>
               {customInstructions !== '' && (
                 <button
                   onClick={() => setCustomInstructions('')}
                   disabled={polling}
-                  className="flex items-center gap-1 text-[11px] text-muted-text hover:text-red-400 transition-colors disabled:opacity-40"
+                  className="flex items-center gap-1 text-labelToken text-muted-text hover:text-red-400 transition-colors disabled:opacity-40"
                 >
                   <X className="h-3 w-3" /> {uiText('auto.components.1991')}
                 </button>
               )}
-              <span className="text-[11px] text-muted-text ml-auto">
+              <span className="text-labelToken text-muted-text ml-auto">
                 {uiText('auto.pages.22')}
               </span>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] text-muted-text">{uiText('auto.pages.23')}</span>
+              <span className="text-caption text-muted-text">{uiText('auto.pages.23')}</span>
               {SCREENING_DIRECTION_TEMPLATES.map((d) => {
                 const active = customInstructions.trim().startsWith(d.prefix);
                 return (
@@ -1136,7 +1136,7 @@ export const AgentScreeningPanel: React.FC = () => {
                     disabled={polling}
                     onClick={() => setCustomInstructions(active ? '' : d.template)}
                     aria-pressed={active}
-                    className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
+                    className={`flex items-center gap-1 rounded-lg px-2 py-1 text-labelToken font-medium transition-colors disabled:opacity-40 ${
                       active
                         ? 'bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/40'
                         : 'bg-surface/70 text-secondary-text ring-1 ring-border/50 hover:border-primary/40 hover:text-primary'
@@ -1171,13 +1171,13 @@ export const AgentScreeningPanel: React.FC = () => {
                     const tpl = SCREENING_DIRECTION_TEMPLATES.find((t) => t.key === 'dragon_catch')?.template || '';
                     setCustomInstructions(tpl);
                   }}
-                  className="text-[10.5px] font-medium text-amber-400 hover:text-amber-300 underline transition-colors"
+                  className="text-captionHalfToken font-medium text-amber-400 hover:text-amber-300 underline transition-colors"
                 >
                   {uiText('auto.pages.26')}
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-secondary-text">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-labelToken text-secondary-text">
                 {[
                   uiText('auto.pages.27'),
                   uiText('auto.pages.28'),
@@ -1218,7 +1218,7 @@ export const AgentScreeningPanel: React.FC = () => {
                 {uiText('auto.pages.35')}<span className="text-primary">{uiText('auto.pages.36')}</span>{uiText('auto.pages.37')}
               </span>
             </label>
-            <span className="text-[11px] text-muted-text ml-auto">{uiText('auto.pages.38')}</span>
+            <span className="text-labelToken text-muted-text ml-auto">{uiText('auto.pages.38')}</span>
           </div>
 
           {/* 操作提示 */}
@@ -1318,18 +1318,18 @@ export const AgentScreeningPanel: React.FC = () => {
                 {taskStatus.data_context && (taskStatus.data_context.stock_count > 0 || (taskStatus.data_context.hotspots?.length || 0) > 0) && (
                   <div className="mt-3 rounded-lg border border-border/30 bg-card/40 p-3">
                     <div className="flex items-center gap-2 mb-2">
-                      <span className="text-[11px] font-semibold text-secondary-text">{uiText('auto.pages.40')}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
+                      <span className="text-labelToken font-semibold text-secondary-text">{uiText('auto.pages.40')}</span>
+                      <span className="text-caption px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
                         {taskStatus.data_context.source === 'hot_stocks' ? uiText('auto.pages.41') : taskStatus.data_context.source === 'alphasift' ? uiText('auto.pages.42') : uiText('auto.pages.43')}
                       </span>
-                      <span className="text-[10px] text-muted-text">
+                      <span className="text-caption text-muted-text">
                         {uiText('auto.pages.44')} {taskStatus.data_context.stock_count} {uiText('auto.pages.45')} {taskStatus.data_context.hotspot_count || 0} {uiText('auto.components.901')}
                       </span>
                     </div>
                     {(taskStatus.data_context.top_stocks?.length || 0) > 0 && (
                       <div className="flex flex-wrap gap-1.5 mb-2">
                         {taskStatus.data_context.top_stocks.slice(0, 10).map((s: any, i: number) => (
-                          <span key={`${s.code}-${i}`} className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-border/40 text-secondary-text">
+                          <span key={`${s.code}-${i}`} className="text-caption px-1.5 py-0.5 rounded bg-surface border border-border/40 text-secondary-text">
                             {s.name || s.code} <span className="text-muted-text">{(s.score ?? 0).toFixed(1)}</span>
                           </span>
                         ))}
@@ -1338,7 +1338,7 @@ export const AgentScreeningPanel: React.FC = () => {
                     {(taskStatus.data_context.hotspots?.length || 0) > 0 && (
                       <div className="space-y-1">
                         {taskStatus.data_context.hotspots.slice(0, 5).map((h: any, i: number) => (
-                          <div key={i} className="text-[10px] text-secondary-text leading-relaxed">
+                          <div key={i} className="text-caption text-secondary-text leading-relaxed">
                             <span className="text-primary">#{h.topic}</span> {h.summary}
                           </div>
                         ))}
@@ -1440,7 +1440,7 @@ export const AgentScreeningPanel: React.FC = () => {
                       type="button"
                       onClick={handleCopyInstructions}
                       aria-label={uiText('auto.pages.58')}
-                      className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-muted-text hover:text-amber-400 transition-colors"
+                      className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-caption text-muted-text hover:text-amber-400 transition-colors"
                     >
                       {instructionsCopied ? <CheckCircle2 className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                       {instructionsCopied ? uiText('auto.pages.59') : uiText('auto.pages.8')}
@@ -1466,20 +1466,20 @@ export const AgentScreeningPanel: React.FC = () => {
                     <h4 className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
                       {uiText('auto.pages.60')}
                     </h4>
-                    <span className="text-[10px] text-muted-text">
+                    <span className="text-caption text-muted-text">
                       {uiText('auto.pages.61')}{formatLocalDateTime(evaluationResult.summary.evaluated_at)}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
                     <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
-                      <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.62')}</span>
+                      <span className="text-caption text-muted-text block mb-1">{uiText('auto.pages.62')}</span>
                       <span className="text-xs font-semibold text-foreground">
                         {evaluationResult.summary.win_rate_1d}% / <span className="text-red-400">{evaluationResult.summary.win_rate_3d}%</span> / {evaluationResult.summary.win_rate_5d}%
                       </span>
                     </div>
                     <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
-                      <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.63')}</span>
+                      <span className="text-caption text-muted-text block mb-1">{uiText('auto.pages.63')}</span>
                       <span className="text-xs font-semibold text-red-400">
                         {evaluationResult.summary.avg_return_1d >= 0 ? '+' : ''}{evaluationResult.summary.avg_return_1d}% / 
                         {evaluationResult.summary.avg_return_3d >= 0 ? '+' : ''}{evaluationResult.summary.avg_return_3d}% / 
@@ -1487,13 +1487,13 @@ export const AgentScreeningPanel: React.FC = () => {
                       </span>
                     </div>
                     <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
-                      <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.64')}</span>
+                      <span className="text-caption text-muted-text block mb-1">{uiText('auto.pages.64')}</span>
                       <span className="text-xs font-semibold text-emerald-400">
-                        {evaluationResult.summary.avg_max_drawdown}% <span className="text-[10px] text-muted-text font-normal">/ {evaluationResult.summary.valid_stocks_count}{uiText('auto.components.292')}</span>
+                        {evaluationResult.summary.avg_max_drawdown}% <span className="text-caption text-muted-text font-normal">/ {evaluationResult.summary.valid_stocks_count}{uiText('auto.components.292')}</span>
                       </span>
                     </div>
                     <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
-                      <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.65')}</span>
+                      <span className="text-caption text-muted-text block mb-1">{uiText('auto.pages.65')}</span>
                       <span className="text-xs font-semibold text-amber-400">
                         {evaluationResult.summary.score_return_correlation}
                       </span>
@@ -1504,9 +1504,9 @@ export const AgentScreeningPanel: React.FC = () => {
                     {evaluationResult.summary.best_performer && (
                       <div className="flex-1 bg-red-500/5 border border-red-500/10 rounded-lg px-3 py-2 flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="text-[9px] bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded font-medium">{uiText('auto.pages.66')}</span>
+                          <span className="text-microToken bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded font-medium">{uiText('auto.pages.66')}</span>
                           <span className="text-xs font-bold text-foreground">{evaluationResult.summary.best_performer.name}</span>
-                          <span className="text-[9px] font-mono text-muted-text">{evaluationResult.summary.best_performer.code}</span>
+                          <span className="text-microToken font-mono text-muted-text">{evaluationResult.summary.best_performer.code}</span>
                         </div>
                         <span className="text-xs font-bold text-red-400">+{evaluationResult.summary.best_performer.return_3d.toFixed(2)}%</span>
                       </div>
@@ -1514,16 +1514,16 @@ export const AgentScreeningPanel: React.FC = () => {
                     {evaluationResult.summary.worst_performer && (
                       <div className="flex-1 bg-emerald-500/5 border border-emerald-500/10 rounded-lg px-3 py-2 flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="text-[9px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-medium">{uiText('auto.pages.67')}</span>
+                          <span className="text-microToken bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-medium">{uiText('auto.pages.67')}</span>
                           <span className="text-xs font-bold text-foreground">{evaluationResult.summary.worst_performer.name}</span>
-                          <span className="text-[9px] font-mono text-muted-text">{evaluationResult.summary.worst_performer.code}</span>
+                          <span className="text-microToken font-mono text-muted-text">{evaluationResult.summary.worst_performer.code}</span>
                         </div>
                         <span className="text-xs font-bold text-emerald-400">{evaluationResult.summary.worst_performer.return_3d.toFixed(2)}%</span>
                       </div>
                     )}
                   </div>
 
-                  <p className="text-[10px] text-muted-text mt-2 leading-relaxed">
+                  <p className="text-caption text-muted-text mt-2 leading-relaxed">
                     {uiText('auto.pages.68')} <span className="font-bold text-foreground">{evaluationResult.summary.score_return_correlation}</span>。
                     {evaluationResult.summary.score_return_correlation > 0.3 
                       ? ' ' + uiText('auto.pages.69') 
@@ -1630,26 +1630,26 @@ export const AgentScreeningPanel: React.FC = () => {
                         <div className="flex-1 flex flex-col gap-2 border-t border-border/30 pt-3 md:pt-0 md:border-0">
                           <div className="grid grid-cols-3 gap-3">
                             <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                              <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.83')}</span>
+                              <span className="text-caption text-muted-text block mb-1">{uiText('auto.pages.83')}</span>
                               <span className="text-xs text-foreground leading-relaxed">{stock.short_term || uiText('auto.pages.84')}</span>
                             </div>
                             <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                              <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.85')}</span>
+                              <span className="text-caption text-muted-text block mb-1">{uiText('auto.pages.85')}</span>
                               <span className="text-xs text-foreground leading-relaxed">{stock.mid_term || uiText('auto.pages.84')}</span>
                             </div>
                             <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                              <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.86')}</span>
+                              <span className="text-caption text-muted-text block mb-1">{uiText('auto.pages.86')}</span>
                               <span className="text-xs text-foreground leading-relaxed">{stock.long_term || uiText('auto.pages.84')}</span>
                             </div>
                           </div>
                           
                           <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                            <span className="text-[10px] text-muted-text block mb-1">{uiText('auto.pages.87')}</span>
+                            <span className="text-caption text-muted-text block mb-1">{uiText('auto.pages.87')}</span>
                             <span className="text-xs text-red-400/90 leading-relaxed">{stock.risk || uiText('auto.pages.84')}</span>
                           </div>
                           
                           <div className="flex gap-2 items-start mt-1 bg-primary/5 rounded-lg p-2.5 border border-primary/10">
-                            <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-primary/20 text-primary border border-primary/30 font-medium">{uiText('auto.pages.88')}</span>
+                            <span className="shrink-0 px-1.5 py-0.5 rounded text-caption bg-primary/20 text-primary border border-primary/30 font-medium">{uiText('auto.pages.88')}</span>
                             <span className="text-xs text-secondary-text leading-relaxed">{stock.advice || stock.reason}</span>
                           </div>
                         </div>
@@ -1668,16 +1668,16 @@ export const AgentScreeningPanel: React.FC = () => {
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
               <Clock className="h-4 w-4 text-primary" /> {uiText('auto.pages.89')}
-              <span className="text-[11px] font-normal text-muted-text">{uiText('auto.pages.90')}</span>
+              <span className="text-labelToken font-normal text-muted-text">{uiText('auto.pages.90')}</span>
             </h3>
             <button onClick={refreshScreeningData} disabled={taskHistoryLoading}
-              className="flex items-center gap-1 text-[11px] text-muted-text hover:text-primary transition-colors disabled:opacity-40">
+              className="flex items-center gap-1 text-labelToken text-muted-text hover:text-primary transition-colors disabled:opacity-40">
               <RefreshCw className={`h-3 w-3 ${taskHistoryLoading ? 'animate-spin' : ''}`} /> {uiText('auto.components.547')}
             </button>
           </div>
 
           {taskHistoryError && (
-            <div className="text-[11px] text-red-400 mb-2">{taskHistoryError}</div>
+            <div className="text-labelToken text-red-400 mb-2">{taskHistoryError}</div>
           )}
 
           {/* 绩效总览 */}
@@ -1685,29 +1685,29 @@ export const AgentScreeningPanel: React.FC = () => {
             <div className="mb-3 rounded-lg border border-border/30 bg-surface/20 p-3">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-2">
                 <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
-                  <div className="text-[10px] text-muted-text">{uiText('auto.pages.91')}</div>
+                  <div className="text-caption text-muted-text">{uiText('auto.pages.91')}</div>
                   <div className="text-sm font-bold text-foreground">{screeningStats.count}</div>
                 </div>
                 <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
-                  <div className="text-[10px] text-muted-text">{uiText('auto.pages.92')}</div>
+                  <div className="text-caption text-muted-text">{uiText('auto.pages.92')}</div>
                   <div className="text-sm font-bold text-foreground">{screeningStats.avgWin1d.toFixed(1)}%</div>
                 </div>
                 <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
-                  <div className="text-[10px] text-muted-text">{uiText('auto.pages.93')}</div>
+                  <div className="text-caption text-muted-text">{uiText('auto.pages.93')}</div>
                   <div className="text-sm font-bold text-emerald-400">{screeningStats.avgWin3d.toFixed(1)}%</div>
                 </div>
                 <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
-                  <div className="text-[10px] text-muted-text">{uiText('auto.pages.94')}</div>
+                  <div className="text-caption text-muted-text">{uiText('auto.pages.94')}</div>
                   <div className={`text-sm font-bold ${screeningStats.avgRet3d >= 0 ? 'text-red-400' : 'text-emerald-400'}`}>
                     {screeningStats.avgRet3d > 0 ? '+' : ''}{screeningStats.avgRet3d.toFixed(2)}%
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <div className="text-[10px] text-muted-text shrink-0">
+                <div className="text-caption text-muted-text shrink-0">
                   {uiText('auto.pages.95')} <span className="text-primary font-semibold">{screeningStats.bestWin3d}%</span>
                   {screeningStats.bestDate && (
-                    <span className="block text-[9px] text-muted-text mt-0.5">{new Date(screeningStats.bestDate).toLocaleDateString('zh-CN')}</span>
+                    <span className="block text-microToken text-muted-text mt-0.5">{new Date(screeningStats.bestDate).toLocaleDateString('zh-CN')}</span>
                   )}
                 </div>
                 <div className="flex items-end gap-1 h-10 flex-1" aria-label={uiText('auto.pages.96')}>
@@ -1722,10 +1722,10 @@ export const AgentScreeningPanel: React.FC = () => {
               </div>
               {screeningStats.weatherBuckets.length > 0 && (
                 <div className="mt-2 pt-2 border-t border-border/30">
-                  <div className="text-[10px] text-muted-text mb-1.5">{uiText('auto.pages.97')}</div>
+                  <div className="text-caption text-muted-text mb-1.5">{uiText('auto.pages.97')}</div>
                   <div className="flex flex-wrap gap-2">
                     {screeningStats.weatherBuckets.map((b) => (
-                      <div key={b.status} className="flex items-center gap-1.5 rounded-lg bg-card/60 border border-border/30 px-2 py-1 text-[10px]">
+                      <div key={b.status} className="flex items-center gap-1.5 rounded-lg bg-card/60 border border-border/30 px-2 py-1 text-caption">
                         <span>{b.label}</span>
                         <span className="text-muted-text">({b.count}{uiText('auto.pages.98')}</span>
                         <span className={`font-semibold ${b.win3d >= 50 ? 'text-emerald-400' : 'text-red-400'}`}>{b.win3d.toFixed(1)}%</span>
@@ -1754,20 +1754,20 @@ export const AgentScreeningPanel: React.FC = () => {
                         {STATUS_MAP[t.status]?.label ?? t.status}
                       </span>
                       {t.evaluation?.valid_stocks_count ? (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-normal" aria-label={uiText('auto.pages.100')}>
+                        <span className="text-caption px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-normal" aria-label={uiText('auto.pages.100')}>
                           {uiText('auto.pages.101')} {t.evaluation.win_rate_3d}{uiText('auto.pages.102')} {t.evaluation.avg_return_3d}%
                         </span>
                       ) : null}
-                      <span className="text-[10px] text-muted-text font-mono">
+                      <span className="text-caption text-muted-text font-mono">
                         {t.created_at ? formatLocalDateTime(t.created_at, { locale: 'zh-CN', hour12: false }) : ''}
                       </span>
                       {t.weather?.status && (
-                        <span className="text-[10px] text-muted-text" aria-label={t.weather.description || ''}>
+                        <span className="text-caption text-muted-text" aria-label={t.weather.description || ''}>
                           {t.weather.status === 'sunny' ? '☀️' : t.weather.status === 'cloudy' ? '⛅' : t.weather.status === 'rain' ? '🌧️' : '⛈️'}
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] text-muted-text truncate mt-0.5">
+                    <div className="text-caption text-muted-text truncate mt-0.5">
                       {t.prompt_count ? `${t.prompt_count} 条提示词 · ` : ''}
                       {t.final_stock_count != null ? `${t.final_stock_count} 只标的 · ` : ''}
                       {t.price_min != null || t.price_max != null
@@ -1782,12 +1782,12 @@ export const AgentScreeningPanel: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button onClick={() => handleViewTask(t._id)}
-                      className="h-7 px-2.5 rounded-lg border border-border/50 text-[11px] text-secondary-text hover:text-primary hover:border-primary/40 transition-colors">
+                      className="h-7 px-2.5 rounded-lg border border-border/50 text-labelToken text-secondary-text hover:text-primary hover:border-primary/40 transition-colors">
                       {uiText('auto.components.2240')}
                     </button>
                     <button onClick={() => handleDeleteTask(t._id)}
                       disabled={['pending', 'processing', 'paused'].includes(t.status)}
-                      className="h-7 px-2.5 rounded-lg border border-border/50 text-[11px] text-muted-text hover:text-red-400 hover:border-red-400/40 transition-colors disabled:opacity-40"
+                      className="h-7 px-2.5 rounded-lg border border-border/50 text-labelToken text-muted-text hover:text-red-400 hover:border-red-400/40 transition-colors disabled:opacity-40"
                       title={['pending', 'processing', 'paused'].includes(t.status) ? uiText('auto.pages.680') : uiText('auto.components.1719')}>
                       <Trash2 className="h-3 w-3" />
                     </button>

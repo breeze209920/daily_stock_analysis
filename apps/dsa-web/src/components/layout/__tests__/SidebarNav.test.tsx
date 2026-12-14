@@ -158,17 +158,6 @@ describe('SidebarNav', () => {
     }
   });
 
-  it('renders a single sanctum entry for all sanctum features', () => {
-    render(
-      <MemoryRouter initialEntries={['/sanctum']}>
-        <SidebarNav collapsed={false} />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByRole('link', { name: '禅静室' })).toHaveAttribute('href', '/sanctum');
-    expect(screen.queryByRole('link', { name: '空间预约' })).not.toBeInTheDocument();
-  });
-
   it('groups navigation entries under the multi-item domains when expanded', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
@@ -179,8 +168,6 @@ describe('SidebarNav', () => {
     for (const label of ['行情分析', '持仓与交易', '系统']) {
       expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
-    // 单项目域不渲染域标题，避免「禅静室」标题与同名菜单项重复。
-    expect(screen.getAllByText('禅静室')).toHaveLength(1);
     expect(screen.queryByText('监控预警')).not.toBeInTheDocument();
     expect(screen.queryByText('复盘研究')).not.toBeInTheDocument();
   });

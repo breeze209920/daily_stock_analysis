@@ -25,7 +25,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   const completionBadge = useAgentChatStore((state) => state.completionBadge);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showAlphaSiftNav, setShowAlphaSiftNav] = useState(false);
-  const [showSanctumNav] = useState(true);
   const [cacheStatus, setCacheStatus] = useState<'idle' | 'clearing' | 'success' | 'error'>('idle');
   const isClearingCache = cacheStatus === 'clearing';
 
@@ -57,10 +56,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   }, []);
 
   // 选股入口依赖 AlphaSift 是否启用；按域过滤而不是把整条导航拍平。
-  // 禅静室域当前恒显示（showSanctumNav 固定为 true）；后端 SANCTUM_ENABLED 尚未接入前端，
-  // 后续如需开关，应在此处由 system-config 或 feature flag 驱动。
   const visibleSections = NAV_SECTIONS
-    .filter((section) => showSanctumNav || section.key !== 'sanctum')
     .map((section) => ({
       ...section,
       items: showAlphaSiftNav
@@ -107,7 +103,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
         collapsed || isRail ? 'justify-center' : '',
         isClearingCache ? 'opacity-80 cursor-wait' : 'cursor-pointer'
       )}
-      data-tooltip="点击一键清系统缓存"
       aria-label={uiText('auto.components.1632')}
     >
       <div
@@ -129,7 +124,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
           <span className="block font-bold text-foreground text-xs truncate">
             JiaYi Daily Stock
           </span>
-          <span className="block text-[10px] font-semibold text-primary hover:underline mt-0.5 tracking-tight truncate">
+          <span className="block text-caption font-semibold text-primary hover:underline mt-0.5 tracking-tight truncate">
             {isClearingCache ? uiText('auto.components.1633') : cacheStatus === 'success' ? uiText('auto.components.1634') : uiText('auto.components.1632')}
           </span>
         </div>
@@ -165,7 +160,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
             )}
           >
             {!collapsed && section.items.length > 1 ? (
-              <span className="px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-text">
+              <span className="px-2 text-caption font-semibold uppercase tracking-[0.16em] text-muted-text">
                 {t(section.labelKey)}
               </span>
             ) : null}

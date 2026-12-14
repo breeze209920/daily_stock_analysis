@@ -15,13 +15,12 @@
 
 import sys
 import types
+from unittest.mock import patch
 
 import data_provider.akshare_fetcher  # noqa: F401  - 先在 patch 之前完成导入，避免固化 mock
 import data_provider.akshare_fetcher as ak_module
 from data_provider.akshare_fetcher import AkshareFetcher
 from data_provider.realtime_types import get_realtime_circuit_breaker
-
-from unittest.mock import patch
 
 
 def _make_fetcher() -> AkshareFetcher:

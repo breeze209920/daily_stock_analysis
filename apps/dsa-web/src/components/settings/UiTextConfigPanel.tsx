@@ -208,7 +208,7 @@ export const UiTextConfigPanel: React.FC = () => {
                 type="button"
                 aria-pressed={editLanguage === lang}
                 onClick={() => setEditLanguage(lang)}
-                className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${
+                className={`rounded px-1.5 py-0.5 text-labelToken transition-colors ${
                   editLanguage === lang
                     ? 'bg-primary/15 font-semibold text-primary'
                     : 'text-muted-text hover:text-foreground'
@@ -226,7 +226,7 @@ export const UiTextConfigPanel: React.FC = () => {
               setCategory(event.target.value);
               setPage(1);
             }}
-            className="rounded-md border border-border/50 bg-background/40 px-1.5 py-1 text-[11px] text-foreground outline-none"
+            className="rounded-md border border-border/50 bg-background/40 px-1.5 py-1 text-labelToken text-foreground outline-none"
           >
             <option value="*">{t('uiText.categoryAll')}</option>
             {categories.map((item) => (
@@ -243,10 +243,10 @@ export const UiTextConfigPanel: React.FC = () => {
               setKeyword(event.target.value);
               setPage(1);
             }}
-            className="min-w-[160px] flex-1 rounded-md border border-border/50 bg-background/40 px-2 py-1 text-[11px] text-foreground outline-none focus:border-primary/50"
+            className="min-w-[160px] flex-1 rounded-md border border-border/50 bg-background/40 px-2 py-1 text-labelToken text-foreground outline-none focus:border-primary/50"
           />
 
-          <span className="font-mono text-[10px] text-muted-text">
+          <span className="font-mono text-caption text-muted-text">
             {t('uiText.total', { count: rows.length })}
             {modifiedCount > 0 ? ` · ${t('uiText.modifiedTotal', { count: modifiedCount })}` : ''}
           </span>
@@ -257,14 +257,14 @@ export const UiTextConfigPanel: React.FC = () => {
         </div>
 
         {status ? (
-          <p className={`text-[11px] ${status.type === 'success' ? 'text-emerald-500' : 'text-danger'}`}>
+          <p className={`text-labelToken ${status.type === 'success' ? 'text-emerald-500' : 'text-danger'}`}>
             {status.text}
           </p>
         ) : null}
 
         {/* ── 文案列表 ── */}
         {pageRows.length === 0 ? (
-          <p className="py-6 text-center text-[11px] text-muted-text">{t('uiText.noResult')}</p>
+          <p className="py-6 text-center text-labelToken text-muted-text">{t('uiText.noResult')}</p>
         ) : (
           <div className="flex flex-col divide-y divide-border/25 rounded-lg border border-border/30">
             {pageRows.map((key) => {
@@ -276,14 +276,14 @@ export const UiTextConfigPanel: React.FC = () => {
                 <div key={key} className="flex flex-col gap-1 px-2 py-1.5 sm:flex-row sm:items-center sm:gap-2">
                   <div className="flex min-w-0 flex-col gap-0.5 sm:w-[38%]">
                     <div className="flex items-center gap-1">
-                      <span className="truncate font-mono text-[10px] text-muted-text/80">{key}</span>
+                      <span className="truncate font-mono text-caption text-muted-text/80">{key}</span>
                       {isOverridden ? (
-                        <span className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 text-[9px] text-amber-400">
+                        <span className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 text-microToken text-amber-400">
                           {t('uiText.overrideBadge')}
                         </span>
                       ) : null}
                     </div>
-                    <span className="truncate text-[11px] text-muted-text/70">
+                    <span className="truncate text-labelToken text-muted-text/70">
                       {t('uiText.defaultLabel')}：{defaultText(key)}
                     </span>
                   </div>
@@ -294,7 +294,7 @@ export const UiTextConfigPanel: React.FC = () => {
                       aria-label={t('uiText.editAria', { key })}
                       placeholder={defaultText(key)}
                       onChange={(event) => handleDraftChange(key, event.target.value)}
-                      className={`min-w-0 flex-1 rounded-md border px-2 py-1 text-[11px] outline-none transition-colors ${
+                      className={`min-w-0 flex-1 rounded-md border px-2 py-1 text-labelToken outline-none transition-colors ${
                         isDirty
                           ? 'border-primary/60 bg-primary/5 text-foreground'
                           : 'border-border/45 bg-background/40 text-foreground focus:border-primary/50'
@@ -304,7 +304,7 @@ export const UiTextConfigPanel: React.FC = () => {
                       type="button"
                       onClick={() => handleResetOne(key)}
                       aria-label={t('uiText.resetOneAria', { key })}
-                      className="shrink-0 rounded-md border border-border/45 px-1.5 py-1 text-[10px] text-muted-text transition-colors hover:border-primary/40 hover:text-foreground"
+                      className="shrink-0 rounded-md border border-border/45 px-1.5 py-1 text-caption text-muted-text transition-colors hover:border-primary/40 hover:text-foreground"
                     >
                       {t('uiText.resetOne')}
                     </button>
@@ -327,7 +327,7 @@ export const UiTextConfigPanel: React.FC = () => {
             >
               {t('uiText.pagePrev')}
             </Button>
-            <span className="font-mono text-[10px] text-muted-text">
+            <span className="font-mono text-caption text-muted-text">
               {t('uiText.pageInfo', { page: safePage, pages: pageCount })}
             </span>
             <Button
@@ -343,7 +343,7 @@ export const UiTextConfigPanel: React.FC = () => {
 
           <div className="flex items-center gap-2">
             {dirtyItems.length > 0 ? (
-              <span className="text-[11px] text-amber-400">
+              <span className="text-labelToken text-amber-400">
                 {t('uiText.unsavedCount', { count: dirtyItems.length })}
               </span>
             ) : null}
@@ -363,14 +363,14 @@ export const UiTextConfigPanel: React.FC = () => {
         {isVersionOpen ? (
           <div className="rounded-lg border border-border/35 bg-surface/20 p-2">
             <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-foreground">{t('uiText.versionHistory')}</span>
+              <span className="text-labelToken font-semibold text-foreground">{t('uiText.versionHistory')}</span>
               <div className="flex items-center gap-1">
-                <span className="font-mono text-[10px] text-muted-text">v{getUiTextOverrideVersion()}</span>
+                <span className="font-mono text-caption text-muted-text">v{getUiTextOverrideVersion()}</span>
                 <button
                   type="button"
                   onClick={() => setIsVersionOpen(false)}
                   aria-label={t('common.close')}
-                  className="rounded px-1.5 py-0.5 text-[10px] text-muted-text hover:text-foreground"
+                  className="rounded px-1.5 py-0.5 text-caption text-muted-text hover:text-foreground"
                 >
                   {t('common.close')}
                 </button>
@@ -378,11 +378,11 @@ export const UiTextConfigPanel: React.FC = () => {
             </div>
 
             {versionLoading ? (
-              <p className="py-2 text-[11px] text-muted-text">{t('common.loading')}</p>
+              <p className="py-2 text-labelToken text-muted-text">{t('common.loading')}</p>
             ) : versionError ? (
-              <p className="py-2 text-[11px] text-danger">{versionError}</p>
+              <p className="py-2 text-labelToken text-danger">{versionError}</p>
             ) : versions.length === 0 ? (
-              <p className="py-2 text-[11px] text-muted-text">{t('uiText.versionEmpty')}</p>
+              <p className="py-2 text-labelToken text-muted-text">{t('uiText.versionEmpty')}</p>
             ) : (
               <div className="flex max-h-56 flex-col gap-1 overflow-y-auto">
                 {versions.map((version) => (
@@ -391,17 +391,17 @@ export const UiTextConfigPanel: React.FC = () => {
                     className="flex items-center justify-between gap-2 rounded border border-border/30 px-2 py-1"
                   >
                     <div className="flex min-w-0 flex-col">
-                      <span className="truncate text-[11px] text-foreground">
+                      <span className="truncate text-labelToken text-foreground">
                         #{version.id} · {version.summary || t('uiText.versionChangedKeys', { count: version.changed_keys_count })}
                       </span>
-                      <span className="truncate font-mono text-[10px] text-muted-text/80">
+                      <span className="truncate font-mono text-caption text-muted-text/80">
                         {version.created_at} · {version.operator || t('uiText.versionUnknownOperator')}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setRestoreTarget(version)}
-                      className="shrink-0 rounded border border-border/45 px-1.5 py-0.5 text-[10px] text-muted-text transition-colors hover:border-primary/40 hover:text-foreground"
+                      className="shrink-0 rounded border border-border/45 px-1.5 py-0.5 text-caption text-muted-text transition-colors hover:border-primary/40 hover:text-foreground"
                     >
                       {t('uiText.versionRestore')}
                     </button>

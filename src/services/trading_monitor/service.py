@@ -27,6 +27,7 @@ from src.services.trading_monitor.engine import (
 )
 from src.services.trading_monitor.predictions import load_predictions
 from src.services.trading_monitor.snapshot import MarketSnapshot, TencentSnapshotProvider
+from src.services.trading_monitor.universe import UniverseProvider, WatchUniverse
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,7 @@ class TradingMonitorService:
         now_provider: Callable[[], float] = time.time,
         notifier: Optional[Any] = None,
         predictions_loader: Optional[Callable[[], Any]] = None,
+        universe_provider: Optional[UniverseProvider] = None,
     ) -> None:
         self.config = config or load_config()
         self.predictions_loader = predictions_loader or load_predictions
@@ -71,10 +73,14 @@ class TradingMonitorService:
         )
         self.now_provider = now_provider
         self.notifier = notifier
+        self.universe_provider = universe_provider or UniverseProvider(self.config)
         self._lock = threading.RLock()
         self._last_level: Dict[str, int] = {}
         self._last_emit_at: Dict[tuple, float] = {}
         self._recent: Deque[Dict[str, Any]] = deque(maxlen=300)
+        #: 留痕幂等去重的当日已写键（仅 config.journal_dedupe 开启时生效），跨交易日清空。
+        self._journal_seen: Dict[tuple, str] = {}
+        self._journal_day: str = ""
         self._session_active = False
         self._last_snapshot: Optional[MarketSnapshot] = None
         self._latest: Dict[str, Any] = self._empty_state()
@@ -91,6 +97,8 @@ class TradingMonitorService:
             "data_age_ms": None,
             "snapshot_elapsed_ms": None,
             "universe": 0,
+            "universe_total": 0,
+            "watch_universe": None,
             "quoted": 0,
             "evaluated": 0,
             "counts": {
@@ -164,8 +172,8 @@ class TradingMonitorService:
         if not self.config.enabled:
             return self.latest()
 
-        target_date, predictions, stale, generated_at = self.predictions_loader()
-        if not predictions:
+        target_date, all_predictions, stale, generated_at = self.predictions_loader()
+        if not all_predictions:
             with self._lock:
                 self._latest.update({
                     "enabled": True,
@@ -178,6 +186,30 @@ class TradingMonitorService:
                     "last_run_at": _iso(self.now_provider()),
                 })
             return self.latest()
+
+        # 关注池：focused 模式下只评测「持仓 ∪ 选股 ∪ 自选」∩ 当日预测，
+        # 并把每只票的来源标签注入 prediction，随信号/提醒一起留痕。
+        predictions, watch = self.universe_provider.intersect_predictions(all_predictions)
+        if watch.mode == "focused" and not predictions:
+            with self._lock:
+                self._latest.update({
+                    "enabled": True,
+                    "universe": len(all_predictions),
+                    "quoted": 0,
+                    "evaluated": 0,
+                    "error": "focus_universe_empty",
+                    "target_date": target_date,
+                    "prediction_stale": stale,
+                    "watch_universe": watch.as_dict(),
+                    "last_run_at": _iso(self.now_provider()),
+                })
+            return self.latest()
+        # 不原地修改 predictions_loader 的返回（调用方可能复用同一份缓存 dict），
+        # 浅拷贝后再注入来源标签，避免跨轮污染。
+        predictions = {
+            code: {**item, "watch_source": watch.sources.get(code, "")}
+            for code, item in predictions.items()
+        }
 
         snapshot = self.provider.fetch(predictions.keys())
         now_ts = self.now_provider()
@@ -203,6 +235,7 @@ class TradingMonitorService:
             if item is None:
                 continue
             item["data_age_ms"] = int(age_ms) if age_ms is not None else None
+            item["watch_source"] = prediction.get("watch_source") or ""
             results.append(item)
 
         self._emit_alerts(results, now_ts)
@@ -216,6 +249,8 @@ class TradingMonitorService:
             results=results,
             error=error,
             now_ts=now_ts,
+            watch=watch,
+            universe_total=len(all_predictions),
         )
         with self._lock:
             self._latest = state
@@ -223,6 +258,11 @@ class TradingMonitorService:
 
     def _emit_alerts(self, results: List[Dict[str, Any]], now_ts: float) -> int:
         emitted = 0
+        # 留痕去重按北京时间交易日隔离：换日清空已写键（服务常驻跨日时不会漏写）。
+        day = (_iso(now_ts) or "")[:10]
+        if self.config.journal_dedupe and day != self._journal_day:
+            self._journal_seen.clear()
+            self._journal_day = day
         for item in results:
             rank = int(item.get("level_rank") or 0)
             if rank <= 0:
@@ -243,7 +283,14 @@ class TradingMonitorService:
                 self._last_emit_at[key] = now_ts
                 self._recent.append(record)
             emitted += 1
-            journal.append(self.config.alert_log_path, record)
+            # 幂等留痕（opt-in）：同一交易日同一 key 只落盘一次；_recent 与推送语义不变。
+            need_write = not (
+                self.config.journal_dedupe and self._journal_seen.get(key) == day
+            )
+            if need_write:
+                journal.append(self.config.alert_log_path, record)
+                if self.config.journal_dedupe:
+                    self._journal_seen[key] = day
             # 只有等级**升高**到强信号时才推送；同一等级在冷却后重复留痕但不重复打扰
             if (
                 escalated
@@ -273,32 +320,48 @@ class TradingMonitorService:
             "match_score": item.get("match_score"),
             "target_date": item.get("target_date"),
             "prev_close": item.get("prev_close"),
+            "watch_source": item.get("watch_source") or "",
             "data_age_ms": item.get("data_age_ms"),
             "snapshot_at": _iso(item.get("snapshot_at")),
             "reasons": item.get("reasons"),
         }
 
     def _notify(self, record: Dict[str, Any]) -> None:
-        try:
-            from src.notification import NotificationBuilder, NotificationService
+        title = (
+            f"强交易信号 | {record.get('stock_name') or ''}"
+            f"（{record.get('stock_code')}）"
+        )
+        content = "；".join(record.get("reasons") or []) or "触发强交易信号"
+        content += (
+            f"\nLC 低→收 {record.get('lc_actual_low_to_close_pct')}%，"
+            f"匹配度 {record.get('match_score')}，"
+            f"动作：{record.get('action_label')}"
+        )
+        # 统一走提醒总线：与吸筹/持仓信号共用一套去重与通知出口。
+        # 若测试注入了自定义 notifier，仍直接调用它，保持既有测试语义。
+        if self.notifier is not None:
+            try:
+                from src.notification import NotificationBuilder
 
-            title = (
-                f"强交易信号 | {record.get('stock_name') or ''}"
-                f"（{record.get('stock_code')}）"
-            )
-            content = "；".join(record.get("reasons") or []) or "触发强交易信号"
-            content += (
-                f"\nLC 低→收 {record.get('lc_actual_low_to_close_pct')}%，"
-                f"匹配度 {record.get('match_score')}，"
-                f"动作：{record.get('action_label')}"
-            )
-            alert = NotificationBuilder.build_simple_alert(
-                title=title, content=content, alert_type="warning"
-            )
-            service = self.notifier or NotificationService()
-            service.send_with_results(alert, route_type="alert")
-        except Exception as exc:  # noqa: BLE001 - 通知失败不影响监控
-            logger.warning("[TradingMonitor] 强信号通知失败: %s", exc)
+                alert = NotificationBuilder.build_simple_alert(
+                    title=title, content=content, alert_type="warning"
+                )
+                self.notifier.send_with_results(alert, route_type="alert")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[TradingMonitor] 强信号通知失败: %s", exc)
+            return
+        from src.services import monitor_alert_bus
+
+        monitor_alert_bus.emit(
+            source="trading_monitor",
+            code=str(record.get("stock_code") or ""),
+            name=str(record.get("stock_name") or ""),
+            title=title,
+            content=content,
+            level="warning",
+            action=str(record.get("action") or ""),
+            notify=True,
+        )
 
     def _build_state(
         self,
@@ -312,6 +375,8 @@ class TradingMonitorService:
         results: List[Dict[str, Any]],
         error: Optional[str],
         now_ts: float,
+        watch: Optional[WatchUniverse] = None,
+        universe_total: Optional[int] = None,
     ) -> Dict[str, Any]:
         counts = {
             LEVEL_DEVIATION_WARN: 0,
@@ -357,6 +422,8 @@ class TradingMonitorService:
         state = self._empty_state()
         state.update({
             "enabled": True,
+            "watch_universe": watch.as_dict() if watch else None,
+            "universe_total": universe_total if universe_total is not None else len(predictions),
             "target_date": target_date,
             "prediction_stale": stale,
             "predictions_generated_at": generated_at,
@@ -409,6 +476,10 @@ def start_trading_monitor() -> Optional[threading.Thread]:
         _STOP.clear()
         service = get_service()
         service.config = config
+        # provider 在构造时绑定了 config；仅替换 service.config 会让关注池模式/缓存 TTL
+        # 继续走旧值，必须在启动时同步重建。
+        if getattr(service.universe_provider, "config", None) is not config:
+            service.universe_provider = UniverseProvider(config)
         interval = max(0.2, config.interval_ms / 1000.0)
         idle = max(5.0, float(config.idle_seconds))
 

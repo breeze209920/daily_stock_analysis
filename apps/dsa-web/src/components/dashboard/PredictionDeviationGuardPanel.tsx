@@ -104,7 +104,7 @@ const SecondaryBlock: React.FC<{ secondary: SecondaryForecast }> = ({ secondary 
       data-testid="deviation-guard-secondary"
       className="mt-2 rounded-lg border border-border/40 bg-background/40 p-2"
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
         <span className="font-semibold text-foreground">{uiText('auto.components.2660')}</span>
         <span className="font-mono text-foreground">{uiText('auto.components.284')} {price(secondary.close)}</span>
         <span className="text-muted-text">
@@ -128,7 +128,7 @@ const SecondaryBlock: React.FC<{ secondary: SecondaryForecast }> = ({ secondary 
 
       {remaining.length > 0 ? (
         <div className="mt-1.5 max-h-40 overflow-x-auto overflow-y-auto">
-          <table className="min-w-full text-[10px] tabular-nums">
+          <table className="min-w-full text-caption tabular-nums">
             <thead className="text-muted-text">
               <tr className="border-b border-border/30">
                 <th className="py-0.5 pr-3 text-left font-medium">{uiText('auto.components.766')}</th>
@@ -154,7 +154,7 @@ const SecondaryBlock: React.FC<{ secondary: SecondaryForecast }> = ({ secondary 
       ) : null}
 
       {secondary.notes?.length ? (
-        <div className="mt-1 text-[10px] leading-snug text-muted-text">
+        <div className="mt-1 text-caption leading-snug text-muted-text">
           {secondary.notes.join('；')}
         </div>
       ) : null}
@@ -182,7 +182,7 @@ const AlertCard: React.FC<{
       className={`rounded-xl border bg-card/60 p-2.5 ${cardBorder}`}
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${tone.cls}`}>
+        <span className={`rounded-md border px-1.5 py-0.5 text-caption font-bold ${tone.cls}`}>
           {tone.label}
         </span>
         <button
@@ -192,29 +192,29 @@ const AlertCard: React.FC<{
         >
           <span className="font-mono text-xs font-semibold text-foreground">{alert.stockCode}</span>
           {alert.stockName ? (
-            <span className="truncate text-[11px] text-muted-text">{alert.stockName}</span>
+            <span className="truncate text-labelToken text-muted-text">{alert.stockName}</span>
           ) : null}
         </button>
-        <span className="font-mono text-[10px] text-muted-text">{timeOf(alert.checkedAt)}</span>
-        <span className="text-[10px] text-muted-text">{alert.notified ? uiText('auto.components.2662') : uiText('auto.components.2663')}</span>
+        <span className="font-mono text-caption text-muted-text">{timeOf(alert.checkedAt)}</span>
+        <span className="text-caption text-muted-text">{alert.notified ? uiText('auto.components.2662') : uiText('auto.components.2663')}</span>
         {flags.limitDownHit ? (
-          <span className="rounded border border-danger/40 bg-danger/10 px-1 py-0.5 text-[10px] text-danger">
+          <span className="rounded border border-danger/40 bg-danger/10 px-1 py-0.5 text-caption text-danger">
             {uiText('auto.components.2664')}
           </span>
         ) : null}
         {flags.directionReversed ? (
-          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 text-[10px] text-amber-500">
+          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 text-caption text-amber-500">
             {uiText('auto.components.2665')}
           </span>
         ) : null}
         {isUsableNumber(flags.priorLimitDownDays) && flags.priorLimitDownDays > 0 ? (
-          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 text-[10px] text-amber-500">
+          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 text-caption text-amber-500">
             {uiText('auto.components.2666')} {flags.priorLimitDownDays} {uiText('auto.components.429')}
           </span>
         ) : null}
       </div>
 
-      <div className="mt-1.5 grid gap-1 text-[10px] sm:grid-cols-2">
+      <div className="mt-1.5 grid gap-1 text-caption sm:grid-cols-2">
         <div className="rounded-md border border-border/40 bg-background/40 px-2 py-1">
           <div className="text-muted-text">{uiText('auto.components.2667')}</div>
           <div className="mt-0.5 font-mono text-foreground">
@@ -237,7 +237,7 @@ const AlertCard: React.FC<{
       </div>
 
       {alert.reasons?.length ? (
-        <ul className="mt-1.5 space-y-0.5 text-[10px] leading-snug text-muted-text">
+        <ul className="mt-1.5 space-y-0.5 text-caption leading-snug text-muted-text">
           {alert.reasons.map((reason, index) => (
             <li key={`${alert.stockCode}-reason-${index}`}>· {reason}</li>
           ))}
@@ -247,7 +247,7 @@ const AlertCard: React.FC<{
       {alert.secondary ? (
         <SecondaryBlock secondary={alert.secondary} />
       ) : (
-        <div className="mt-2 text-[10px] text-muted-text">{uiText('auto.components.2669')}</div>
+        <div className="mt-2 text-caption text-muted-text">{uiText('auto.components.2669')}</div>
       )}
     </article>
   );
@@ -353,16 +353,16 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
             <span
               data-testid="deviation-guard-enabled"
               data-state={stateUnknown ? 'unknown' : state.enabled ? 'enabled' : 'disabled'}
-              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${enabledTone}`}
+              className={`rounded-md border px-1.5 py-0.5 text-caption font-bold ${enabledTone}`}
             >
               {enabledLabel}
             </span>
-            <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-text">
+            <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-caption text-muted-text">
               每日 {state?.window ?? '09:55-14:50'}
             </span>
             <span
               data-testid="deviation-guard-counts"
-              className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-text"
+              className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-caption text-muted-text"
             >
               今日告警 {alerts.length}
               {alerts.length > 0 ? `（严重 ${criticalCount} / 预警 ${warnCount}）` : ''}
@@ -373,7 +373,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
               onClick={() => void handleRun()}
               disabled={running}
               aria-label="立即执行预测偏差校验"
-              className="inline-flex items-center gap-1 rounded-md border border-border/50 bg-background/60 px-1.5 py-1 text-[10px] text-muted-text transition-colors hover:text-foreground disabled:opacity-60"
+              className="inline-flex items-center gap-1 rounded-md border border-border/50 bg-background/60 px-1.5 py-1 text-caption text-muted-text transition-colors hover:text-foreground disabled:opacity-60"
             >
               <Play className="h-3 w-3" />
               {running ? '校验中…' : '立即校验'}
@@ -393,13 +393,13 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
       {state && !state.enabled ? (
         <div
           data-testid="deviation-guard-disabled"
-          className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-500"
+          className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-labelToken leading-snug text-amber-500"
         >
           {uiText('auto.components.2671')} <span className="font-mono">PREDICTION_DEVIATION_GUARD_ENABLED=true</span> {uiText('auto.components.2672')}
         </div>
       ) : null}
 
-      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-text">
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-text">
         <span>
           {uiText('auto.components.2673')} {num(state?.thresholds?.openPct)}{uiText('auto.components.2674')} {num(state?.thresholds?.closePct)}%
           {' '}{uiText('auto.components.2675')} {num(state?.thresholds?.rangePct)}{uiText('auto.components.2676')} {num(state?.thresholds?.reversalPct)}%
@@ -409,7 +409,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
 
       <div
         data-testid="deviation-guard-schedule"
-        className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-[10px] text-muted-text"
+        className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-caption text-muted-text"
       >
         <span className="font-medium text-foreground">
           {uiText('auto.components.2678')} {state?.triggerTime ?? '09:55'}
@@ -441,7 +441,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
       {runResult ? (
         <div
           data-testid="deviation-guard-run-result"
-          className="mb-2 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-[11px] text-muted-text"
+          className="mb-2 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-labelToken text-muted-text"
         >
           {uiText('auto.components.2683')} {runResult.codesChecked} {uiText('auto.components.2684')} {runResult.alerts} {uiText('auto.components.2685')} {runResult.critical} {uiText('auto.components.2686')} {runResult.warn}）
           {runResult.skippedReason
@@ -452,7 +452,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
       ) : null}
 
       {runError ? (
-        <div className="mb-2 rounded-md border border-danger/30 bg-danger/10 px-2 py-1.5 text-[11px] text-danger">
+        <div className="mb-2 rounded-md border border-danger/30 bg-danger/10 px-2 py-1.5 text-labelToken text-danger">
           {runError}
         </div>
       ) : null}
@@ -467,7 +467,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
             <button
               type="button"
               onClick={() => void mutate()}
-              className="rounded-md border border-border/50 bg-background/60 px-2 py-1 text-[11px] text-muted-text hover:text-foreground"
+              className="rounded-md border border-border/50 bg-background/60 px-2 py-1 text-labelToken text-muted-text hover:text-foreground"
             >
               重试
             </button>
@@ -496,7 +496,7 @@ export const PredictionDeviationGuardPanel: React.FC<PredictionDeviationGuardPan
         </div>
       )}
 
-      <div className="mt-2 flex items-center gap-1 text-[10px] text-muted-text">
+      <div className="mt-2 flex items-center gap-1 text-caption text-muted-text">
         <Activity className="h-3 w-3" />
         <span>{uiText('auto.components.2692')}</span>
       </div>

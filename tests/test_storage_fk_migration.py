@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """``DatabaseManager`` 外键 ON DELETE 迁移语义。
 
-覆盖 10 张历史上外键为 ``NO ACTION`` 的子表：
-``backtest_results`` / ``backtest_experiment_runs`` / ``portfolio_*`` /
-``sanctum_reservations``（见 ``DatabaseManager._FK_ONDELETE_SYNC_MODELS``）。
+覆盖 9 张历史上外键为 ``NO ACTION`` 的子表：
+``backtest_results`` / ``backtest_experiment_runs`` / ``portfolio_*``
+（见 ``DatabaseManager._FK_ONDELETE_SYNC_MODELS``）。
 
 验证：
 1. 真实库的外键动作必须与 ORM 声明一致（新库直接由 ``create_all`` 生成正确 DDL，
@@ -40,8 +40,6 @@ from src.storage import (
     PortfolioPosition,
     PortfolioPositionLot,
     PortfolioTrade,
-    SanctumReservation,
-    SanctumSeat,
 )
 
 # (子表, 父表, 子表列, 期望 on_delete)
@@ -55,7 +53,6 @@ EXPECTED_FKS: List[Tuple[str, str, str, str]] = [
     ("portfolio_position_lots", "portfolio_accounts", "account_id", "CASCADE"),
     ("portfolio_position_lots", "portfolio_trades", "source_trade_id", "SET NULL"),
     ("portfolio_daily_snapshots", "portfolio_accounts", "account_id", "CASCADE"),
-    ("sanctum_reservations", "sanctum_seats", "seat_id", "CASCADE"),
 ]
 
 
@@ -153,16 +150,6 @@ def _seed_relationship_data(db: DatabaseManager) -> None:
                 account_id=aid, snapshot_date=today, total_cash=1000, total_equity=1000
             )
         )
-        seat = SanctumSeat(seat_code="S1", zone="zen", capacity=1)
-        session.add(seat)
-        session.flush()
-        session.add(
-            SanctumReservation(
-                seat_id=seat.id, seat_code="S1", user_id="u1",
-                start_time=datetime.datetime(2026, 1, 1, 9),
-                end_time=datetime.datetime(2026, 1, 1, 11),
-            )
-        )
         session.commit()
 
 
@@ -172,7 +159,7 @@ def _count(db: DatabaseManager, table: str) -> int:
 
 
 def test_fresh_db_fk_ondelete_matches_orm(tmp_path) -> None:
-    """新库由 create_all 直接生成，10 条 FK 的 on_delete 必须与 ORM 声明一致。"""
+    """新库由 create_all 直接生成，9 条 FK 的 on_delete 必须与 ORM 声明一致。"""
     DatabaseManager._instance = None
     DatabaseManager(db_url=f"sqlite:///{tmp_path / 'fresh.db'}")
     try:
@@ -187,7 +174,7 @@ def test_fresh_db_fk_ondelete_matches_orm(tmp_path) -> None:
 
 
 def test_migration_converts_no_action_to_declared_ondelete(tmp_path) -> None:
-    """旧库（NO ACTION）重开时迁移必须把 10 条 FK 对齐到 ORM 声明，且数据不丢。"""
+    """旧库（NO ACTION）重开时迁移必须把 9 条 FK 对齐到 ORM 声明，且数据不丢。"""
     db_path = tmp_path / "migrate.db"
     DatabaseManager._instance = None
     db = DatabaseManager(db_url=f"sqlite:///{db_path}")
@@ -215,7 +202,6 @@ def test_migration_converts_no_action_to_declared_ondelete(tmp_path) -> None:
             "backtest_experiments", "backtest_experiment_runs", "portfolio_accounts",
             "portfolio_trades", "portfolio_cash_ledger", "portfolio_corporate_actions",
             "portfolio_positions", "portfolio_position_lots", "portfolio_daily_snapshots",
-            "sanctum_seats", "sanctum_reservations",
         ]:
             assert _count(db, table) == 1, f"{table} 数据在迁移中丢失"
         with db.session_scope() as session:
@@ -263,11 +249,6 @@ def test_cascade_and_set_null_behavior_after_migration(tmp_path) -> None:
         ]:
             assert _count(db, table) == 0, f"account 级联未清理 {table}"
 
-        # CASCADE：删 seat → reservation 跟随删除
-        with db.session_scope() as session:
-            session.execute(text("DELETE FROM sanctum_seats WHERE id=1"))
-            session.commit()
-        assert _count(db, "sanctum_reservations") == 0
     finally:
         DatabaseManager._instance = None
 

@@ -390,17 +390,17 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-foreground">{uiText('auto.components.540')}</span>
-              <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-500">
+              <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-microToken font-semibold text-amber-500">
                 {uiText('auto.components.541')} {totalCount} {uiText('auto.components.292')}
               </span>
               {overview?.activeYouziCount ? (
-                <span className="text-[9px] text-muted-text">
+                <span className="text-microToken text-muted-text">
                   {uiText('auto.components.542')} {overview.activeYouziCount} {uiText('auto.components.543')} {overview.totalLhbStocks}
                 </span>
               ) : null}
-              {usingFallback ? <span className="text-[9px] text-warning">{uiText('auto.components.544')}</span> : null}
+              {usingFallback ? <span className="text-microToken text-warning">{uiText('auto.components.544')}</span> : null}
             </div>
-            <p className="text-[10px] text-muted-text">
+            <p className="text-caption text-muted-text">
               {uiText('auto.components.545')}
               {overview?.updateDate ? ` · 数据 ${overview.updateDate}` : ''}
             </p>
@@ -411,7 +411,7 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
             type="button"
             onClick={() => void fetchData(true)}
             disabled={loading}
-            className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-[10px] text-muted-text transition-colors hover:border-amber-500/40 hover:text-amber-500 disabled:opacity-50"
+            className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-caption text-muted-text transition-colors hover:border-amber-500/40 hover:text-amber-500 disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
             {uiText('auto.components.547')}
@@ -428,7 +428,7 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
               setActiveCategory(category.key);
               setExpanded(false);
             }}
-            className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-caption font-semibold transition-colors ${
               activeCategory === category.key
                 ? category.className
                 : 'border-border/40 bg-surface/40 text-muted-text hover:text-foreground'
@@ -448,12 +448,12 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
               setExpanded(false);
             }}
             placeholder={uiText('auto.components.548')}
-            className="min-w-0 flex-1 bg-transparent text-[10px] text-foreground outline-none placeholder:text-muted-text/70"
+            className="min-w-0 flex-1 bg-transparent text-caption text-foreground outline-none placeholder:text-muted-text/70"
           />
         </label>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/20 bg-surface/20 px-3 py-1.5 text-[9px] text-muted-text">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/20 bg-surface/20 px-3 py-1.5 text-microToken text-muted-text">
         <span>{uiText('auto.components.549')} <b className="font-mono text-emerald-500">{counts.consensus}</b></span>
         <span>{uiText('auto.components.550')} <b className="font-mono text-red-500">{counts.divergence}</b></span>
         <span>{uiText('auto.components.551')} <b className="font-mono text-red-400">{reviewAlignedCount}</b></span>
@@ -478,15 +478,15 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
               onClick={() => handleOpenStock(item)}
               className="group flex w-full items-start gap-2 px-3 py-1.5 text-left transition-colors hover:bg-surface/55"
             >
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-surface/70 font-mono text-[9px] font-bold text-muted-text">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-surface/70 font-mono text-microToken font-bold text-muted-text">
                 {index + 1}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-xs font-bold text-foreground min-w-0">{item.name}</span>
-                  <span className="shrink-0 font-mono text-[10px] text-muted-text">{item.code}</span>
+                  <span className="shrink-0 font-mono text-caption text-muted-text">{item.code}</span>
                   {item.direction !== '待核验' ? (
-                    <span className={`rounded px-1 py-px text-[9px] font-semibold ${
+                    <span className={`rounded px-1 py-px text-microToken font-semibold ${
                       item.direction === '偏多'
                         ? 'bg-red-500/10 text-red-500'
                         : item.direction === '偏空'
@@ -497,15 +497,15 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
                     </span>
                   ) : null}
                   {item.tags.slice(0, 2).map((tag) => (
-                    <span key={tag} className="rounded border border-border/35 bg-surface/60 px-1 py-px text-[9px] text-muted-text">
+                    <span key={tag} className="rounded border border-border/35 bg-surface/60 px-1 py-px text-microToken text-muted-text">
                       {tag}
                     </span>
                   ))}
                   {item.tags.length > 2 ? (
-                    <span className="text-[9px] text-muted-text">+{item.tags.length - 2}</span>
+                    <span className="text-microToken text-muted-text">+{item.tags.length - 2}</span>
                   ) : null}
                 </span>
-                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[9px] text-muted-text">
+                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-microToken text-muted-text">
                   <span className="truncate min-w-0">{item.reason}</span>
                   {item.system.available ? (
                     <>
@@ -517,7 +517,7 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
               </span>
               <span className="shrink-0 text-right">
                 <span className="block font-mono text-xs font-bold text-amber-500">{item.score.toFixed(1)}</span>
-                <span className={`block font-mono text-[9px] ${(item.changeRate ?? 0) >= 0 ? 'text-red-500' : 'text-emerald-500'}`}>
+                <span className={`block font-mono text-microToken ${(item.changeRate ?? 0) >= 0 ? 'text-red-500' : 'text-emerald-500'}`}>
                   {formatPct(item.changeRate)}
                 </span>
               </span>
@@ -531,7 +531,7 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
-            className="text-[10px] font-medium text-muted-text transition-colors hover:text-amber-500"
+            className="text-caption font-medium text-muted-text transition-colors hover:text-amber-500"
           >
             {expanded ? uiText('auto.components.102') : `展开全部 ${activeItems.length} 条`}
           </button>

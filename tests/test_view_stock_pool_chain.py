@@ -325,8 +325,8 @@ class ScoreFallbackTests(_TempPoolCase):
 
     def test_lookup_scores_prefer_ledger_overrides_pool_forecast(self):
         """prefer_ledger=True：目标日精确命中台账时，入库值覆盖公共池 forecast（与四强榜同源）。"""
-        from src.services.quant import jiayi_composite_score as jcs
         from src.services.kronos import next_day_ledger
+        from src.services.quant import jiayi_composite_score as jcs
 
         stock_pool.upsert_stock(
             "600519", name="贵州茅台",

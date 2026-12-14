@@ -176,7 +176,7 @@ function MonitorLatencyBadge() {
     <span
       data-testid="monitor-latency-badge"
       data-tooltip="行情到达浏览器 → 卡片绘制完成，p95 目标 ≤100ms"
-      className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 font-mono text-[10px] ${
+      className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 font-mono text-caption ${
         healthy
           ? 'border-success/40 bg-success/10 text-success'
           : 'border-warning/40 bg-warning/10 text-warning'
@@ -271,7 +271,7 @@ function BuyPriceEditor({
       onClick={(event) => event.stopPropagation()}
     >
       <label className="flex min-w-0 items-center rounded-md border border-border/50 bg-background/55 px-1.5 py-1 focus-within:border-cyan/45">
-        <span className="hidden shrink-0 pr-1 font-mono text-[10px] text-muted-text @[300px]:inline">¥</span>
+        <span className="hidden shrink-0 pr-1 font-mono text-caption text-muted-text @[300px]:inline">¥</span>
         <input
           type="number"
           min="0"
@@ -297,7 +297,7 @@ function BuyPriceEditor({
           />
         ) : null}
       </label>
-      <span className="shrink-0 font-mono text-[10px] text-muted-text">×</span>
+      <span className="shrink-0 font-mono text-caption text-muted-text">×</span>
       <label className="flex min-w-0 items-center rounded-md border border-border/50 bg-background/55 px-1.5 py-1 focus-within:border-cyan/45">
         <input
           type="number"
@@ -580,17 +580,17 @@ const MonitorCard = React.memo(function MonitorCard({
             aria-hidden="true"
           />
           <span className="truncate text-sm font-semibold text-foreground">{name}</span>
-          <span className="hidden shrink-0 font-mono text-[10px] text-muted-text @[260px]:inline">
+          <span className="hidden shrink-0 font-mono text-caption text-muted-text @[260px]:inline">
             {item.code}
           </span>
         </span>
-        <span className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded border px-1.5 py-0.5 text-[9px] font-medium @[420px]:min-w-[4.5rem] @[420px]:px-2 ${riskToneClass[risk.tone]}`}>
+        <span className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded border px-1.5 py-0.5 text-microToken font-medium @[420px]:min-w-[4.5rem] @[420px]:px-2 ${riskToneClass[risk.tone]}`}>
           {risk.label}
         </span>
         {abnormalBadges.map((badge) => (
           <span
             key={badge}
-            className={`hidden shrink-0 items-center justify-center whitespace-nowrap rounded border px-1.5 py-0.5 text-[9px] @[380px]:inline-flex @[420px]:min-w-[4.5rem] @[420px]:px-2 ${
+            className={`hidden shrink-0 items-center justify-center whitespace-nowrap rounded border px-1.5 py-0.5 text-microToken @[380px]:inline-flex @[420px]:min-w-[4.5rem] @[420px]:px-2 ${
               badge === '快速回落'
                 ? 'border-danger/35 bg-danger/10 text-danger'
                 : 'border-cyan/30 bg-cyan/10 text-cyan'
@@ -633,7 +633,7 @@ const MonitorCard = React.memo(function MonitorCard({
           {fmtPct(changePct)}
         </span>
         <span
-          className={`ml-auto min-w-0 truncate text-right font-mono text-[11px] tabular-nums ${pnlClass(pnlPct)}`}
+          className={`ml-auto min-w-0 truncate text-right font-mono text-labelToken tabular-nums ${pnlClass(pnlPct)}`}
           data-tooltip={pnlPct == null
             ? '填写持仓成本后显示盈亏'
             : `持仓 ${fmtPct(pnlPct)}${pnlAmount != null ? `（${pnlAmount > 0 ? '+' : ''}${pnlAmount.toFixed(2)}）` : ''}`}
@@ -666,7 +666,7 @@ const MonitorCard = React.memo(function MonitorCard({
       {/* 持仓计算器：填了成本与数量后展开，给出成本额 / 市值 / 盈亏（含比例） */}
       {calcOpen ? (
         <div
-          className="mx-2 mt-1 flex min-w-0 items-center gap-x-2 overflow-hidden rounded-md border border-cyan/25 bg-cyan/[0.06] px-2 py-1 font-mono text-[10px] tabular-nums text-muted-text"
+          className="mx-2 mt-1 flex min-w-0 items-center gap-x-2 overflow-hidden rounded-md border border-cyan/25 bg-cyan/[0.06] px-2 py-1 font-mono text-caption tabular-nums text-muted-text"
           data-testid={`monitor-calc-panel-${item.code}`}
         >
           <span className="shrink-0">
@@ -691,7 +691,7 @@ const MonitorCard = React.memo(function MonitorCard({
               {pnlAmount == null ? '--' : `${pnlAmount > 0 ? '+' : ''}${pnlAmount.toFixed(2)}`}
             </b>
           </span>
-          <span className="ml-auto hidden min-w-0 truncate text-[9px] text-muted-text/80 @[360px]:inline">
+          <span className="ml-auto hidden min-w-0 truncate text-microToken text-muted-text/80 @[360px]:inline">
             {item.buyPrice == null || item.quantity == null
               ? uiText('auto.components.2074')
               : `${item.quantity} 股 × ${item.buyPrice.toFixed(2)}`}
@@ -701,7 +701,7 @@ const MonitorCard = React.memo(function MonitorCard({
 
       {prediction ? (
         <div
-          className={`mx-2 mt-1 shrink-0 rounded-md border px-1.5 py-0.5 text-[8px] text-muted-text ${
+          className={`mx-2 mt-1 shrink-0 rounded-md border px-1.5 py-0.5 text-nanoToken text-muted-text ${
             hlAlert
               ? hlAlert.tone === 'high'
                 ? 'border-danger/45 bg-danger/10'
@@ -767,7 +767,7 @@ const MonitorCard = React.memo(function MonitorCard({
           位置判定口径与「四价动态预测 vs 吸筹区间」一致；准备买入复用模拟盘手动确认闭环。 */}
       {accumulation ? (
         <div
-          className={`mx-2 mt-1 flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden rounded-md border px-1.5 py-0.5 text-[9px] ${
+          className={`mx-2 mt-1 flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden rounded-md border px-1.5 py-0.5 text-microToken ${
             accumulation.position === 'below'
               ? 'border-danger/35 bg-danger/[0.06]'
               : 'border-fuchsia-400/25 bg-fuchsia-500/[0.05]'
@@ -838,7 +838,7 @@ const MonitorCard = React.memo(function MonitorCard({
           </Suspense>
         ) : (
           <div
-            className="flex items-center justify-center rounded-md border border-border/45 bg-background/25 text-[10px] text-muted-text"
+            className="flex items-center justify-center rounded-md border border-border/45 bg-background/25 text-caption text-muted-text"
             style={{ height: item.height }}
             data-testid={`monitor-chart-placeholder-${item.code}`}
           >
@@ -848,7 +848,7 @@ const MonitorCard = React.memo(function MonitorCard({
       </div>
 
       <footer className="flex min-w-0 items-center gap-1 overflow-hidden border-t border-border/40 px-2 py-1">
-        <span className="min-w-0 flex-1 truncate text-[9px] text-muted-text" data-tooltip={risk.detail}>
+        <span className="min-w-0 flex-1 truncate text-microToken text-muted-text" data-tooltip={risk.detail}>
           {risk.detail}
         </span>
         <span className="flex shrink-0 items-center gap-0.5">
@@ -865,7 +865,7 @@ const MonitorCard = React.memo(function MonitorCard({
                   onSetPeriod(item.code, entry.value);
                 }}
                 aria-pressed={item.chartPeriod === entry.value}
-                className={`h-5 rounded px-1.5 text-[9px] transition-colors ${
+                className={`h-5 rounded px-1.5 text-microToken transition-colors ${
                   item.chartPeriod === entry.value
                     ? 'bg-cyan/10 text-cyan'
                     : 'text-muted-text hover:text-foreground'
@@ -926,7 +926,7 @@ const MonitorCard = React.memo(function MonitorCard({
           >
             <Minimize2 className="h-3.5 w-3.5" />
           </button>
-          <span className="hidden w-8 text-center font-mono text-[9px] text-muted-text @[320px]:inline-block">
+          <span className="hidden w-8 text-center font-mono text-microToken text-muted-text @[320px]:inline-block">
             {item.height}
           </span>
           <button
@@ -1375,7 +1375,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                 下层「排序/分组/字段」允许换行（字段浮层不能被滚动容器裁切）。 */}
             <div className="space-y-1.5 rounded-lg border border-border/50 bg-background/30 p-1.5">
               <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
-                <span className="shrink-0 text-[9px] font-bold tracking-wide text-muted-text">{uiText('auto.components.1018')}</span>
+                <span className="shrink-0 text-microToken font-bold tracking-wide text-muted-text">{uiText('auto.components.1018')}</span>
                 <div
                   role="group"
                   aria-label={uiText('auto.components.2084')}
@@ -1393,7 +1393,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                         disabled={layoutLocked}
                         aria-pressed={viewMode === option.value}
                         onClick={() => setViewMode(option.value as MonitorViewMode)}
-                        className={`flex h-7 items-center gap-1 rounded px-2 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                        className={`flex h-7 items-center gap-1 rounded px-2 text-caption font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
                           viewMode === option.value
                             ? 'bg-cyan/10 text-cyan ring-1 ring-cyan/25'
                             : 'text-muted-text hover:text-foreground'
@@ -1406,7 +1406,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                   })}
                 </div>
                 <span className="h-4 w-px shrink-0 bg-border/60" aria-hidden="true" />
-                <span className="shrink-0 text-[9px] font-bold tracking-wide text-muted-text">{uiText('auto.components.2085')}</span>
+                <span className="shrink-0 text-microToken font-bold tracking-wide text-muted-text">{uiText('auto.components.2085')}</span>
                 <div
                   role="group"
                   aria-label={uiText('auto.components.2086')}
@@ -1425,7 +1425,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                       disabled={layoutLocked}
                       aria-pressed={layoutMode === option.value}
                       aria-label={option.label}
-                      className={`flex h-7 min-w-7 items-center justify-center gap-1 rounded px-1.5 text-[10px] whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                      className={`flex h-7 min-w-7 items-center justify-center gap-1 rounded px-1.5 text-caption whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
                         layoutMode === option.value
                           ? 'bg-cyan/10 text-cyan ring-1 ring-cyan/25'
                           : 'text-muted-text hover:bg-hover hover:text-foreground'
@@ -1479,14 +1479,14 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
               </div>
 
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                <label className="flex shrink-0 items-center gap-1 text-[9px] text-muted-text">
+                <label className="flex shrink-0 items-center gap-1 text-microToken text-muted-text">
                   {uiText('auto.components.1465')}
                   <select
                     aria-label={uiText('auto.components.2090')}
                     value={sortKey}
                     disabled={layoutLocked}
                     onChange={(event) => setSortKey(event.target.value as MonitorSortKey)}
-                    className="h-7 rounded border border-border/50 bg-background px-1.5 text-[10px] text-foreground outline-none focus:border-cyan/45 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="h-7 rounded border border-border/50 bg-background px-1.5 text-caption text-foreground outline-none focus:border-cyan/45 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <option value="predValue">{uiText('auto.components.2091')}</option>
                     <option value="predOpenClose">{uiText('auto.components.2092')}</option>
@@ -1508,14 +1508,14 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                     ? <ArrowDown className="h-3.5 w-3.5" />
                     : <ArrowUp className="h-3.5 w-3.5" />}
                 </button>
-                <label className="flex shrink-0 items-center gap-1 text-[9px] text-muted-text">
+                <label className="flex shrink-0 items-center gap-1 text-microToken text-muted-text">
                   {uiText('auto.components.2096')}
                   <select
                     aria-label={uiText('auto.components.2097')}
                     value={groupMode}
                     disabled={layoutLocked}
                     onChange={(event) => setGroupMode(event.target.value as MonitorGroupMode)}
-                    className="h-7 rounded border border-border/50 bg-background px-1.5 text-[10px] text-foreground outline-none focus:border-cyan/45 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="h-7 rounded border border-border/50 bg-background px-1.5 text-caption text-foreground outline-none focus:border-cyan/45 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <option value="none">{uiText('auto.components.2098')}</option>
                     <option value="movement">{uiText('auto.components.2099')}</option>
@@ -1523,13 +1523,13 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                   </select>
                 </label>
                 <details className="relative shrink-0">
-                  <summary className="flex h-7 cursor-pointer list-none items-center gap-1 rounded border border-border/50 px-2 text-[10px] text-muted-text hover:bg-hover hover:text-foreground [&::-webkit-details-marker]:hidden">
+                  <summary className="flex h-7 cursor-pointer list-none items-center gap-1 rounded border border-border/50 px-2 text-caption text-muted-text hover:bg-hover hover:text-foreground [&::-webkit-details-marker]:hidden">
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     {uiText('auto.components.2101')}
                   </summary>
                   <div className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-border/60 bg-elevated p-2 shadow-xl">
                     {MONITOR_DISPLAY_FIELDS.map((field) => (
-                      <label key={field} className="flex items-center gap-2 rounded px-1 py-1 text-[10px] text-secondary-text hover:bg-hover">
+                      <label key={field} className="flex items-center gap-2 rounded px-1 py-1 text-caption text-secondary-text hover:bg-hover">
                         <input
                           type="checkbox"
                           checked={displayFields.includes(field)}
@@ -1541,7 +1541,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                     ))}
                   </div>
                 </details>
-                <span className="ml-auto text-[9px] text-muted-text">
+                <span className="ml-auto text-microToken text-muted-text">
                   {items.length} {uiText('auto.components.2102')} {pinnedCount}
                   {groupMode === 'custom' ? ' ' + uiText('auto.components.2103') : ''}
                 </span>
@@ -1619,7 +1619,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                           <HoldingBadge holding={holding} compact />
                           <span
                             className={cn(
-                              'rounded border px-1 py-0.5 text-[10px] tabular-nums',
+                              'rounded border px-1 py-0.5 text-caption tabular-nums',
                               holding.stopState === 'breach'
                                 ? 'border-danger/50 text-danger'
                                 : holding.stopState === 'near'
@@ -1632,7 +1632,7 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                           </span>
                           <span
                             className={cn(
-                              'rounded border px-1 py-0.5 text-[10px] tabular-nums',
+                              'rounded border px-1 py-0.5 text-caption tabular-nums',
                               holding.takeState === 'breach'
                                 ? 'border-danger/50 text-danger'
                                 : holding.takeState === 'near'

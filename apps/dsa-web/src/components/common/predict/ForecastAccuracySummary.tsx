@@ -84,7 +84,7 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
         className={cn('rounded-lg border border-border/40 bg-background/30 px-2 py-1.5', className)}
       >
         {' '}
-        <p className="text-[10px] text-muted-text">{emptyText}</p>
+        <p className="text-caption text-muted-text">{emptyText}</p>
       </div>
     );
   }
@@ -93,7 +93,7 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
     return (
       <div
         data-testid={testId}
-        className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text', className)}
+        className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-text', className)}
       >
         {headlineNode ? <div className="w-full">{headlineNode}</div> : null}
         {items.map((item) => (
@@ -108,7 +108,7 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
           <span
             key={grade.key}
             className={cn(
-              'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold',
+              'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-caption font-bold',
               grade.className ?? 'border-border/50 bg-background/60 text-muted-text',
             )}
           >
@@ -127,7 +127,7 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
       className={cn('rounded-lg border border-border/40 bg-background/30 px-2 py-1.5', className)}
     >
       {title ? (
-        <div className="mb-1 flex items-center gap-1 text-[10px] font-medium text-foreground/80">
+        <div className="mb-1 flex items-center gap-1 text-caption font-medium text-foreground/80">
           {icon}
           {title}
         </div>
@@ -136,7 +136,7 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
       {items.length > 0 ? (
         <div
           className={cn(
-            'grid gap-x-3 gap-y-0.5 text-[10px] text-muted-text',
+            'grid gap-x-3 gap-y-0.5 text-caption text-muted-text',
             columns === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3',
           )}
         >
@@ -156,7 +156,7 @@ export const ForecastAccuracySummary: React.FC<ForecastAccuracySummaryProps> = (
             <span
               key={grade.key}
               className={cn(
-                'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold',
+                'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-caption font-bold',
                 grade.className ?? 'border-border/50 bg-background/60 text-muted-text',
               )}
             >

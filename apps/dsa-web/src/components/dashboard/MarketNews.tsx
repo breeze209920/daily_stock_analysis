@@ -54,7 +54,7 @@ export const MarketNews: React.FC<MarketNewsProps> = ({ news, className = '' }) 
               )}
             </div>
 
-            <div className="mt-4 flex items-center justify-between border-t border-border/30 pt-3 text-[10px] text-muted-text">
+            <div className="mt-4 flex items-center justify-between border-t border-border/30 pt-3 text-caption text-muted-text">
               <div className="flex items-center gap-2">
                 <span className="font-medium text-secondary-text">{item.source || uiText('auto.components.948')}</span>
                 {item.published_date && (

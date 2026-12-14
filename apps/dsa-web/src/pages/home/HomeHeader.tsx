@@ -14,9 +14,11 @@ import { Popover } from '../../components/common/Popover';
 import { Tooltip } from '../../components/common/Tooltip';
 import { ThemeToggle } from '../../components/theme/ThemeToggle';
 import { StockAutocomplete } from '../../components/StockAutocomplete';
+import type { AlertLogItem } from '../../stores/alertLogStore';
 import type { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { uiText } from '../../i18n/translate';
 import { openFloatingWidget, type FloatingWidgetSlot } from '../../utils/floatingWidgetBus';
+import { HeaderAlertTicker } from './HeaderAlertTicker';
 
 type Translate = ReturnType<typeof useUiLanguage>['t'];
 
@@ -46,8 +48,6 @@ export interface HomeHeaderProps {
   onDismissDuplicateBanner: () => void;
   isAnalyzing: boolean;
   isFullscreenOrMaximized: boolean;
-  stockBarVisible: boolean;
-  onToggleStockBar: () => void;
   onOpenSidebar: () => void;
   showStrategyMenu: boolean;
   strategyMenuOpen: boolean;
@@ -67,6 +67,8 @@ export interface HomeHeaderProps {
   onTriggerMarketReview: () => void;
   activeTaskCount: number;
   onOpenTaskDrawer: () => void;
+  /** 页眉风控预警条：点击日志条目打开该股控制台详情 */
+  onSelectAlertLog?: (log: AlertLogItem) => void;
   setupNeedsAction: boolean;
   setupMissingLabels?: string;
   onOpenSettings: () => void;
@@ -87,8 +89,6 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
   onDismissDuplicateBanner,
   isAnalyzing,
   isFullscreenOrMaximized,
-  stockBarVisible,
-  onToggleStockBar,
   onOpenSidebar,
   showStrategyMenu,
   strategyMenuOpen,
@@ -108,6 +108,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
   onTriggerMarketReview,
   activeTaskCount,
   onOpenTaskDrawer,
+  onSelectAlertLog,
   setupNeedsAction,
   setupMissingLabels,
   onOpenSettings,
@@ -122,7 +123,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
       }`}
     >
       <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5 lg:gap-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 lg:gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 lg:flex-none lg:gap-2.5">
           <button
             onClick={onOpenSidebar}
             className="lg:hidden -ml-1 flex-shrink-0 rounded-lg p-1.5 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
@@ -132,24 +133,12 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <button
-            type="button"
-            onClick={onToggleStockBar}
-            className="hidden lg:flex -ml-1 flex-shrink-0 rounded-lg p-1.5 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
-            aria-label={stockBarVisible ? uiText('auto.pages.694') : uiText('auto.pages.695')}
+          {/* 桌面端与个股栏同宽（常规 w-80 / 全屏 w-84），腾出页眉空间给右侧预警条等后续内容 */}
+          <div
+            className={`relative min-w-0 flex-1 lg:flex-none ${
+              isFullscreenOrMaximized ? 'lg:w-84' : 'lg:w-80'
+            }`}
           >
-            {stockBarVisible ? (
-              <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24M1 1l22 22" />
-              </svg>
-            ) : (
-              <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-            )}
-          </button>
-          <div className="relative min-w-0 flex-1">
             <StockAutocomplete
               value={query}
               onChange={onQueryChange}
@@ -330,13 +319,16 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
             <span className="hidden whitespace-nowrap sm:inline">{t('home.marketReview')}</span>
           </Button>
 
+          {/* 图二黄框位置：今日风控预警日志（个股栏已拆除），无日志时组件自渲染 null */}
+          <HeaderAlertTicker className="flex-1" onSelectLog={onSelectAlertLog} />
+
           {activeTaskCount > 0 ? (
             <button
               type="button"
               onClick={onOpenTaskDrawer}
               aria-label={uiText('auto.pages.673')}
               data-tooltip={`${activeTaskCount} 个任务运行中，点击查看`}
-              className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-cyan/30 bg-cyan/15 px-2.5 text-[11px] font-bold text-cyan transition-all hover:bg-cyan/25 sm:gap-1.5 sm:px-3"
+              className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-cyan/30 bg-cyan/15 px-2.5 text-labelToken font-bold text-cyan transition-all hover:bg-cyan/25 sm:gap-1.5 sm:px-3"
             >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan" aria-hidden="true" />
               <span className="hidden whitespace-nowrap sm:inline">{activeTaskCount} {uiText('auto.pages.674')}</span>

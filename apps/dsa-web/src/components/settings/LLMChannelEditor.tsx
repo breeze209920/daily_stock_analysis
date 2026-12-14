@@ -464,7 +464,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
         role="button"
         tabIndex={0}
       >
-        <span className={`w-4 shrink-0 text-[11px] text-muted-text transition-transform ${expanded ? 'rotate-90' : ''}`}>▶</span>
+        <span className={`w-4 shrink-0 text-labelToken text-muted-text transition-transform ${expanded ? 'rotate-90' : ''}`}>▶</span>
 
         <input
           id={`channel-${channel.id}-enabled`}
@@ -484,7 +484,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
               {channel.protocol}
             </Badge>
           </div>
-          <p className="mt-0.5 truncate text-[11px] text-secondary-text">
+          <p className="mt-0.5 truncate text-labelToken text-secondary-text">
             {modelCount > 0 ? `${modelCount} 个模型已配置` : uiText('auto.components.2003')}
           </p>
         </div>
@@ -600,7 +600,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
           {showProviderTemplateDetails ? (
             <div className="space-y-2 rounded-xl border border-[var(--settings-border)] bg-[var(--settings-surface-hover)] p-3">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-medium text-muted-text">{uiText('auto.components.2012')}</span>
+                <span className="text-labelToken font-medium text-muted-text">{uiText('auto.components.2012')}</span>
                 {providerCapabilities.map((capability) => {
                   const capabilityMeta = LLM_PROVIDER_CAPABILITY_LABELS[capability];
                   return (
@@ -615,10 +615,10 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
                 })}
               </div>
               {providerHint ? (
-                <p className="text-[11px] leading-5 text-secondary-text">{providerHint}</p>
+                <p className="text-labelToken leading-5 text-secondary-text">{providerHint}</p>
               ) : null}
               {providerSources.length > 0 ? (
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-5 text-secondary-text">
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-labelToken leading-5 text-secondary-text">
                   <span>{uiText('auto.components.2013')}</span>
                   {providerSources.map((source) => (
                     <a
@@ -633,7 +633,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
                   ))}
                 </p>
               ) : null}
-              <p className="text-[11px] leading-5 text-muted-text">
+              <p className="text-labelToken leading-5 text-muted-text">
                 {uiText('auto.components.2014')}
               </p>
             </div>
@@ -671,7 +671,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
                 type="button"
                 variant="settings-secondary"
                 size="sm"
-                className="px-3 text-[11px] shadow-none"
+                className="px-3 text-labelToken shadow-none"
                 disabled={busy}
                 onClick={() => onDiscoverModels(channel)}
               >
@@ -689,7 +689,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
               </span>
             </div>
             {discoveryState?.hint ? (
-              <p className="text-[11px] text-secondary-text">
+              <p className="text-labelToken text-secondary-text">
                 {discoveryState.hint}
               </p>
             ) : null}
@@ -746,7 +746,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
             </div>
 
             {manualOnlyModels.length > 0 ? (
-              <p className="text-[11px] text-secondary-text">
+              <p className="text-labelToken text-secondary-text">
                 {uiText('auto.components.2019')}{manualOnlyModels.join('，')}
               </p>
             ) : null}
@@ -757,7 +757,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
               type="button"
               variant="settings-secondary"
               size="sm"
-              className="px-3 text-[11px] shadow-none"
+              className="px-3 text-labelToken shadow-none"
               disabled={busy}
               onClick={() => onTest(channel, index)}
             >
@@ -776,12 +776,12 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
                   {testState.text}
                 </span>
                 {selectedModels[0] ? (
-                  <p className="text-[11px] text-secondary-text">
+                  <p className="text-labelToken text-secondary-text">
                     {uiText('auto.components.2022')}{selectedModels[0]}
                   </p>
                 ) : null}
                 {testState.hint ? (
-                  <p className="text-[11px] text-secondary-text">
+                  <p className="text-labelToken text-secondary-text">
                     {testState.hint}
                   </p>
                 ) : null}
@@ -793,7 +793,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="flex items-center gap-1.5">
-                  <p className="text-[11px] font-medium text-muted-text">{uiText('auto.components.2023')}</p>
+                  <p className="text-labelToken font-medium text-muted-text">{uiText('auto.components.2023')}</p>
                   <SettingsHelpButton
                     fieldKey="LLM_CHANNEL_CAPABILITY_CHECKS"
                     title={uiText('auto.components.2024')}
@@ -802,7 +802,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
                     docs={LLM_CHANNEL_HELP_DOCS}
                   />
                 </div>
-                <p className="mt-0.5 text-[11px] text-secondary-text">
+                <p className="mt-0.5 text-labelToken text-secondary-text">
                   {uiText('auto.components.2025')}
                 </p>
               </div>
@@ -810,7 +810,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
                 type="button"
                 variant="settings-secondary"
                 size="sm"
-                className="px-3 text-[11px] shadow-none"
+                className="px-3 text-labelToken shadow-none"
                 disabled={busy || capabilityBusy || selectedCapabilities.length === 0}
                 onClick={() => onCheckCapabilities(channel)}
               >
@@ -821,7 +821,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
             <div className="flex flex-wrap gap-2">
               {runtimeCapabilityOptions.map((option) => (
                 <Tooltip key={option.value} content={option.hint}>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--settings-border)] bg-[var(--settings-surface)] px-2 py-1 text-[11px] text-secondary-text">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--settings-border)] bg-[var(--settings-surface)] px-2 py-1 text-labelToken text-secondary-text">
                     <input
                       id={`channel-${channel.id}-cap-${option.value}`}
                       name={`channel-${channel.id}-cap-${option.value}`}
@@ -850,7 +850,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
                   {capabilityState.text}
                 </p>
                 {capabilityState.hint ? (
-                  <p className="text-[11px] text-secondary-text">{capabilityState.hint}</p>
+                  <p className="text-labelToken text-secondary-text">{capabilityState.hint}</p>
                 ) : null}
               </div>
             ) : null}
@@ -2328,7 +2328,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
             <div className="flex items-center justify-between px-1">
               <span className="text-xs font-medium uppercase tracking-wider text-muted-text">{uiText('auto.components.2038')}</span>
               {channels.length > 0 ? (
-                <span className="text-[10px] text-muted-text">{channels.filter((c) => c.enabled).length}/{channels.length} {uiText('auto.components.2039')}</span>
+                <span className="text-caption text-muted-text">{channels.filter((c) => c.enabled).length}/{channels.length} {uiText('auto.components.2039')}</span>
               ) : null}
             </div>
 
@@ -2365,7 +2365,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <span className="settings-accent-text text-xs font-medium uppercase tracking-wider">{uiText('auto.components.2042')}</span>
-                  <p className="mt-1 text-[11px] text-muted-text">{uiText('auto.components.2043')}</p>
+                  <p className="mt-1 text-labelToken text-muted-text">{uiText('auto.components.2043')}</p>
                 </div>
                 <Badge variant="default" className="border-[var(--settings-border)] bg-[var(--settings-surface-hover)] text-muted-text">Runtime</Badge>
               </div>
@@ -2390,7 +2390,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
                   />
                   <span className="w-8 text-right text-sm text-secondary-text">{runtimeConfig.temperature}</span>
                 </div>
-                <p className="mt-1 text-[11px] text-secondary-text">
+                <p className="mt-1 text-labelToken text-secondary-text">
                   {uiText('auto.components.2044')}
                 </p>
               </div>
@@ -2483,7 +2483,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
                         </label>
                       ))}
                     </div>
-                    <p className="mt-1 text-[11px] text-secondary-text">
+                    <p className="mt-1 text-labelToken text-secondary-text">
                       {uiText('auto.components.2049')}
                     </p>
                   </div>
@@ -2510,7 +2510,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
                         </label>
                       ))}
                     </div>
-                    <p className="mt-1 text-[11px] text-secondary-text">
+                    <p className="mt-1 text-labelToken text-secondary-text">
                       {uiText('auto.components.2051')}
                     </p>
                   </div>

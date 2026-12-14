@@ -186,7 +186,7 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
     {poolReport ? (
       <div
         data-testid="console-pool-hint"
-        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-2.5 py-1 text-[10px] text-muted-text"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-2.5 py-1 text-caption text-muted-text"
       >
         <span className="font-semibold text-amber-400">{uiText('auto.components.1515')}</span>
         <span>{uiText('auto.pages.675')} {formatPoolAge(poolReport.generatedAt)}</span>
@@ -214,14 +214,14 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
                   data-testid="console-current-stock"
                   className="flex min-w-0 items-baseline gap-1.5"
                 >
-                  <span className="shrink-0 text-[10px] font-medium text-muted-text">{uiText('auto.pages.661')}</span>
+                  <span className="shrink-0 text-caption font-medium text-muted-text">{uiText('auto.pages.661')}</span>
                   {consoleStockName ? (
                     <span className="truncate text-sm font-bold leading-none text-foreground">
                       {consoleStockName}
                     </span>
                   ) : null}
                   {consoleStockCode ? (
-                    <span className="shrink-0 font-mono text-[11px] leading-none text-secondary-text">
+                    <span className="shrink-0 font-mono text-labelToken leading-none text-secondary-text">
                       {consoleStockCode}
                     </span>
                   ) : null}

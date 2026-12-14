@@ -138,6 +138,33 @@ async def get_live_monitor(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    # 实时动态板块迭代（v2）：批量跑「数据源→特征→预测→打分→校验→风控→信号」全链路。
+    # 与行情取数一样放线程池；单票失败只丢该票增强信息，monitor 仍按原口径返回。
+    # 日线与校验结论在适配层带 TTL 缓存，8 秒级热路径不产生重复 IO。
+    realtimes = {}
+    try:
+        from src.services import intraday_realtime_adapter as _rt
+
+        def _realtime_batch():
+            out = {}
+            for c in wanted:
+                if c not in items:
+                    continue
+                quote = quotes.get(c)
+                quote_dict = quote.model_dump() if hasattr(quote, "model_dump") else (quote or {})
+                pred = reference if reference is not None else (
+                    (items.get(c) or {}).get("prediction") or {})
+                try:
+                    out[c] = _rt.build_realtime_result(
+                        stock_code=c, quote=quote_dict, prediction=pred, item=items.get(c))
+                except Exception:  # noqa: BLE001 - 单票降级
+                    out[c] = None
+            return out
+
+        realtimes = await run_in_threadpool(_realtime_batch)
+    except Exception:  # noqa: BLE001 - 增强层整体降级，静默即可（绝不影响行情返回）
+        realtimes = {}
+
     from datetime import datetime
 
     fetched_at = datetime.now().isoformat()
@@ -155,7 +182,8 @@ async def get_live_monitor(
             # 有调用方给的四价就直接用（与其卡片同源），否则回落到评分快照
             prediction = reference if reference is not None else (item.get("prediction") or {})
             monitor = build_live_monitor(
-                prediction, quote_dict, band_warn_pct=band_warn_pct)
+                prediction, quote_dict, band_warn_pct=band_warn_pct,
+                realtime=realtimes.get(code))
         except Exception:  # noqa: BLE001 - 单票数据异常不影响整批
             missing.append(code)
             continue
@@ -179,6 +207,7 @@ async def get_live_monitor(
                 trade_date=monitor.get("dynamic", {}).get("trade_date"),
                 dynamic=monitor.get("dynamic") or {},
                 dynamic_forecast=monitor.get("dynamic_forecast") or {},
+                realtime=realtimes.get(code),
             )
         except Exception:  # noqa: BLE001 - 留痕失败不影响行情
             pass

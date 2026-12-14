@@ -738,6 +738,15 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[TradingMonitor] 监控线程启动失败: %s", exc)
 
+    # --- 吸筹秒级监控：盯「现价 vs 吸筹区间」动作（默认关闭，交易时段内轮询）---
+    # 与交易监控共用关注池（持仓 ∪ 四价选股 ∪ 自选）和统一提醒总线。
+    try:
+        from src.services.accumulation_monitor import start_accumulation_monitor
+
+        app.state.accumulation_monitor_thread = start_accumulation_monitor()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[AccumMonitor] 监控线程启动失败: %s", exc)
+
     # --- 开盘前综合研判（MARKET REVIEW）已移出 API 进程 ---
     # 原先在这里起 `MarketReviewService().start_background_scheduler()`，由 API 进程内的
     # 守护线程在交易日 08:05-09:30（含 09:30 后的 catch-up）执行大盘复盘。该复盘会调用

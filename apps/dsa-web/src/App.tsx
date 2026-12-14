@@ -54,9 +54,6 @@ const BacktestPage = lazyPage(PAGE_LOADERS['/backtest']);
 const SettingsPage = lazyPage(PAGE_LOADERS['/settings']);
 const LoginPage = lazyPage(() => import('./pages/LoginPage'));
 const NotFoundPage = lazyPage(() => import('./pages/NotFoundPage'));
-// 禅静室 (Sanctum) —— 空间预约、投研工作台与在线交流统一在一个模块内。
-const SanctumPage = lazyPage(PAGE_LOADERS['/sanctum']);
-
 
 const ChatPage = lazyPage(PAGE_LOADERS['/chat']);
 const PortfolioPage = lazyPage(PAGE_LOADERS['/portfolio']);
@@ -72,6 +69,7 @@ const ServerFilesPage = lazyPage(PAGE_LOADERS['/server-files']);
 const SimTradingPage = lazyPage(PAGE_LOADERS['/sim']);
 const ToolsPage = lazyPage(PAGE_LOADERS['/tools']);
 const NotepadPage = lazyPage(PAGE_LOADERS['/notepad']);
+const GlobalStrategyPage = lazyPage(PAGE_LOADERS['/global-strategy']);
 const ForceMapPreviewPage = lazyPage(PAGE_LOADERS['/force-map-preview']);
 
 /** 全局筛选任务监听：仅登录后挂载，避免未登录时每 5s 轮询触发 401 风暴 */
@@ -174,12 +172,8 @@ const AppContent: React.FC = () => {
           <Route path="/sim" element={<SimTradingPage />} />
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/notepad" element={<NotepadPage />} />
+          <Route path="/global-strategy" element={<GlobalStrategyPage />} />
           <Route path="/settings" element={<SettingsPage />} />
-          {/* 静研堂 (Sanctum) —— 所有子功能收敛到单一模块与单一入口。 */}
-          <Route path="/sanctum/seats" element={<Navigate to="/sanctum?tab=seats" replace />} />
-          <Route path="/sanctum/workbench" element={<Navigate to="/sanctum?tab=workbench" replace />} />
-          <Route path="/sanctum/hub" element={<Navigate to="/sanctum?tab=hub" replace />} />
-          <Route path="/sanctum" element={<SanctumPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

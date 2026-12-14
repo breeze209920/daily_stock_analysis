@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Form, InputNumber, Modal, notification, Radio, Spin, Tag, Typography } from '../common';
+import { Button, Form, Input, InputNumber, Modal, notification, Radio, Spin, Tag, Typography } from '../common';
 import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
 import { watchlistApi } from '../../api/watchlist';
 import { useT0Store } from '../../stores/t0Store';
+import { bootstrapHoldingWatch } from '../../utils/holdingBootstrap';
 import { calcTradeFee, formatMoney } from '../../utils/portfolioFormat';
 import { uiText } from '../../i18n/translate';
 
@@ -10,6 +11,7 @@ const { Text } = Typography;
 
 interface StockLockActionModalProps {
   visible: boolean;
+  /** 个股来源为已知代码；持仓模块「新增持仓」传空串并在表单内录入 */
   stockCode: string;
   stockName: string;
   /** 实时现价：未锁定作默认买入价，已锁定作默认补仓/清仓价 */
@@ -17,6 +19,12 @@ interface StockLockActionModalProps {
   onClose: () => void;
   /** 锁定状态变化后通知外部刷新（个股栏持仓详情等） */
   onChanged: () => void;
+  /**
+   * 手动录入模式（持仓模块「新增持仓」路口）：无预设代码时展示代码/名称输入框，
+   * 提交仍走 lockedStocksApi.lockStock —— 与个股「标记已买入」完全同一个接口与落库。
+   * 默认 false，既有调用点（个股栏/紧张图/盯盘页）行为不变。
+   */
+  allowManualEntry?: boolean;
 }
 
 type Phase = 'checking' | 'lock' | 'manage';
@@ -28,6 +36,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
   currentPrice,
   onClose,
   onChanged,
+  allowManualEntry = false,
 }) => {
   const [phase, setPhase] = useState<Phase>('checking');
   const [lockedStock, setLockedStock] = useState<LockedStock | null>(null);
@@ -43,7 +52,17 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
   priceRef.current = currentPrice ?? null;
 
   const refreshLocked = useCallback(() => {
-    if (!visible || !stockCode) return;
+    if (!visible) return;
+    // 手动录入模式且无预设代码：无需读取锁定状态，直接进入录入表单
+    if (!stockCode && allowManualEntry) {
+      setLockedStock(null);
+      setPhase('lock');
+      setCategory('buy');
+      setReadFailed(false);
+      lockForm.setFieldsValue({ buy_price: priceRef.current && priceRef.current > 0 ? priceRef.current : undefined, volume: 100 });
+      return;
+    }
+    if (!stockCode) return;
     setPhase('checking');
     setCategory('buy');
     setReadFailed(false);
@@ -70,17 +89,26 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
           volume: 100,
         });
       });
-  }, [visible, stockCode, lockForm, opForm]);
+  }, [visible, stockCode, allowManualEntry, lockForm, opForm]);
 
   useEffect(() => {
-    if (visible && stockCode) {
+    if (visible && (stockCode || allowManualEntry)) {
       refreshLocked();
     }
-  }, [visible, stockCode, refreshLocked]);
+  }, [visible, stockCode, allowManualEntry, refreshLocked]);
 
-  const handleLockSubmit = async (values: { buy_price?: number; volume?: number }) => {
+  const handleLockSubmit = async (values: { buy_price?: number; volume?: number; stock_code?: string; stock_name?: string }) => {
     const price = Number(values.buy_price);
     const volume = Number(values.volume);
+    // 手动录入模式用表单里的代码/名称；个股来源沿用 props（不暴露给用户改，避免口径分裂）
+    const manualCode = allowManualEntry ? String(values.stock_code ?? '').trim() : '';
+    const manualName = allowManualEntry ? String(values.stock_name ?? '').trim() : '';
+    const effectiveCode = manualCode || stockCode;
+    const effectiveName = manualName || stockName || effectiveCode;
+    if (!effectiveCode) {
+      notification.error({ message: '请输入股票代码' });
+      return;
+    }
     if (!(price > 0) || !(volume > 0)) {
       notification.error({ message: '请输入真实的买入价格与股数' });
       return;
@@ -88,19 +116,32 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
     setSubmitting(true);
     try {
       await lockedStocksApi.lockStock({
-        code: stockCode,
-        name: stockName,
+        code: effectiveCode,
+        name: effectiveName,
         buy_price: price,
         lock_price: price,
         volume,
         priority: 'N1',
         is_today: true,
       });
-      await watchlistApi.upsert({ symbol: stockCode, level: 'special' });
-      useT0Store.getState().ensureT0(stockCode);
+      // 盯盘数据初始化：自选/T+0 + 止盈止损规则 + 真实账户记账（全部 best-effort，失败不回滚锁定）
+      await watchlistApi.upsert({ symbol: effectiveCode, level: 'special' });
+      useT0Store.getState().ensureT0(effectiveCode);
+      const bootstrap = await bootstrapHoldingWatch({
+        code: effectiveCode,
+        name: effectiveName,
+        buyPrice: price,
+        volume,
+      });
+      const risks: string[] = [];
+      if (bootstrap.stopRuleCreated) risks.push('默认止损 -5%');
+      if (bootstrap.takeRuleCreated) risks.push('止盈 +10%');
+      if (bootstrap.portfolioTraded) risks.push('已同步真实账户记账');
       notification.success({
         message: '已锁定（记录买入）',
-        description: `${stockName} 以 ${price.toFixed(2)} 元买入 ${volume} 股，已加入持仓盯盘：实时涨跌、做T信号与止盈止损风控预警自动开启。`,
+        description: risks.length
+          ? `${effectiveName} 以 ${price.toFixed(2)} 元买入 ${volume} 股，已加入持仓盯盘：${risks.join('、')}。`
+          : `${effectiveName} 以 ${price.toFixed(2)} 元买入 ${volume} 股，已加入持仓盯盘：实时涨跌、做T信号与止盈止损风控预警自动开启。`,
       });
       onChanged();
       onClose();
@@ -199,7 +240,13 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
 
   return (
     <Modal
-      title={lockedStock ? `${stockName} (${stockCode}) - 持仓管理` : `记录买入（锁定） ${stockName} (${stockCode})`}
+      title={
+        lockedStock
+          ? `${stockName} (${stockCode}) - 持仓管理`
+          : allowManualEntry && !stockCode
+            ? '新增持仓（记录买入）'
+            : `记录买入（锁定） ${stockName} (${stockCode})`
+      }
       open={visible}
       onCancel={onClose}
       footer={null}
@@ -238,6 +285,17 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
           <div className="mb-3 text-sm text-muted-text">
             {uiText('auto.components.1641')}
           </div>
+          {/* 手动录入模式（持仓模块「新增持仓」）：无预设代码时先录入代码与名称，再走同一 lockStock 接口 */}
+          {allowManualEntry && !stockCode ? (
+            <div className="grid grid-cols-2 gap-3">
+              <Form.Item name="stock_code" label="股票代码" rules={[{ required: true, message: '请输入股票代码' }]}>
+                <Input placeholder="如 688112" />
+              </Form.Item>
+              <Form.Item name="stock_name" label="股票名称（可选）">
+                <Input placeholder="如 黑鸭科技" />
+              </Form.Item>
+            </div>
+          ) : null}
           <Form.Item name="buy_price" label={uiText('auto.components.1642')} rules={[{ required: true, message: '请输入买入价格' }]}>
             <InputNumber min={0.01} precision={2} style={{ width: '100%' }} placeholder={uiText('auto.components.1643')} />
           </Form.Item>

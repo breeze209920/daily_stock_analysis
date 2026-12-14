@@ -21,7 +21,7 @@ export const DashboardNewStockStrip: React.FC = () => {
   return (
     <div
       data-testid="dashboard-new-stock-strip"
-      className="flex flex-wrap items-center gap-2 rounded-xl border border-border/45 bg-background/25 px-2.5 py-1.5 text-[11px]"
+      className="flex flex-wrap items-center gap-2 rounded-xl border border-border/45 bg-background/25 px-2.5 py-1.5 text-labelToken"
     >
       <Rocket className="h-3.5 w-3.5 text-amber-400" />
       <span className="text-xs font-semibold text-foreground">{uiText('auto.components.579')}</span>
@@ -43,7 +43,7 @@ export const DashboardNewStockStrip: React.FC = () => {
       <button
         type="button"
         onClick={() => navigate('/ipo')}
-        className="ml-auto flex items-center gap-1 rounded-md border border-border/50 px-2 py-0.5 text-[10px] text-muted-text transition-colors hover:border-primary/40 hover:text-primary"
+        className="ml-auto flex items-center gap-1 rounded-md border border-border/50 px-2 py-0.5 text-caption text-muted-text transition-colors hover:border-primary/40 hover:text-primary"
       >
         {uiText('auto.components.584')}
         <ArrowRight className="h-3 w-3" />

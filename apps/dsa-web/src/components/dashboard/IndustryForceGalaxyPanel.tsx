@@ -621,8 +621,8 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
             : '点击展开 / 收起成分股';
     element.innerHTML =
       `<div class="font-semibold text-foreground">${node.label}</div>` +
-      `<div class="mt-0.5 font-mono text-[10px] text-muted-text">${node.code ?? ''} ${pctText}</div>` +
-      `<div class="mt-1 text-[10px] text-secondary-text">${hint}</div>`;
+      `<div class="mt-0.5 font-mono text-caption text-muted-text">${node.code ?? ''} ${pctText}</div>` +
+      `<div class="mt-1 text-caption text-secondary-text">${hint}</div>`;
     element.style.opacity = '1';
     element.style.transform = `translate3d(${clientX + 14}px, ${clientY + 14}px, 0)`;
   }, []);
@@ -814,9 +814,9 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-sm font-bold text-foreground">{uiText('auto.components.798')}</span>
           {selectedStockName ? (
-            <span className="truncate text-[10px] text-primary">{uiText('auto.components.787')} {selectedStockName}</span>
+            <span className="truncate text-caption text-primary">{uiText('auto.components.787')} {selectedStockName}</span>
           ) : null}
-          <span className="truncate text-[10px] text-muted-text">
+          <span className="truncate text-caption text-muted-text">
             {snapshot
               ? `${snapshot.tradeDate || ''} · 一级 ${snapshot.industries.filter((i) => i.level === 1).length} / 二级 ${snapshot.industries.filter((i) => i.level === 2).length}`
               : uiText('auto.components.333')}
@@ -853,7 +853,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
               setCollapsed(new Set());
               setExpandedStocks(new Set());
             }}
-            className="flex items-center gap-1 rounded-md border border-border/50 px-1.5 py-0.5 text-[10px] text-muted-text hover:text-foreground"
+            className="flex items-center gap-1 rounded-md border border-border/50 px-1.5 py-0.5 text-caption text-muted-text hover:text-foreground"
             aria-label={uiText('auto.components.802')}
           >
             <Maximize2 className="h-3 w-3" />
@@ -893,7 +893,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
           </div>
         ) : null}
 
-        <div className="pointer-events-none absolute bottom-2 left-3 space-y-0.5 text-[10px] text-muted-text">
+        <div className="pointer-events-none absolute bottom-2 left-3 space-y-0.5 text-caption text-muted-text">
           <div>{uiText('auto.components.805')}</div>
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1">
@@ -913,7 +913,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
 
         <div
           ref={tooltipRef}
-          className="pointer-events-none fixed left-0 top-0 z-[70] max-w-[220px] rounded-lg border border-border/60 bg-card/95 px-2.5 py-1.5 text-[11px] shadow-lg backdrop-blur"
+          className="pointer-events-none fixed left-0 top-0 z-[70] max-w-[220px] rounded-lg border border-border/60 bg-card/95 px-2.5 py-1.5 text-labelToken shadow-lg backdrop-blur"
           style={{ opacity: 0 }}
         />
       </div>

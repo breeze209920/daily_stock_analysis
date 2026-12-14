@@ -1,3 +1,4 @@
+import { formatLocalToday } from '../../utils/format';
 import { useEffect, useState } from 'react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
@@ -16,12 +17,6 @@ export interface RealHoldingCashDialogProps {
   onDone: () => void;
 }
 
-function todayStr(): string {
-  const d = new Date();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
-}
 
 function toPositiveNumber(value: string): number {
   const n = Number(value);
@@ -40,7 +35,7 @@ export function RealHoldingCashDialog({
   onClose,
   onDone,
 }: RealHoldingCashDialogProps) {
-  const [eventDate, setEventDate] = useState(todayStr());
+  const [eventDate, setEventDate] = useState(formatLocalToday());
   const [direction, setDirection] = useState<PortfolioCashDirection>('in');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -51,7 +46,7 @@ export function RealHoldingCashDialog({
     if (!open) return;
     setError(null);
     setBusy(false);
-    setEventDate(todayStr());
+    setEventDate(formatLocalToday());
     setDirection('in');
     setAmount('');
     setNote('');
@@ -135,11 +130,11 @@ export function RealHoldingCashDialog({
         />
         <Input label="备注（可选）" value={note} onChange={(e) => setNote(e.target.value)} placeholder={direction === 'in' ? '初始资金/追加资金' : '转出资金'} />
         {currentCash > 0 ? (
-          <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] text-muted-text">
+          <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-labelToken text-muted-text">
             当前可用现金 {currentCash.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
         ) : null}
-        {error ? <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div> : null}
+        {error ? <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xsToken text-danger">{error}</div> : null}
       </div>
     </Modal>
   );

@@ -255,7 +255,7 @@ export const NotepadPage: React.FC = () => {
               className="w-full rounded-lg border border-border/60 bg-background/60 py-1.5 pl-8 pr-2 text-xs text-foreground placeholder:text-muted-text focus:border-primary/50 focus:outline-none"
             />
           </label>
-          <p className="mt-2 px-1 text-[10px] text-muted-text">
+          <p className="mt-2 px-1 text-caption text-muted-text">
             {t('notepad.count', { count: filtered.length })}
           </p>
 
@@ -281,22 +281,22 @@ export const NotepadPage: React.FC = () => {
                     {note.title || t('notepad.untitled')}
                   </span>
                 </span>
-                <span className="mt-1 block truncate text-[10px] text-muted-text">
+                <span className="mt-1 block truncate text-caption text-muted-text">
                   {(note.content || '').replace(/\s+/g, ' ').slice(0, 60) || t('notepad.blankNote')}
                 </span>
-                <span className="mt-0.5 block text-[10px] text-muted-text">
+                <span className="mt-0.5 block text-caption text-muted-text">
                   {formatUpdatedAt(note.updated_at, language)}
                 </span>
               </button>
             ))}
 
             {!loading && filtered.length === 0 ? (
-              <p className="px-1 py-6 text-center text-[11px] text-muted-text">
+              <p className="px-1 py-6 text-center text-labelToken text-muted-text">
                 {loadError || (keyword.trim() ? t('notepad.searchEmpty') : t('notepad.listEmpty'))}
               </p>
             ) : null}
             {loading ? (
-              <p className="px-1 py-6 text-center text-[11px] text-muted-text">{t('common.loading')}</p>
+              <p className="px-1 py-6 text-center text-labelToken text-muted-text">{t('common.loading')}</p>
             ) : null}
           </div>
         </section>
@@ -311,7 +311,7 @@ export const NotepadPage: React.FC = () => {
                 aria-label={t('notepad.titlePlaceholder')}
                 className="w-full border-b border-border/60 bg-transparent pb-2 text-lg font-semibold text-foreground placeholder:text-muted-text focus:border-primary/50 focus:outline-none"
               />
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-text">
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-caption text-muted-text">
                 <span>{formatUpdatedAt(selected.updated_at, language)}</span>
                 <span aria-live="polite" data-testid="notepad-save-status">
                   {saveLabel}

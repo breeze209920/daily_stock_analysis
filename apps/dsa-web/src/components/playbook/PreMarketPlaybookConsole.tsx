@@ -117,7 +117,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 {data.date}
               </span>
               {selectedDate && (
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-500 text-[11px]">
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-500 text-labelToken">
                   {uiText('auto.components.1747')}
                 </span>
               )}
@@ -152,7 +152,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
         {/* 关键作战指标标尺 */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-4 border-t border-border/50">
           <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
-            <span className="text-[11px] text-muted-text flex items-center gap-1">
+            <span className="text-labelToken text-muted-text flex items-center gap-1">
               <TrendingUp className="w-3.5 h-3.5 text-blue-400" />
               {uiText('auto.components.1752')}
             </span>
@@ -162,7 +162,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
           </div>
 
           <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
-            <span className="text-[11px] text-muted-text flex items-center gap-1">
+            <span className="text-labelToken text-muted-text flex items-center gap-1">
               <Activity className="w-3.5 h-3.5 text-amber-400" />
               {uiText('auto.components.1754')}
             </span>
@@ -176,7 +176,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
           </div>
 
           <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
-            <span className="text-[11px] text-muted-text flex items-center gap-1">
+            <span className="text-labelToken text-muted-text flex items-center gap-1">
               <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
               {uiText('auto.components.1755')}
             </span>
@@ -186,7 +186,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
           </div>
 
           <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
-            <span className="text-[11px] text-muted-text flex items-center gap-1">
+            <span className="text-labelToken text-muted-text flex items-center gap-1">
               <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
               {uiText('auto.components.1756')}
             </span>
@@ -217,7 +217,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                       </span>
                     )}
                   </h3>
-                  <span className="text-[11px] text-muted-text">
+                  <span className="text-labelToken text-muted-text">
                     {uiText('auto.components.1759')}
                   </span>
                 </div>
@@ -245,20 +245,20 @@ export const PreMarketPlaybookConsole: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-2.5 rounded-lg bg-surface/30 border border-border/20">
-                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1754')}</span>
+                    <span className="text-labelToken text-muted-text">{uiText('auto.components.1754')}</span>
                     <div className="text-xs font-bold text-foreground mt-0.5">
                       {auction.data_sources?.a50?.change_pct >= 0 ? '+' : ''}
                       {auction.data_sources?.a50?.change_pct}%
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-surface/30 border border-border/20">
-                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1762')}</span>
+                    <span className="text-labelToken text-muted-text">{uiText('auto.components.1762')}</span>
                     <div className="text-xs font-bold text-foreground mt-0.5">
                       {auction.data_sources?.northbound?.net_flow_str} ({auction.data_sources?.northbound?.intensity})
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-surface/30 border border-border/20">
-                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1763')}</span>
+                    <span className="text-labelToken text-muted-text">{uiText('auto.components.1763')}</span>
                     <div className="text-xs font-bold text-foreground mt-0.5">
                       {uiText('auto.components.1764')} {auction.data_sources?.leaders_auction?.tech_avg_pct}{uiText('auto.components.1765')} {auction.data_sources?.leaders_auction?.weight_avg_pct}%
                     </div>
@@ -292,7 +292,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                       </span>
                     )}
                   </h3>
-                  <span className="text-[11px] text-muted-text">
+                  <span className="text-labelToken text-muted-text">
                     {uiText('auto.components.1769')}
                   </span>
                 </div>
@@ -311,13 +311,13 @@ export const PreMarketPlaybookConsole: React.FC = () => {
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
-                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1771')}</span>
+                    <span className="text-labelToken text-muted-text">{uiText('auto.components.1771')}</span>
                     <div className="text-sm font-bold text-blue-400 mt-1">
                       {momentum.tech_health_pct}{uiText('auto.components.1772')}
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-surface/40 border border-border/30">
-                    <span className="text-[11px] text-muted-text">{uiText('auto.components.1773')}</span>
+                    <span className="text-labelToken text-muted-text">{uiText('auto.components.1773')}</span>
                     <div className="text-sm font-bold text-indigo-400 mt-1">
                       {momentum.weight_health_pct}{uiText('auto.components.1772')}
                     </div>
@@ -339,11 +339,11 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                         >
                           <div className="flex items-center gap-2">
                             <span className="font-semibold text-foreground">{stock.name} ({stock.code})</span>
-                            <span className="text-[11px] text-muted-text">{stock.sector}</span>
+                            <span className="text-labelToken text-muted-text">{stock.sector}</span>
                           </div>
                           <div className="flex items-center gap-3">
                             <span className="text-muted-text">{uiText('auto.components.1775')}{stock.open_pct}{uiText('auto.components.1776')} {stock.current_pct}%</span>
-                            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-500 text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-500 text-caption font-bold">
                               {uiText('auto.components.1777')}
                             </span>
                           </div>
@@ -376,7 +376,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                   <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
                     <span>{uiText('auto.components.1780')}</span>
                   </h3>
-                  <span className="text-[11px] text-muted-text">
+                  <span className="text-labelToken text-muted-text">
                     {uiText('auto.components.1781')}
                   </span>
                 </div>
@@ -398,7 +398,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
 
                 {defense.broken_indices && defense.broken_indices.length > 0 && (
                   <div className="space-y-1.5">
-                    <span className="text-[11px] font-semibold text-muted-text">{uiText('auto.components.1784')}</span>
+                    <span className="text-labelToken font-semibold text-muted-text">{uiText('auto.components.1784')}</span>
                     {defense.broken_indices.map((idx) => (
                       <div
                         key={idx.code}
@@ -430,7 +430,7 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                   <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
                     <span>{uiText('auto.components.1787')}</span>
                   </h3>
-                  <span className="text-[11px] text-muted-text">
+                  <span className="text-labelToken text-muted-text">
                     {uiText('auto.components.1788')}
                   </span>
                 </div>
@@ -441,19 +441,19 @@ export const PreMarketPlaybookConsole: React.FC = () => {
               <div className="p-3 rounded-xl bg-surface/40 border border-border/30 space-y-1">
                 <div className="text-muted-text font-medium">{uiText('auto.components.1789')}</div>
                 <div className="text-sm font-bold text-emerald-400">+2.5% ~ +3.0% / 1.2×ATR</div>
-                <p className="text-[11px] text-muted-text">{uiText('auto.components.1790')}</p>
+                <p className="text-labelToken text-muted-text">{uiText('auto.components.1790')}</p>
               </div>
 
               <div className="p-3 rounded-xl bg-surface/40 border border-border/30 space-y-1">
                 <div className="text-muted-text font-medium">{uiText('auto.components.1791')}</div>
                 <div className="text-sm font-bold text-blue-400">+5.0% ~ +7.5% / 2.5×ATR</div>
-                <p className="text-[11px] text-muted-text">{uiText('auto.components.1792')}</p>
+                <p className="text-labelToken text-muted-text">{uiText('auto.components.1792')}</p>
               </div>
 
               <div className="p-3 rounded-xl bg-surface/40 border border-border/30 space-y-1">
                 <div className="text-muted-text font-medium">{uiText('auto.components.1793')}</div>
                 <div className="text-sm font-bold text-rose-400">最高点回撤 &gt; 1.5%</div>
-                <p className="text-[11px] text-muted-text">{uiText('auto.components.1794')}</p>
+                <p className="text-labelToken text-muted-text">{uiText('auto.components.1794')}</p>
               </div>
             </div>
           </div>
@@ -476,14 +476,14 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 >
                   <div className="flex items-center justify-between text-primary font-bold">
                     <span>{item.phase_name}</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-primary/10 border border-primary/20">
+                    <span className="text-caption px-1.5 py-0.2 rounded bg-primary/10 border border-primary/20">
                       {item.time_window}
                     </span>
                   </div>
-                  <p className="text-secondary-text text-[11px] leading-relaxed">
+                  <p className="text-secondary-text text-labelToken leading-relaxed">
                     <strong>{uiText('auto.components.1796')}</strong>{item.focus}
                   </p>
-                  <p className="text-muted-text text-[11px] leading-relaxed">
+                  <p className="text-muted-text text-labelToken leading-relaxed">
                     <strong>{uiText('auto.components.1797')}</strong>{item.rule}
                   </p>
                 </div>
@@ -508,11 +508,11 @@ export const PreMarketPlaybookConsole: React.FC = () => {
                 >
                   <div>
                     <div className="font-semibold text-foreground">{item.date}</div>
-                    <div className="text-[10px] text-muted-text">{item.tone_label}</div>
+                    <div className="text-caption text-muted-text">{item.tone_label}</div>
                   </div>
                   <div className="flex items-center gap-1.5">
                     {item.authenticity_score && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface text-secondary-text">
+                      <span className="text-caption px-1.5 py-0.5 rounded bg-surface text-secondary-text">
                         {item.authenticity_score}{uiText('auto.components.35')}
                       </span>
                     )}

@@ -108,7 +108,7 @@ const SentimentGauge: React.FC<{ score?: number }> = ({ score }) => {
       </svg>
       <div className="text-center -mt-1">
         <span className="text-xs font-bold" style={{ color: score !== undefined ? theme.arc : '#64748b' }}>{theme.label}</span>
-        <p className="text-[10px] text-muted-text">{theme.sub}</p>
+        <p className="text-caption text-muted-text">{theme.sub}</p>
       </div>
     </div>
   );
@@ -131,10 +131,10 @@ const GlobalMarketRow: React.FC<{ indexGroups?: PreMarketIndexGroup[] }> = ({ in
             <span className="text-xs">{flagMap[g.region] ?? '🌐'}</span>
             <span className={`text-xs font-mono font-bold shrink-0 ${pctColor(g.avg_change_pct)}`}>{signed(g.avg_change_pct)}</span>
           </div>
-          <span className="text-[11px] font-semibold text-foreground leading-tight truncate min-w-0">{g.label}</span>
+          <span className="text-labelToken font-semibold text-foreground leading-tight truncate min-w-0">{g.label}</span>
           <div className="flex flex-col gap-0.5">
             {g.indices.slice(0, 2).map((item) => (
-              <div key={item.code} className="flex items-center justify-between text-[10px]">
+              <div key={item.code} className="flex items-center justify-between text-caption">
                 {/* 行内 flex 的 truncate 必须再配 min-w-0：flex 子项默认 min-width:auto 不会收缩，
                     否则「纳斯达克综合指数」这类长名会撑破窄卡，把右侧涨跌幅挤成两行、各行右端错位。 */}
                 <span className="text-muted-text truncate min-w-0 mr-1">{item.name}</span>
@@ -195,18 +195,18 @@ const IndexCard: React.FC<{ idx: MarketReviewIndexItem; period: PeriodKey }> = (
       </div>
       <div className="flex items-center justify-between">
         <span className="text-sm font-mono font-bold text-foreground">{idx.close.toFixed(2)}</span>
-        <span className="inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold bg-violet-500/10 text-violet-500 border-violet-500/30 whitespace-nowrap">{idx.trend_label}</span>
+        <span className="inline-flex px-1.5 py-0.5 rounded border text-caption font-bold bg-violet-500/10 text-violet-500 border-violet-500/30 whitespace-nowrap">{idx.trend_label}</span>
       </div>
       {isPeriodDataMissing
-        ? <div className="text-[10px] text-muted-text/50 text-center py-1">{PERIOD_LABELS[period]}{uiText('auto.components.1006')}</div>
+        ? <div className="text-caption text-muted-text/50 text-center py-1">{PERIOD_LABELS[period]}{uiText('auto.components.1006')}</div>
         : sparkScores.length >= 2 ? <div className="flex justify-center"><MiniSparkline scores={sparkScores} color={arcColor} /></div> : null}
       {period === 'day' && idx.kline ? (
-        <div className="text-[10px] text-muted-text">
+        <div className="text-caption text-muted-text">
           {uiText('auto.components.1007')}{idx.kline.up_days}{uiText('auto.components.806')} {idx.kline.down_days}{uiText('auto.components.807')}
         </div>
       ) : null}
       <div>
-        <div className="flex items-center justify-between text-[10px] text-muted-text mb-0.5">
+        <div className="flex items-center justify-between text-caption text-muted-text mb-0.5">
           <span>{uiText('auto.components.1008')}</span>
           <span className={`font-bold ${scoreTextColor}`}>{idx.signal_score}</span>
         </div>
@@ -216,23 +216,23 @@ const IndexCard: React.FC<{ idx: MarketReviewIndexItem; period: PeriodKey }> = (
       </div>
       <div className="flex flex-wrap gap-1">
         {macdLabel && (
-          <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${macdClass}`}>
+          <span className={`inline-flex px-1.5 py-0.5 rounded border text-caption font-bold ${macdClass}`}>
             MACD <span>{macdLabel}</span>
           </span>
         )}
-        {idx.rsi_6 !== undefined && <span className="inline-flex px-1.5 py-0.5 rounded border text-[10px] bg-muted/30 text-muted-text border-border/30">RSI6 {idx.rsi_6.toFixed(1)}</span>}
+        {idx.rsi_6 !== undefined && <span className="inline-flex px-1.5 py-0.5 rounded border text-caption bg-muted/30 text-muted-text border-border/30">RSI6 {idx.rsi_6.toFixed(1)}</span>}
       </div>
-      <div className="text-[10px] font-mono text-muted-text">
+      <div className="text-caption font-mono text-muted-text">
         MA5 {idx.ma5?.toFixed(1) ?? '—'} · MA10 {idx.ma10?.toFixed(1) ?? '—'} · MA20 {idx.ma20?.toFixed(1) ?? '—'}
       </div>
-      <div className="flex gap-1.5 text-[10px]">
+      <div className="flex gap-1.5 text-caption">
         <span className="text-green-500">{uiText('auto.components.631')} {(idx.support_levels ?? []).slice(0, 2).join('/') || '—'}</span>
         <span className="text-red-500">{uiText('auto.components.632')} {(idx.resistance_levels ?? []).slice(0, 2).join('/') || '—'}</span>
       </div>
       {period !== 'day' && !isPeriodDataMissing && (
         <div className="flex flex-wrap gap-1">
           {(period === 'week' ? idx.week_changes ?? [] : idx.month_changes ?? []).map((c, i) => (
-            <span key={i} className={`text-[9px] px-1 py-px rounded font-mono border ${pctBg(c)}`}>{signed(c)}</span>
+            <span key={i} className={`text-microToken px-1 py-px rounded font-mono border ${pctBg(c)}`}>{signed(c)}</span>
           ))}
         </div>
       )}
@@ -263,13 +263,13 @@ const SectorHeatTable: React.FC<{
       <div className="flex items-center gap-2 mb-2">
         {(['industry', 'concept'] as const).map((key) => (
           <button key={key} type="button" onClick={() => setTab(key)}
-            className={`px-3 py-0.5 rounded-full text-[11px] font-medium border transition-all ${tab === key ? 'bg-primary text-primary-foreground border-primary' : 'bg-surface/50 text-muted-text border-border/40 hover:border-border/70'}`}>
+            className={`px-3 py-0.5 rounded-full text-labelToken font-medium border transition-all ${tab === key ? 'bg-primary text-primary-foreground border-primary' : 'bg-surface/50 text-muted-text border-border/40 hover:border-border/70'}`}>
             {key === 'industry' ? uiText('auto.components.1009') : uiText('auto.components.1010')}
           </button>
         ))}
       </div>
       {sectorRotation?.[tab]?.top?.[0] || sectorRotation?.[tab]?.bottom?.[0] ? (
-        <div className="mb-2 text-[10px] text-muted-text">
+        <div className="mb-2 text-caption text-muted-text">
           {uiText('auto.components.1011')}{sectorRotation?.[tab]?.top?.[0]?.name || '—'} {uiText('auto.components.1012')}{sectorRotation?.[tab]?.bottom?.[0]?.name || '—'}
         </div>
       ) : null}
@@ -279,8 +279,8 @@ const SectorHeatTable: React.FC<{
           <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-1.5">
             {items.slice(0, 18).map((board) => (
               <div key={board.name} className="rounded-lg border border-border/30 p-1.5 text-center transition-all hover:border-border/60" style={{ backgroundColor: heatColor(board.change_pct) }}>
-                <div className="text-[11px] font-semibold text-foreground truncate leading-tight">{board.name}</div>
-                <div className={`text-[11px] font-mono font-bold mt-0.5 ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</div>
+                <div className="text-labelToken font-semibold text-foreground truncate leading-tight">{board.name}</div>
+                <div className={`text-labelToken font-mono font-bold mt-0.5 ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</div>
               </div>
             ))}
           </div>
@@ -311,7 +311,7 @@ const SentimentMetricsRow: React.FC<{
     <div className="flex flex-wrap gap-1.5">
       {metrics.map((m) => (
         <div key={m.label} className="flex flex-col items-center rounded-lg border border-border/40 bg-surface/40 px-2 py-1 min-w-[48px]">
-          <span className="text-[9px] text-muted-text">{m.label}</span>
+          <span className="text-microToken text-muted-text">{m.label}</span>
           <span className={`text-xs font-mono font-bold ${m.color}`}>{m.value}</span>
         </div>
       ))}
@@ -336,13 +336,13 @@ export const MarketReviewDashboard: React.FC<MarketReviewDashboardProps> = ({
         <div className="flex gap-1">
           {(Object.entries(PERIOD_LABELS) as [PeriodKey, string][]).map(([key, label]) => (
             <button key={key} type="button" onClick={() => setPeriod(key)}
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition-all ${period === key ? 'bg-primary text-primary-foreground border-primary shadow-sm' : 'bg-surface/50 text-muted-text border-border/40 hover:text-foreground hover:border-border/70'}`}>
+              className={`px-2.5 py-0.5 rounded-full text-labelToken font-medium border transition-all ${period === key ? 'bg-primary text-primary-foreground border-primary shadow-sm' : 'bg-surface/50 text-muted-text border-border/40 hover:text-foreground hover:border-border/70'}`}>
               {label}
             </button>
           ))}
         </div>
         {collectedAt && (
-          <span className="text-[10px] text-muted-text/70 shrink-0">
+          <span className="text-caption text-muted-text/70 shrink-0">
             {formatDateTimeIntl(collectedAt, { locale: 'zh-CN', fields: { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }, empty: '' })}
           </span>
         )}
@@ -367,7 +367,7 @@ export const MarketReviewDashboard: React.FC<MarketReviewDashboardProps> = ({
           <SentimentGauge score={sentimentScore} />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-[11px] text-muted-text/80 mb-2 leading-relaxed">{sentiment?.text ?? uiText('auto.components.1016')}</div>
+          <div className="text-labelToken text-muted-text/80 mb-2 leading-relaxed">{sentiment?.text ?? uiText('auto.components.1016')}</div>
           <SentimentMetricsRow sentiment={sentiment} />
         </div>
       </div>

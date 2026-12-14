@@ -2,12 +2,19 @@ import React, { useMemo } from 'react';
 import useSWR from 'swr';
 import { Activity, AlertTriangle, Info, Radar, Zap } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { MONITOR_CALIBER_TIP } from '../../utils/monitorCaliber';
 import {
   getTradingMonitorSnapshot,
   type TradingMonitorLevel,
   type TradingMonitorSignal,
   type TradingMonitorSnapshot,
 } from '../../api/tradingMonitor';
+
+const SOURCE_LABEL: Record<string, string> = {
+  holding: '持仓',
+  pick: '选股',
+  watch: '自选',
+};
 
 const LEVEL_META: Record<
   TradingMonitorLevel,
@@ -91,30 +98,37 @@ const SignalRow: React.FC<{
       data-testid={`trading-monitor-row-${item.stockCode}`}
     >
       <div className="col-span-3 min-w-0">
-        <div className="truncate font-medium text-foreground">
-          {item.stockName || item.stockCode}
+        <div className="flex items-center gap-1 truncate">
+          <span className="truncate font-medium text-foreground">
+            {item.stockName || item.stockCode}
+          </span>
+          {item.watchSource ? (
+            <span className="shrink-0 rounded border border-primary/30 bg-primary/10 px-1 text-caption text-primary">
+              {SOURCE_LABEL[item.watchSource] || item.watchSource}
+            </span>
+          ) : null}
         </div>
-        <div className="font-mono text-[10px] text-muted-foreground">{item.stockCode}</div>
+        <div className="font-mono text-caption text-muted-foreground">{item.stockCode}</div>
       </div>
       <div className="col-span-3">
-        <span className={cn('rounded border px-1.5 py-0.5 text-[10px]', level.badge)}>
+        <span className={cn('rounded border px-1.5 py-0.5 text-caption', level.badge)}>
           {level.label}
         </span>
-        <div className={cn('mt-1 text-[10px]', action.className)}>{action.label}</div>
+        <div className={cn('mt-1 text-caption', action.className)}>{action.label}</div>
       </div>
       <div className="col-span-2 text-right">
         <div className="font-mono text-foreground">{fmtPct(item.lcActualLowToClosePct)}</div>
-        <div className="text-[10px] text-muted-foreground">低→收</div>
+        <div className="text-caption text-muted-foreground">低→收</div>
       </div>
       <div className="col-span-2 text-right">
         <div className="font-mono text-foreground">{fmtPct(item.matchScore, 0)}</div>
-        <div className="text-[10px] text-muted-foreground">匹配度</div>
+        <div className="text-caption text-muted-foreground">匹配度</div>
       </div>
       <div className="col-span-2 text-right">
         <div className="font-mono text-foreground">
           {fmtPrice(item.actual.close)} / {fmtPrice(item.predicted.close)}
         </div>
-        <div className="text-[10px] text-muted-foreground">实际 / 预测</div>
+        <div className="text-caption text-muted-foreground">实际 / 预测</div>
       </div>
     </div>
   );
@@ -161,7 +175,7 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
           <h3 className="text-sm font-semibold text-foreground">交易监控 · LC × OHLC</h3>
           <span
             className={cn(
-              'rounded border px-1.5 py-0.5 text-[10px]',
+              'rounded border px-1.5 py-0.5 text-caption',
               data?.enabled
                 ? 'border-primary/40 bg-primary/10 text-primary'
                 : 'border-border/50 bg-background/60 text-muted-foreground',
@@ -170,16 +184,22 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
             {data?.enabled ? (data.sessionActive ? '运行中' : '非交易时段') : '未启用'}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
           <span>目标日 {data?.targetDate || '—'}</span>
           {data?.predictionStale ? <span className="text-amber-500">预测非当日</span> : null}
           <span>数据年龄 {fmtAge(data?.dataAgeMs)}</span>
           <span>轮询 {data?.intervalMs ?? refreshInterval}ms</span>
+          <span
+            className="cursor-help underline decoration-dotted underline-offset-2"
+            data-tooltip={`${MONITOR_CALIBER_TIP.lc} ${MONITOR_CALIBER_TIP.touch} ${MONITOR_CALIBER_TIP.align}`}
+          >
+            口径说明
+          </span>
         </div>
       </header>
 
       {data?.error ? (
-        <div className="mb-2 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-[11px] text-amber-500">
+        <div className="mb-2 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-labelToken text-amber-500">
           {data.error}
         </div>
       ) : null}
@@ -194,9 +214,28 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         </div>
       ) : null}
 
-      <div className="mb-2 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+      {data?.watchUniverse?.mode === 'focused' ? (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 px-2 py-1.5 text-caption">
+          <span className="font-semibold text-primary">关注池已聚焦</span>
+          <span className="text-muted-foreground">持仓 {data.watchUniverse.counts?.holding ?? 0}</span>
+          <span className="text-muted-foreground">· 选股 {data.watchUniverse.counts?.pick ?? 0}</span>
+          <span className="text-muted-foreground">· 自选 {data.watchUniverse.counts?.watch ?? 0}</span>
+          <span className="text-muted-foreground">
+            · 共 {data.watchUniverse.counts?.total ?? 0} 只（全市场 {data.universeTotal ?? data.universe ?? 0}）
+          </span>
+          {data.watchUniverse.errors?.length ? (
+            <span className="text-amber-500" data-tooltip={data.watchUniverse.errors.join('；')}>
+              · 部分来源不可用
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="mb-2 grid grid-cols-2 gap-2 text-labelToken sm:grid-cols-4">
         <div className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5">
-          <div className="text-muted-foreground">全市场 / 有报价</div>
+          <div className="text-muted-foreground">
+            {data?.watchUniverse?.mode === 'focused' ? '关注池 / 有报价' : '全市场 / 有报价'}
+          </div>
           <div className="font-mono text-sm text-foreground">
             {data?.universe ?? 0} / {data?.quoted ?? 0}
           </div>
@@ -223,7 +262,7 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         {summary.map((item) => (
           <span
             key={item.key}
-            className="rounded border border-border/40 bg-background/50 px-1.5 py-0.5 text-[10px]"
+            className="rounded border border-border/40 bg-background/50 px-1.5 py-0.5 text-caption"
           >
             <span className="text-muted-foreground">{item.label}</span>
             <span className={cn('ml-1 font-mono font-semibold', item.tone)}>{item.value}</span>
@@ -251,7 +290,7 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         </div>
       )}
 
-      <footer className="mt-2 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+      <footer className="mt-2 flex items-center justify-between gap-2 text-caption text-muted-foreground">
         <span className="flex items-center gap-1">
           <Zap className="h-3 w-3" />
           提醒已写入本地 JSONL，强信号走现有通知渠道

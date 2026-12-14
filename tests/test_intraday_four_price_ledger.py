@@ -89,3 +89,64 @@ def test_disabled_ledger_writes_nothing(monkeypatch):
                                dynamic=_dynamic(), dynamic_forecast=_forecast(),
                                now=datetime(2026, 10, 16, 10, 5)) is False
     assert ifp.summary()["samples"] == 0
+
+
+# --- 数据丢失护栏（上游无最新价 → 不写半成品留痕） -------------------------
+
+def test_complete_forecast_passthrough_when_complete():
+    forecast = _forecast()
+    out, reason = ifp.complete_forecast(forecast, _dynamic())
+    assert out == forecast and reason is None
+
+
+def test_complete_forecast_fallback_uses_visible_anchor():
+    """无最新价时只用可见锚点（dyn_open/prev_close）+ 振幅兜底，且显式标注降级。"""
+    forecast = {"open": 32.12, "high": None, "low": None, "close": None,
+                "amplitude": 0.93, "method": "closed"}
+    out, reason = ifp.complete_forecast(forecast, {"last": None, "prev_close": 32.0})
+    assert reason == "no_quote_fallback"
+    assert out["high"] == pytest.approx(32.585, abs=0.001)
+    assert out["low"] == pytest.approx(31.655, abs=0.001)
+    assert out["close"] == pytest.approx(32.12, abs=0.001)
+    assert "no_quote_fallback" in out["method"]
+    # 不得使用实际 OHLC / 未来信息
+    assert "actual" not in out
+
+
+def test_complete_forecast_without_any_anchor_returns_none():
+    out, reason = ifp.complete_forecast(
+        {"open": None, "high": None, "low": None, "close": None},
+        {"last": None, "prev_close": None})
+    assert out is None and reason == "no_quote_no_anchor"
+
+
+def test_record_snapshot_skips_row_without_quote_anchor():
+    assert ifp.record_snapshot(
+        stock_code="600623", trade_date="2026-10-16",
+        dynamic={"session": "intraday", "last": None, "prev_close": None},
+        dynamic_forecast={"open": None, "high": None, "low": None, "close": None},
+        now=datetime(2026, 10, 16, 10, 5)) is False
+    assert ifp.summary()["samples"] == 0
+    assert ifp.stability()["rows"] == 0
+
+
+def test_record_snapshot_writes_complete_row_when_quote_missing():
+    assert ifp.record_snapshot(
+        stock_code="600623", trade_date="2026-10-16",
+        dynamic={"session": "intraday", "last": None, "prev_close": 32.0},
+        dynamic_forecast={"open": 32.12, "high": None, "low": None, "close": None,
+                          "amplitude": 0.93, "method": "closed"},
+        now=datetime(2026, 10, 16, 10, 5)) is True
+    conn = ifp._connect()
+    try:
+        row = conn.execute("SELECT dyn_high, dyn_low, dyn_close, method, last"
+                           " FROM intraday_four_price").fetchone()
+    finally:
+        conn.close()
+    assert all(row[i] is not None for i in range(3))
+    assert "no_quote_fallback" in row[3]
+    assert row[4] is None                      # 上游确实无最新价，如实留痕
+    st = ifp.stability()
+    assert st["data_loss_pct"] == 0.0         # 四价不缺失 → 不算数据丢失
+    assert st["upstream_missing_rows"] == 1   # 但上游缺失被单独观测
+    assert st["degraded_rows"] == 1

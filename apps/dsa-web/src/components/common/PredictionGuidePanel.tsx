@@ -26,7 +26,7 @@ export const PredictionGuidePanel: React.FC = () => {
 
         {/* Expanded Content */}
         {isExpanded && (
-          <div className="p-4 pt-1 border-t border-border bg-background/30 text-[13px] leading-relaxed text-foreground space-y-6">
+          <div className="p-4 pt-1 border-t border-border bg-background/30 text-smToken leading-relaxed text-foreground space-y-6">
             
             {/* 1. MA 均线详解 */}
             <section>
@@ -65,19 +65,19 @@ export const PredictionGuidePanel: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
                   <div className="font-medium text-emerald-400 mb-1 text-xs">{uiText('auto.components.386')}</div>
-                  <div className="text-[11px] text-muted-text">MA5 &gt; MA10 &gt; MA20 多头排列且站稳MA5。顺势突破通道，胜率高、回撤可控。</div>
+                  <div className="text-labelToken text-muted-text">MA5 &gt; MA10 &gt; MA20 多头排列且站稳MA5。顺势突破通道，胜率高、回撤可控。</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
                   <div className="font-medium text-amber-400 mb-1 text-xs">{uiText('auto.components.387')}</div>
-                  <div className="text-[11px] text-muted-text">{uiText('auto.components.388')}</div>
+                  <div className="text-labelToken text-muted-text">{uiText('auto.components.388')}</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-500/10 border border-slate-500/20">
                   <div className="font-medium text-secondary-text mb-1 text-xs">{uiText('auto.components.389')}</div>
-                  <div className="text-[11px] text-muted-text">{uiText('auto.components.390')}</div>
+                  <div className="text-labelToken text-muted-text">{uiText('auto.components.390')}</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20">
                   <div className="font-medium text-rose-400 mb-1 text-xs">{uiText('auto.components.391')}</div>
-                  <div className="text-[11px] text-muted-text">{uiText('auto.components.392')}</div>
+                  <div className="text-labelToken text-muted-text">{uiText('auto.components.392')}</div>
                 </div>
               </div>
             </section>
@@ -88,7 +88,7 @@ export const PredictionGuidePanel: React.FC = () => {
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" />
                 {uiText('auto.components.393')}
               </h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px] text-muted-text">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-labelToken text-muted-text">
                 <div>
                   <span className="font-semibold text-foreground">{uiText('auto.components.394')}</span>
                   {uiText('auto.components.395')}
@@ -97,7 +97,7 @@ export const PredictionGuidePanel: React.FC = () => {
                   <span className="font-semibold text-foreground">{uiText('auto.components.396')}</span>
                   {uiText('auto.components.397')}
                 </div>
-                <div className="md:col-span-2 pt-1 border-t border-border/40 text-[10px]">
+                <div className="md:col-span-2 pt-1 border-t border-border/40 text-caption">
                   <span className="font-semibold text-primary">{uiText('auto.components.398')}</span>
                   {uiText('auto.components.399')}
                 </div>

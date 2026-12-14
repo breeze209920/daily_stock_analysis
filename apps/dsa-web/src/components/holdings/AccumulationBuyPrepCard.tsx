@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { AlertTriangle, ShieldCheck, TrendingUp } from 'lucide-react';
 
 import { Modal } from '../common/Modal';
@@ -105,7 +105,7 @@ export function AccumulationBuyPrepCard({
       width={600}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-muted-text">
+          <span className="text-labelToken text-muted-text">
             {blocked ? plan.unavailableReason : '价格在预案区间内；下单仍以模拟盘校验为准'}
           </span>
           <div className="flex gap-2">
@@ -136,13 +136,13 @@ export function AccumulationBuyPrepCard({
             { label: '目标参考', value: fmt(plan.targetPrice), tone: 'text-danger' },
           ].map((cell) => (
             <div key={cell.label} className="rounded-lg border border-border/50 bg-background/40 px-2 py-1.5">
-              <div className="text-[10px] text-muted-text">{cell.label}</div>
+              <div className="text-caption text-muted-text">{cell.label}</div>
               <div className={cn('font-mono text-sm font-bold', cell.tone)}>{cell.value}</div>
             </div>
           ))}
         </div>
 
-        <div className="rounded-lg border border-border/50 bg-background/30 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-text">
+        <div className="rounded-lg border border-border/50 bg-background/30 px-2.5 py-1.5 text-labelToken leading-relaxed text-muted-text">
           <div className="font-semibold text-foreground/90">为什么是这个价位</div>
           <ul className="mt-0.5 list-disc pl-4">
             {plan.reasons.map((r) => <li key={r}>{r}</li>)}
@@ -150,7 +150,7 @@ export function AccumulationBuyPrepCard({
         </div>
 
         {riskText.length > 0 && (
-          <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-400">
+          <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-labelToken leading-snug text-amber-400">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{riskText.join('；')}</span>
           </div>
@@ -185,7 +185,7 @@ export function AccumulationBuyPrepCard({
         {advice ? (
           <div
             className={cn(
-              'rounded-lg border px-2.5 py-2 text-[11px] leading-5',
+              'rounded-lg border px-2.5 py-2 text-labelToken leading-5',
               advice.ok
                 ? 'border-cyan/30 bg-cyan/5 text-secondary-text'
                 : 'border-danger/30 bg-danger/10 text-danger',
@@ -198,9 +198,9 @@ export function AccumulationBuyPrepCard({
             {advice.ok ? '预览通过：确认后将按以上参数提交模拟委托。' : null}
           </div>
         ) : null}
-        {error ? <div className="text-[11px] text-danger">{error}</div> : null}
+        {error ? <div className="text-labelToken text-danger">{error}</div> : null}
 
-        <div className="flex items-start gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 text-[10px] leading-snug text-muted-text">
+        <div className="flex items-start gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 text-caption leading-snug text-muted-text">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
           <span>{plan.disclaimer}</span>
         </div>

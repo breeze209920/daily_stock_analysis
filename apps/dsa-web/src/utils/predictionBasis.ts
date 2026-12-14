@@ -11,9 +11,6 @@ import type { JiayiPrediction } from '../api/jiayiScore';
  * 个股没有任何预测四价时由调用方回落到实时行情（降级），保证统计不会凭空清零。
  */
 
-/** 预测口径做T的最小振幅：低于 1% 上下空间不足，与盘中做T信号的空间门槛一致 */
-export const MIN_PREDICTED_T0_AMPLITUDE_PCT = 1.0;
-
 /** 预测四价是否完整可用；新股统计先验（degraded）不参与信号判定 */
 export function isUsablePrediction(prediction?: JiayiPrediction | null): prediction is JiayiPrediction {
   if (!prediction || prediction.degraded) return false;
@@ -58,17 +55,4 @@ export function buildPredictionQuote(
   };
 }
 
-/** 预测日内振幅（%）=（预测最高 - 预测最低）/ 预测昨收 */
-export function predictedT0AmplitudePct(
-  prediction?: JiayiPrediction | null,
-): number | null {
-  if (!isUsablePrediction(prediction)) return null;
-  const prevClose = prediction.prevClose as number;
-  return ((prediction.high as number) - (prediction.low as number)) / prevClose * 100;
-}
 
-/** 预测四价是否给出足够的做T空间（振幅达标即存在低吸高抛窗口） */
-export function hasPredictedT0Room(prediction?: JiayiPrediction | null): boolean {
-  const amplitudePct = predictedT0AmplitudePct(prediction);
-  return amplitudePct != null && amplitudePct >= MIN_PREDICTED_T0_AMPLITUDE_PCT;
-}

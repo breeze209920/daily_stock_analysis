@@ -12,7 +12,7 @@
  */
 
 import apiClient from './index';
-import { toCamelCase } from './utils';
+import { unwrapEnvelope } from './utils';
 
 export type AgentStatus = 'ok' | 'insufficient' | 'skipped' | 'error' | 'timeout' | 'tripped';
 export type AgentBias = 'bullish' | 'bearish' | 'neutral';
@@ -126,21 +126,7 @@ export interface MonitorAgentDebug {
   registry: MonitorAgentDescriptor[];
 }
 
-interface Envelope<T> {
-  success?: boolean;
-  data?: T;
-  detail?: string | { message?: string };
-}
 
-function unwrap<T>(payload: unknown): T {
-  const parsed = toCamelCase<Envelope<T>>(payload);
-  if (!parsed || parsed.data === undefined) {
-    const detail = parsed?.detail;
-    const message = typeof detail === 'string' ? detail : detail?.message;
-    throw new Error(message || '接口返回缺少 data 字段');
-  }
-  return parsed.data;
-}
 
 export const monitorAgentsApi = {
   async getAgents(): Promise<MonitorAgentCatalog> {
@@ -148,7 +134,7 @@ export const monitorAgentsApi = {
       '/api/v1/monitor-agents/agents',
       { silent: true },
     );
-    return unwrap<MonitorAgentCatalog>(response.data);
+    return unwrapEnvelope<MonitorAgentCatalog>(response.data);
   },
 
   async toggle(key: string, enabled: boolean): Promise<{ key: string; enabled: boolean }> {
@@ -157,7 +143,7 @@ export const monitorAgentsApi = {
       { enabled },
       { silent: true },
     );
-    return unwrap<{ key: string; enabled: boolean }>(response.data);
+    return unwrapEnvelope<{ key: string; enabled: boolean }>(response.data);
   },
 
   async run(code: string, refresh = false): Promise<MonitorAgentRun> {
@@ -165,7 +151,7 @@ export const monitorAgentsApi = {
       `/api/v1/monitor-agents/run/${encodeURIComponent(code)}`,
       { params: refresh ? { refresh: true } : undefined, silent: true },
     );
-    return unwrap<MonitorAgentRun>(response.data);
+    return unwrapEnvelope<MonitorAgentRun>(response.data);
   },
 
   async runSingle(key: string, code: string, refresh = false): Promise<MonitorAgentDebug> {
@@ -173,6 +159,6 @@ export const monitorAgentsApi = {
       `/api/v1/monitor-agents/agents/${encodeURIComponent(key)}/run/${encodeURIComponent(code)}`,
       { params: refresh ? { refresh: true } : undefined, silent: true },
     );
-    return unwrap<MonitorAgentDebug>(response.data);
+    return unwrapEnvelope<MonitorAgentDebug>(response.data);
   },
 };

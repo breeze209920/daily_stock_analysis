@@ -97,18 +97,18 @@ export const KronosSecondDayProjection: React.FC<KronosSecondDayProjectionProps>
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-sm font-extrabold text-foreground">{uiText('auto.components.279')}</span>
-        <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-400">
+        <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-caption font-bold text-indigo-400">
           {uiText('auto.components.280')}
         </span>
         <span
           data-testid="second-day-not-then"
-          className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-500"
+          className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-caption font-bold text-amber-500"
         >
           {uiText('auto.components.281')}
         </span>
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-text">
         <span>
           {uiText('auto.components.282')} <span className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 font-mono font-semibold text-foreground">“{targetLabel}”</span>
         </span>
@@ -126,12 +126,12 @@ export const KronosSecondDayProjection: React.FC<KronosSecondDayProjectionProps>
           const negative = pct.startsWith('-');
           return (
             <div key={field.key} className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5">
-              <div className="text-[9px] font-bold tracking-wider text-muted-text">{field.label}</div>
+              <div className="text-microToken font-bold tracking-wider text-muted-text">{field.label}</div>
               <div className="mt-0.5 font-mono text-base font-extrabold tabular-nums text-foreground">
                 {priceText(value)}
               </div>
               <div
-                className={`mt-0.5 inline-flex items-center gap-0.5 font-mono text-[10px] font-bold ${
+                className={`mt-0.5 inline-flex items-center gap-0.5 font-mono text-caption font-bold ${
                   positive ? 'text-danger' : negative ? 'text-success' : 'text-muted-text'
                 }`}
               >
@@ -144,11 +144,11 @@ export const KronosSecondDayProjection: React.FC<KronosSecondDayProjectionProps>
         })}
       </div>
 
-      <div className="mt-1 text-[9px] text-muted-text">
+      <div className="mt-1 text-microToken text-muted-text">
         {uiText('auto.components.285')}
       </div>
 
-      <div className="mt-2 flex items-start gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-2 py-1.5 text-[10px] leading-snug text-muted-text">
+      <div className="mt-2 flex items-start gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-2 py-1.5 text-caption leading-snug text-muted-text">
         <Info className="mt-px h-3 w-3 shrink-0 text-amber-500" />
         <span>
           {uiText('auto.components.286')}{generatedText}{phase ? `（${phase}）` : ''}{uiText('auto.components.287')}

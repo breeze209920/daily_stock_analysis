@@ -151,7 +151,7 @@ def build_readiness(
     except Exception:  # noqa: BLE001
         calendar = []
 
-    for key, c in cohorts.items():
+    for _key, c in cohorts.items():
         worst = max(c["pending_days"]) if c["pending_days"] else 0
         c["pending_days"] = None  # 明细不重复输出
         c["worst_missing_days"] = worst

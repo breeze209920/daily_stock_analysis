@@ -78,6 +78,15 @@ export default {
           dim: 'hsl(var(--destructive) / 0.8)',
           glow: 'hsl(var(--destructive) / 0.3)',
         },
+        /* 持仓个股卡专用浅色调：表面层级 + 柔和涨跌色（涨红跌绿，不改全局语义色） */
+        holding: {
+          surface: 'hsl(var(--holding-surface))',
+          'surface-hover': 'hsl(var(--holding-surface-hover))',
+          inset: 'hsl(var(--holding-inset))',
+          tile: 'hsl(var(--holding-tile))',
+          up: 'hsl(var(--holding-up))',
+          down: 'hsl(var(--holding-down))',
+        },
         /* base 颜色令牌已迁移到 backgroundColor：若保留在此会生成 .text-base 颜色工具，
            与 Tailwind 内置字号工具 text-base 撞名（响应式变体下会把文字染成背景色导致不可见） */
         elevated: 'hsl(var(--elevated))',
@@ -144,12 +153,11 @@ export default {
         tokenFull: 'var(--radius-full)',
       },
       fontSize: {
-        /* 全站提档（与 index.css 顶部 GLOBAL FONT SCALE 一致）：
-           默认档 xs 12→13px、sm 14→15px；裸档 xxs 10→12px、label 11→13px。 */
-        xxs: '12px',
-        label: '13px',
-        xs: '13px',
-        sm: '15px',
+        /* 字号别名统一引用 index.css 的 DESIGN TOKEN FOUNDATION 唯一真源。 */
+        xxs: 'var(--font-size-nano)',
+        label: 'var(--font-size-label)',
+        xs: 'var(--font-size-xs)',
+        sm: 'var(--font-size-sm)',
         /* === Design Token Foundation 字号别名 === */
         caption: 'var(--font-size-caption)',
         labelToken: 'var(--font-size-label)',
@@ -160,6 +168,13 @@ export default {
         xlToken: 'var(--font-size-xl)',
         '2xlToken': 'var(--font-size-2xl)',
         '3xlToken': 'var(--font-size-3xl)',
+        'nanoToken': 'var(--font-size-nano)',
+        'nanoHalfToken': 'var(--font-size-nano-half)',
+        'microToken': 'var(--font-size-micro)',
+        'microHalfToken': 'var(--font-size-micro-half)',
+        'captionHalfToken': 'var(--font-size-caption-half)',
+        'xlPlusToken': 'var(--font-size-xl-plus)',
+        '4xlToken': 'var(--font-size-4xl)',
       },
       spacing: {
         18: '4.5rem',

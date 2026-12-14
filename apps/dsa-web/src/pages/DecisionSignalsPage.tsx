@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, BarChart3, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { decisionSignalsApi } from '../api/decisionSignals';
 import { formatPercent } from '../utils/format';
+import { DECISION_SIGNAL_STATUS_LABEL_KEYS } from '../utils/decisionSignalLabels';
 import { getParsedApiError, type ParsedApiError } from '../api/error';
 import {
   ApiErrorAlert,
@@ -92,13 +93,6 @@ const STATUS_OPTIONS: DecisionSignalStatus[] = ['active', 'expired', 'invalidate
 const STATUS_ACTIONS: Array<PendingStatusChange['status']> = ['closed', 'invalidated', 'archived'];
 const REASSESS_PROFILES: DecisionProfile[] = ['conservative', 'balanced', 'aggressive'];
 
-const STATUS_LABEL_KEYS: Record<DecisionSignalStatus, UiTextKey> = {
-  active: 'decisionSignals.active',
-  expired: 'decisionSignals.expired',
-  invalidated: 'decisionSignals.invalidated',
-  closed: 'decisionSignals.closed',
-  archived: 'decisionSignals.archived',
-};
 
 const STATUS_ACTION_LABEL_KEYS: Record<PendingStatusChange['status'], UiTextKey> = {
   closed: 'decisionSignals.close',
@@ -803,7 +797,7 @@ const DecisionSignalsPage: React.FC = () => {
               aria-label={t('decisionSignals.status')}
             >
               <option value="">{t('decisionSignals.allStatuses')}</option>
-              {STATUS_OPTIONS.map((status) => <option key={status} value={status}>{t(STATUS_LABEL_KEYS[status])}</option>)}
+              {STATUS_OPTIONS.map((status) => <option key={status} value={status}>{t(DECISION_SIGNAL_STATUS_LABEL_KEYS[status])}</option>)}
             </select>
             <button type="submit" className="btn-primary inline-flex h-11 items-center justify-center gap-2">
               <Search className="h-4 w-4" />

@@ -258,7 +258,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
                   <Icon className="h-3.5 w-3.5" />
                   <span className="min-w-0">
                     <span className="block text-xs font-medium">{option.label}</span>
-                    <span className="block truncate text-[10px] text-muted-text">
+                    <span className="block truncate text-caption text-muted-text">
                       {option.description}
                     </span>
                   </span>
@@ -266,7 +266,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
               );
             })}
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-text">
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-caption text-muted-text">
             <span>{uiText('auto.components.2106')}{permission === 'granted' ? uiText('auto.components.2107') : permission === 'denied' ? uiText('auto.components.2108') : permission === 'unsupported' ? uiText('auto.components.2109') : uiText('auto.components.2110')}</span>
             {permission === 'default' || permission === 'denied' ? (
               <Button size="xsm" variant="outline" onClick={() => void requestDesktopPermission()}>
@@ -295,7 +295,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
                   }`}
                 >
                   <span className="truncate">{item.name || item.code}</span>
-                  <span className="font-mono text-[10px] text-muted-text">{item.code}</span>
+                  <span className="font-mono text-caption text-muted-text">{item.code}</span>
                 </button>
               ))}
             </div>
@@ -308,7 +308,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
                       {selectedItem.name || selectedItem.code}
                       <span className="ml-2 font-mono text-xs text-muted-text">{selectedItem.code}</span>
                     </div>
-                    <p className="mt-0.5 text-[10px] text-muted-text">
+                    <p className="mt-0.5 text-caption text-muted-text">
                       {uiText('auto.components.1849')} {selectedItem.buyPrice == null ? uiText('auto.components.2113') : selectedItem.buyPrice.toFixed(2)}
                       {selectedItem.buyPriceSource === 'position' ? ' ' + uiText('auto.components.2114') : selectedItem.buyPriceSource === 'manual' ? ' ' + uiText('auto.components.2115') : ''}
                     </p>
@@ -329,7 +329,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
                       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
                         {group.fields.map((field) => (
                           <label key={field.key} className="min-w-0">
-                            <span className="mb-1 block text-[10px] text-muted-text">{field.label}</span>
+                            <span className="mb-1 block text-caption text-muted-text">{field.label}</span>
                             <span className="relative block">
                               <input
                                 type="number"
@@ -341,7 +341,7 @@ export const MultiStockMonitorSettings: React.FC<MultiStockMonitorSettingsProps>
                                 className="h-8 w-full rounded-md border border-border/60 bg-background/65 px-2 pr-7 font-mono text-xs text-foreground outline-none transition-colors focus:border-cyan/50"
                                 data-testid={`monitor-alert-${field.key}-${selectedCode}`}
                               />
-                              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-text">
+                              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-caption text-muted-text">
                                 {field.suffix}
                               </span>
                             </span>

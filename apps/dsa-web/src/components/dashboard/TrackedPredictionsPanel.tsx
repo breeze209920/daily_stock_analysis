@@ -295,7 +295,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
                         <div className="flex items-center gap-1.5">
                           <span className="font-bold text-foreground">{p.name}</span>
                           {p.screening_tag ? (
-                            <span className="rounded bg-amber-500/10 px-1 py-0.5 text-[9px] font-semibold text-amber-400 ring-1 ring-amber-500/25">
+                            <span className="rounded bg-amber-500/10 px-1 py-0.5 text-microToken font-semibold text-amber-400 ring-1 ring-amber-500/25">
                               {p.screening_tag}
                             </span>
                           ) : null}
@@ -312,7 +312,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
                         </div>
                         {p.payload?.horizon_forecasts?.['3d'] ? (
                           <div
-                            className="mt-1 text-[9px] text-muted-text"
+                            className="mt-1 text-microToken text-muted-text"
                             data-testid={`tracked-horizon-${p.id}`}
                           >
                             {uiText('auto.components.1368')} <span className="font-mono">{Number(p.payload.horizon_forecasts['3d'].pred_close).toFixed(2)}</span>
@@ -340,7 +340,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
                             <div className={`text-xs font-semibold ${isRise ? 'text-red-500' : isFall ? 'text-green-500' : 'text-muted-text'}`}>
                               {isRise ? `+${changePct}%` : isFall ? `${changePct}%` : '0.00%'}
                             </div>
-                            <span className="text-[9px] text-muted-text/70 select-none">
+                            <span className="text-microToken text-muted-text/70 select-none">
                               {isVerified ? uiText('auto.components.1373') : uiText('auto.components.1374')}
                             </span>
                           </div>
@@ -379,19 +379,19 @@ export const TrackedPredictionsPanel: React.FC = () => {
                           
                           {/* 后期对账结果展示 */}
                           {p.secondary_status === 'tradable' && (
-                            <span className="inline-flex items-center w-fit text-[10px] text-amber-500 font-medium px-1.5 py-0.5 rounded bg-amber-500/10">
+                            <span className="inline-flex items-center w-fit text-caption text-amber-500 font-medium px-1.5 py-0.5 rounded bg-amber-500/10">
                               {uiText('auto.components.1379')}
                             </span>
                           )}
                           {p.secondary_status === 'abandon' && (
                             <div className="flex items-center gap-1 mt-0.5">
-                              <span className="inline-flex items-center w-fit text-[10px] text-muted-text/80 line-through decoration-muted-text/50">
+                              <span className="inline-flex items-center w-fit text-caption text-muted-text/80 line-through decoration-muted-text/50">
                                 {uiText('auto.components.1380')}
                               </span>
                               {!isVerifying && p.hit_status !== 'pending' && (
                                 <button
                                   onClick={() => handleVerifySingle(p.id)}
-                                  className="text-[10px] text-blue-400 hover:text-blue-300 underline underline-offset-2"
+                                  className="text-caption text-blue-400 hover:text-blue-300 underline underline-offset-2"
                                 >
                                   {uiText('auto.components.1381')}
                                 </button>
@@ -401,7 +401,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
                           {p.secondary_status == null && p.hit_status !== 'pending' && p.hit_status != null && (
                             <button
                                onClick={() => handleVerifySingle(p.id)}
-                               className="text-[10px] text-blue-400 hover:text-blue-300 underline underline-offset-2"
+                               className="text-caption text-blue-400 hover:text-blue-300 underline underline-offset-2"
                             >
                               {uiText('auto.components.1382')}
                             </button>

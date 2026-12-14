@@ -123,14 +123,14 @@ export const DebugConsole: React.FC = () => {
           boxShadow: '0 0 20px rgba(0,0,0,0.8)',
           fontFamily: 'monospace'
         }}>
-          <div style={{ padding: '10px', borderBottom: '1px solid #444', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ padding: '12px', borderBottom: '1px solid #444', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <strong>Debug Console</strong>
             <div>
-              <button onClick={() => setLogs([])} style={{ marginRight: '10px', padding: '4px 8px', background: '#444', color: 'white', border: 'none', borderRadius: '4px' }}>Clear</button>
+              <button onClick={() => setLogs([])} style={{ marginRight: '12px', padding: '4px 8px', background: '#444', color: 'white', border: 'none', borderRadius: '4px' }}>Clear</button>
               <button onClick={() => setIsOpen(false)} style={{ padding: '4px 8px', background: '#d9534f', color: 'white', border: 'none', borderRadius: '4px' }}>Close</button>
             </div>
           </div>
-          <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: '10px' }}>
+          <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: '12px' }}>
             {logs.map((log, i) => (
               <div key={`${log.timestamp}-${i}`} style={{
                 marginBottom: '8px', 
@@ -140,7 +140,7 @@ export const DebugConsole: React.FC = () => {
                 wordBreak: 'break-all',
                 whiteSpace: 'pre-wrap'
               }}>
-                <span style={{ color: '#888', marginRight: '8px', fontSize: '10px' }}>[{log.timestamp}]</span>
+                <span style={{ color: '#888', marginRight: '8px', fontSize: 'var(--font-size-nano)' }}>[{log.timestamp}]</span>
                 {log.message}
               </div>
             ))}

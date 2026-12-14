@@ -117,7 +117,7 @@ export function StopLossTakeProfitDialog({
       }
     >
       <div className="space-y-3 text-xs text-secondary-text">
-        <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-[11px]">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-labelToken">
           <span>
             {uiText('auto.components.25')} <span className="font-mono text-foreground">{fmtPrice(holding.price)}</span>
           </span>
@@ -133,7 +133,7 @@ export function StopLossTakeProfitDialog({
         </div>
 
         <div>
-          <label htmlFor="holding-stop-price" className="mb-1 block text-[11px] font-medium text-foreground">
+          <label htmlFor="holding-stop-price" className="mb-1 block text-labelToken font-medium text-foreground">
             {uiText('auto.components.2720')}
           </label>
           <input
@@ -155,7 +155,7 @@ export function StopLossTakeProfitDialog({
                 key={ratio}
                 type="button"
                 onClick={() => setStopInput(ratioPrice(basis, ratio))}
-                className="h-7 rounded-md border border-border/50 bg-background/30 px-2 text-[10px] text-secondary-text hover:border-primary/30 hover:text-foreground"
+                className="h-7 rounded-md border border-border/50 bg-background/30 px-2 text-caption text-secondary-text hover:border-primary/30 hover:text-foreground"
               >
                 {uiText('auto.components.706')} {(ratio * 100).toFixed(0)}%
               </button>
@@ -164,7 +164,7 @@ export function StopLossTakeProfitDialog({
         </div>
 
         <div>
-          <label htmlFor="holding-take-price" className="mb-1 block text-[11px] font-medium text-foreground">
+          <label htmlFor="holding-take-price" className="mb-1 block text-labelToken font-medium text-foreground">
             {uiText('auto.components.2722')}
           </label>
           <input
@@ -186,7 +186,7 @@ export function StopLossTakeProfitDialog({
                 key={ratio}
                 type="button"
                 onClick={() => setTakeInput(ratioPrice(basis, ratio))}
-                className="h-7 rounded-md border border-border/50 bg-background/30 px-2 text-[10px] text-secondary-text hover:border-primary/30 hover:text-foreground"
+                className="h-7 rounded-md border border-border/50 bg-background/30 px-2 text-caption text-secondary-text hover:border-primary/30 hover:text-foreground"
               >
                 {uiText('auto.components.2724')}{(ratio * 100).toFixed(0)}%
               </button>
@@ -194,16 +194,16 @@ export function StopLossTakeProfitDialog({
           </div>
         </div>
 
-        <div className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-2 text-[11px] text-warning">
+        <div className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-2 text-labelToken text-warning">
           {uiText('auto.components.2725')}
         </div>
         {stopInvalid ? (
-          <div className="text-[11px] text-danger">{uiText('auto.components.2726')}</div>
+          <div className="text-labelToken text-danger">{uiText('auto.components.2726')}</div>
         ) : null}
         {takeInvalid ? (
-          <div className="text-[11px] text-danger">{uiText('auto.components.2727')}</div>
+          <div className="text-labelToken text-danger">{uiText('auto.components.2727')}</div>
         ) : null}
-        {error ? <div className="text-[11px] text-danger">{error}</div> : null}
+        {error ? <div className="text-labelToken text-danger">{error}</div> : null}
       </div>
     </Modal>
   );

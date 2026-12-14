@@ -113,7 +113,7 @@ const MonitorMatrixRow = React.memo(function MonitorMatrixRow({
           onOpen();
         }
       }}
-      className={`grid min-w-0 cursor-pointer items-center border-b border-border/25 px-2 text-[11px] transition-colors hover:bg-cyan/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan/50 ${
+      className={`grid min-w-0 cursor-pointer items-center border-b border-border/25 px-2 text-labelToken transition-colors hover:bg-cyan/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan/50 ${
         abnormal
           ? 'bg-warning/[0.08]'
           : active
@@ -132,9 +132,9 @@ const MonitorMatrixRow = React.memo(function MonitorMatrixRow({
           aria-hidden="true"
         />
         <span className="min-w-0 truncate font-semibold text-foreground">{item.name || item.code}</span>
-        <span className="shrink-0 font-mono text-[9px] text-muted-text">{item.code}</span>
+        <span className="shrink-0 font-mono text-microToken text-muted-text">{item.code}</span>
         {item.customGroup ? (
-          <span className="max-w-14 shrink-0 truncate rounded border border-border/40 px-1 text-[8px] text-muted-text">
+          <span className="max-w-14 shrink-0 truncate rounded border border-border/40 px-1 text-nanoToken text-muted-text">
             {item.customGroup}
           </span>
         ) : null}
@@ -179,7 +179,7 @@ const MonitorMatrixRow = React.memo(function MonitorMatrixRow({
         >
           {accumulation ? (
             <span
-              className={`max-w-full truncate rounded border px-1 py-0.5 text-[9px] ${accumulationToneClass[accumulation.tone]}`}
+              className={`max-w-full truncate rounded border px-1 py-0.5 text-microToken ${accumulationToneClass[accumulation.tone]}`}
               data-testid={`monitor-matrix-accum-${item.code}`}
               data-accum-status={accumulation.status}
             >
@@ -247,7 +247,7 @@ function MonitorQuickMenu({
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
-        <div className="grid grid-cols-2 gap-1 p-2 text-[10px]">
+        <div className="grid grid-cols-2 gap-1 p-2 text-caption">
           <button type="button" onClick={onOpenConsole} className="flex items-center gap-1.5 rounded px-2 py-2 text-left hover:bg-hover">
             <BarChart3 className="h-3.5 w-3.5 text-cyan" /> {uiText('auto.components.2063')}
           </button>
@@ -263,7 +263,7 @@ function MonitorQuickMenu({
           </button>
         </div>
         <div className="border-t border-border/50 p-2">
-          <label className="block text-[9px] text-muted-text" htmlFor={`monitor-group-${state.item.code}`}>
+          <label className="block text-microToken text-muted-text" htmlFor={`monitor-group-${state.item.code}`}>
             {uiText('auto.components.2068')}
           </label>
           <div className="mt-1 flex gap-1">
@@ -274,7 +274,7 @@ function MonitorQuickMenu({
               maxLength={20}
               onChange={(event) => setGroupDraft(event.target.value)}
               placeholder={uiText('auto.components.2069')}
-              className="h-7 min-w-0 flex-1 rounded border border-border/60 bg-background px-2 text-[10px] text-foreground outline-none focus:border-cyan/50"
+              className="h-7 min-w-0 flex-1 rounded border border-border/60 bg-background px-2 text-caption text-foreground outline-none focus:border-cyan/50"
             />
             <datalist id="monitor-group-options">
               {groups.map((group) => <option key={group} value={group} />)}
@@ -285,7 +285,7 @@ function MonitorQuickMenu({
                 onSetGroup(groupDraft);
                 onClose();
               }}
-              className="rounded bg-cyan/10 px-2 text-[10px] font-semibold text-cyan hover:bg-cyan/20"
+              className="rounded bg-cyan/10 px-2 text-caption font-semibold text-cyan hover:bg-cyan/20"
             >
               {uiText('auto.components.1862')}
             </button>
@@ -294,7 +294,7 @@ function MonitorQuickMenu({
         <button
           type="button"
           onClick={onRemove}
-          className="flex w-full items-center gap-1.5 border-t border-border/50 px-3 py-2 text-left text-[10px] text-danger hover:bg-danger/10"
+          className="flex w-full items-center gap-1.5 border-t border-border/50 px-3 py-2 text-left text-caption text-danger hover:bg-danger/10"
         >
           <Trash2 className="h-3.5 w-3.5" /> {uiText('auto.components.2070')}
         </button>
@@ -348,7 +348,7 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
         >
           <div
             role="row"
-            className="sticky top-0 z-20 grid items-center border-b border-border/55 bg-surface/95 px-2 py-1.5 text-[9px] font-semibold uppercase tracking-wide text-muted-text backdrop-blur"
+            className="sticky top-0 z-20 grid items-center border-b border-border/55 bg-surface/95 px-2 py-1.5 text-microToken font-semibold uppercase tracking-wide text-muted-text backdrop-blur"
             style={{ gridTemplateColumns }}
           >
             <span className="sticky left-0 z-[1] bg-surface/95">{uiText('auto.components.336')}</span>
@@ -362,7 +362,7 @@ export const MultiStockMarketBoard: React.FC<MultiStockMarketBoardProps> = ({
             {groups.map((group) => (
               <div key={group.key} role="rowgroup">
                 {groupMode !== 'none' ? (
-                  <div className="sticky top-[31px] z-10 flex items-center justify-between border-b border-border/35 bg-background/95 px-2 py-1 text-[9px] font-semibold text-secondary-text backdrop-blur">
+                  <div className="sticky top-[31px] z-10 flex items-center justify-between border-b border-border/35 bg-background/95 px-2 py-1 text-microToken font-semibold text-secondary-text backdrop-blur">
                     <span>{group.label}</span>
                     <span className="font-mono text-muted-text">{group.items.length}</span>
                   </div>

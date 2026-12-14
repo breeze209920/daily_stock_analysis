@@ -17,9 +17,6 @@ export function setTranslateLanguage(language: UiLanguage): void {
   currentLanguage = language;
 }
 
-export function getTranslateLanguage(): UiLanguage {
-  return currentLanguage;
-}
 
 /** 优先级：服务端覆盖值 → 当前语言默认值 → 中文覆盖值 → 中文默认值，任何一层缺失都有兜底。 */
 export function uiText(key: UiTextKey, params?: UiTextParams): string {

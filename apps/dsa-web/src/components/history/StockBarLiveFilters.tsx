@@ -33,7 +33,7 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
 }) => {
   return (
     <div className={bare ? 'flex flex-col gap-2' : 'flex flex-col gap-2 rounded-lg border border-primary/15 bg-primary/[0.04] p-2'}>
-      <div className="flex flex-wrap items-center gap-3 text-[10px] leading-none">
+      <div className="flex flex-wrap items-center gap-3 text-caption leading-none">
         <span
           className="flex items-center gap-1 font-bold text-primary/90"
           data-tooltip="按下一交易日预测 OHLC 判定买入时机 / 做T机会 / 触及止损；无可用预测四价的个股回落到实时行情"
@@ -87,7 +87,7 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
               {(activeSignal === 'buy' && liveWatchSummary.buyItems.length === 0) || 
                (activeSignal === 't0' && liveWatchSummary.t0Items.length === 0) || 
                (activeSignal === 'stop' && liveWatchSummary.stopItems.length === 0) ? (
-                <div className="text-center text-[10px] text-muted-text py-2 bg-background/40 rounded-lg">{uiText('auto.components.1541')}</div>
+                <div className="text-center text-caption text-muted-text py-2 bg-background/40 rounded-lg">{uiText('auto.components.1541')}</div>
               ) : null}
             </div>
           </motion.div>

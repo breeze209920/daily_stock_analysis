@@ -147,14 +147,9 @@ export function getTradeBridge(channel: string): TradeBridge {
   return registry.get(channel) ?? new TonghuashunBridge();
 }
 
-/** 列出已注册通道（用于设置页/调试展示）。 */
-export function listTradeBridges(): TradeBridgeCapabilities[] {
-  return Array.from(registry.values()).map((bridge) => bridge.capabilities);
-}
 
 // 预注册同花顺占位通道，便于 UI 提前展示「预留未接入」状态。
 registerTradeBridge(new TonghuashunBridge());
 
 /** 预留通道标识常量，避免调用方硬编码字符串。 */
 export const TRADE_CHANNEL_TONGHUASHUN = 'tonghuashun';
-export const TRADE_CHANNEL_SIMULATED = 'simulated';

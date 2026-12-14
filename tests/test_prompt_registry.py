@@ -36,7 +36,6 @@ from src.services.prompt_registry import (
 )
 from src.storage import DatabaseManager, PromptOverride
 
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 

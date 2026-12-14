@@ -84,6 +84,10 @@ const holding: HoldingView = {
   stopState: 'normal',
   takeState: 'normal',
   alertState: 'normal',
+  portfolioBacked: true,
+  portfolioSymbol: null,
+  portfolioMarket: null,
+  pendingImport: false,
 };
 
 function makeOverview(): HoldingsOverview {
@@ -98,6 +102,9 @@ function makeOverview(): HoldingsOverview {
     error: null,
     summary: { count: 1, dayChangePct: 1.85, pnlPct: 10, alertCount: 0, marketValue: 5500 },
     realSummary: { count: 0, dayChangePct: null, pnlPct: null, alertCount: 0, marketValue: 0 },
+    realAccount: null,
+    realAccountId: null,
+    realAccountReady: false,
     refresh: vi.fn().mockResolvedValue(undefined),
     thresholds: new Map(),
     triggers: [],
@@ -127,6 +134,32 @@ const item = (over: Record<string, unknown> = {}) => ({
   predictedAt: '2026-10-16T20:31:00',
   ...over,
 });
+
+/** 一条可用的实时四价预测：供「左右并排 / 标尺常驻」用例复用 */
+function makeForecast(): import('../../../api/dashboard').OhlcForecast {
+  return {
+    schemaVersion: 1,
+    available: true,
+    code: '301041',
+    target: 'next_session',
+    asOf: '2026-12-12',
+    prevClose: 10.8,
+    open: 10.9,
+    high: 11.6,
+    low: 10.5,
+    close: 11.4,
+    changePct: 5.56,
+    rangePct: 10.18,
+    limitPct: 10,
+    band: { low: 10.2, high: 11.9 },
+    confidence: { level: '中', score: 0.72 },
+    method: 'kronos',
+    reasoning: { score: 72, action: null, weeklyTrend: 'up', scoreTiltPct: 0, actionTiltPct: 0, weeklyTiltPct: 0, totalTiltPct: 0 },
+    inputs: { atrPct: 3.2, momentumPct: 1.5, driftPct: 0, gapPct: 0, wickPct: 0 },
+    valid: true,
+    issues: [],
+  };
+}
 
 describe('FourPriceRankPanel 持仓联动', () => {
   beforeEach(() => {
@@ -193,7 +226,7 @@ describe('FourPriceRankPanel 持仓联动', () => {
     // 决策徽标直接嵌在持仓行内（不再有独立决策板块）
     expect(screen.getByTestId('holding-decision-badge-301041')).toBeInTheDocument();
     expect(screen.queryByTestId('four-price-holding-decisions')).not.toBeInTheDocument();
-    // 决策详情含执行位/止损/目标
+    // 明细常驻展开，执行位/止损/目标直接可见
     const detail = screen.getByTestId('four-price-decision-detail-301041');
     expect(within(detail).getByText(/执行：/)).toBeInTheDocument();
     expect(within(detail).getByText(/止损：/)).toBeInTheDocument();
@@ -242,6 +275,30 @@ describe('FourPriceRankPanel 持仓联动', () => {
     expect(onSelectStock).toHaveBeenCalledWith('301041', '甲');
   });
 
+  it('操作条上移到个股卡标题条：阈值与快捷动作与股票名同一行，底部操作整行已删除', async () => {
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const actions = screen.getByTestId('holding-row-actions-301041');
+    const stock = screen.getByTestId('holding-stock-301041');
+    const badge = screen.getByTestId('holding-decision-badge-301041');
+    const insight = screen.getByTestId('holding-insight-pair-301041');
+    const header = stock.parentElement;
+
+    // 股票名 / 操作条 / 决策徽标同属标题条，顺序固定；洞察卡不在标题条内
+    expect(actions.parentElement).toBe(header);
+    expect(badge.parentElement).toBe(header);
+    const children = Array.from(header?.children ?? []);
+    expect(children.indexOf(stock)).toBeLessThan(children.indexOf(actions));
+    expect(children.indexOf(actions)).toBeLessThan(children.indexOf(badge));
+    expect(header?.contains(insight)).toBe(false);
+
+    // 操作条内确有阈值与快捷按钮；洞察卡已是卡片最后一层（不再有底部操作行）
+    expect(actions.textContent).toContain('--');
+    expect(actions.querySelectorAll('button').length).toBeGreaterThan(0);
+    expect(insight.closest('li')?.lastElementChild).toBe(insight);
+  });
+
   it('持仓行嵌入实时 OHLC 四价预测：显示开高低收 / 置信度 / 成本现价标尺', async () => {
     ohlcByCodeRef.current = new Map([['301041', {
       schemaVersion: 1,
@@ -271,6 +328,10 @@ describe('FourPriceRankPanel 持仓联动', () => {
 
     const strip = screen.getByTestId('holding-ohlc-301041');
     expect(strip).toBeInTheDocument();
+    // 明细常驻：主结论在首行，置信 / 图例 / 停板同屏可见
+    expect(within(strip).getByText('较成本 +14.00%')).toBeInTheDocument();
+    expect(within(strip).getByText(/置信 中 72%/)).toBeInTheDocument();
+    expect(within(strip).getByText(/停板 10.20~11.90/)).toBeInTheDocument();
     // next_session 已汉化 + 开高低收四个数字都在（收=11.40）
     expect(within(strip).getByText(/预测 下一交易日/)).toBeInTheDocument();
     expect(within(strip).getAllByText('11.40').length).toBeGreaterThan(0);
@@ -297,7 +358,9 @@ describe('FourPriceRankPanel 持仓联动', () => {
     const row = screen.getByTestId('four-price-touch-600623');
     expect(row).toHaveAttribute('data-touch-level', 'high');
     expect(row.querySelector('.ohlc-touch-high')).not.toBeNull();
-    expect(screen.getByTestId('four-price-touch-badge-600623')).toHaveTextContent('触高H 8.47');
+    const badge = screen.getByTestId('four-price-touch-badge-600623');
+    expect(badge).toHaveTextContent('🔺');
+    expect(badge).toHaveAttribute('aria-label', '触高H 8.47');
     // 另一只票无行情 → 不闪
     expect(screen.getByTestId('four-price-touch-301041')).toHaveAttribute('data-touch-level', 'none');
   });
@@ -312,7 +375,9 @@ describe('FourPriceRankPanel 持仓联动', () => {
     const row = screen.getByTestId('four-price-touch-600623');
     expect(row).toHaveAttribute('data-touch-level', 'low');
     expect(row.querySelector('.ohlc-touch-low')).not.toBeNull();
-    expect(screen.getByTestId('four-price-touch-badge-600623')).toHaveTextContent('触低L 8.22');
+    const badge = screen.getByTestId('four-price-touch-badge-600623');
+    expect(badge).toHaveTextContent('🔻');
+    expect(badge).toHaveAttribute('aria-label', '触低L 8.22');
   });
 
   it('无实时行情 → 不闪；关闭提醒开关后即使现价到位也不闪', async () => {
@@ -345,6 +410,109 @@ describe('FourPriceRankPanel 持仓联动', () => {
     await screen.findByTestId('four-price-rank-gainers');
 
     expect(screen.getByTestId('four-price-touch-600623')).toHaveAttribute('data-touch-level', 'high');
+  });
+
+  it('越界价位：标尺补同色虚线，hover 虚线 chip 显示与预测区间的差值', async () => {
+    ohlcByCodeRef.current = new Map([['301041', makeForecast()]]);
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const strip = screen.getByTestId('holding-ohlc-301041');
+    const chip = screen.getByTestId('holding-out-chip-301041-cost');
+    // 成本 10.00 低于预测低 10.50 且低于坐标下界 → ◀ + 虚线 chip
+    expect(chip.textContent).toContain('◀成本10.00');
+    expect(strip.querySelector('.border-dashed')).not.toBeNull();
+
+    fireEvent.mouseEnter(chip.parentElement!);
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).toHaveTextContent('低于预测低 10.50，差 0.50（4.76%）');
+  });
+
+  it('左右并排：预测条带与判断面板同处一张卡，两栏不越界', async () => {
+    ohlcByCodeRef.current = new Map([['301041', makeForecast()]]);
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const pair = screen.getByTestId('holding-insight-pair-301041');
+    // 一张卡 = 一个 grid；宽屏两栏、窄屏退回单列
+    expect(pair.className).toContain('grid');
+    expect(pair.className).toContain('sm:grid-cols-');
+    expect(pair.className).toContain('minmax(0,1.3fr)');
+    expect(pair.className).toContain('overflow-hidden');
+    expect(pair.children.length).toBe(2);
+
+    // 两栏都 min-w-0；子组件不再各自带边框/背景（全卡只有一层外框）
+    expect(screen.getByTestId('holding-ohlc-slot-301041').className).toContain('min-w-0');
+    const detail = screen.getByTestId('four-price-decision-detail-301041');
+    expect(detail.className).toContain('min-w-0');
+    expect(screen.getByTestId('holding-ohlc-301041').className).not.toContain('border');
+    expect(detail.className).not.toContain('border');
+  });
+
+  it('判断面板不重复主行动作徽标，明细常驻且无展开开关', async () => {
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const badge = screen.getByTestId('holding-decision-badge-301041');
+    const detail = screen.getByTestId('four-price-decision-detail-301041');
+    // 旧版这里又渲染一次 actionLabel + headline，同一行出现三遍「持有不动」
+    expect(within(detail).queryByText(badge.textContent ?? '')).not.toBeInTheDocument();
+    expect(within(detail).getByText(/执行：/)).toBeInTheDocument();
+    expect(within(detail).queryByText('展开')).not.toBeInTheDocument();
+    expect(within(detail).queryByText('收起')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('holdings-detail-toggle')).not.toBeInTheDocument();
+  });
+
+  it('价格标尺与校验明细常驻，点击不再切换展开状态', async () => {
+    ohlcByCodeRef.current = new Map([['301041', makeForecast()]]);
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const slot = screen.getByTestId('holding-ohlc-slot-301041');
+    const strip = screen.getByTestId('holding-ohlc-301041');
+    const ruler = () => strip.querySelector('.relative.h-3');
+    expect(within(strip).getByText(/预测 下一交易日/)).toBeInTheDocument();
+    expect(within(strip).getByText(/停板 10.20~11.90/)).toBeInTheDocument();
+    expect(ruler()).not.toBeNull();
+    expect(slot.className).not.toContain('cursor-pointer');
+
+    fireEvent.click(slot);
+    expect(within(strip).getByText(/停板 10.20~11.90/)).toBeInTheDocument();
+    expect(within(strip).getByText(/预测 下一交易日/)).toBeInTheDocument();
+    expect(ruler()).not.toBeNull();
+  });
+
+  it('多只持仓明细全部常驻，无需任何展开开关', async () => {
+    const second: HoldingView = {
+      ...holding,
+      code: '600623',
+      symbol: '600623',
+      name: '华谊集团',
+      avgCost: 8.32,
+      price: 8.32,
+      prevClose: 8.27,
+    };
+    overviewRef.current = {
+      ...makeOverview(),
+      holdings: [holding, second],
+      byCode: new Map([[holding.code, holding], [second.code, second]]),
+      summary: { count: 2, dayChangePct: 1.85, pnlPct: 10, alertCount: 0, marketValue: 5500 },
+    };
+    const forecast = makeForecast();
+    ohlcByCodeRef.current = new Map([
+      ['301041', forecast],
+      ['600623', { ...forecast, code: '600623' }],
+    ]);
+
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const stripA = screen.getByTestId('holding-ohlc-301041');
+    const stripB = screen.getByTestId('holding-ohlc-600623');
+    const detailRow = /停板 10.20~11.90/;
+    expect(within(stripA).getByText(detailRow)).toBeInTheDocument();
+    expect(within(stripB).getByText(detailRow)).toBeInTheDocument();
+    expect(screen.queryByTestId('holdings-detail-toggle')).not.toBeInTheDocument();
   });
 
 });

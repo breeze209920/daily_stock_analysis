@@ -2,27 +2,7 @@
 @config "../tailwind.config.js";
 /* Tailwind v4 strategy: keep theme extensions in tailwind.config.js via @config until a dedicated @theme/@utility migration. */
 
-/* =========================================
-   0. GLOBAL FONT SCALE OVERRIDE（全站字号提档）
-   -----------------------------------------------------------------------
-   背景：全站字号实际由「1024 处裸 text-[Npx]」+「Tailwind 默认档 text-xs/sm」共同决定；
-        :root 的 --font-size-* 语义 token 仅 27 处引用，单独改它几乎无效。
-   策略：不改动 79 个组件文件里的裸值，改为在此集中提档——单一权威来源，回退只改这一段。
-        小字档（≤11px）+2px；中字档（12–16px）+1px；≥18px 保持不变。
-   注意：用 !important 保证覆盖稳定，不依赖 Tailwind 的 layer 顺序与产物生成顺序。
-   ========================================= */
-.text-\[8px\]     { font-size: 10px !important; }
-.text-\[8\.5px\]  { font-size: 10.5px !important; }
-.text-\[9px\]     { font-size: 11px !important; }
-.text-\[9\.5px\]  { font-size: 11.5px !important; }
-.text-\[10px\]    { font-size: 12px !important; }
-.text-\[10\.5px\] { font-size: 12.5px !important; }
-.text-\[11px\]    { font-size: 13px !important; }
-.text-\[12px\]    { font-size: 13px !important; }
-.text-\[13px\]    { font-size: 14px !important; }
-.text-\[14px\]    { font-size: 15px !important; }
-.text-\[15px\]    { font-size: 16px !important; }
-/* 22px / 26px / 30px 属大字号（统计卡大数字），保持不变 */
+/* 全站字号已收敛到 DESIGN TOKEN FOUNDATION 语义档位；旧的 GLOBAL FONT SCALE !important 覆盖层已移除。 */
 
 /* =========================================
    1. THEME VARIABLES (Base/Classic)
@@ -39,17 +19,24 @@
      ===================================================================== */
 
   /* ----- 1. TYPOGRAPHY TOKENS ----- */
-  /* 字号阶梯（仅允许以下 9 档，禁止任意 px）
-     2026-10 全站提档：小字档 +2px、中字档 +1px、≥18px 不变（与文首 GLOBAL FONT SCALE 一致）。 */
-  --font-size-caption: 12px;      /* 表格密排数字、徽章角标 → text-caption */
-  --font-size-label:    13px;     /* 次要标签、表头 → text-label */
-  --font-size-xs:        13px;     /* 默认小字、表格正文 */
-  --font-size-sm:        14px;     /* 卡片副文、按钮文字 */
-  --font-size-base:      15px;     /* 正文默认 */
-  --font-size-lg:         16px;     /* 卡片标题、强调正文 */
-  --font-size-xl:         17px;     /* 区块标题 */
+  /* 字号阶梯统一值：12 / 13 / 14 / 15 / 16 / 17 / 18 / 20 / 22px（禁止任意 px）
+     2026-12 可读性提档：小字档 +2px、中字档 +1px、≥18px 不变；碎档收敛为 9 档统一值。 */
+  --font-size-caption: 13px;      /* 表格密排数字、徽章角标 → text-caption（13px） */
+  --font-size-label:    14px;     /* 次要标签、表头 → text-label */
+  --font-size-xs:        14px;     /* 默认小字、表格正文 */
+  --font-size-sm:        15px;     /* 卡片副文、按钮文字 */
+  --font-size-base:      16px;     /* 正文默认 */
+  --font-size-lg:         17px;     /* 卡片标题、强调正文 */
+  --font-size-xl:         18px;     /* 区块标题 */
   --font-size-2xl:        18px;     /* 页面/面板 H3 */
   --font-size-3xl:        20px;     /* 页面 H2 */
+  --font-size-nano:        12px;    /* 统一最小可读档 12px（收敛原 8/8.5/9/9.5px 碎档） */
+  --font-size-nano-half:   12px;  /* 统一最小可读档 12px */
+  --font-size-micro:       12px;    /* 统一最小可读档 12px */
+  --font-size-micro-half:  12px;  /* 统一最小可读档 12px */
+  --font-size-caption-half: 13px; /* 统一 13px 密排档 */
+  --font-size-xl-plus:     20px;    /* 大号强调数值 */
+  --font-size-4xl:         22px;    /* 统计卡大数字 */
 
   /* 等宽字体栈（全站唯一 mono token，模板与页面样式统一引用） */
   --font-mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
@@ -121,6 +108,178 @@
   --semantic-up:    hsl(0 88% 62%);       /* 涨：红 */
   --semantic-down:  hsl(149 100% 42%);    /* 跌：绿 */
   --semantic-flat:  hsl(var(--muted-text));
+
+  /* ----- UNIFIED CHART / DATA-VIS PALETTE（统一色板，唯一真源） -----
+  /* 由审计自动登记：canvas / lightweight-charts / recharts 需显式色值，统一从本段取值。 */
+  --palette-amber-01: #eab308;
+  --palette-amber-02: #ffd700;
+  --palette-black-01: #05080f;
+  --palette-black-02: #1e1e1e;
+  --palette-blue-01: #039;
+  --palette-blue-02: #040810;
+  --palette-blue-03: #04101c;
+  --palette-blue-04: #050b14;
+  --palette-blue-05: #060c18;
+  --palette-blue-06: #070c14;
+  --palette-blue-07: #07101d;
+  --palette-blue-08: #080d15;
+  --palette-blue-09: #08101c;
+  --palette-blue-10: #0a0e17;
+  --palette-blue-11: #0a1220;
+  --palette-blue-12: #0b1119;
+  --palette-blue-13: #0d1626;
+  --palette-blue-14: #0f172a;
+  --palette-blue-15: #111827;
+  --palette-blue-16: #161b26;
+  --palette-blue-17: #1f2636;
+  --palette-blue-18: #2196f3;
+  --palette-blue-19: #234;
+  --palette-blue-20: #2563eb;
+  --palette-blue-21: #2a3344;
+  --palette-blue-22: #374151;
+  --palette-blue-23: #3b82f6;
+  --palette-blue-24: #3b82f620;
+  --palette-blue-25: #3b82f640;
+  --palette-blue-26: #44546b;
+  --palette-blue-27: #475569;
+  --palette-blue-28: #4a5568;
+  --palette-blue-29: #5647cf;
+  --palette-blue-30: #58b7f5;
+  --palette-blue-31: #60a5fa;
+  --palette-blue-32: #6366f1;
+  --palette-blue-33: #64748b;
+  --palette-blue-34: #6b7280;
+  --palette-blue-35: #7f8cff;
+  --palette-blue-36: #8a9099;
+  --palette-blue-37: #8b7cff;
+  --palette-blue-38: #8ca0ab;
+  --palette-blue-39: #94a3b8;
+  --palette-blue-40: #9ca3af;
+  --palette-blue-41: #b4c3d5;
+  --palette-blue-42: #c3d0e0;
+  --palette-blue-43: #c8d6e5;
+  --palette-blue-44: #c9cdd6;
+  --palette-blue-45: #cbd5e1;
+  --palette-blue-46: #cbd8e8;
+  --palette-blue-47: #d7dbe5;
+  --palette-blue-48: #dde7f3;
+  --palette-blue-49: #e2e8f0;
+  --palette-blue-50: #e4ecf6;
+  --palette-blue-51: #e6eef8;
+  --palette-blue-52: #eef4fa;
+  --palette-cyan-01: #00897b;
+  --palette-cyan-02: #00897b99;
+  --palette-cyan-03: #00b8d9;
+  --palette-cyan-04: #00d4ff;
+  --palette-cyan-05: #06b6d4;
+  --palette-cyan-06: #0891b2;
+  --palette-cyan-07: #0a7f9c;
+  --palette-cyan-08: #0ea5e9;
+  --palette-cyan-09: #14b8a6;
+  --palette-cyan-10: #22d3ee;
+  --palette-cyan-11: #26a69a;
+  --palette-cyan-12: #38bdf8;
+  --palette-cyan-13: #38e1ff;
+  --palette-cyan-14: #546e7a;
+  --palette-cyan-15: #80cbc4;
+  --palette-green-01: #00e676;
+  --palette-green-02: #00ff88;
+  --palette-green-03: #0a8f5f;
+  --palette-green-04: #0a9f66;
+  --palette-green-05: #10b981;
+  --palette-green-06: #10b98118;
+  --palette-green-07: #10b98140;
+  --palette-green-08: #10d9a0;
+  --palette-green-09: #16a34a;
+  --palette-green-10: #22c55e;
+  --palette-green-11: #22c55e20;
+  --palette-green-12: #22c55e40;
+  --palette-green-13: #22e0a1;
+  --palette-green-14: #34d399;
+  --palette-green-15: #4de1a0;
+  --palette-green-16: #52c41a;
+  --palette-green-17: #84cc16;
+  --palette-green-18: #a5d6a7;
+  --palette-orange-01: #a96300;
+  --palette-orange-02: #ca8a04;
+  --palette-orange-03: #d97706;
+  --palette-orange-04: #ea580c;
+  --palette-orange-05: #f59e0b;
+  --palette-orange-06: #f59e0b18;
+  --palette-orange-07: #f59e0b20;
+  --palette-orange-08: #f59e0b40;
+  --palette-orange-09: #f5a623;
+  --palette-orange-10: #f5b93a;
+  --palette-orange-11: #f97316;
+  --palette-orange-12: #faad14;
+  --palette-orange-13: #fb923c;
+  --palette-orange-14: #feca57;
+  --palette-orange-15: #ff7a00;
+  --palette-orange-16: #ff7a45;
+  --palette-orange-17: #ffaa00;
+  --palette-orange-18: #ffc861;
+  --palette-pink-01: #3001;
+  --palette-pink-02: #ec4899;
+  --palette-purple-01: #d946ef;
+  --palette-red-01: #b91c1c;
+  --palette-red-02: #c81e33;
+  --palette-red-03: #cf1322;
+  --palette-red-04: #d9534f;
+  --palette-red-05: #dc2626;
+  --palette-red-06: #e11d48;
+  --palette-red-07: #e53935;
+  --palette-red-08: #e5393599;
+  --palette-red-09: #ef4444;
+  --palette-red-10: #ef444418;
+  --palette-red-11: #ef444420;
+  --palette-red-12: #ef444440;
+  --palette-red-13: #ef5350;
+  --palette-red-14: #ef9a9a;
+  --palette-red-15: #f87171;
+  --palette-red-16: #f8717120;
+  --palette-red-17: #f8717140;
+  --palette-red-18: #fb7185;
+  --palette-red-19: #fca5a5;
+  --palette-red-20: #ff2d2d;
+  --palette-red-21: #ff4466;
+  --palette-red-22: #ff4d4f;
+  --palette-red-23: #ff4d5e;
+  --palette-red-24: #ff6b6b;
+  --palette-red-25: #ffab91;
+  --palette-slate-01: #333;
+  --palette-slate-02: #444;
+  --palette-slate-03: #555;
+  --palette-slate-04: #666;
+  --palette-slate-05: #888;
+  --palette-slate-06: #aaa;
+  --palette-slate-07: #d1d5db;
+  --palette-violet-01: #528;
+  --palette-violet-02: #7c3aed;
+  --palette-violet-03: #8a2be2;
+  --palette-violet-04: #8b5cf6;
+  --palette-violet-05: #9333ea;
+  --palette-violet-06: #a78bfa;
+  --palette-violet-07: #a78bfa20;
+  --palette-violet-08: #a78bfa40;
+  --palette-violet-09: #a855f7;
+  --palette-violet-10: #c084fc;
+  --palette-white-01: #eaecf0;
+  --palette-white-02: #f1f5f9;
+  --palette-white-03: #f7fafd;
+  --palette-white-04: #f8fbff;
+  --palette-white-05: #fafbfc;
+  --palette-white-06: #fbfdff;
+  --palette-white-07: #fff;
+  --palette-white-08: #ffffff;
+
+  /* ----- PIXEL-LEVEL DETAIL CONSTANTS（像素级对齐/描边/阴影细节，规范内例外） -----
+  --offset-1: 1px;   /* 亚像素对齐偏移 */
+  --offset-2: 2px;
+  --offset-3: 3px;
+  --offset-11: 11px;
+  --detail-5: 5px;   /* 光晕模糊 / 紧凑内距 */
+  --detail-7: 7px;
+  --border-width-thin: 1.5px;
 
   /* =====================================================================
      以下为历史变量保留段（颜色、组件特化变量）
@@ -196,6 +355,14 @@
   --success: var(--color-success);
   --warning: var(--color-warning);
   --danger: var(--color-danger);
+
+  /* 持仓个股卡浅色调：白卡 + 浅灰内嵌层 + 降饱和涨跌色（涨红跌绿，A 股习惯） */
+  --holding-surface: 0 0% 100%;
+  --holding-surface-hover: 214 32% 97%;
+  --holding-inset: 214 30% 96%;
+  --holding-tile: 0 0% 100%;
+  --holding-up: 0 72% 42%;
+  --holding-down: 152 58% 30%;
 
   /* Sentiment indicator colors (Fear & Greed Index) - Adjustable via CSS */
   --sentiment-greed: var(--color-cyan);
@@ -481,6 +648,14 @@
   --success: var(--color-success);
   --warning: var(--color-warning);
   --danger: var(--color-danger);
+
+  /* 持仓个股卡浅色调：深色主题下相对提亮一层，涨跌色降饱和避免刺眼 */
+  --holding-surface: 230 22% 12%;
+  --holding-surface-hover: 230 21% 15%;
+  --holding-inset: 230 20% 13%;
+  --holding-tile: 230 19% 16%;
+  --holding-up: 0 80% 70%;
+  --holding-down: 152 50% 62%;
 
   /* Sentiment indicator colors (Dark theme) - Adjustable via CSS */
   --sentiment-greed: var(--color-cyan);
@@ -1008,7 +1183,7 @@ body {
   align-items: center;
   padding: 4px 10px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
 }
 
@@ -1482,6 +1657,18 @@ textarea {
   pointer-events: none;
 }
 
+/* 个股栏取消层层边界：去掉卡片自身的描边/圆角/高光，让内容真正占满侧栏宽度 */
+.stock-bar-flush {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.stock-bar-flush::before,
+.stock-bar-flush::after {
+  display: none !important;
+}
+
 .page-drawer-overlay {
   background-color: var(--page-drawer-overlay-bg);
 }
@@ -1651,7 +1838,7 @@ textarea {
 }
 
 .history-selection-badge {
-  font-size: 13px;
+  font-size: var(--font-size-caption);
   line-height: 1;
   padding: 3px 8px;
 }
@@ -1659,7 +1846,7 @@ textarea {
 .history-batch-delete-button {
   height: 22px;
   padding: 0 6px;
-  font-size: 12px;
+  font-size: var(--font-size-nano);
   line-height: 1;
 }
 
@@ -1699,7 +1886,7 @@ textarea {
   height: 1.625rem;
   padding: 0.6rem 0.6rem;
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: var(--font-size-label);
   color: var(--home-action-ai-text);
   background: var(--home-action-ai-bg);
   border: 1px solid var(--home-action-ai-border);
@@ -1745,7 +1932,7 @@ textarea {
 }
 
 .chat-skill-badge {
-  font-size: 13px;
+  font-size: var(--font-size-caption);
   line-height: 1;
 }
 
@@ -1822,7 +2009,7 @@ textarea {
   border-radius: 0.75rem;
   border: 1px solid transparent;
   padding: 0.42rem 0.6rem;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   line-height: 1.45;
   transition:
     border-color 0.2s ease,
@@ -1978,7 +2165,7 @@ textarea {
 }
 
 .home-board-status-badge {
-  font-size: 13px;
+  font-size: var(--font-size-caption);
   line-height: 1;
 }
 
@@ -2192,7 +2379,7 @@ textarea {
 
 .market-review-markdown.prose :where(p) {
   margin: 0 0 0.25rem;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
 }
 
@@ -2207,13 +2394,13 @@ textarea {
 
 .market-review-markdown.prose :where(li) {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
 }
 
 .market-review-markdown.prose :where(h1, h2, h3, h4) {
   margin: 0.5rem 0 0.25rem;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   line-height: 1.4;
 }
 
@@ -2242,7 +2429,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  font-size: 13px;
+  font-size: var(--font-size-caption);
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.24em;
@@ -2573,26 +2760,26 @@ textarea {
 }
 
 .prose :where(h1) {
-  font-size: 1.125rem;
+  font-size: var(--font-size-2xl);
 }
 
 .prose :where(h2) {
-  font-size: 1rem;
+  font-size: var(--font-size-base);
   color: hsl(var(--color-purple));
 }
 
 .prose :where(h3) {
-  font-size: 1rem;
+  font-size: var(--font-size-base);
 }
 
 .prose :where(h4) {
-  font-size: 0.9375rem;
+  font-size: var(--font-size-sm);
 }
 
 .prose :where(p),
 .prose :where(li),
 .prose :where(strong) {
-  font-size: 0.9375rem;
+  font-size: var(--font-size-sm);
   line-height: 1.6;
 }
 
@@ -2645,7 +2832,7 @@ textarea {
   --chat-prose-border: var(--home-prose-border);
   --chat-prose-border-strong: var(--home-prose-border-strong);
   color: var(--chat-prose-fg);
-  font-size: 0.9375rem;
+  font-size: var(--font-size-sm);
   line-height: 1.6;
 }
 
@@ -2658,10 +2845,10 @@ textarea {
   font-weight: 600;
 }
 
-.chat-prose h1 { font-size: 1.125rem; }
-.chat-prose h2 { font-size: 1rem; color: hsl(var(--foreground) / 0.92); }
-.chat-prose h3 { font-size: 1rem; }
-.chat-prose h4 { font-size: 0.9375rem; }
+.chat-prose h1 { font-size: var(--font-size-2xl); }
+.chat-prose h2 { font-size: var(--font-size-base); color: hsl(var(--foreground) / 0.92); }
+.chat-prose h3 { font-size: var(--font-size-base); }
+.chat-prose h4 { font-size: var(--font-size-sm); }
 
 .chat-prose p {
   margin-bottom: 0.5rem;
@@ -2699,7 +2886,7 @@ textarea {
   background: var(--chat-prose-code-bg);
   padding: 0.125rem 0.25rem;
   border-radius: 0.25rem;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   word-break: break-all;
 }
 
@@ -2740,7 +2927,7 @@ textarea {
 .quick-question-btn {
   padding: 0.375rem 0.75rem;
   border-radius: 9999px;
-  font-size: 0.9375rem;
+  font-size: var(--font-size-sm);
   background: hsl(var(--card) / 0.7);
   border: 1px solid var(--border);
   color: var(--text-secondary-text);
@@ -2766,7 +2953,7 @@ textarea {
   background: hsl(var(--elevated));
   border: 1px solid var(--border);
   box-shadow: 0 18px 48px rgba(3, 8, 20, 0.22);
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
   color: var(--text-secondary-text);
   pointer-events: none;
@@ -2847,7 +3034,7 @@ textarea {
 
 .session-item .title {
   display: block;
-  font-size: 0.9375rem;
+  font-size: var(--font-size-sm);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: hsl(var(--foreground) / 0.78);
@@ -2867,7 +3054,7 @@ textarea {
 }
 
 .session-item .meta {
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   color: hsl(var(--muted-text) / 0.78);
 }
 
@@ -2949,11 +3136,11 @@ textarea {
   border-bottom: none;
 }
 .backtest-metric-row .label {
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   color: var(--text-secondary-text);
 }
 .backtest-metric-row .value {
-  font-size: 0.9375rem;
+  font-size: var(--font-size-sm);
   font-family: var(--font-mono);
   font-weight: 600;
   color: hsl(var(--foreground));
@@ -2980,7 +3167,7 @@ textarea {
   border-radius: 0.5rem;
   border: 1px solid var(--backtest-border-dim);
   background: hsl(var(--elevated));
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   font-family: var(--font-mono);
 }
 .backtest-summary .label {
@@ -3013,7 +3200,7 @@ textarea {
   gap: 0.375rem;
   padding: 0.375rem 0.75rem;
   border-radius: 0.5rem;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   transition: all 0.2s ease;
   cursor: pointer;
@@ -3086,7 +3273,7 @@ textarea {
 }
 
 .backtest-table-scroll-hint {
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   color: var(--text-muted-text);
   text-align: right;
 }
@@ -3106,7 +3293,7 @@ textarea {
   top: 0;
   z-index: 1;
   padding: 0.75rem 0.75rem;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3118,7 +3305,7 @@ textarea {
 
 .backtest-table-cell {
   padding: 0.625rem 0.75rem;
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   vertical-align: middle;
 }
 
@@ -3208,13 +3395,13 @@ textarea {
   justify-content: center;
 }
 .backtest-empty-state .title {
-  font-size: 1rem;
+  font-size: var(--font-size-base);
   font-weight: 500;
   color: hsl(var(--foreground));
   margin-bottom: 0.375rem;
 }
 .backtest-empty-state .desc {
-  font-size: 0.8125rem;
+  font-size: var(--font-size-caption);
   color: var(--text-muted-text);
   max-width: 20rem;
 }
@@ -3696,14 +3883,14 @@ textarea {
 
 /* 2 档：字号整体下调一级，只影响正文/表格/小标题，不动图表与按钮 */
 .console-column--compact-deep :where(p, li, dd, dt, td, th) {
-  font-size: 10px;
+  font-size: var(--font-size-nano);
   line-height: 1.25;
 }
 .console-column--compact-deep :where(h2, h3, h4) {
-  font-size: 11px;
+  font-size: var(--font-size-nano);
 }
 .console-column--compact-deep :where(button) {
-  font-size: 10px;
+  font-size: var(--font-size-nano);
 }
 
 /* 折叠档：只由 PredictionPanel 在搬块与压缩都压不回阈值时，给更高一栏的低价值块打标记 */
@@ -3756,6 +3943,57 @@ textarea {
     scrollbar-width: none;
   }
   .market-insight-ticker__viewport::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* =========================================
+   页眉今日风控预警滚动条（个股栏预警日志迁入）
+   -----------------------------------------------------------------------
+   · 复用「交易五律」字幕方案：单行匀速滚动，整圈 100% 位移 = 内容宽度，副本无缝衔接；
+   · 悬停 / 聚焦暂停；减少动效偏好下停滚并隐藏副本，改成可横向拖动的静态文本。
+   ========================================= */
+@keyframes alertLogTickerMarquee {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-50%, 0, 0); }
+}
+
+.alert-log-ticker__viewport {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+}
+
+.alert-log-ticker__track {
+  animation: alertLogTickerMarquee 24s linear infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.alert-log-ticker:hover .alert-log-ticker__track,
+.alert-log-ticker:focus-within .alert-log-ticker__track {
+  animation-play-state: paused;
+}
+
+.alert-log-ticker__clone {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alert-log-ticker__track {
+    animation: none !important;
+    transform: none !important;
+    will-change: auto;
+  }
+  .alert-log-ticker__clone {
+    display: none !important;
+  }
+  .alert-log-ticker__viewport {
+    overflow-x: auto !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+    scrollbar-width: none;
+  }
+  .alert-log-ticker__viewport::-webkit-scrollbar {
     display: none;
   }
 }

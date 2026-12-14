@@ -1168,7 +1168,7 @@ const ChatPage: React.FC = () => {
                 >
                   <div
                     className={cn(
-                      'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[10px] font-bold shadow-sm transition-all',
+                      'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-caption font-bold shadow-sm transition-all',
                       msg.role === 'user' ? 'chat-avatar-user' : 'chat-avatar-ai'
                     )}
                   >
@@ -1439,12 +1439,12 @@ const ChatPage: React.FC = () => {
                   size="xsm"
                   isLoading={isWatchlistActioning}
                   onClick={() => void handleToggleWatchlist(activeStockCode)}
-                  className="text-[11px]"
+                  className="text-labelToken"
                 >
                   {stockInWatchlist(activeStockCode) ? uiText('auto.pages.178') : uiText('auto.pages.179')}
                 </Button>
                 {watchlistMessage && (
-                  <span className="text-[11px] text-secondary-text animate-in fade-in">{watchlistMessage}</span>
+                  <span className="text-labelToken text-secondary-text animate-in fade-in">{watchlistMessage}</span>
                 )}
               </div>
             )}

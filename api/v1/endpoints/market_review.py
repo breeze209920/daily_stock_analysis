@@ -15,9 +15,9 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from src.services.industry_flow_service import build_industry_flow_graph, note_user_access
 from src.services.industry_heatmap_service import build_industry_heatmap
 from src.services.industry_hierarchy_service import build_industry_force_graph
-from src.services.industry_flow_service import build_industry_flow_graph, note_user_access
 from src.services.market_force_map_service import (
     build_snapshot_background,
     latest_trade_date,

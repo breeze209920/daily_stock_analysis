@@ -45,8 +45,6 @@ another page.
 - `/sim` owns simulated accounts, orders, matching, strategies, performance,
   monitoring, and research tools.
 - `/portfolio` owns real-position analysis, asset snapshots, and risk context.
-- `/sanctum` is a single module with tabs for space reservation, research
-  workbench, and online chat; it owns no trading execution.
 
 ## Layout system
 

@@ -17,7 +17,8 @@ import logging
 import os
 import queue
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as _wait_futures
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
+from concurrent.futures import wait as _wait_futures
 from datetime import datetime, timedelta
 from threading import Event, RLock, Semaphore
 from typing import Any, Dict, List, Optional, Tuple

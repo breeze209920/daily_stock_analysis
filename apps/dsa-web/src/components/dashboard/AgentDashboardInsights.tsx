@@ -101,7 +101,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
           页签不再单独占一整行，中枢卡首屏高度少一行。窄屏时按 gap 自然换行。 */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Radar className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
-        <h2 className="text-[13px] font-semibold leading-none text-foreground">{uiText('auto.components.532')}</h2>
+        <h2 className="text-smToken font-semibold leading-none text-foreground">{uiText('auto.components.532')}</h2>
         <form
           className="flex items-center gap-1"
           onSubmit={(event) => {
@@ -116,17 +116,17 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
             onChange={(event) => setDraft(event.target.value)}
             aria-label={uiText('auto.components.533')}
             placeholder={uiText('auto.components.534')}
-            className="w-28 rounded-md border border-border/50 bg-background/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
+            className="w-28 rounded-md border border-border/50 bg-background/40 px-1.5 py-0.5 font-mono text-labelToken text-foreground outline-none focus:border-primary/50"
           />
           <button
             type="submit"
-            className="rounded-md border border-border/50 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
+            className="rounded-md border border-border/50 px-1.5 py-0.5 text-caption text-muted-foreground hover:border-primary/50 hover:text-foreground"
           >
             {uiText('auto.components.535')}
           </button>
         </form>
         {capsError ? (
-          <span className="text-[10px] text-muted-foreground">{uiText('auto.components.536')}</span>
+          <span className="text-caption text-muted-foreground">{uiText('auto.components.536')}</span>
         ) : null}
         {!capabilities && !capsError ? (
           <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
@@ -147,7 +147,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
                 aria-selected={selected}
                 data-testid={`agent-hub-tab-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
-                className={`rounded-md border px-1.5 py-0.5 text-[10px] transition-colors ${
+                className={`rounded-md border px-1.5 py-0.5 text-caption transition-colors ${
                   selected
                     ? 'border-primary/50 bg-primary/10 text-foreground'
                     : 'border-border/50 text-muted-foreground hover:border-primary/40 hover:text-foreground'
@@ -164,7 +164,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
         <div role="tabpanel" data-testid="agent-hub-tabpanel" className="mt-1">
           {activeTab === 'weather' ? (
             weatherSlot ?? (
-              <p className="text-[10px] text-muted-foreground">{uiText('auto.components.538')}</p>
+              <p className="text-caption text-muted-foreground">{uiText('auto.components.538')}</p>
             )
           ) : null}
           {activeTab === 'premarket' ? (
@@ -197,7 +197,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
       )}
 
       {!weatherEnabled ? (
-        <p className="mt-1 text-[10px] text-muted-foreground">
+        <p className="mt-1 text-caption text-muted-foreground">
           {uiText('auto.components.539')}
         </p>
       ) : null}

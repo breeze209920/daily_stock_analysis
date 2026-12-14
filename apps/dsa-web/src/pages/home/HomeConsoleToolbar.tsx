@@ -25,8 +25,6 @@ export interface HomeConsoleToolbarProps {
   /** 悬停 / 触摸 / 聚焦 tab 时的预热回调（不改变选中态） */
   onPrefetchConsoleTab?: (id: string) => void;
   hasCollapsedModule: boolean;
-  stockBarVisible: boolean;
-  onRestoreStockBar: () => void;
   onRestoreWeather: () => void;
   onRestorePreMarket: () => void;
   onRestoreScreening: () => void;
@@ -60,8 +58,6 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
   onOpenConsoleTab,
   onPrefetchConsoleTab,
   hasCollapsedModule,
-  stockBarVisible,
-  onRestoreStockBar,
   onRestoreWeather,
   onRestorePreMarket,
   onRestoreScreening,
@@ -113,27 +109,12 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
       />
     </div>
 
-    {hasCollapsedModule || !stockBarVisible ? (
+    {hasCollapsedModule ? (
       <div
         ref={restoreBarRef}
-        className={`sticky ${CONSOLE_TAB_BAR_STICKY_TOP} z-30 mb-1.5 ${
-          hasCollapsedModule ? 'flex flex-wrap' : 'hidden lg:flex'
-        } items-center gap-1.5 rounded-xl border border-amber-500/25 bg-background/95 backdrop-blur-md px-2.5 py-1.5 text-[11px] text-muted-text shadow-sm`}
+        className={`sticky ${CONSOLE_TAB_BAR_STICKY_TOP} z-30 mb-1.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/25 bg-background/95 backdrop-blur-md px-2.5 py-1.5 text-labelToken text-muted-text shadow-sm`}
       >
-        {!stockBarVisible ? (
-          <span className="hidden items-center gap-1.5 lg:flex">
-            <span className="text-amber-400 font-medium shrink-0">{uiText('auto.pages.666')}</span>
-            <button
-              type="button"
-              onClick={onRestoreStockBar}
-              className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
-            >
-              {uiText('auto.pages.667')}
-            </button>
-          </span>
-        ) : null}
-        {hasCollapsedModule ? (
-          <>
+        <>
             <span className="text-amber-400 font-medium shrink-0">{uiText('auto.pages.668')}</span>
             {weatherVis.mode === 'pinned-closed' && !weatherVis.visible ? (
               <button
@@ -171,10 +152,8 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
                 {uiText('auto.pages.672')}
               </button>
             ) : null}
-          </>
-        ) : null}
+        </>
       </div>
     ) : null}
-
   </>
 );

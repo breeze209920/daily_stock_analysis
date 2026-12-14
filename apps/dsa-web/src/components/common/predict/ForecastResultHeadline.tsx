@@ -63,7 +63,7 @@ export const ForecastResultHeadline: React.FC<ForecastResultHeadlineProps> = ({
       data-testid={testId}
       className="mb-2 rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2.5"
     >
-      <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+      <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-text">
         <span className="font-semibold text-foreground">预测结果</span>
         <span>{target ? `目标 ${target}` : '目标日 --'}</span>
         <span className="ml-auto">置信 {confidence.level} {Math.round(confidence.score * 100)}%</span>
@@ -83,7 +83,7 @@ export const ForecastResultHeadline: React.FC<ForecastResultHeadlineProps> = ({
           <span className={cn('rounded-md border px-2 py-0.5 text-sm font-bold', dirTone)}>
             次日方向 · {dirText}
           </span>
-          <span className="inline-flex items-center gap-1 text-[10px] text-muted-text">
+          <span className="inline-flex items-center gap-1 text-caption text-muted-text">
             {!hasDirection ? (
               '四价隐含方向（旧口径）'
             ) : actionable ? (
@@ -98,7 +98,7 @@ export const ForecastResultHeadline: React.FC<ForecastResultHeadlineProps> = ({
       </div>
 
       {hasDirection && evidence ? (
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-0.5 border-t border-border/40 pt-1.5 font-mono text-[10px] text-muted-text">
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-0.5 border-t border-border/40 pt-1.5 font-mono text-caption text-muted-text">
           <span>经验命中 <b className="font-semibold text-foreground">{pct(evidence.empiricalHitRatePct)}</b></span>
           <span>恒定看跌基线 <b className="font-semibold text-foreground">{pct(evidence.alwaysDownHitRatePct)}</b></span>
           <span>长期上涨率 <b className="font-semibold text-foreground">{pct(evidence.baseUpRatePct)}</b></span>

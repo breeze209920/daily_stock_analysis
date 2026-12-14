@@ -2077,199 +2077,6 @@ class PromptVersion(Base):
     action = Column(String(32))
 
 
-# ============================================================
-# 静研堂 (Sanctum) 模块 —— 股民投研静室数据模型
-# ============================================================
-
-class SanctumSeat(Base):
-    """静研堂座位/工位基础信息（支持禅静区/自习区/研讨舱等类型）。"""
-
-    __tablename__ = 'sanctum_seats'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    seat_code = Column(String(32), nullable=False, unique=True, index=True)
-    zone = Column(String(32), nullable=False)                        # zen 禅静区 / study 自习区 / booth 研讨舱 / lounge 缓冲
-    capacity = Column(Integer, nullable=False, default=1)          # 研讨舱可容纳人数
-    amenities = Column(Text)                                        # JSON: 显示器、白板、投屏等
-    status = Column(String(16), nullable=False, default='active')  # active / disabled
-    hourly_rate = Column(Float, default=0.0)
-    description = Column(Text)
-    created_at = Column(DateTime, default=datetime.now)
-    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
-
-    __table_args__ = (
-        Index('ix_sanctum_seats_zone_status', 'zone', 'status'),
-    )
-
-
-class SanctumReservation(Base):
-    """静研堂座位预约记录。"""
-
-    __tablename__ = 'sanctum_reservations'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    seat_id = Column(Integer, ForeignKey('sanctum_seats.id', ondelete='CASCADE'), nullable=False)
-    seat_code = Column(String(32), nullable=False, index=True)
-    user_id = Column(String(64), nullable=False)
-    user_name = Column(String(128))
-    start_time = Column(DateTime, nullable=False, index=True)
-    end_time = Column(DateTime, nullable=False, index=True)
-    status = Column(String(16), nullable=False, default='reserved')  # reserved / checked_in / cancelled / completed
-    check_in_at = Column(DateTime)
-    check_out_at = Column(DateTime)
-    total_amount = Column(Float, default=0.0)
-    notes = Column(Text)
-    created_at = Column(DateTime, default=datetime.now)
-
-    __table_args__ = (
-        Index('ix_sanctum_reservations_user', 'user_id', 'start_time'),
-        Index('ix_sanctum_reservations_seat_time', 'seat_id', 'start_time', 'status'),
-    )
-
-
-class SanctumUserWorkspace(Base):
-    """用户投研工作台：自选股/观察池/标签（与系统个股表松耦合）。"""
-
-    __tablename__ = 'sanctum_user_workspace'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String(64), nullable=False, index=True)
-    group_name = Column(String(64), nullable=False, default='默认池', index=True)
-    code = Column(String(10), nullable=False, index=True)
-    name = Column(String(50))
-    market = Column(String(10))
-    tags = Column(String(255))                                       # 逗号分隔标签：等待买点、风险高、跟踪观察
-    priority = Column(Integer, default=0)
-    notes = Column(Text)                                             # 个人备注（买入逻辑、风险点、推演记录）
-    source = Column(String(32), default='sanctum')                   # sanctum / import / system（来自系统 watchlist）
-    created_at = Column(DateTime, default=datetime.now)
-    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
-
-    __table_args__ = (
-        UniqueConstraint('user_id', 'group_name', 'code', name='uix_sanctum_workspace_user_group_code'),
-    )
-
-
-class SanctumHolding(Base):
-    """用户持仓（仅用户侧管理，服务器不存盈亏成本明文——按合规要求只存引用和标签）。
-    实际持仓明细应由用户在客户端本地管理，此处仅做"持仓存在性 + 个股关联"的索引。"""
-
-    __tablename__ = 'sanctum_holdings'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String(64), nullable=False, index=True)
-    code = Column(String(10), nullable=False, index=True)
-    name = Column(String(50))
-    market = Column(String(10))
-    notes = Column(Text)                                             # 买入逻辑、风险点、推演
-    tags = Column(String(255))
-    created_at = Column(DateTime, default=datetime.now)
-    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
-
-    __table_args__ = (
-        UniqueConstraint('user_id', 'code', name='uix_sanctum_holdings_user_code'),
-    )
-
-
-class SanctumStockNote(Base):
-    """个股档案/研报笔记（粘贴财报摘要、K线截图描述、基本面要点）。"""
-
-    __tablename__ = 'sanctum_stock_notes'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String(64), nullable=False)
-    code = Column(String(10), nullable=False, index=True)
-    name = Column(String(50))
-    title = Column(String(200), nullable=False)
-    category = Column(String(32), default='研报摘要')                # 研报摘要 / 财报阅读 / K线推演 / 基本面 / 其他
-    content = Column(Text, nullable=False)
-    image_refs = Column(Text)                                        # JSON：[{caption, url}]
-    tags = Column(String(255))
-    created_at = Column(DateTime, default=datetime.now, index=True)
-    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
-
-    __table_args__ = (
-        Index('ix_sanctum_stock_notes_user_code', 'user_id', 'code'),
-        Index('ix_sanctum_stock_notes_created', 'user_id', 'created_at'),
-    )
-
-
-class SanctumReviewLog(Base):
-    """复盘日志：每日交易心态记录、盘面观察、情绪管理。"""
-
-    __tablename__ = 'sanctum_review_logs'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String(64), nullable=False, index=True)
-    log_date = Column(Date, nullable=False, index=True)
-    mood = Column(String(16))                                        # calm / anxious / confident / hesitant ...
-    market_observation = Column(Text)                                # 盘面观察
-    trades_summary = Column(Text)                                     # 交易心态/执行总结
-    lessons = Column(Text)                                           # 教训与改进
-    gratitude = Column(Text)                                         # 禅静风格：今日感恩/觉察
-    stocks_focused = Column(Text)                                     # JSON: [code, ...]
-    created_at = Column(DateTime, default=datetime.now)
-    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
-
-    __table_args__ = (
-        UniqueConstraint('user_id', 'log_date', name='uix_sanctum_review_user_date'),
-    )
-
-
-class SanctumOnlinePresence(Base):
-    """在线用户心跳记录（用于展示"系统中谁在线"）。"""
-
-    __tablename__ = 'sanctum_online_presence'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String(64), nullable=False, unique=True, index=True)
-    user_name = Column(String(128))
-    avatar = Column(String(255))
-    zone = Column(String(32))                                        # 当前所在区域：zen / study / booth / online
-    allow_contact = Column(Boolean, nullable=False, default=True)    # 是否接受他人沟通请求
-    status_message = Column(String(255))                              # "正在盯盘600519" / "研报阅读中" / ...
-    last_heartbeat = Column(DateTime, default=datetime.now, index=True)
-    joined_at = Column(DateTime, default=datetime.now)
-
-
-class SanctumMessage(Base):
-    """静研堂站内消息（个人沟通 + 研讨舱临时会话）。"""
-
-    __tablename__ = 'sanctum_messages'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    sender_id = Column(String(64), nullable=False, index=True)
-    sender_name = Column(String(128))
-    receiver_id = Column(String(64), nullable=False)
-    session_id = Column(String(64))                                  # 私聊双方哈希 或 研讨舱会话ID
-    content = Column(Text, nullable=False)
-    msg_type = Column(String(16), nullable=False, default='text')    # text / invite / system
-    seat_booth_code = Column(String(32))                             # 若在研讨舱会话内
-    risk_check = Column(String(16), default='pass')                   # pass / warned / blocked（风控关键词标记）
-    created_at = Column(DateTime, default=datetime.now, index=True)
-    is_read = Column(Boolean, default=False)
-
-    __table_args__ = (
-        Index('ix_sanctum_messages_session', 'session_id', 'created_at'),
-        Index('ix_sanctum_messages_receiver_unread', 'receiver_id', 'is_read'),
-    )
-
-
-class SanctumComplianceLog(Base):
-    """风控合规日志：消息审核、研讨舱巡查、违规行为记录。"""
-
-    __tablename__ = 'sanctum_compliance_logs'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String(64), index=True)
-    actor_id = Column(String(64), index=True)                         # 操作人（本人 / 系统 / 管理员）
-    action = Column(String(32), nullable=False, index=True)          # message_flagged / booth_warning / membership_revoked ...
-    target = Column(String(128))                                      # seat_code / session_id / user_id
-    reason = Column(Text)
-    evidence = Column(Text)                                           # JSON
-    created_at = Column(DateTime, default=datetime.now, index=True)
-
-
 class _DatabaseManagerMeta(type):
     """Serialize DatabaseManager construction across __new__ and __init__."""
 
@@ -3133,7 +2940,6 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         PortfolioPosition,
         PortfolioPositionLot,
         PortfolioTrade,
-        SanctumReservation,
     )
 
     @staticmethod
@@ -3396,8 +3202,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
     def _ensure_declared_fk_ondelete(self) -> None:
         """确保真实库中子表外键的 ON DELETE 与 ORM 声明一致。
 
-        覆盖 ``backtest_results`` / ``backtest_experiment_runs`` / ``portfolio_*`` /
-        ``sanctum_reservations`` 等子表。这些表历史建表时外键是默认的 ``NO ACTION``
+        覆盖 ``backtest_results`` / ``backtest_experiment_runs`` / ``portfolio_*``
+        等子表。这些表历史建表时外键是默认的 ``NO ACTION``
         （ORM 未声明 ondelete），现在 ORM 已显式声明 ``CASCADE`` / ``SET NULL``。
 
         按方言分发：

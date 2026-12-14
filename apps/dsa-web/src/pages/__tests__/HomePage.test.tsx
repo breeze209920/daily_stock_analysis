@@ -2020,26 +2020,7 @@ describe('HomePage', () => {
     }
   });
 
-  it('个股栏显隐开关：隐藏后展示恢复条，点击恢复', async () => {
-    render(
-      <MemoryRouter>
-        <HomePage />
-      </MemoryRouter>,
-    );
-
-    const hideBtn = await screen.findByRole('button', { name: '隐藏个股栏' });
-    fireEvent.click(hideBtn);
-
-    expect(await screen.findByText(/个股栏已隐藏/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '隐藏个股栏' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '显示个股栏' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /个股栏 · 点击恢复/ }));
-    expect(await screen.findByRole('button', { name: '隐藏个股栏' })).toBeInTheDocument();
-    expect(screen.queryByText(/个股栏已隐藏/)).not.toBeInTheDocument();
-  });
-
-  it('个股栏默认打开：首次进入即渲染（恢复默认展示）', async () => {
+  it('个股栏常驻显示：页眉不再提供显隐开关', async () => {
     window.localStorage.removeItem('dsa_stock_bar_visible_v3');
     render(
       <MemoryRouter>
@@ -2047,7 +2028,22 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('button', { name: '隐藏个股栏' })).toBeInTheDocument();
+    expect(await screen.findByTestId('home-stock-sidebar')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '隐藏个股栏' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '显示个股栏' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/个股栏已隐藏/)).not.toBeInTheDocument();
+  });
+
+  it('旧的隐藏状态残留不再生效：个股栏不提供恢复条', async () => {
+    window.localStorage.setItem('dsa_stock_bar_visible_v3', 'false');
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('home-stock-sidebar')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /个股栏 · 点击恢复/ })).not.toBeInTheDocument();
   });
 
   it('开盘前研判固定隐藏后可通过恢复条一键找回', async () => {

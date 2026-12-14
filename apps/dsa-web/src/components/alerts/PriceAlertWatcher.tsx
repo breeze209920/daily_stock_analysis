@@ -175,14 +175,14 @@ export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs }) => 
                 {uiText('auto.components.25')} {fmtNumber(trigger.observedValue)}
               </span>
               {trigger.threshold != null ? (
-                <span className="ml-auto font-mono text-[11px] text-muted-text">
+                <span className="ml-auto font-mono text-labelToken text-muted-text">
                   {uiText('auto.components.26')} {fmtNumber(trigger.threshold)}
                 </span>
               ) : null}
             </div>
             <div className="space-y-2 px-3 py-2">
               <p className="text-xs leading-5 text-secondary-text">{trigger.reason || uiText('auto.components.27')}</p>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-text">
+              <div className="flex flex-wrap items-center gap-2 text-labelToken text-muted-text">
                 <span className="flex items-center gap-1">
                   <Info className="h-3 w-3" />
                   {trigger.dataTimestamp ? `${fmtTime(trigger.dataTimestamp)} 行情` : uiText('auto.components.28')}
@@ -206,7 +206,7 @@ export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs }) => 
         );
       })}
       {muted ? (
-        <div className="pointer-events-auto self-end rounded-md border border-border/50 bg-background/85 px-2 py-1 text-right text-[11px] text-muted-text">
+        <div className="pointer-events-auto self-end rounded-md border border-border/50 bg-background/85 px-2 py-1 text-right text-labelToken text-muted-text">
           {uiText('auto.components.32')}
         </div>
       ) : null}

@@ -1,38 +1,9 @@
 import type React from 'react';
-import { createPortal } from 'react-dom';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { Tag } from '../common/Tag';
 import { uiText } from '../../i18n/translate';
 
-/** 主题一致的弹窗（ConfirmDialog 只接受字符串 message，表单类弹窗用这个）。 */
-export const SimDialog: React.FC<{
-  open: boolean;
-  title: string;
-  children: React.ReactNode;
-  footer?: React.ReactNode;
-  width?: number;
-  onCancel: () => void;
-}> = ({ open, title, children, footer, width = 520, onCancel }) => {
-  if (!open) return null;
-  const dialog = (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      onClick={onCancel}
-    >
-      <div
-        className="max-h-[90vh] w-full overflow-y-auto rounded-xl border border-border/70 bg-elevated p-6 shadow-2xl"
-        style={{ maxWidth: width }}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h3 className="mb-4 text-lg font-medium text-foreground">{title}</h3>
-        <div className="text-sm text-secondary-text">{children}</div>
-        {footer !== null ? <div className="mt-6 flex justify-end gap-3">{footer}</div> : null}
-      </div>
-    </div>
-  );
-  return createPortal(dialog, document.body);
-};
 
 /** 盈亏 / 涨跌的颜色（A 股口径：红涨绿跌）。 */
 export const pnlClass = (value: number | null | undefined): string => {

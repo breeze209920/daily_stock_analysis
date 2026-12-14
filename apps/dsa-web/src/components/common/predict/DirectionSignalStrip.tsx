@@ -45,7 +45,7 @@ export const DirectionSignalStrip: React.FC<DirectionSignalStripProps> = ({ dire
         data-testid="dashboard-ohlc-direction-toggle"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-left text-[10px] text-muted-text"
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-left text-caption text-muted-text"
       >
         {open
           ? <ChevronDown className="h-3 w-3 shrink-0 text-amber-500" />
@@ -70,7 +70,7 @@ export const DirectionSignalStrip: React.FC<DirectionSignalStripProps> = ({ dire
       </button>
 
       {open ? (
-        <div className="mt-1.5 space-y-1 border-t border-amber-500/15 pt-1.5 text-[10px] text-muted-text">
+        <div className="mt-1.5 space-y-1 border-t border-amber-500/15 pt-1.5 text-caption text-muted-text">
           <div className="flex flex-wrap gap-x-3 gap-y-1">
             <span>四价隐含 <b className="font-semibold text-foreground">{direction.baseLabelCn}</b></span>
             <span>校准后 <b className="font-semibold text-foreground">{direction.labelCn}</b></span>

@@ -288,7 +288,7 @@ export const SimTradingPage: React.FC = () => {
                 </Tag>
                 {account ? <Badge variant="success">{account.name}</Badge> : null}
               </div>
-              <p className="mt-0.5 text-[11px] text-muted-text">
+              <p className="mt-0.5 text-labelToken text-muted-text">
                 {uiText('auto.pages.376')}
               </p>
             </div>
@@ -356,7 +356,7 @@ export const SimTradingPage: React.FC = () => {
                     type="button"
                     onClick={() => setActiveTab(item.key)}
                     aria-current={selected ? 'page' : undefined}
-                    className={`inline-flex h-7 min-w-max items-center gap-1 rounded px-2.5 text-[11px] font-medium transition-colors ${
+                    className={`inline-flex h-7 min-w-max items-center gap-1 rounded px-2.5 text-labelToken font-medium transition-colors ${
                       selected
                         ? 'bg-background text-foreground ring-1 ring-border/70'
                         : 'text-muted-text hover:text-foreground'

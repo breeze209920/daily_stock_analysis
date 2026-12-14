@@ -299,7 +299,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
         <div className="min-w-0">
             {/* 标题一行：名称 → 代码 → 价格/涨跌（原「代码」在第二行，竖着占一行） */}
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
-              <h2 className="min-w-0 shrink truncate text-[19px] font-bold leading-tight text-foreground">
+              <h2 className="min-w-0 shrink truncate text-xlPlusToken font-bold leading-tight text-foreground">
                 {meta.stockName || meta.stockCode}
               </h2>
               <span className="home-accent-chip shrink-0 px-1.5 py-0.5 font-mono text-caption">
@@ -339,7 +339,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
 
         <div className="home-divider mt-1.5 divide-y divide-border/35 overflow-hidden rounded-md border border-border/40 bg-background/20">
           <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-1.5">
-            <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
+            <div className="flex items-center gap-1 pt-0.5 text-microToken font-bold text-secondary-text">
               <Gauge className="h-3 w-3 text-primary" />
               {text.marketSentiment}
             </div>
@@ -348,11 +348,11 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 <span className="font-mono text-lg font-extrabold leading-none text-foreground">{sentimentScore ?? '--'}</span>
                 <span className="text-xs font-semibold text-primary">{sentimentDisplayLabel}</span>
                 {marketPhaseLabel ? (
-                  <span className="rounded bg-background/55 px-1.5 py-0.5 text-[9px] text-muted-text">
+                  <span className="rounded bg-background/55 px-1.5 py-0.5 text-microToken text-muted-text">
                     {marketPhaseLabel.replace(/^市场阶段[：:]\s*/, '')}
                   </span>
                 ) : null}
-                <span className="rounded bg-background/55 px-1.5 py-0.5 text-[9px] text-muted-text">
+                <span className="rounded bg-background/55 px-1.5 py-0.5 text-microToken text-muted-text">
                   {uiText('auto.components.1934')} <span className="font-mono">{effectiveDataDate}</span>
                 </span>
               </div>
@@ -366,20 +366,20 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
           </div>
 
           <div className={`grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-1.5 ${actionCardClass}`}>
-            <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
+            <div className="flex items-center gap-1 pt-0.5 text-microToken font-bold text-secondary-text">
               <Target className="h-3 w-3 text-success" />
               {text.actionAdvice}
             </div>
             <div className="min-w-0">
               <div className="flex items-start justify-between gap-2">
-                <p className="line-clamp-2 min-w-0 flex-1 text-[11px] leading-4 text-foreground/90">
+                <p className="line-clamp-2 min-w-0 flex-1 text-labelToken leading-4 text-foreground/90">
                   {actionDescription}
                 </p>
                 <span className="shrink-0 rounded border border-border/40 bg-background/60 px-2 py-0.5 text-xs font-bold text-foreground">
                   {actionDisplay}
                 </span>
               </div>
-              <div className="mt-1 flex flex-wrap gap-1 text-[9px]">
+              <div className="mt-1 flex flex-wrap gap-1 text-microToken">
                 {hasFourPriceDecision && fourPriceDecision?.entryLow !== null ? (
                   <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
                     {fourPriceDecision?.entryLabel} <span className="font-mono">{fourPriceDecision?.entryLow?.toFixed(2)}~{fourPriceDecision?.entryHigh?.toFixed(2)}</span>
@@ -412,7 +412,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
           </div>
 
           <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-1.5">
-            <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
+            <div className="flex items-center gap-1 pt-0.5 text-microToken font-bold text-secondary-text">
               {trendIsUp
                 ? <ArrowUpRight className="h-3 w-3 text-danger" />
                 : trendIsDown
@@ -423,11 +423,11 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-semibold text-foreground/95">{trendDescription}</span>
-                <span className="rounded bg-background/55 px-1.5 py-0.5 text-[9px] text-muted-text" data-tooltip={trendDetail}>
+                <span className="rounded bg-background/55 px-1.5 py-0.5 text-microToken text-muted-text" data-tooltip={trendDetail}>
                   {trendDetail}
                 </span>
               </div>
-              <div className="mt-1 flex flex-wrap gap-1 text-[9px] text-muted-text">
+              <div className="mt-1 flex flex-wrap gap-1 text-microToken text-muted-text">
                 {modelProbability != null ? (
                   <span className="rounded bg-background/55 px-1.5 py-0.5">
                     {uiText('auto.components.556')} <span className="font-mono text-foreground">{modelProbability.toFixed(1)}%</span>
@@ -461,19 +461,19 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="label-uppercase">{text.keyInsights}</span>
               {(hasFourPriceDecision || liveCoreInsight) ? (
-                <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-caption font-semibold text-primary">
                   {uiText('auto.components.1935')}
                 </span>
               ) : null}
-              <span className="shrink-0 whitespace-nowrap rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-text">
+              <span className="shrink-0 whitespace-nowrap rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-caption font-normal text-muted-text">
                 {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
               </span>
             </div>
-            <p className="mt-1.5 max-w-[86ch] whitespace-pre-wrap text-left text-[12px] leading-5 text-foreground">
+            <p className="mt-1.5 max-w-[86ch] whitespace-pre-wrap text-left text-xsToken leading-5 text-foreground">
               {coreInsight}
             </p>
             {liveCoreInsight && !hasFourPriceDecision ? (
-              <p className="mt-1 line-clamp-2 max-w-[86ch] text-[10px] leading-4 text-muted-text">
+              <p className="mt-1 line-clamp-2 max-w-[86ch] text-caption leading-4 text-muted-text">
                 <span className="mr-1 font-semibold text-secondary-text">{uiText('auto.components.1937')}</span>
                 {summary.analysisSummary || text.noAnalysisSummary}
               </p>

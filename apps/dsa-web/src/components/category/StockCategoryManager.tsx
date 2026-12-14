@@ -500,12 +500,12 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       render: (keywords: string[]) => (
                         <div className="flex flex-wrap gap-1 max-h-16 overflow-y-auto">
                           {(keywords || []).slice(0, 10).map((kw, i) => (
-                            <span key={i} className="text-[11px] px-1.5 py-0.2 rounded bg-muted/40 text-secondary-text">
+                            <span key={i} className="text-labelToken px-1.5 py-0.2 rounded bg-muted/40 text-secondary-text">
                               {kw}
                             </span>
                           ))}
                           {(keywords || []).length > 10 && (
-                            <span className="text-[10px] text-muted-text">+{keywords.length - 10}个</span>
+                            <span className="text-caption text-muted-text">+{keywords.length - 10}个</span>
                           )}
                         </div>
                       ),
@@ -695,7 +695,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       render: (_: unknown, record: StockCategoryMappingItem) => (
                         <div>
                           <div className="font-semibold text-xs text-foreground">{record.stock_name || record.stock_code}</div>
-                          <div className="font-mono text-[11px] text-muted-text">{record.stock_code}</div>
+                          <div className="font-mono text-labelToken text-muted-text">{record.stock_code}</div>
                         </div>
                       ),
                     },
@@ -738,12 +738,12 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       title: '原始行业 / 判定依据',
                       key: 'reason',
                       render: (_: unknown, record: StockCategoryMappingItem) => (
-                        <div className="text-[11px] text-muted-text space-y-0.5 max-w-sm">
+                        <div className="text-labelToken text-muted-text space-y-0.5 max-w-sm">
                           {record.industry && (
                             <div className="text-secondary-text">行业: {record.industry}</div>
                           )}
                           {record.reason && (
-                            <div className="line-clamp-2 text-[10px] text-muted-text/80">{record.reason}</div>
+                            <div className="line-clamp-2 text-caption text-muted-text/80">{record.reason}</div>
                           )}
                         </div>
                       ),
@@ -888,7 +888,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                             {pgResult.concept_tags.map((t) => (
                               <span
                                 key={t}
-                                className="text-[10px] px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                                className="text-caption px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
                               >
                                 {t}
                               </span>
@@ -899,13 +899,13 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
 
                       {/* 得分权重分解柱状图 */}
                       <div>
-                        <div className="text-[11px] text-muted-text font-medium mb-1.5">各分类综合匹配得分：</div>
+                        <div className="text-labelToken text-muted-text font-medium mb-1.5">各分类综合匹配得分：</div>
                         <div className="space-y-1.5">
                           {Object.entries(pgResult.scores).map(([catCode, score]) => {
                             const cat = categories.find((c) => c.code === catCode);
                             const percent = Math.min(100, Math.round((score / 60) * 100));
                             return (
-                              <div key={catCode} className="flex items-center gap-2 text-[11px]">
+                              <div key={catCode} className="flex items-center gap-2 text-labelToken">
                                 <span className="w-16 text-right text-muted-text shrink-0 font-medium">
                                   {cat?.name || catCode}
                                 </span>

@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from json_repair import repair_json
 
+
 # litellm 导入约 6s（且 analyzer 在 API 启动时就会被导入），这里不在模块顶层真导入：
 # 用代理保留 `analyzer.litellm.xxx` 的访问形式（测试与调用方都按这个路径 patch），
 # 真正 import 推迟到第一次取属性时。

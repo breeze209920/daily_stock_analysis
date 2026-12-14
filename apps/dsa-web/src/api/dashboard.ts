@@ -11,7 +11,7 @@
  */
 
 import apiClient from './index';
-import { toCamelCase } from './utils';
+import { unwrapEnvelope } from './utils';
 
 export interface DashboardCapabilities {
   schemaVersion: number;
@@ -242,19 +242,7 @@ export interface OhlcAccuracy {
   metrics: LedgerStats;
 }
 
-interface Envelope<T> {
-  success?: boolean;
-  data?: T;
-  detail?: string;
-}
 
-function unwrap<T>(payload: unknown): T {
-  const parsed = toCamelCase<Envelope<T>>(payload);
-  if (!parsed || parsed.data === undefined) {
-    throw new Error(parsed?.detail || '接口返回缺少 data 字段');
-  }
-  return parsed.data;
-}
 
 export const dashboardApi = {
   async getCapabilities(): Promise<DashboardCapabilities> {
@@ -262,7 +250,7 @@ export const dashboardApi = {
       '/api/v1/dashboard/capabilities',
       { silent: true },
     );
-    return unwrap<DashboardCapabilities>(response.data);
+    return unwrapEnvelope<DashboardCapabilities>(response.data);
   },
 
   async getWeeklyReport(code: string, refresh = false): Promise<WeeklyReport> {
@@ -270,7 +258,7 @@ export const dashboardApi = {
       `/api/v1/dashboard/weekly/${encodeURIComponent(code)}`,
       { params: refresh ? { refresh: true } : undefined, silent: true },
     );
-    return unwrap<WeeklyReport>(response.data);
+    return unwrapEnvelope<WeeklyReport>(response.data);
   },
 
   async getOhlcForecast(code: string, refresh = false): Promise<OhlcForecast> {
@@ -278,7 +266,7 @@ export const dashboardApi = {
       `/api/v1/dashboard/ohlc-forecast/${encodeURIComponent(code)}`,
       { params: refresh ? { refresh: true } : undefined, silent: true },
     );
-    return unwrap<OhlcForecast>(response.data);
+    return unwrapEnvelope<OhlcForecast>(response.data);
   },
 
   async getOhlcAccuracy(days = 30, code = ''): Promise<OhlcAccuracy> {
@@ -286,6 +274,6 @@ export const dashboardApi = {
       '/api/v1/dashboard/ohlc-accuracy',
       { params: { days, ...(code ? { code } : {}) }, silent: true },
     );
-    return unwrap<OhlcAccuracy>(response.data);
+    return unwrapEnvelope<OhlcAccuracy>(response.data);
   },
 };

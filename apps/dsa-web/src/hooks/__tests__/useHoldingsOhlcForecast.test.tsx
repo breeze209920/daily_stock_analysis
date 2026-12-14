@@ -1,6 +1,6 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useHoldingsOhlcForecast } from '../useHoldingsOhlcForecast';
 import type { OhlcForecast } from '../../api/dashboard';

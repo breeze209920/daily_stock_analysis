@@ -33,10 +33,10 @@ const PriceCell: React.FC<{
 }> = ({ label, value, changePct, accent = false }) => (
   <div className={accent ? 'bg-primary/[0.055] px-2 py-1' : 'px-2 py-1'}>
     <div className="flex items-center justify-between gap-2">
-      <span className="text-[9px] font-medium text-muted-text">{label}</span>
-      <span className={`font-mono text-[9px] ${toneClass(changePct)}`}>{signedPct(changePct)}</span>
+      <span className="text-microToken font-medium text-muted-text">{label}</span>
+      <span className={`font-mono text-microToken ${toneClass(changePct)}`}>{signedPct(changePct)}</span>
     </div>
-    <div className={`mt-0.5 font-mono text-[15px] font-bold leading-none tabular-nums ${accent ? 'text-primary' : 'text-foreground'}`}>
+    <div className={`mt-0.5 font-mono text-lgToken font-bold leading-none tabular-nums ${accent ? 'text-primary' : 'text-foreground'}`}>
       {price(value)}
     </div>
   </div>
@@ -49,9 +49,9 @@ const Metric: React.FC<{
   tone?: string;
 }> = ({ label, value, hint, tone = 'text-foreground' }) => (
   <div className="min-w-0 border-t border-border/35 px-1.5 py-0.5 first:border-t-0 sm:border-l sm:border-t-0 sm:first:border-l-0">
-    <div className="truncate text-[9px] text-muted-text">{label}</div>
-    <div className={`mt-0.5 truncate font-mono text-[11px] font-semibold tabular-nums ${tone}`}>{value}</div>
-    {hint ? <div className="mt-0.5 truncate text-[9px] text-muted-text">{hint}</div> : null}
+    <div className="truncate text-microToken text-muted-text">{label}</div>
+    <div className={`mt-0.5 truncate font-mono text-labelToken font-semibold tabular-nums ${tone}`}>{value}</div>
+    {hint ? <div className="mt-0.5 truncate text-microToken text-muted-text">{hint}</div> : null}
   </div>
 );
 
@@ -59,7 +59,7 @@ const RadarChart: React.FC<{ items: FourPriceRadarItem[] }> = ({ items }) => {
   const axes = items.filter((item) => item.score !== null).slice(0, 6);
   if (axes.length < 3) {
     return (
-      <div className="flex h-[118px] items-center justify-center rounded-md border border-dashed border-border/50 text-[10px] text-muted-text">
+      <div className="flex h-[118px] items-center justify-center rounded-md border border-dashed border-border/50 text-caption text-muted-text">
         {uiText('auto.components.1905')}
       </div>
     );
@@ -157,8 +157,8 @@ const ContractLine: React.FC<{ label: string; children: React.ReactNode }> = ({
   children,
 }) => (
   <div className="grid grid-cols-[4rem_minmax(0,1fr)] gap-2 border-t border-border/30 py-1 first:border-t-0 first:pt-0 last:pb-0">
-    <div className="text-[9px] text-muted-text">{label}</div>
-    <div className="min-w-0 text-[10px] leading-4 text-foreground/85">{children}</div>
+    <div className="text-microToken text-muted-text">{label}</div>
+    <div className="min-w-0 text-caption leading-4 text-foreground/85">{children}</div>
   </div>
 );
 
@@ -178,20 +178,20 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
       className="overflow-hidden rounded-xl border border-border/45 bg-background/35 shadow-sm"
     >
       <header className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border/50 px-2 py-1">
-        <span className="flex items-center gap-1 text-[11px] font-semibold text-foreground">
+        <span className="flex items-center gap-1 text-labelToken font-semibold text-foreground">
           <Target className="h-3 w-3 text-primary" />
           {uiText('auto.components.1907')}
         </span>
-        <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-px font-mono text-[9px] text-primary">
+        <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-px font-mono text-microToken text-primary">
           {uiText('auto.components.17')} {decision.targetDate || '--'}
         </span>
-        <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-[9px] text-muted-text">
+        <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-microToken text-muted-text">
           {uiText('auto.components.283')} {decision.asOfDate || '--'}
         </span>
-        <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-[9px] text-muted-text">
+        <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-microToken text-muted-text">
           {decision.sourceLabel}
         </span>
-        <span className="ml-auto hidden text-[9px] text-muted-text lg:inline">
+        <span className="ml-auto hidden text-microToken text-muted-text lg:inline">
           {uiText('auto.components.1908')}
         </span>
       </header>
@@ -218,17 +218,17 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
       <div className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(240px,0.65fr)]">
         <div className="min-w-0 border-b border-border/45 p-1.5 lg:border-b-0 lg:border-r">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="flex items-center gap-1 text-[11px] font-semibold text-foreground">
+            <span className="flex items-center gap-1 text-labelToken font-semibold text-foreground">
               {directionIcon}
               {uiText('auto.components.1911')}
             </span>
-            <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-[9px] text-secondary-text">
+            <span className="rounded border border-border/50 bg-background/40 px-1.5 py-px text-microToken text-secondary-text">
               {decision.directionLabel}
             </span>
-            <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-px text-[9px] font-semibold text-primary">
+            <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-px text-microToken font-semibold text-primary">
               {decision.actionLabel}
             </span>
-            <span className="ml-auto text-[9px] text-muted-text">
+            <span className="ml-auto text-microToken text-muted-text">
               {uiText('auto.components.593')} {decision.confidenceLabel}
             </span>
           </div>
@@ -271,7 +271,7 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
             />
           </div>
 
-          <div className="mt-1.5 space-y-1 text-[10px]">
+          <div className="mt-1.5 space-y-1 text-caption">
             <div className="flex gap-2">
               <span className="w-[3.3rem] shrink-0 text-muted-text">{uiText('auto.components.1920')}</span>
               <span className="min-w-0 leading-4 text-foreground/85">{decision.thesis}</span>
@@ -290,13 +290,13 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
         <div className="min-w-0 p-1.5">
           <div className="flex items-center gap-1.5">
             <Radar className="h-3 w-3 text-primary" />
-            <span className="text-[11px] font-semibold text-foreground">{uiText('auto.components.1922')}</span>
-            <span className="ml-auto text-[9px] text-muted-text">
+            <span className="text-labelToken font-semibold text-foreground">{uiText('auto.components.1922')}</span>
+            <span className="ml-auto text-microToken text-muted-text">
               {decision.radar.filter((item) => item.score !== null).length}/{decision.radar.length} {uiText('auto.components.364')}
             </span>
           </div>
           <RadarChart items={decision.radar} />
-          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[9px]">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-microToken">
             {decision.radar.slice(0, 6).map((item) => (
               <Tooltip key={item.key} content={item.summary} className="min-w-0">
                 <div className="flex min-w-0 items-center justify-between gap-2">
@@ -315,10 +315,10 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
         <div className="min-w-0 border-b border-border/45 p-1.5 lg:border-b-0 lg:border-r">
           <div className="flex items-center gap-1.5">
             <Gauge className="h-3 w-3 text-primary" />
-            <span className="text-[11px] font-semibold text-foreground">{uiText('auto.components.710')}</span>
-            <span className="ml-auto text-[9px] text-muted-text">{uiText('auto.components.1923')}</span>
+            <span className="text-labelToken font-semibold text-foreground">{uiText('auto.components.710')}</span>
+            <span className="ml-auto text-microToken text-muted-text">{uiText('auto.components.1923')}</span>
           </div>
-          <ol className="mt-1 space-y-0.5 text-[9px] leading-4 text-secondary-text">
+          <ol className="mt-1 space-y-0.5 text-microToken leading-4 text-secondary-text">
             {decision.basis.slice(0, 5).map((item, index) => (
               <li key={item} className="flex gap-1.5">
                 <span className="w-3 shrink-0 text-right font-mono text-muted-text">{index + 1}</span>
@@ -331,9 +331,9 @@ export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> =
         <div className="min-w-0 p-1.5">
           <div className="flex items-center gap-1.5">
             <ShieldAlert className="h-3 w-3 text-warning" />
-            <span className="text-[11px] font-semibold text-foreground">{uiText('auto.components.1924')}</span>
-            <span className="text-[9px] text-muted-text">{uiText('auto.components.1925')}</span>
-            <span className="ml-auto rounded border border-border/50 bg-background/40 px-1.5 py-px text-[9px] text-secondary-text">
+            <span className="text-labelToken font-semibold text-foreground">{uiText('auto.components.1924')}</span>
+            <span className="text-microToken text-muted-text">{uiText('auto.components.1925')}</span>
+            <span className="ml-auto rounded border border-border/50 bg-background/40 px-1.5 py-px text-microToken text-secondary-text">
               {decision.actionLabel}
             </span>
           </div>

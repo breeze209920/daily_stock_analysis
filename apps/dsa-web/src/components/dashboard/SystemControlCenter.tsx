@@ -93,7 +93,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
           {/* 运行中任务胶囊已上移到页眉快捷操作区之后：页面级状态与页面级动作放在一起，
               这里只保留"空闲就绪"这一种本地状态。 */}
           {activeTaskCount === 0 ? (
-            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 border border-green-500/20 text-[10px] font-medium">
+            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 border border-green-500/20 text-caption font-medium">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
               {uiText('auto.components.568')}
             </span>
@@ -123,7 +123,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             onClick={onOpenPreMarket}
             aria-pressed={preMarketActive}
             data-testid="system-control-pre-market-entry"
-            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl border text-[11px] font-semibold transition-all text-center group shadow-sm sm:text-xs ${
+            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl border text-labelToken font-semibold transition-all text-center group shadow-sm sm:text-xs ${
               preMarketActive
                 ? 'border-primary/60 bg-primary/10 text-primary'
                 : 'border-border/50 bg-surface/70 text-foreground hover:border-primary/40 hover:bg-surface/90 hover:text-primary'
@@ -140,7 +140,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             aria-pressed={marketReviewActive}
             aria-label={uiText('auto.components.1154')}
             data-testid="system-control-market-review-entry"
-            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl border text-[11px] font-semibold transition-all text-center group shadow-sm sm:text-xs ${
+            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl border text-labelToken font-semibold transition-all text-center group shadow-sm sm:text-xs ${
               marketReviewActive
                 ? 'border-primary/60 bg-primary/10 text-primary'
                 : 'border-border/50 bg-surface/70 text-foreground hover:border-primary/40 hover:bg-surface/90 hover:text-primary'

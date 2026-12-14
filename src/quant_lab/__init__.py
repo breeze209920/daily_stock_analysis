@@ -28,27 +28,41 @@
 
 from __future__ import annotations
 
+from .cross_section import Candidate, CrossSectionConfig, rank_candidates, score_candidate
 from .data import load_bars, normalize_frame
+from .portfolio_backtest import run_portfolio_backtest
 from .predictor import forecast_next, signal_snapshot
+from .risk_gate import RiskConfig, evaluate_entry, evaluate_exit
 from .strength import (
-    DIMENSIONS,
     DEFAULT_WEIGHTS,
+    DIMENSIONS,
     composite,
     dimension_scores,
     load_weights,
     save_weights,
 )
+from .symbol_baselines import estimate_baseline, per_symbol_thresholds
 from .walkforward import run_walkforward
 
 __all__ = [
+    "Candidate",
+    "CrossSectionConfig",
     "DIMENSIONS",
     "DEFAULT_WEIGHTS",
+    "RiskConfig",
     "composite",
     "dimension_scores",
+    "estimate_baseline",
+    "evaluate_entry",
+    "evaluate_exit",
     "forecast_next",
     "load_bars",
     "load_weights",
     "normalize_frame",
+    "per_symbol_thresholds",
+    "rank_candidates",
+    "run_portfolio_backtest",
+    "score_candidate",
     "run_walkforward",
     "save_weights",
     "signal_snapshot",

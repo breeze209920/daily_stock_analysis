@@ -133,7 +133,7 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
               <span className="whitespace-nowrap md:hidden">{tab.shortLabel ?? tab.label}</span>
               <span className="hidden whitespace-nowrap md:inline">{tab.label}</span>
               {typeof tab.badge === 'number' && tab.badge > 0 ? (
-                <span className="rounded-full bg-primary/15 px-1.5 font-mono text-[10px] leading-4 text-primary">
+                <span className="rounded-full bg-primary/15 px-1.5 font-mono text-caption leading-4 text-primary">
                   {tab.badge > 99 ? '99+' : tab.badge}
                 </span>
               ) : null}

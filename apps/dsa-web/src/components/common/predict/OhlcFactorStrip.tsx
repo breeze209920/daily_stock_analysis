@@ -29,14 +29,14 @@ export interface OhlcFactorStripProps {
 /** 一组「标签 + 值」，窄屏自动折行。 */
 const Item: React.FC<{ label: string; value: string; tone?: string }> = ({ label, value, tone }) => (
   <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
-    <span className="text-[9px] text-muted-text/80">{label}</span>
+    <span className="text-microToken text-muted-text/80">{label}</span>
     <b className={tone ?? 'font-mono font-semibold text-foreground'}>{value}</b>
   </span>
 );
 
 const Row: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-    <span className="w-16 shrink-0 text-[9px] font-semibold text-violet-500">{title}</span>
+    <span className="w-16 shrink-0 text-microToken font-semibold text-violet-500">{title}</span>
     {children}
   </div>
 );
@@ -89,7 +89,7 @@ export const OhlcFactorStrip: React.FC<OhlcFactorStripProps> = ({ factors, adjus
         data-testid="dashboard-ohlc-factors-toggle"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-left text-[10px] text-muted-text"
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-left text-caption text-muted-text"
       >
         {open
           ? <ChevronDown className="h-3 w-3 shrink-0 text-violet-500" />
@@ -103,7 +103,7 @@ export const OhlcFactorStrip: React.FC<OhlcFactorStripProps> = ({ factors, adjus
       </button>
 
       {open ? (
-        <div className="mt-1.5 space-y-1.5 border-t border-violet-500/15 pt-1.5 text-[10px]">
+        <div className="mt-1.5 space-y-1.5 border-t border-violet-500/15 pt-1.5 text-caption">
           <Row title="均线">
             {(['ma5', 'ma10', 'ma20', 'ma30'] as const).map((key) => (
               <Item key={key} label={key.toUpperCase()} value={fixed(maValues[key])} />

@@ -84,7 +84,7 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
               <td className="py-2 pr-2 text-right">{row.avgCost.toFixed(4)}</td>
               <td className="py-2 pr-2 text-right">
                 <div>{formatPositionPrice(row)}</div>
-                <div className={`text-[11px] ${hasPositionPrice(row) ? 'text-secondary-text' : 'text-warning'}`}>
+                <div className={`text-labelToken ${hasPositionPrice(row) ? 'text-secondary-text' : 'text-warning'}`}>
                   {getPositionPriceLabel(row)}
                 </div>
               </td>
@@ -113,7 +113,7 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                   ? formatSignedPct(row.unrealizedPnlPct)
                   : '-'}
               </td>
-              <td className="py-2 pr-3 text-right text-[11px]">
+              <td className="py-2 pr-3 text-right text-labelToken">
                 {signal ? (
                   <PortfolioSignalSummary item={signal} loading={false} />
                 ) : (

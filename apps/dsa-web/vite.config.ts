@@ -97,11 +97,8 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   // VITE_API_TARGET 优先；否则默认连接本机后端。
   const apiTarget = env.VITE_API_TARGET || 'http://127.0.0.1:8000'
-  // GitHub Pages 静态模式：仓库子路径部署，前端 apiClient 装配静态数据 adapter。
-  // 注意：base 用字面量而非 env 读取——Windows/Git Bash 下 Vite 会把 env 里的
-  // "/xxx/" 当相对路径 resolve 成本机盘符路径，导致产物引用到本机安装目录。
-  // CI 与本地都用 vite.pages.config.ts（显式字面量 base），环境变量只控开关。
-  const isStaticData = env.VITE_STATIC_DATA === '1'
+  // GitHub Pages 静态模式由 vite.pages.config.ts 单独处理（显式字面量 base +
+  // 注入 import.meta.env.VITE_STATIC_DATA），本配置只读 VITE_API_TARGET，不再重复判断。
   return {
   define: {
     __APP_PACKAGE_VERSION__: JSON.stringify(packageJson.version ?? '0.0.0'),

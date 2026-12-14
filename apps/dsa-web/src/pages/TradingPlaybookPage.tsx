@@ -102,14 +102,14 @@ const SignalContent = () => (
         </h3>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-emerald-500/20 hover:border-emerald-500/60 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3">
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-500 text-white">{uiText('auto.pages.605')}</span>
+            <span className="px-2 py-0.5 rounded text-caption font-black uppercase tracking-wider bg-emerald-500 text-white">{uiText('auto.pages.605')}</span>
             {uiText('auto.pages.606')}
           </h4>
           <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.607')}</p>
         </div>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-[hsl(var(--border))]/60 hover:border-[hsl(var(--primary))]/50 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3">
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-[hsl(var(--primary))] text-white">{uiText('auto.pages.608')}</span>
+            <span className="px-2 py-0.5 rounded text-caption font-black uppercase tracking-wider bg-[hsl(var(--primary))] text-white">{uiText('auto.pages.608')}</span>
             {uiText('auto.pages.609')}
           </h4>
           <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.610')}</p>
@@ -122,14 +122,14 @@ const SignalContent = () => (
         </h3>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-rose-500/20 hover:border-rose-500/60 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3 text-rose-600 dark:text-rose-400">
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-500 text-white">{uiText('auto.pages.612')}</span>
+            <span className="px-2 py-0.5 rounded text-caption font-black uppercase tracking-wider bg-rose-500 text-white">{uiText('auto.pages.612')}</span>
             {uiText('auto.pages.613')}
           </h4>
           <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.614')}</p>
         </div>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-[hsl(var(--border))]/60 hover:border-amber-500/50 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3">
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-amber-500 text-white">{uiText('auto.pages.615')}</span>
+            <span className="px-2 py-0.5 rounded text-caption font-black uppercase tracking-wider bg-amber-500 text-white">{uiText('auto.pages.615')}</span>
             {uiText('auto.pages.616')}
           </h4>
           <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.617')}</p>

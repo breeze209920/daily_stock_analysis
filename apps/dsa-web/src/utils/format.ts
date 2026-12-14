@@ -192,3 +192,31 @@ export const formatReportType = (value?: string): string => {
   if (value === 'market_review') return '大盘';
   return value;
 };
+
+/** 浏览器本地时区的 YYYY-MM-DD：收敛 holdings 三个弹窗/汇总栏重复的 todayStr 实现。 */
+export const formatLocalToday = (date: Date = new Date()): string => {
+  const year = date.getFullYear();
+  const month = `${date.getMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getDate()}`.padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+/** 上海时区 HH:mm:ss（24 小时制），空值/非法值返回 '--'：收敛两处 timeOf 实现。 */
+export const formatShanghaiTimeOfDay = (value?: string | null): string => {
+  if (!value) return '--';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '--';
+  return parsed.toLocaleTimeString('zh-CN', {
+    timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  });
+};
+
+/** 固定两位价格：收敛 DashboardOhlcForecastPanel / DashboardWeeklyReportPanel 的 price 实现。 */
+export const formatFixedPrice = (value?: number | null): string => (
+  value == null || !Number.isFinite(value) ? '--' : value.toFixed(2)
+);
+
+/** 带正号的两位百分比：收敛两处 pct 实现。 */
+export const formatSignedPercentFixed = (value?: number | null): string => (
+  value == null || !Number.isFinite(value) ? '--' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
+);

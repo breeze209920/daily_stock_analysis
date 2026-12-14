@@ -66,8 +66,6 @@ export const CONSOLE_WATERMARK_LIMITS = {
 /** 铺满时的水印行数：与 density（列数）相乘得到总份数 */
 export const CONSOLE_WATERMARK_ROWS = 4;
 
-/** 默认密度下的水印复制份数：保留旧导出，等价于 density=2 时的 2×4 */
-export const CONSOLE_WATERMARK_REPEAT_COUNT = 8;
 
 /** 不规则分布开启后的最小间距：避免抖动后的元素互相重叠 */
 export const CONSOLE_WATERMARK_IRREGULAR_MIN_GAP = 60;

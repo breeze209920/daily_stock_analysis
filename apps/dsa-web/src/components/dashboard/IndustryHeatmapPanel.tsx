@@ -85,14 +85,14 @@ const IndustryTile: React.FC<{
           }`}
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/10 to-transparent" />
-          <span className="line-clamp-2 text-[10px] font-medium leading-tight text-white drop-shadow-md">
+          <span className="line-clamp-2 text-caption font-medium leading-tight text-white drop-shadow-md">
             {item.name}
           </span>
           <span className="mt-0.5 text-sm font-bold leading-none tracking-tight text-white drop-shadow-md">
             {up ? '+' : ''}
             {item.changePct.toFixed(2)}%
           </span>
-          <span className="mt-0.5 truncate text-[9px] leading-none text-white/85 drop-shadow-md">
+          <span className="mt-0.5 truncate text-microToken leading-none text-white/85 drop-shadow-md">
             {item.memberCount} {uiText('auto.components.809')} {formatAmountYi(item.amountYi)}
           </span>
         </button>
@@ -240,14 +240,14 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
               <span className="text-xs font-bold text-foreground">
                 {view === 'force' ? uiText('auto.components.798') : uiText('auto.components.810')}
               </span>
-              <span className="rounded-full border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-sky-500">
+              <span className="rounded-full border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-microToken font-semibold text-sky-500">
                 {badgeText}
               </span>
               {activeTradeDate ? (
-                <span className="text-[9px] text-muted-text">{uiText('auto.components.811')} {activeTradeDate}</span>
+                <span className="text-microToken text-muted-text">{uiText('auto.components.811')} {activeTradeDate}</span>
               ) : null}
             </div>
-            <p className="text-[10px] text-muted-text">
+            <p className="text-caption text-muted-text">
               {view === 'force'
                 ? `申万一级 → 二级两层层级 · 圆面积 ∝ 成交额 · 颜色 = 等权涨跌幅 · 全市场 ${activeUniverse} 只`
                 : `方块面积 ∝ 成交额（按成交额排序） · 颜色 = 行业等权涨跌幅 · 全市场 ${activeUniverse} 只`}
@@ -266,7 +266,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
                 onClick={() => setView(key)}
                 aria-pressed={view === key}
                 data-testid={`industry-view-${key}`}
-                className={`flex h-5 items-center gap-1 rounded-full px-2 text-[10px] transition-colors ${
+                className={`flex h-5 items-center gap-1 rounded-full px-2 text-caption transition-colors ${
                   view === key
                     ? 'bg-sky-500/15 font-semibold text-sky-500'
                     : 'text-muted-text hover:text-foreground'
@@ -282,7 +282,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
               key={filter.value}
               type="button"
               onClick={() => setMinMembers(filter.value)}
-              className={`flex h-6 items-center rounded-full border px-2 text-[10px] transition-colors ${
+              className={`flex h-6 items-center rounded-full border px-2 text-caption transition-colors ${
                 minMembers === filter.value
                   ? 'border-sky-500/40 bg-sky-500/10 font-semibold text-sky-500'
                   : 'border-border/50 bg-elevated text-muted-text hover:text-foreground'
@@ -295,7 +295,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
             type="button"
             onClick={refreshActive}
             disabled={refreshing}
-            className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-[10px] text-muted-text transition-colors hover:border-sky-500/40 hover:text-sky-500 disabled:opacity-50"
+            className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-caption text-muted-text transition-colors hover:border-sky-500/40 hover:text-sky-500 disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
             {uiText('auto.components.547')}
@@ -304,7 +304,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
       </div>
 
       {activeStats ? (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-border/25 px-3 py-2 text-[10px]">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border/25 px-3 py-2 text-caption">
           {/* 语义色与个股栏分类 chip 对齐：danger=涨（红）、success=跌（绿），两处读同一种红绿 */}
           <span className="rounded-full border border-danger/30 bg-danger/10 px-2 py-0.5 font-semibold text-danger">
             {uiText('auto.components.812')} {activeStats.upIndustries}
@@ -322,7 +322,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
             {uiText('auto.components.816')} <span className="font-mono">{formatAmountYi((view === 'force' ? forceData : data)?.totalAmountYi)}</span>
           </span>
           {(view === 'force' ? forceData?.unmatchedCount : data?.unmatchedCount) ? (
-            <span className="text-[9px] text-muted-text/80">
+            <span className="text-microToken text-muted-text/80">
               {view === 'force'
                 ? `未归行业 ${forceData?.unmatchedCount} 只（不在申万分类内）`
                 : `未归行业 ${data?.unmatchedCount} 只（stock_basic 缺行业字段）`}
@@ -332,12 +332,12 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
       ) : null}
 
       {message && view === 'grid' && industries.length > 0 ? (
-        <div className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-600">
+        <div className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-caption text-amber-600">
           {message}
         </div>
       ) : null}
       {forceMessage && view === 'force' && forceIndustries.length > 0 ? (
-        <div className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-600">
+        <div className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-caption text-amber-600">
           {forceMessage}
         </div>
       ) : null}
@@ -383,7 +383,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
             {selectedIndustry ? (
               <div
                 data-testid="industry-heatmap-selection"
-                className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border/40 bg-elevated/60 px-3 py-2 text-[10px] text-muted-text"
+                className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border/40 bg-elevated/60 px-3 py-2 text-caption text-muted-text"
               >
                 <span className="font-semibold text-foreground">{selectedIndustry.name}</span>
                 <span>{uiText('auto.components.821')} {formatPct(selectedIndustry.changePct)}</span>
@@ -405,7 +405,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
                 </button>
               </div>
             ) : null}
-            <div className="mt-2.5 flex items-center gap-2 text-[9px] text-muted-text">
+            <div className="mt-2.5 flex items-center gap-2 text-microToken text-muted-text">
               <span>{uiText('auto.components.826')}</span>
               <span
                 className="h-1.5 w-28 rounded-full"

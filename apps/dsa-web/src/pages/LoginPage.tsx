@@ -9,6 +9,7 @@ import {
   Globe2,
   Lock,
   Loader2,
+  MessageCircle,
   Cpu,
   TrendingUp,
   Network,
@@ -22,6 +23,7 @@ import { useAuth } from '../hooks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { SettingsAlert } from '../components/settings';
 import { WebBrowserDeviceNotice } from '../components/tasks/WebBrowserDeviceNotice';
+import { uiText } from '../i18n/translate';
 
 const LoginPage: React.FC = () => {
   const {
@@ -249,11 +251,11 @@ const LoginPage: React.FC = () => {
               transition={{ delay: 0.3 }}
               className="flex flex-nowrap items-center justify-center gap-2.5 whitespace-nowrap"
             >
-              <h3 className="text-[10px] font-bold uppercase tracking-[0.24em] text-[var(--login-text-muted)] sm:text-xs">
+              <h3 className="text-caption font-bold uppercase tracking-[0.24em] text-[var(--login-text-muted)] sm:text-xs">
                 Analysis Engine
               </h3>
               <span className="h-3 w-px shrink-0 bg-[var(--login-accent-border)]" aria-hidden="true" />
-              <span className="flex items-center gap-1.5 rounded-full border border-[var(--login-accent-border)] bg-[var(--login-accent-soft)] px-2.5 py-1 text-[9px] font-medium text-[var(--login-accent-text)] backdrop-blur-sm sm:text-[10px]">
+              <span className="flex items-center gap-1.5 rounded-full border border-[var(--login-accent-border)] bg-[var(--login-accent-soft)] px-2.5 py-1 text-microToken font-medium text-[var(--login-accent-text)] backdrop-blur-sm sm:text-caption">
                 <Network className="h-3 w-3" />
                 <span>V3.X QUANTITATIVE SYSTEM</span>
               </span>
@@ -669,7 +671,29 @@ const LoginPage: React.FC = () => {
           transition={{ delay: 0.6 }}
           className="mt-7 flex flex-col items-center gap-3 text-center"
         >
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] text-[var(--login-text-secondary)] sm:text-xs">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-labelToken text-[var(--login-text-secondary)] sm:text-xs">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <MessageCircle className="h-3.5 w-3.5 text-[var(--login-accent-text)]" aria-hidden="true" />
+              {uiText('auto.pages.227')}
+            </span>
+            <a
+              href="https://www.jiayiai.vip/"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[var(--login-accent-text)]"
+            >
+              <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
+              https://www.jiayiai.vip/
+            </a>
+            <a
+              href="https://stock.jiayiai.vip/"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[var(--login-accent-text)]"
+            >
+              <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
+              https://stock.jiayiai.vip/
+            </a>
             <a
               href="https://github.com/breeze209920/daily_stock_analysis"
               target="_blank"

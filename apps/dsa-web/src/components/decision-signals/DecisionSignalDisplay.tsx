@@ -2,7 +2,7 @@ import type React from 'react';
 import { PanelRightOpen } from 'lucide-react';
 import { Badge, Card, JsonViewer, Tooltip } from '../common';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
-import type { UiLanguage, UiTextKey } from '../../i18n/uiText';
+import type { UiTextKey } from '../../i18n/uiText';
 import type {
   DecisionSignalFeedbackItem,
   DecisionSignalFeedbackValue,
@@ -18,9 +18,10 @@ import {
   type DecisionActionTone,
 } from '../../utils/decisionAction';
 import { cn } from '../../utils/cn';
-import { parseDecisionSignalDate } from '../../utils/decisionSignalTime';
-import { formatConfidence, formatDateTimeIntl, formatNumberTrim, formatPercent } from '../../utils/format';
+import { formatDecisionSignalDateTime } from '../../utils/decisionSignalTime';
+import { formatConfidence, formatNumberTrim, formatPercent } from '../../utils/format';
 import {
+  DECISION_SIGNAL_STATUS_LABEL_KEYS,
   getDecisionSignalHorizonLabel,
   getDecisionSignalMarketLabel,
   getDecisionSignalMarketPhaseLabel,
@@ -29,13 +30,6 @@ import {
 
 type BadgeVariant = 'default' | 'success' | 'warning' | 'danger' | 'info' | 'history';
 
-const STATUS_LABEL_KEYS: Record<DecisionSignalStatus, UiTextKey> = {
-  active: 'decisionSignals.active',
-  expired: 'decisionSignals.expired',
-  invalidated: 'decisionSignals.invalidated',
-  closed: 'decisionSignals.closed',
-  archived: 'decisionSignals.archived',
-};
 
 const STATUS_VARIANTS: Record<DecisionSignalStatus, BadgeVariant> = {
   active: 'success',
@@ -57,21 +51,6 @@ const OUTCOME_VARIANTS: Record<DecisionSignalOutcomeValue, BadgeVariant> = {
   miss: 'danger',
   neutral: 'warning',
 };
-
-const LOCALE_BY_LANGUAGE: Record<UiLanguage, string> = {
-  zh: 'zh-CN',
-  en: 'en-US',
-};
-
-function formatDateTime(value: string | null | undefined, language: UiLanguage): string {
-  const date = parseDecisionSignalDate(value);
-  if (!date) return '-';
-  return formatDateTimeIntl(date.toISOString(), {
-    locale: LOCALE_BY_LANGUAGE[language],
-    fields: { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' },
-    empty: '-',
-  });
-}
 
 function formatEntryRange(item: DecisionSignalItem): string {
   const hasLow = item.entryLow !== null && item.entryLow !== undefined;
@@ -150,7 +129,7 @@ type SignalMetricProps = {
 
 const SignalMetric: React.FC<SignalMetricProps> = ({ label, value, tone = 'default' }) => (
   <div className="min-w-0 rounded-xl border border-border/60 bg-elevated/45 px-3 py-2">
-    <p className="truncate text-[11px] text-muted-text">{label}</p>
+    <p className="truncate text-labelToken text-muted-text">{label}</p>
     <p className={cn('mt-1 truncate text-sm font-semibold tabular-nums', metricToneClass[tone])}>{value}</p>
   </div>
 );
@@ -176,7 +155,7 @@ const SignalTextBlock: React.FC<SignalTextBlockProps> = ({ label, value, tone = 
   if (!normalized) return null;
   return (
     <div className={cn('rounded-xl border px-3 py-2.5', textToneClass[tone])}>
-      <p className="text-[11px] font-medium text-current/80">{label}</p>
+      <p className="text-labelToken font-medium text-current/80">{label}</p>
       <p className={cn('mt-1 text-sm leading-5 text-current', clamp ? 'line-clamp-2' : 'whitespace-pre-wrap')}>
         {normalized}
       </p>
@@ -232,7 +211,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={getActionVariant(item)}>{actionLabel}</Badge>
-            <Badge variant={STATUS_VARIANTS[item.status]}>{t(STATUS_LABEL_KEYS[item.status])}</Badge>
+            <Badge variant={STATUS_VARIANTS[item.status]}>{t(DECISION_SIGNAL_STATUS_LABEL_KEYS[item.status])}</Badge>
             <span className="font-mono text-sm text-secondary-text">{item.stockCode}</span>
             {/* P4: 一致性门禁降级标记 */}
             {coherenceGuardTriggered && (
@@ -240,7 +219,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
                 content={guardrailRules ? guardrailRules.join('；') : uiText('auto.components.2549')}
                 side="top"
               >
-                <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[11px] font-medium text-amber-400 cursor-help">
+                <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-labelToken font-medium text-amber-400 cursor-help">
                   {uiText('auto.components.1384')}
                   {originalAction && <span className="text-amber-300/70">({originalAction}{uiText('auto.components.1385')}</span>}
                 </span>
@@ -253,7 +232,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
         </div>
         <div className="text-right text-xs text-secondary-text">
           <div>{getDecisionSignalMarketLabel(item.market, t)}</div>
-          <div className="mt-1">{formatDateTime(item.createdAt, language)}</div>
+          <div className="mt-1">{formatDecisionSignalDateTime(item.createdAt, language)}</div>
         </div>
       </div>
 
@@ -269,7 +248,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
           <div className="grid gap-2 sm:grid-cols-3">
             {pricePlanItems.map((entry) => (
               <div key={entry.label} className="min-w-0">
-                <p className="truncate text-[11px] text-muted-text">{entry.label}</p>
+                <p className="truncate text-labelToken text-muted-text">{entry.label}</p>
                 <p className={cn('mt-1 truncate text-sm font-semibold tabular-nums', metricToneClass[entry.tone])}>
                   {entry.value}
                 </p>
@@ -279,10 +258,10 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
           {/* 风险收益比 RR 展示 */}
           {rrRatio !== null && (
             <div className="mt-2 flex items-center gap-1.5 border-t border-border/40 pt-2">
-              <span className="text-[11px] text-muted-text">{uiText('auto.components.1386')}</span>
+              <span className="text-labelToken text-muted-text">{uiText('auto.components.1386')}</span>
               <span
                 className={cn(
-                  'rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                  'rounded px-1.5 py-0.5 text-labelToken font-semibold tabular-nums',
                   rrRatio >= 2
                     ? 'bg-success/15 text-success'
                     : rrRatio >= 1
@@ -294,7 +273,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
                 RR {rrRatio.toFixed(1)}x
               </span>
               {rrRatio < 1 && (
-                <span className="text-[10px] text-danger/70">{uiText('auto.components.1387')}</span>
+                <span className="text-caption text-danger/70">{uiText('auto.components.1387')}</span>
               )}
             </div>
           )}
@@ -312,7 +291,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
       <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-text">
         <span>{t('decisionSignals.planQuality')}: {getDecisionSignalPlanQualityLabel(item.planQuality, t)}</span>
         <span>{t('decisionSignals.marketPhase')}: {getDecisionSignalMarketPhaseLabel(item.marketPhase, t)}</span>
-        <span>{t('decisionSignals.expiresAt')}: {formatDateTime(item.expiresAt, language)}</span>
+        <span>{t('decisionSignals.expiresAt')}: {formatDecisionSignalDateTime(item.expiresAt, language)}</span>
         {item.sourceReportId ? <span>{t('decisionSignals.sourceReport')}: #{item.sourceReportId}</span> : null}
       </div>
     </>
@@ -390,7 +369,7 @@ export const DecisionSignalDetails: React.FC<DecisionSignalDetailsProps> = ({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={getActionVariant(item)} size="md">{actionLabel}</Badge>
-            <Badge variant={STATUS_VARIANTS[item.status]} size="md">{t(STATUS_LABEL_KEYS[item.status])}</Badge>
+            <Badge variant={STATUS_VARIANTS[item.status]} size="md">{t(DECISION_SIGNAL_STATUS_LABEL_KEYS[item.status])}</Badge>
           </div>
           <h3 className="mt-3 text-xl font-semibold text-foreground">{item.stockName || item.stockCode}</h3>
           <p className="mt-1 font-mono text-sm text-secondary-text">{item.stockCode} · {getDecisionSignalMarketLabel(item.market, t)}</p>
@@ -405,8 +384,8 @@ export const DecisionSignalDetails: React.FC<DecisionSignalDetailsProps> = ({
         <DetailRow label={t('decisionSignals.planQuality')} value={getDecisionSignalPlanQualityLabel(item.planQuality, t)} />
         <DetailRow label={t('decisionSignals.marketPhase')} value={getDecisionSignalMarketPhaseLabel(item.marketPhase, t)} />
         <DetailRow label={t('decisionSignals.sourceReport')} value={item.sourceReportId ? `#${item.sourceReportId}` : '-'} />
-        <DetailRow label={t('decisionSignals.createdAt')} value={formatDateTime(item.createdAt, language)} />
-        <DetailRow label={t('decisionSignals.expiresAt')} value={formatDateTime(item.expiresAt, language)} />
+        <DetailRow label={t('decisionSignals.createdAt')} value={formatDecisionSignalDateTime(item.createdAt, language)} />
+        <DetailRow label={t('decisionSignals.expiresAt')} value={formatDecisionSignalDateTime(item.expiresAt, language)} />
       </div>
 
       <Card title={t('decisionSignals.pricePlan')} padding="sm" className="rounded-xl">
@@ -542,7 +521,7 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
   if (variant === 'success') {
     haloClass = "relative shadow-[0_0_15px_rgba(16,185,129,0.7)] border-emerald-500/60";
     extraBadge = (
-      <span className="absolute -top-3.5 -right-3 bg-gradient-to-br from-emerald-400 to-green-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-md z-10 whitespace-nowrap border border-green-300/30">
+      <span className="absolute -top-3.5 -right-3 bg-gradient-to-br from-emerald-400 to-green-600 text-white text-caption font-bold px-1.5 py-0.5 rounded shadow-md z-10 whitespace-nowrap border border-green-300/30">
         {uiText('auto.components.1388')}
       </span>
     );
@@ -555,7 +534,7 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
   } else if (variant === 'danger' || variant === 'warning') {
     haloClass = "relative shadow-[0_0_15px_rgba(239,68,68,0.7)] border-red-500/60";
     extraBadge = (
-      <span className="absolute -top-3.5 -right-3 bg-gradient-to-br from-red-500 to-rose-700 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-md z-10 whitespace-nowrap border border-red-300/30">
+      <span className="absolute -top-3.5 -right-3 bg-gradient-to-br from-red-500 to-rose-700 text-white text-caption font-bold px-1.5 py-0.5 rounded shadow-md z-10 whitespace-nowrap border border-red-300/30">
         {uiText('auto.components.1389')}
       </span>
     );
@@ -583,12 +562,12 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
         ) : (
           <Badge variant={variant}>{actionLabel}</Badge>
         )}
-        {item.horizon ? <span className="text-[11px] text-secondary-text">{getDecisionSignalHorizonLabel(item.horizon, t)}</span> : null}
+        {item.horizon ? <span className="text-labelToken text-secondary-text">{getDecisionSignalHorizonLabel(item.horizon, t)}</span> : null}
       </div>
       {/* 时间框架说明：提示用户这是中期 AI 分析信号，与短线 MA5 技术面可能有时框差 */}
-      <p className="mt-1 text-[10px] text-muted-text/60 text-right pr-3">{uiText('auto.components.1390')}</p>
-      {item.riskSummary ? <p className="mt-1 line-clamp-2 text-[11px] text-warning">{item.riskSummary}</p> : null}
-      {item.watchConditions ? <p className="mt-1 line-clamp-2 text-[11px] text-secondary-text">{item.watchConditions}</p> : null}
+      <p className="mt-1 text-caption text-muted-text/60 text-right pr-3">{uiText('auto.components.1390')}</p>
+      {item.riskSummary ? <p className="mt-1 line-clamp-2 text-labelToken text-warning">{item.riskSummary}</p> : null}
+      {item.watchConditions ? <p className="mt-1 line-clamp-2 text-labelToken text-secondary-text">{item.watchConditions}</p> : null}
     </div>
   );
 

@@ -28,20 +28,12 @@ import { inlineScoreToItem } from '../../api/jiayiScore';
 import { Button, Tooltip as UiTooltip } from '../common';
 import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
 import { formatAmountScale, formatDateTimeIntl, formatNumber as formatNumberShared } from '../../utils/format';
-import { BOARD_LADDER_EXPANDED_KEY, readPersistedFlag, writePersistedFlag } from '../../utils/persistedFlag';
+import { BOARD_FILTERS, useBoardLadder } from '../../utils/boardFilter';
 import { uiText } from '../../i18n/translate';
 
 type RankingKey = keyof MarketQuantOverview['rankings'];
 type PricePreset = 'all' | 'custom' | 'under5' | '5to10' | '10to20' | '20to50' | '50to100' | 'over100';
-/** 打板个股筛选维度：全部 / 连板 / 首板 / 炸板回封 */
-type BoardFilter = 'all' | 'continuous' | 'first' | 'resealed';
 
-const BOARD_FILTERS: Array<{ key: BoardFilter; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'continuous', label: '连板' },
-  { key: 'first', label: '首板' },
-  { key: 'resealed', label: '炸板回封' },
-];
 
 /** 潜力分档位配色：高 / 中 / 低 */
 const promoteClass = (level: string) =>
@@ -249,21 +241,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
         .sort((a, b) => a.board - b.board),
     [ladder],
   );
-  const [boardFilter, setBoardFilter] = useState<BoardFilter>('all');
-  // 打板梯队默认只露 4~5 行（超长会顶掉下方内容），可滚动查看，也可一键展开全部；偏好持久化。
-  const [boardExpanded, setBoardExpanded] = useState(() => readPersistedFlag(BOARD_LADDER_EXPANDED_KEY, false));
-  const toggleBoardExpanded = () => {
-    setBoardExpanded((prev) => {
-      writePersistedFlag(BOARD_LADDER_EXPANDED_KEY, !prev);
-      return !prev;
-    });
-  };
-  const filteredBoardStocks = useMemo(() => {
-    if (boardFilter === 'first') return boardStocks.filter((s) => s.boardCount === 1);
-    if (boardFilter === 'continuous') return boardStocks.filter((s) => s.boardCount >= 2);
-    if (boardFilter === 'resealed') return boardStocks.filter((s) => s.resealed);
-    return boardStocks;
-  }, [boardStocks, boardFilter]);
+  const { boardFilter, setBoardFilter, boardExpanded, toggleBoardExpanded, filteredBoardStocks } = useBoardLadder(boardStocks);
 
   const refresh = async () => {
     setIsRefreshing(true);
@@ -323,14 +301,14 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold text-foreground">{uiText('auto.components.952')}</h3>
-              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-caption font-medium text-primary">
                 {uiText('auto.components.953')}
               </span>
-              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500">
+              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-caption font-medium text-emerald-500">
                 {uiText('auto.components.954')} {standard?.strictOpportunityCount ?? 0}
               </span>
               {dataStale > 3 ? (
-                <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] text-amber-500">
+                <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-caption text-amber-500">
                   {uiText('auto.components.955')} {dataStale} {uiText('auto.components.313')}
                 </span>
               ) : null}
@@ -420,12 +398,12 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
           },
         ].map(({ label, value, hint, icon: Icon }) => (
           <div key={label} className="bg-background/80 px-3 py-2">
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-text">
+            <div className="flex items-center gap-1.5 text-labelToken text-muted-text">
               <Icon className="h-3.5 w-3.5" />
               {label}
             </div>
             <div className="mt-1 text-sm font-semibold text-foreground">{value}</div>
-            <div className="mt-0.5 text-[10px] text-muted-text">{hint}</div>
+            <div className="mt-0.5 text-caption text-muted-text">{hint}</div>
           </div>
         ))}
       </div>
@@ -441,7 +419,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                     ? uiText('auto.components.964')
                     : `${option.label} TOP ${topN}`}
               </div>
-              <div className="mt-0.5 text-[11px] text-muted-text">
+              <div className="mt-0.5 text-labelToken text-muted-text">
                 {ranking === 'strictOpportunity'
                   ? uiText('auto.components.965')
                   : ranking === 'overnightValue'
@@ -455,7 +433,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                   key={item.key}
                   type="button"
                   onClick={() => setRanking(item.key)}
-                  className={`rounded-md px-1.5 py-0.5 text-[11px] transition-colors ${
+                  className={`rounded-md px-1.5 py-0.5 text-labelToken transition-colors ${
                     ranking === item.key
                       ? 'bg-primary/15 text-primary ring-1 ring-primary/30'
                       : 'text-secondary-text hover:bg-hover hover:text-foreground'
@@ -473,7 +451,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
               <div className="text-xs font-medium text-foreground">
                 {ranking === 'strictOpportunity' ? uiText('auto.components.967') : uiText('auto.components.968')}
               </div>
-              <p className="max-w-sm text-[11px] leading-relaxed text-muted-text">
+              <p className="max-w-sm text-labelToken leading-relaxed text-muted-text">
                 {ranking === 'strictOpportunity'
                   ? uiText('auto.components.969')
                   : uiText('auto.components.970')}
@@ -483,7 +461,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                   <button
                     type="button"
                     onClick={() => setRanking('overnightValue')}
-                    className="rounded-md bg-primary/15 px-2.5 py-1 text-[11px] font-medium text-primary ring-1 ring-primary/30 transition-colors hover:bg-primary/25"
+                    className="rounded-md bg-primary/15 px-2.5 py-1 text-labelToken font-medium text-primary ring-1 ring-primary/30 transition-colors hover:bg-primary/25"
                   >
                     {uiText('auto.components.971')}
                   </button>
@@ -492,7 +470,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                   <button
                     type="button"
                     onClick={() => setPricePreset('all')}
-                    className="rounded-md border border-border/60 px-2.5 py-1 text-[11px] text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+                    className="rounded-md border border-border/60 px-2.5 py-1 text-labelToken text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
                   >
                     {uiText('auto.components.972')}
                   </button>
@@ -512,7 +490,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                 <col className="w-[74px]" />
                 <col className="w-[78px]" />
               </colgroup>
-              <thead className="bg-surface/35 text-[10px] text-muted-text">
+              <thead className="bg-surface/35 text-caption text-muted-text">
                 <tr>
                   <th className="px-2 py-1.5 font-medium">#</th>
                   <th className="px-2 py-1.5 font-medium">{uiText('auto.components.702')}</th>
@@ -533,10 +511,10 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                       className="cursor-pointer transition-colors hover:bg-hover/35"
                       onClick={() => onSelectStock?.(stock.code)}
                     >
-                      <td className="px-2 py-2 font-mono text-[11px] text-muted-text">{index + 1}</td>
+                      <td className="px-2 py-2 font-mono text-labelToken text-muted-text">{index + 1}</td>
                       <td className="px-2 py-2">
                         <div className="truncate font-medium text-foreground">{stock.name}</div>
-                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-muted-text">
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-caption text-muted-text">
                           <span>{stock.code}</span>
                           <span className={change >= 0 ? 'text-red-500' : 'text-emerald-500'}>
                             {formatNumber(change, 2, '%')}
@@ -550,13 +528,13 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                         <span className={`font-mono font-semibold ${(stock.nextDayProbabilityPct ?? 0) >= 50 ? 'text-red-500' : 'text-emerald-500'}`}>
                           {formatNumber(stock.nextDayProbabilityPct, 1, '%')}
                         </span>
-                        <div className="text-[10px] text-muted-text">{uiText('auto.components.593')} {formatNumber(stock.confidence, 0)}</div>
+                        <div className="text-caption text-muted-text">{uiText('auto.components.593')} {formatNumber(stock.confidence, 0)}</div>
                       </td>
                       <td className="px-2 py-2 text-right">
                         <div className={`font-mono ${(stock.expectedReturnPct ?? 0) >= 0 ? 'text-red-500' : 'text-emerald-500'}`}>
                           {formatNumber(stock.expectedReturnPct, 2, '%')}
                         </div>
-                        <div className="text-[10px] text-muted-text">
+                        <div className="text-caption text-muted-text">
                           +{formatNumber(stock.expectedUpsidePct, 1)} / -{formatNumber(stock.expectedDownsidePct, 1)}
                         </div>
                       </td>
@@ -579,19 +557,19 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                           content={(stock.hardFilterReasons || []).join('、') || uiText('auto.components.2525')}
                           className="w-full justify-center"
                         >
-                          <div className="text-[10px] text-muted-text">
+                          <div className="text-caption text-muted-text">
                             {stock.opportunityGrade || stock.dataQualityStatus || '--'}
                           </div>
                         </UiTooltip>
                       </td>
                       <td className="px-2 py-2 text-right">
-                        <div className="text-[11px] font-medium text-foreground">{stock.opportunityGrade || stock.action}</div>
-                        <span className={`mt-1 inline-flex rounded px-1.5 py-0.5 text-[10px] ${RISK_STYLE[stock.riskLevel || '中'] || RISK_STYLE['中']}`}>
+                        <div className="text-labelToken font-medium text-foreground">{stock.opportunityGrade || stock.action}</div>
+                        <span className={`mt-1 inline-flex rounded px-1.5 py-0.5 text-caption ${RISK_STYLE[stock.riskLevel || '中'] || RISK_STYLE['中']}`}>
                           {stock.riskLevel || uiText('auto.components.978')}{uiText('auto.components.979')}
                         </span>
                         {stock.entryCondition ? (
                           <UiTooltip content={stock.entryCondition} className="w-full justify-end">
-                            <div className="mt-1 max-w-[96px] text-[9px] leading-tight text-muted-text">
+                            <div className="mt-1 max-w-[96px] text-microToken leading-tight text-muted-text">
                               {stock.entryReady ? uiText('auto.components.980') : stock.entryCondition}
                             </div>
                           </UiTooltip>
@@ -610,11 +588,11 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
           <div className="rounded-xl border border-border/45 bg-background/35 p-3">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold text-foreground">{uiText('auto.components.981')}</div>
-              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-500">
+              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-caption text-emerald-500">
                 {standard?.version || 'market-data-standard-v1'}
               </span>
             </div>
-            <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
+            <div className="mt-2 grid grid-cols-2 gap-2 text-caption">
               <div className="rounded-lg bg-background/50 p-2">
                 <div className="text-muted-text">{uiText('auto.components.982')}</div>
                 <div className="mt-0.5 font-mono text-sm font-bold text-foreground">
@@ -641,7 +619,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
               </div>
             </div>
             {standard?.rejectedReasons ? (
-              <div className="mt-2 text-[9px] leading-relaxed text-muted-text">
+              <div className="mt-2 text-microToken leading-relaxed text-muted-text">
                 {uiText('auto.components.986')}
                 {Object.entries(standard.rejectedReasons).slice(0, 4).map(([reason, count]) => (
                   <span key={reason} className="ml-1 rounded bg-red-500/10 px-1 py-0.5 text-red-400">
@@ -655,7 +633,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-sm font-semibold text-foreground">{uiText('auto.components.987')}</div>
-              <div className="mt-0.5 text-[11px] text-muted-text">{uiText('auto.components.988')}</div>
+              <div className="mt-0.5 text-labelToken text-muted-text">{uiText('auto.components.988')}</div>
             </div>
             <ArrowUpRight className="h-4 w-4 text-primary" />
           </div>
@@ -706,7 +684,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
 
           <div className="mt-4 border-t border-border/40 pt-3">
             <div className="text-xs font-medium text-foreground">{uiText('auto.components.990')}</div>
-            <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-secondary-text">
+            <div className="mt-2 space-y-1.5 text-labelToken leading-relaxed text-secondary-text">
               <p><span className="font-semibold text-foreground">{uiText('auto.components.954')}</span>{uiText('auto.components.991')}</p>
               <p>{uiText('auto.components.992')}</p>
               <p>{uiText('auto.components.993')}</p>
@@ -725,25 +703,25 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
             <span className="text-sm font-semibold text-foreground">{uiText('auto.components.997')}</span>
             {ladder?.boardStats ? (
               <>
-                <span className="rounded bg-red-500/12 px-1.5 py-0.5 text-[10px] font-medium text-red-500">
+                <span className="rounded bg-red-500/12 px-1.5 py-0.5 text-caption font-medium text-red-500">
                   {uiText('auto.components.268')} {ladder.maxContinuousLimit} {uiText('auto.components.728')}
                 </span>
-                <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
+                <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-caption font-medium text-amber-500">
                   {uiText('auto.components.728')} {ladder.boardStats.continuous}
                 </span>
-                <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-500">
+                <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-caption font-medium text-sky-500">
                   {uiText('auto.components.729')} {ladder.boardStats.firstBoard}
                 </span>
                 <UiTooltip
                   content={uiText('auto.components.730')}
-                  className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                  className="rounded bg-primary/10 px-1.5 py-0.5 text-caption font-medium text-primary"
                 >
                   {uiText('auto.components.731')} {ladder.boardStats.resealed}
                 </UiTooltip>
                 {ladder.gaps?.length ? (
                   <UiTooltip
                     content={`梯队断层：${ladder.gaps.join('、')} 板`}
-                    className="rounded bg-hover px-1.5 py-0.5 text-[10px] text-secondary-text"
+                    className="rounded bg-hover px-1.5 py-0.5 text-caption text-secondary-text"
                   >
                     {uiText('auto.components.998')} {ladder.gaps.join('、')} {uiText('auto.components.734')}
                   </UiTooltip>
@@ -751,7 +729,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
               </>
             ) : null}
           </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-text">
             <span>{uiText('auto.components.999')}</span>
             {ladder?.compositeMeta?.generatedAt ? (
               <span>
@@ -778,13 +756,13 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pb-2.5">
           {ladderEntries.length ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] text-muted-text">{uiText('auto.components.1001')}</span>
+              <span className="text-caption text-muted-text">{uiText('auto.components.1001')}</span>
               {ladderEntries.map(({ board, count }) => {
                 const broken = (ladder?.gaps ?? []).includes(board);
                 return (
                   <span
                     key={board}
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                    className={`rounded px-1.5 py-0.5 text-caption font-medium ${
                       broken
                         ? 'bg-amber-500/12 text-amber-500'
                         : board >= 3
@@ -802,14 +780,14 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
             <div className="flex flex-wrap items-center gap-1.5">
               <UiTooltip
                 content={uiText('auto.components.732')}
-                className="text-[10px] text-muted-text"
+                className="text-caption text-muted-text"
               >
                 {uiText('auto.components.733')}
               </UiTooltip>
               {ladder.promotionStats.map((item) => (
                 <span
                   key={item.fromBoard}
-                  className="rounded bg-background/60 px-1.5 py-0.5 text-[10px] text-secondary-text ring-1 ring-border/50"
+                  className="rounded bg-background/60 px-1.5 py-0.5 text-caption text-secondary-text ring-1 ring-border/50"
                 >
                   {item.fromBoard}→{item.fromBoard + 1}{uiText('auto.components.734')} {item.ratePct.toFixed(1)}%（{item.promoted}/{item.total}）
                 </span>
@@ -824,7 +802,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
               key={item.key}
               type="button"
               onClick={() => setBoardFilter(item.key)}
-              className={`rounded-md px-1.5 py-0.5 text-[11px] transition-colors ${
+              className={`rounded-md px-1.5 py-0.5 text-labelToken transition-colors ${
                 boardFilter === item.key
                   ? 'bg-primary/15 text-primary ring-1 ring-primary/30'
                   : 'text-secondary-text hover:bg-hover hover:text-foreground'
@@ -833,13 +811,13 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
               {item.label}
             </button>
           ))}
-          <span className="ml-1 text-[10px] text-muted-text">{uiText('auto.components.541')} {filteredBoardStocks.length} {uiText('auto.components.292')}</span>
+          <span className="ml-1 text-caption text-muted-text">{uiText('auto.components.541')} {filteredBoardStocks.length} {uiText('auto.components.292')}</span>
           <button
             type="button"
             onClick={toggleBoardExpanded}
             aria-expanded={boardExpanded}
             aria-controls="market-quant-board-table"
-            className="ml-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+            className="ml-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
           >
             {boardExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
             {boardExpanded ? uiText('auto.components.102') : `展开全部 ${filteredBoardStocks.length} 只`}
@@ -847,7 +825,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
         </div>
 
         {filteredBoardStocks.length === 0 ? (
-          <div className="px-4 pb-3 text-[11px] text-muted-text">
+          <div className="px-4 pb-3 text-labelToken text-muted-text">
             {ladder ? uiText('auto.components.735') : uiText('auto.components.736')}
           </div>
         ) : (
@@ -871,7 +849,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                 <col className="w-[64px]" />
                 <col className="w-[62px]" />
               </colgroup>
-              <thead className={`${boardExpanded ? 'bg-surface/35' : 'sticky top-0 z-10 bg-card'} text-[10px] text-muted-text`}>
+              <thead className={`${boardExpanded ? 'bg-surface/35' : 'sticky top-0 z-10 bg-card'} text-caption text-muted-text`}>
                 <tr>
                   <th className="px-2 py-1.5 font-medium">{uiText('auto.components.737')}</th>
                   <th className="px-2 py-1.5 font-medium">{uiText('auto.components.702')}</th>
@@ -897,7 +875,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                   >
                     <td className="px-2 py-2 align-top">
                       <span
-                        className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`inline-flex rounded px-1.5 py-0.5 text-caption font-bold ${
                           stock.boardCount >= 5
                             ? 'bg-red-500/15 text-red-500'
                             : stock.boardCount >= 2
@@ -909,7 +887,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                       </span>
                       {stock.resealed ? (
                         <div className="mt-0.5">
-                          <UiTooltip content={uiText('auto.components.749')} className="text-[9px] text-amber-500">
+                          <UiTooltip content={uiText('auto.components.749')} className="text-microToken text-amber-500">
                             {uiText('auto.components.731')}
                           </UiTooltip>
                         </div>
@@ -917,12 +895,12 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                     </td>
                     <td className="px-2 py-2">
                       <div className="truncate font-medium text-foreground">{stock.name}</div>
-                      <div className="mt-0.5 font-mono text-[10px] text-muted-text">{stock.code}</div>
+                      <div className="mt-0.5 font-mono text-caption text-muted-text">{stock.code}</div>
                     </td>
                     <td className="px-2 py-2">
-                      <div className="truncate text-[11px] text-secondary-text">{stock.industry || '--'}</div>
+                      <div className="truncate text-labelToken text-secondary-text">{stock.industry || '--'}</div>
                       {stock.sectorZtCount >= 2 ? (
-                        <div className="text-[9px] text-muted-text">{uiText('auto.components.750')} {stock.sectorZtCount} {uiText('auto.components.292')}</div>
+                        <div className="text-microToken text-muted-text">{uiText('auto.components.750')} {stock.sectorZtCount} {uiText('auto.components.292')}</div>
                       ) : null}
                     </td>
                     <td className="px-2 py-2 text-right">
@@ -930,11 +908,11 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                         content={stock.promoteReasons?.join('；') || uiText('auto.components.239')}
                         className="w-full justify-end"
                       >
-                        <span className={`font-mono text-[13px] font-bold ${promoteClass(stock.promoteLevel)}`}>
+                        <span className={`font-mono text-smToken font-bold ${promoteClass(stock.promoteLevel)}`}>
                           {stock.promoteScore.toFixed(0)}
                         </span>
                       </UiTooltip>
-                      <div className={`text-[9px] ${promoteClass(stock.promoteLevel)}`}>
+                      <div className={`text-microToken ${promoteClass(stock.promoteLevel)}`}>
                         {stock.promoteLevel}{uiText('auto.components.739')}
                       </div>
                     </td>
@@ -992,27 +970,27 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                     <td className="px-2 py-2 text-center">
                       <JiayiPredictionLine prediction={stock.prediction} compact showUpside boardMode />
                     </td>
-                    <td className="px-2 py-2 text-right font-mono text-[11px] text-foreground">
+                    <td className="px-2 py-2 text-right font-mono text-labelToken text-foreground">
                       {stock.sealAmountYi != null ? `${stock.sealAmountYi.toFixed(2)} 亿` : '--'}
                       {stock.sealStrengthPct != null ? (
-                        <div className="text-[9px] text-muted-text">{uiText('auto.components.1003')} {stock.sealStrengthPct.toFixed(2)}%</div>
+                        <div className="text-microToken text-muted-text">{uiText('auto.components.1003')} {stock.sealStrengthPct.toFixed(2)}%</div>
                       ) : null}
                     </td>
-                    <td className="px-2 py-2 text-center font-mono text-[11px] text-secondary-text">
+                    <td className="px-2 py-2 text-center font-mono text-labelToken text-secondary-text">
                       <div>{stock.firstSealTime || '--'}</div>
                       {stock.lastSealTime && stock.lastSealTime !== stock.firstSealTime ? (
-                        <div className="text-[9px] text-amber-500">{uiText('auto.components.752')} {stock.lastSealTime}</div>
+                        <div className="text-microToken text-amber-500">{uiText('auto.components.752')} {stock.lastSealTime}</div>
                       ) : null}
                     </td>
-                    <td className="px-2 py-2 text-center font-mono text-[11px]">
+                    <td className="px-2 py-2 text-center font-mono text-labelToken">
                       <span className={stock.brokenCount > 0 ? 'text-amber-500' : 'text-muted-text'}>
                         {stock.brokenCount}
                       </span>
                     </td>
-                    <td className="px-2 py-2 text-center font-mono text-[11px] text-secondary-text">
+                    <td className="px-2 py-2 text-center font-mono text-labelToken text-secondary-text">
                       {stock.limitStat || '--'}
                     </td>
-                    <td className="px-2 py-2 text-right font-mono text-[11px] text-red-500">
+                    <td className="px-2 py-2 text-right font-mono text-labelToken text-red-500">
                       {formatNumber(stock.pctChg, 2, '%')}
                     </td>
                   </tr>
@@ -1022,11 +1000,11 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
           </div>
         )}
 
-        <div className="px-4 py-2 text-[10px] leading-relaxed text-muted-text">
+        <div className="px-4 py-2 text-caption leading-relaxed text-muted-text">
           {uiText('auto.components.1004')}
         </div>
         {ladder?.limitUpProbNote ? (
-          <div className="px-4 pb-2 text-[10px] leading-relaxed text-muted-text">
+          <div className="px-4 pb-2 text-caption leading-relaxed text-muted-text">
             <span className="font-medium text-secondary-text">{uiText('auto.components.760')}</span>
             {ladder.limitUpProbNote}
           </div>

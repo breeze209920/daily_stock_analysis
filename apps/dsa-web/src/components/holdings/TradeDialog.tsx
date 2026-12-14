@@ -107,7 +107,7 @@ export function TradeDialog({
       width={560}
       footer={
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-muted-text">{quoteHint}</span>
+          <span className="text-labelToken text-muted-text">{quoteHint}</span>
           <div className="flex gap-2">
             <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>
               取消
@@ -165,7 +165,7 @@ export function TradeDialog({
         {advice ? (
           <div
             className={cn(
-              'rounded-lg border px-2.5 py-2 text-[11px] leading-5',
+              'rounded-lg border px-2.5 py-2 text-labelToken leading-5',
               advice.ok
                 ? 'border-cyan/30 bg-cyan/5 text-secondary-text'
                 : 'border-danger/30 bg-danger/10 text-danger',
@@ -193,11 +193,11 @@ export function TradeDialog({
             ) : null}
           </div>
         ) : (
-          <div className="text-[11px] text-muted-text">
+          <div className="text-labelToken text-muted-text">
             {uiText('auto.components.2731')}{side === 'buy' ? uiText('auto.components.721') : uiText('auto.components.722')}{uiText('auto.components.2732')}
           </div>
         )}
-        {error ? <div className="text-[11px] text-danger">{error}</div> : null}
+        {error ? <div className="text-labelToken text-danger">{error}</div> : null}
       </div>
     </Modal>
   );

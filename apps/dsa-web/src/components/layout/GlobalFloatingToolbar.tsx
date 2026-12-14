@@ -77,11 +77,11 @@ export function GlobalFloatingToolbar() {
       {open && (
         <div className="animate-fade-in w-64 overflow-hidden rounded-xl border border-border/60 bg-background/95 shadow-xl backdrop-blur">
           <div className="flex items-center justify-between border-b border-border/40 px-3 py-2">
-            <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <span className="flex items-center gap-1.5 text-labelToken font-medium text-muted-foreground">
               <Bot className="h-3.5 w-3.5" />
               {uiText('auto.components.1628')}
             </span>
-            <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+            <span className="flex items-center gap-1 text-caption text-muted-foreground">
               <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
               {statusText}
             </span>
@@ -100,7 +100,7 @@ export function GlobalFloatingToolbar() {
 
           <ul className="max-h-72 overflow-y-auto py-1">
             {matches.length === 0 ? (
-              <li className="px-3 py-3 text-center text-[11px] text-muted-foreground">
+              <li className="px-3 py-3 text-center text-labelToken text-muted-foreground">
                 {uiText('layout.navSearch.empty')}
               </li>
             ) : matches.map((item) => {
@@ -117,7 +117,7 @@ export function GlobalFloatingToolbar() {
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     <span className="flex-1 truncate">{uiText(item.labelKey)}</span>
-                    <span className="text-[10px] text-muted-foreground">{item.to}</span>
+                    <span className="text-caption text-muted-foreground">{item.to}</span>
                   </button>
                 </li>
               );

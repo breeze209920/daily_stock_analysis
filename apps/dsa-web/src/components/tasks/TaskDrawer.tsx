@@ -75,7 +75,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                   </div>
                   <div>
                     <h2 className="text-sm font-bold text-foreground">{uiText('auto.components.2457')}</h2>
-                    <p className="text-[11px] text-muted-text">
+                    <p className="text-labelToken text-muted-text">
                       {activeTasks.length > 0
                         ? `${activeTasks.length} 个任务运行处理中`
                         : uiText('auto.components.2458')}
@@ -130,7 +130,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                       <CheckCircle2 className="w-5 h-5" />
                     </div>
                     <span className="text-xs font-bold text-foreground">{uiText('auto.components.2462')}</span>
-                    <p className="text-[11px] text-muted-text max-w-xs leading-relaxed">
+                    <p className="text-labelToken text-muted-text max-w-xs leading-relaxed">
                       {uiText('auto.components.2463')}
                     </p>
                     <MembershipNotice fallbackText="" />
@@ -151,10 +151,10 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="font-medium text-foreground truncate">{task.stockName || task.stockCode}</span>
-                            <span className="text-[10px] text-muted-text font-mono">{task.stockCode}</span>
+                            <span className="text-caption text-muted-text font-mono">{task.stockCode}</span>
                           </div>
                           <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded font-medium border ${
+                            className={`text-caption px-1.5 py-0.5 rounded font-medium border ${
                               task.status === 'completed'
                                 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                                 : 'bg-muted/30 text-muted-text border-border/30'
@@ -171,7 +171,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
 
               {/* 底部操作条 */}
               <div className="p-3 border-t border-border/30 bg-surface/40 flex items-center justify-between text-xs text-muted-text">
-                <span className="text-[11px]">{uiText('auto.components.2468')}</span>
+                <span className="text-labelToken">{uiText('auto.components.2468')}</span>
                 <button
                   type="button"
                   onClick={onClose}

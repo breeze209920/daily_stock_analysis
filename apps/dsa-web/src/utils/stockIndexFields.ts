@@ -4,18 +4,6 @@
  * For index data compression/decompression processing
  */
 
-export const STOCK_INDEX_FIELDS = [
-  'canonicalCode',
-  'displayCode',
-  'nameZh',
-  'pinyinFull',
-  'pinyinAbbr',
-  'aliases',
-  'market',
-  'assetType',
-  'active',
-  'popularity',
-] as const;
 
 /**
  * Field indices for compressed format

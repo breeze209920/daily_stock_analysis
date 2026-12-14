@@ -1573,7 +1573,7 @@ const PortfolioPage: React.FC<{
                 <option value="split_adjustment">{uiText('auto.pages.284')}</option>
               </select>
             ) : null}
-            <div className="text-[11px] text-secondary-text">
+            <div className="text-labelToken text-secondary-text">
               {writeBlocked ? uiText('auto.pages.296') : uiText('auto.pages.297')}
             </div>
             <div className="max-h-64 overflow-auto rounded-lg border border-border/70 p-2">
@@ -1585,7 +1585,7 @@ const PortfolioPage: React.FC<{
                   {!writeBlocked ? (
                     <button
                       type="button"
-                      className="btn-secondary shrink-0 !px-3 !py-1 !text-[11px]"
+                      className="btn-secondary shrink-0 !px-3 !py-1 !text-labelToken"
                       onClick={() => openDeleteDialog({
                         eventType: 'trade',
                         id: item.id,
@@ -1605,7 +1605,7 @@ const PortfolioPage: React.FC<{
                   {!writeBlocked ? (
                     <button
                       type="button"
-                      className="btn-secondary shrink-0 !px-3 !py-1 !text-[11px]"
+                      className="btn-secondary shrink-0 !px-3 !py-1 !text-labelToken"
                       onClick={() => openDeleteDialog({
                         eventType: 'cash',
                         id: item.id,
@@ -1625,7 +1625,7 @@ const PortfolioPage: React.FC<{
                   {!writeBlocked ? (
                     <button
                       type="button"
-                      className="btn-secondary shrink-0 !px-3 !py-1 !text-[11px]"
+                      className="btn-secondary shrink-0 !px-3 !py-1 !text-labelToken"
                       onClick={() => openDeleteDialog({
                         eventType: 'corporate',
                         id: item.id,

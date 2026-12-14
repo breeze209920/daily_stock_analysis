@@ -222,7 +222,7 @@ export const SettingsHelpButton: React.FC<SettingsHelpButtonProps> = ({
                 <div className="flex items-start justify-between gap-4 border-b border-border/60 px-5 py-4">
                   <div className="min-w-0">
                     {showFieldKey ? (
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-text">
+                      <p className="text-labelToken font-semibold uppercase tracking-[0.18em] text-muted-text">
                         {fieldKey}
                       </p>
                     ) : null}

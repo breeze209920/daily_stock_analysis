@@ -335,12 +335,22 @@ describe('StockHistoryTrendDrawer', () => {
       />,
     );
 
-    // 首屏走 fast 通道（无标注、优先返回），随后再补齐完整数据
+    // 首屏走 fast 通道（无标注、优先返回），随后再补齐完整数据；
+    // 日线按全量历史加载，让图表能缩放查看 2021 至今的更早行情。
     await waitFor(() => {
       expect(getMultiPeriodKLine).toHaveBeenCalledWith('600519', {
         periods: ['1min', 'day'],
         withAnnotations: false,
         fast: true,
+        fullHistory: true,
+      });
+    });
+    await waitFor(() => {
+      expect(getMultiPeriodKLine).toHaveBeenCalledWith('600519', {
+        periods: ['1min', 'day'],
+        withAnnotations: true,
+        fast: false,
+        fullHistory: true,
       });
     });
 

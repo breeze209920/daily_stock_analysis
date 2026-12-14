@@ -73,7 +73,7 @@ export const IntradayMiniChart: React.FC<IntradayMiniChartProps> = ({ stockCode,
   }, [isAShare, normalized]);
 
   if (!isAShare) return null;
-  if (failed) return <div className="text-[10px] text-muted-text">{uiText('auto.components.109')}</div>;
+  if (failed) return <div className="text-caption text-muted-text">{uiText('auto.components.109')}</div>;
   if (!displayBars || displayBars.length === 0) {
     return <div className="w-full animate-pulse rounded bg-surface/50" style={{ height }} />;
   }

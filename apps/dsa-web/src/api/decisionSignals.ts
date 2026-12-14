@@ -1,5 +1,5 @@
 import apiClient from './index';
-import { toCamelCase } from './utils';
+import { omitUndefined, toCamelCase } from './utils';
 import type {
   DecisionSignalCreateRequest,
   DecisionSignalFeedbackItem,
@@ -21,12 +21,6 @@ import type {
   DecisionSignalReassessResponse,
   DecisionSignalStatusUpdateRequest,
 } from '../types/decisionSignals';
-
-function omitUndefined(input: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(input).filter(([, value]) => value !== undefined),
-  );
-}
 
 function serializeRepeatedQueryParams(params: Record<string, unknown>): string {
   const searchParams = new URLSearchParams();

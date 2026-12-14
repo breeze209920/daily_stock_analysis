@@ -923,6 +923,9 @@ class Config:
     agent_event_monitor_enabled: bool = False  # Enable periodic event-driven alert checks in schedule mode
     agent_event_monitor_interval_minutes: int = 5  # Polling interval for event monitor background checks
     agent_event_alert_rules_json: str = ""  # JSON array of serialized EventMonitor rules
+    global_strategy_schedule_enabled: bool = False  # 调度模式下定期运行全局策略预览周期（只读、不建规则）
+    global_strategy_schedule_interval_minutes: int = 30  # 全局策略周期轮询间隔（分钟）
+    global_strategy_settlement_enabled: bool = False  # 调度周期后自动回填到期影子记录（只读日线、严格 T+1）
 
     # === 分钟级动态预测执行（Intraday Quant Execution）===
     intraday_execution_enabled: bool = False  # 是否启用盘中分钟级盯盘执行
@@ -1916,6 +1919,14 @@ class Config:
                 minimum=1,
             ),
             agent_event_alert_rules_json=os.getenv('AGENT_EVENT_ALERT_RULES_JSON', ''),
+            global_strategy_schedule_enabled=os.getenv('GLOBAL_STRATEGY_SCHEDULE_ENABLED', 'false').lower() == 'true',
+            global_strategy_schedule_interval_minutes=parse_env_int(
+                os.getenv('GLOBAL_STRATEGY_SCHEDULE_INTERVAL_MINUTES'),
+                30,
+                field_name='GLOBAL_STRATEGY_SCHEDULE_INTERVAL_MINUTES',
+                minimum=1,
+            ),
+            global_strategy_settlement_enabled=os.getenv('GLOBAL_STRATEGY_SETTLEMENT_ENABLED', 'false').lower() == 'true',
             intraday_execution_enabled=os.getenv('INTRADAY_EXECUTION_ENABLED', 'false').lower() == 'true',
             intraday_execution_interval_seconds=parse_env_int(
                 os.getenv('INTRADAY_POLL_INTERVAL_SECONDS'),

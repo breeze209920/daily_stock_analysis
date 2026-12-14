@@ -175,6 +175,26 @@ async def ensure_presets():
                 {"$set": update_payload}
             )
 
+@router.get("/health")
+async def screening_health() -> dict:
+    """选股路由的轻量连通性探针。
+
+    与 ``GET /prompts`` 的区别：本接口**不写库、不加载预设**，只用 1s 短超时
+    做一次 MongoDB 探活。前端路由中枢每 90s 探测一次，3.5s 的前端超时下，
+    ``/prompts`` 在 Mongo 不可达时会因 ``ensure_presets`` 的 3s 选主超时被
+    误判为「离线 3543ms」；这里把失败收敛为快速 503，由中枢显示「异常」。
+    """
+    try:
+        mongo = get_mongo_manager()
+        ok = await asyncio.wait_for(mongo.health_check(), timeout=1.0)
+    except Exception as exc:  # noqa: BLE001 - 探测失败本身要给出可读结论
+        logger.warning("选股路由探针 MongoDB 探活失败: %s", exc)
+        ok = False
+    if not ok:
+        raise HTTPException(status_code=503, detail="MongoDB 不可达，选股任务暂不可用")
+    return {"status": "ok", "db": "ok"}
+
+
 @router.get("/prompts", response_model=List[ScreeningPromptResponse])
 async def list_prompts():
     """获取所有提示词列表"""

@@ -103,3 +103,37 @@ def test_execute_accepts_when_mongo_healthy() -> None:
     body = resp.json()
     assert body["status"] == "accepted"
     assert body["task_id"] == "task_123"
+
+
+def test_health_probe_is_readonly_and_fast() -> None:
+    """路由中枢探针：只读探活，不触发 ensure_presets 写库。"""
+    if create_app is None:  # pragma: no cover
+        return
+    app = create_app()
+    client = TestClient(app)
+
+    with (
+        patch("api.v1.endpoints.screening.get_mongo_manager", return_value=_make_mongo(True)),
+        patch("api.v1.endpoints.screening.ensure_presets", new_callable=AsyncMock) as presets,
+    ):
+        resp = client.get("/api/v1/screening/health")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"status": "ok", "db": "ok"}
+    presets.assert_not_awaited()
+
+
+def test_health_probe_reports_degraded_when_mongo_down() -> None:
+    """Mongo 不可达时快速 503，让中枢显示「异常」而非 3.5s 超时「离线」。"""
+    if create_app is None:  # pragma: no cover
+        return
+    app = create_app()
+    client = TestClient(app)
+
+    with (
+        patch("api.v1.endpoints.screening.get_mongo_manager", return_value=_make_mongo(False)),
+        patch("api.v1.endpoints.screening.ensure_presets", new_callable=AsyncMock) as presets,
+    ):
+        resp = client.get("/api/v1/screening/health")
+    assert resp.status_code == 503, resp.text
+    assert "MongoDB" in resp.text
+    presets.assert_not_awaited()

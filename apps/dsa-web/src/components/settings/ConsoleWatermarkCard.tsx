@@ -338,7 +338,7 @@ export const ConsoleWatermarkCard: React.FC = () => {
       </div>
 
       <div className="space-y-2">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-text">
+        <p className="text-labelToken font-semibold uppercase tracking-[0.18em] text-muted-text">
           {t('settings.watermarkPreview')}
         </p>
         <div className="relative h-40 overflow-hidden rounded-2xl border settings-border bg-background/40">

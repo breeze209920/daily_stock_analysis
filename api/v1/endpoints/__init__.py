@@ -48,7 +48,6 @@ __all__ = [
     "reconciliation",
     "risk",
     "robot",
-    "sanctum",
     "screening",
     "short_term_review",
     "stock_categories",

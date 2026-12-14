@@ -86,7 +86,7 @@ export const TurnoverMonitorTab: React.FC = () => {
           <button
             type="button"
             onClick={() => setMuteAlerts(!muteAlerts)}
-            className="px-2 py-1 rounded-md text-[11px] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border border-[hsl(var(--border))]"
+            className="px-2 py-1 rounded-md text-labelToken text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border border-[hsl(var(--border))]"
           >
             {uiText('auto.components.1804')}{muteAlerts ? uiText('auto.components.1805') : uiText('auto.components.111')}
           </button>
@@ -114,11 +114,11 @@ export const TurnoverMonitorTab: React.FC = () => {
             <div key={category.id} className="flex flex-col rounded-xl border border-[hsl(var(--border))] overflow-hidden">
               <div className={`p-3 border-b ${category.color}`}>
                 <div className="text-xs font-bold">{category.label}</div>
-                <div className="text-[10px] opacity-80 mt-0.5">{category.desc}</div>
+                <div className="text-caption opacity-80 mt-0.5">{category.desc}</div>
               </div>
               <div className="flex-1 bg-[hsl(var(--card))]/30 p-2 min-h-[240px] space-y-1.5">
                 {list.length === 0 ? (
-                  <div className="text-center text-[11px] text-[hsl(var(--muted-foreground))] mt-6">{uiText('auto.components.668')}</div>
+                  <div className="text-center text-labelToken text-[hsl(var(--muted-foreground))] mt-6">{uiText('auto.components.668')}</div>
                 ) : (
                   list.map((q) => (
                     <div
@@ -127,20 +127,20 @@ export const TurnoverMonitorTab: React.FC = () => {
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-xs font-semibold truncate">{q.stockName || q.stockCode}</span>
-                        <span className="text-[10px] text-[hsl(var(--muted-foreground))] font-mono shrink-0">{q.stockCode}</span>
+                        <span className="text-caption text-[hsl(var(--muted-foreground))] font-mono shrink-0">{q.stockCode}</span>
                       </div>
                       <div className="flex items-center justify-between gap-1 mt-1">
-                        <span className="text-[11px] font-mono">
+                        <span className="text-labelToken font-mono">
                           {q.price != null ? q.price.toFixed(2) : '--'}
                           <span className={`ml-1.5 ${(q.changePct ?? 0) >= 0 ? 'text-red-500' : 'text-emerald-500'}`}>
                             {(q.changePct ?? 0) >= 0 ? '+' : ''}{fmt(q.changePct)}%
                           </span>
                         </span>
-                        <span className="text-[11px] font-bold text-[hsl(var(--primary))] font-mono">
+                        <span className="text-labelToken font-bold text-[hsl(var(--primary))] font-mono">
                           {fmt(q.turnoverRate)}%
                         </span>
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-[hsl(var(--muted-foreground))]">
+                      <div className="mt-1 flex items-center gap-2 text-caption text-[hsl(var(--muted-foreground))]">
                         <span>{uiText('auto.components.136')} {fmt(q.volumeRatio, 1)}</span>
                         <span>{uiText('auto.components.591')} {fmt(q.high && q.low && q.prevClose ? ((q.high - q.low) / q.prevClose) * 100 : null, 2)}%</span>
                       </div>

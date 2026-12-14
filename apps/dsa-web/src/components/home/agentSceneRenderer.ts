@@ -1691,7 +1691,9 @@ function drawPerson(ctx: CanvasRenderingContext2D, t: number): void {
   ctx.translate(322, 252 + headNod);
   ctx.rotate(headTurn);
   ctx.translate(-322, -252);
-  ctx.fillStyle = sf('skinHint');
+  // 原 skinHint 并非合法 surface key（sf() 会返回 undefined 导致该块沿用上一笔填充色）；
+  // 头部下巴区域改用最接近的肤色微光 shoulder0。
+  ctx.fillStyle = sf('shoulder0');
   ctx.beginPath();
   ctx.moveTo(308, 280);
   ctx.lineTo(336, 280);

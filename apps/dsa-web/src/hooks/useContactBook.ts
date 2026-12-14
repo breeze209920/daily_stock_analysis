@@ -10,15 +10,26 @@
 import { useCallback, useEffect, useState } from 'react';
 import { platformApi, type PlatformContactUploadItem, type PlatformContactUploadResult } from '../api/platform';
 
-type ContactsSelectFn = (
-  properties: string[],
-  options?: { multiple?: boolean },
-) => Promise<Contact[]>;
-
 interface ContactLike {
   name?: string[];
   tel?: string[];
   email?: string[];
+}
+
+/** Web Contacts API 尚未进入 lib.dom.d.ts，用最小结构描述 navigator.contacts。 */
+interface ContactsApiLike {
+  select?: (
+    properties: string[],
+    options?: { multiple?: boolean },
+  ) => Promise<ContactLike[]>;
+}
+
+function getContactsApi(): ContactsApiLike | undefined {
+  if (typeof navigator === 'undefined') return undefined;
+  // Navigator 与 Record 无结构重叠，先经 unknown 中转再取非标准属性。
+  return (navigator as unknown as Record<string, unknown>).contacts as
+    | ContactsApiLike
+    | undefined;
 }
 
 export interface ContactBookPickResult {
@@ -28,38 +39,32 @@ export interface ContactBookPickResult {
 }
 
 function pickSupported(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const api = (navigator as Record<string, unknown>).contacts as
-    | { select?: unknown; canSelect?: unknown }
-    | undefined;
-  if (!api) return false;
-  return typeof api.select === 'function';
+  return typeof getContactsApi()?.select === 'function';
 }
 
 async function callNativeContacts(
   multiple: boolean,
 ): Promise<ContactLike[] | null> {
-  const api = (navigator as Record<string, unknown>).contacts as {
-    select: ContactsSelectFn;
-  };
-  const contacts = (await api.select(
+  const api = getContactsApi();
+  if (typeof api?.select !== 'function') return null;
+  const contacts = await api.select(
     // 请求的 key 必须是 spec 里的标准字段，多了会被忽略或抛错。
     ['name', 'tel', 'email'],
     { multiple },
-  )) as ContactLike[];
+  );
   return Array.isArray(contacts) ? contacts : null;
 }
 
 function toUploadItems(raw: ContactLike[]): PlatformContactUploadItem[] {
   return raw
-    .map((c) => {
+    .map((c): PlatformContactUploadItem | null => {
       const displayName = (c.name?.[0] || '').trim();
       const phone = (c.tel?.[0] || '').trim().replace(/^tel:/i, '');
       const email = (c.email?.[0] || '').trim();
       if (!displayName && !phone && !email) return null;
       return { display_name: displayName, phone, email };
     })
-    .filter((v): v is PlatformContactUploadItem => Boolean(v));
+    .filter((v): v is PlatformContactUploadItem => v !== null);
 }
 
 export function useContactBook() {

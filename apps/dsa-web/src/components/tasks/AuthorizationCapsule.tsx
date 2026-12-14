@@ -257,7 +257,7 @@ export const AuthorizationCapsule: React.FC<{ showTrigger?: boolean }> = ({
         >
           <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-xs font-semibold">{capsuleText}</span>
-          <span className="hidden shrink-0 text-[11px] opacity-75 sm:inline">{remainingText}</span>
+          <span className="hidden shrink-0 text-labelToken opacity-75 sm:inline">{remainingText}</span>
           <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
         </button>
       ) : null}
@@ -351,17 +351,17 @@ export const AuthorizationCapsule: React.FC<{ showTrigger?: boolean }> = ({
                         maxSessions === 1 ? (
                           <span className="flex flex-col gap-1">
                             <span>{sessionPolicyLabel}</span>
-                            <span className="text-[11px] text-muted-text">
+                            <span className="text-labelToken text-muted-text">
                               {t('authorization.sessionUpgradeHint')}
                             </span>
                           </span>
                         ) : (
                           <span className="flex flex-col gap-1">
                             <span>{sessionPolicyLabel}</span>
-                            <span className="text-[11px] text-muted-text">
+                            <span className="text-labelToken text-muted-text">
                               {t('authorization.multiSessionCloudRetention')}
                             </span>
-                            <span className="text-[11px] text-muted-text">
+                            <span className="text-labelToken text-muted-text">
                               {t('authorization.personalDataRetention')}
                             </span>
                           </span>
@@ -402,7 +402,7 @@ export const AuthorizationCapsule: React.FC<{ showTrigger?: boolean }> = ({
                         label={t('authorization.machineCode')}
                         value={(
                           <span className="flex min-w-0 items-start gap-2">
-                            <code className="min-w-0 break-all font-mono text-[11px] text-cyan">
+                            <code className="min-w-0 break-all font-mono text-labelToken text-cyan">
                               {detail.machine_code}
                             </code>
                             <button
@@ -421,7 +421,7 @@ export const AuthorizationCapsule: React.FC<{ showTrigger?: boolean }> = ({
                         <DetailRow
                           label={t('authorization.entitlementMachineCode')}
                           value={(
-                            <code className="break-all font-mono text-[11px] text-warning">
+                            <code className="break-all font-mono text-labelToken text-warning">
                               {detail.entitlement_machine_code}
                             </code>
                           )}
@@ -450,7 +450,7 @@ export const AuthorizationCapsule: React.FC<{ showTrigger?: boolean }> = ({
                       <DetailRow label={t('authorization.licenseService')} value={detail.vendor.license_service} />
                       <DetailRow label={t('authorization.supportChannel')} value={detail.vendor.support_channel} />
                     </div>
-                    <div className="mt-3 flex items-center gap-2 text-[11px] text-muted-text">
+                    <div className="mt-3 flex items-center gap-2 text-labelToken text-muted-text">
                       <ServerCog className="h-3.5 w-3.5" aria-hidden="true" />
                       <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
                       <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />

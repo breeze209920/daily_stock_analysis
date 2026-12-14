@@ -58,7 +58,7 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
       data-testid="stock-bar-people-signal"
       className="rounded-md border border-violet-500/20 bg-violet-500/[0.04] px-2 py-1"
     >
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[9px] leading-none">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-microToken leading-none">
         <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-violet-400">
           <UsersRound className="h-3 w-3" />
           {uiText('auto.components.1542')}
@@ -82,7 +82,7 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
       {holdings.length > 0 ? (
         <div className="mt-1 space-y-0.5">
           {youzis.length > 0 ? (
-            <div className="flex min-w-0 items-center gap-1 text-[9px] leading-tight">
+            <div className="flex min-w-0 items-center gap-1 text-microToken leading-tight">
               <Flame className="h-2.5 w-2.5 shrink-0 text-rose-400" />
               <span className="shrink-0 text-muted-text">{uiText('auto.components.1544')}</span>
               <Tooltip content={youzis.join(' · ')} className="min-w-0 flex-1">
@@ -99,7 +99,7 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
             return (
               <div
                 key={`${holding.investor}-${holding.period}-${index}`}
-                className="flex min-w-0 items-center gap-1 text-[9px] leading-tight"
+                className="flex min-w-0 items-center gap-1 text-microToken leading-tight"
               >
                 <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-text">
                   {category.icon}
@@ -123,14 +123,14 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
                 `${holding.investor} ${CHANGE_META[holding.change]?.label || uiText('auto.components.2212')} ${formatShares(holding.sharesTenThousand)}`
               )).join(' · ')}
             >
-              <span className="inline-flex text-[9px] text-muted-text">
+              <span className="inline-flex text-microToken text-muted-text">
                 {uiText('auto.components.1501')} {holdings.length - 3} {uiText('auto.components.1546')}
               </span>
             </Tooltip>
           ) : null}
         </div>
       ) : (
-        <div className="mt-1 flex min-w-0 items-center gap-1 text-[9px] leading-tight text-foreground/85">
+        <div className="mt-1 flex min-w-0 items-center gap-1 text-microToken leading-tight text-foreground/85">
           <Flame className="h-2.5 w-2.5 shrink-0 text-rose-400" />
           <Tooltip content={youzis.join(' · ')} className="min-w-0 flex-1">
             <span className="block truncate">{youzis.join(' · ')}</span>
@@ -139,7 +139,7 @@ export const StockBarPeopleSignal: React.FC<StockBarPeopleSignalProps> = ({ sign
       )}
 
       {(entryText || holdings[0]?.period) ? (
-        <div className="mt-0.5 truncate text-[8px] text-muted-text">
+        <div className="mt-0.5 truncate text-nanoToken text-muted-text">
           {entryText}
           {entryText && holdings[0]?.period ? ' · ' : ''}
           {holdings[0]?.period ? `披露期 ${holdings[0].period}` : ''}

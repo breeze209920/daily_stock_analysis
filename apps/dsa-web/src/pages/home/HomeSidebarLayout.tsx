@@ -2,7 +2,6 @@ import type React from 'react';
 import type { ReactNode } from 'react';
 
 export interface HomeSidebarLayoutProps {
-  visible: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   isFullscreenOrMaximized: boolean;
@@ -14,22 +13,21 @@ export interface HomeSidebarLayoutProps {
  * in HomePage; this component only owns desktop/mobile layout boundaries.
  */
 export const HomeSidebarLayout: React.FC<HomeSidebarLayoutProps> = ({
-  visible,
   mobileOpen,
   onCloseMobile,
   isFullscreenOrMaximized,
   children,
 }) => (
   <>
-    {visible ? (
-      <div
-        className={`hidden min-h-0 shrink-0 flex-col overflow-hidden transition-all duration-300 ease-in-out lg:flex ${
-          isFullscreenOrMaximized ? 'w-84 pl-3 pb-3' : 'w-80 pl-2 pb-2.5'
-        }`}
-      >
-        {children}
-      </div>
-    ) : null}
+    {/* 个股栏常驻桌面端：显隐开关已移除，不再有隐藏态 */}
+    <div
+      data-testid="home-stock-sidebar"
+      className={`hidden min-h-0 shrink-0 flex-col overflow-hidden lg:flex ${
+        isFullscreenOrMaximized ? 'w-84' : 'w-80'
+      }`}
+    >
+      {children}
+    </div>
 
     {mobileOpen ? (
       <div className="fixed inset-0 z-40 lg:hidden" onClick={onCloseMobile}>

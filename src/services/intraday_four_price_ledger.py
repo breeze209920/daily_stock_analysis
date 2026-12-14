@@ -25,12 +25,13 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sqlite3
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +61,23 @@ CREATE TABLE IF NOT EXISTS intraday_four_price (
     actual_low    REAL,
     actual_close  REAL,
     verified_at   TEXT,
+    -- 实时动态迭代（v2）：因子预测效果与链路监控留痕
+    factor_extent_scale  REAL,   -- 因子给出的剩余波动缩放
+    factor_close_drift_pct REAL, -- 因子给出的收盘漂移（%）
+    pipeline_latency_ms  REAL,   -- 全链路计算耗时（用于 p99 延迟验收）
+    signal_action        TEXT,   -- 风控后输出的信号动作
+    risk_blocked         TEXT,   -- 被哪些风控项拦截（逗号分隔）
     UNIQUE(trade_date, checkpoint, stock_code)
 );
 CREATE INDEX IF NOT EXISTS idx_ifp_code ON intraday_four_price(stock_code, trade_date);
 """
+
+#: 老库缺列时幂等补齐（历史库不迁移数据，只扩展结构）
+_EXTRA_COLUMNS = {
+    "factor_extent_scale": "REAL",
+    "factor_close_drift_pct": "REAL", "pipeline_latency_ms": "REAL",
+    "signal_action": "TEXT", "risk_blocked": "TEXT",
+}
 
 _schema_ready_paths: set = set()
 _schema_lock = threading.Lock()
@@ -97,6 +111,13 @@ def _connect() -> sqlite3.Connection:
         with _schema_lock:
             if key not in _schema_ready_paths:
                 conn.executescript(_SCHEMA)
+                existing = {row[1] for row in conn.execute(
+                    "PRAGMA table_info(intraday_four_price)").fetchall()}
+                for column, decl in _EXTRA_COLUMNS.items():
+                    if column not in existing:
+                        conn.execute(
+                            "ALTER TABLE intraday_four_price ADD COLUMN %s %s" % (column, decl))
+                conn.commit()
                 _schema_ready_paths.add(key)
     return conn
 
@@ -119,6 +140,51 @@ def checkpoint_for(now: Optional[datetime] = None) -> str:
     return "1130"                           # 午休
 
 
+def complete_forecast(
+    forecast: Mapping[str, Any], dynamic: Mapping[str, Any],
+) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """四价完整性护栏：杜绝「上游无最新价 → 写入半成品留痕」的数据丢失。
+
+    历史 v1 留痕里有 11 行 ``last=None`` 且 dyn_high/low/close 全 NULL，
+    ``stability()`` 据此报出 0.4444% 数据丢失 —— 根因是上游行情缺最新价时
+    退化分支没有合法锚点，却仍然落库。
+
+    处理优先级：
+      1. 四价齐全 → 原样返回（**不改变既有行为**）；
+      2. 有可见锚点（last / dyn_open / prev_close）→ 用锚点 ± 振幅/2 兜底，
+         ``method`` 追加 ``no_quote_fallback`` 明确标注降级，不伪造精度；
+      3. 完全无锚点 → 返回 ``(None, "no_quote_no_anchor")``，调用方跳过写入
+         （上游本就没有行情，不该产生一条污染精度分母的半成品行）。
+
+    全部输入均为**预测当时可见**的量，不使用实际 OHLC，不存在未来函数。
+    """
+    out = dict(forecast or {})
+
+    def _n(value: Any) -> Optional[float]:
+        try:
+            v = float(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+        return v if (v is not None and math.isfinite(v)) else None
+
+    if all(_n(out.get(k)) is not None for k in ("high", "low", "close")):
+        return out, None
+    anchor = _n(dynamic.get("last")) or _n(out.get("open")) or _n(dynamic.get("prev_close"))
+    if anchor is None or anchor <= 0:
+        return None, "no_quote_no_anchor"
+    half = max(0.0, _n(out.get("amplitude")) or 0.0) / 2.0
+    if _n(out.get("high")) is None:
+        out["high"] = round(anchor + half, 4)
+    if _n(out.get("low")) is None:
+        out["low"] = round(max(0.0001, anchor - half), 4)
+    if _n(out.get("close")) is None:
+        out["close"] = round(anchor, 4)
+    tag = "no_quote_fallback"
+    method = str(out.get("method") or "")
+    out["method"] = (method + "|" + tag) if method and tag not in method else (method or tag)
+    return out, tag
+
+
 def record_snapshot(
     *,
     stock_code: str,
@@ -126,15 +192,30 @@ def record_snapshot(
     dynamic: Dict[str, Any],
     dynamic_forecast: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
+    realtime: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """留一行（幂等）。写失败只记日志、返回 False——**绝不能影响行情展示**。"""
+    """留一行（幂等）。写失败只记日志、返回 False——**绝不能影响行情展示**。
+
+    ``realtime`` 为可选的全链路结果：把因子调整量、链路延迟、风控后信号一并留痕，
+    供 ``accuracy()`` / ``stability()`` / ``iterative_calibration()`` 做持续校验与迭代。
+    """
     if not is_enabled():
         return False
     code = str(stock_code or "").strip().upper()
     date_text = str(trade_date or "").strip()[:10]
     if not code or not date_text:
         return False
-    forecast = dynamic_forecast or {}
+    forecast, fallback = complete_forecast(dynamic_forecast or {}, dynamic)
+    if forecast is None:
+        # 上游完全无行情：不写半成品行（避免污染精度分母 / 误报数据丢失）
+        logger.warning("[intraday-ledger] 跳过无行情半成品留痕 %s %s: %s",
+                       code, date_text, fallback)
+        return False
+    rt = realtime or {}
+    adjustment = rt.get("adjustment") or {}
+    signal = rt.get("signal") or {}
+    risk = rt.get("risk") or {}
+    blocked = ",".join(str(x) for x in (risk.get("blocked_by") or []))
     stamp = now or datetime.now()
 
     def _f(value: Any) -> Optional[float]:
@@ -150,8 +231,9 @@ def record_snapshot(
                 "INSERT OR IGNORE INTO intraday_four_price ("
                 " trade_date, checkpoint, stock_code, recorded_at, session, progress, last, vwap,"
                 " prev_close, change_pct, dyn_open, dyn_high, dyn_low, dyn_close, remaining_extent,"
-                " amplitude, amplitude_source, method) VALUES ("
-                " ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " amplitude, amplitude_source, method, factor_extent_scale, factor_close_drift_pct,"
+                " pipeline_latency_ms, signal_action, risk_blocked) VALUES ("
+                " ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     date_text, checkpoint_for(stamp), code,
                     stamp.isoformat(timespec="seconds"),
@@ -163,6 +245,9 @@ def record_snapshot(
                     _f(forecast.get("low")), _f(forecast.get("close")),
                     _f(forecast.get("remaining_extent")), _f(forecast.get("amplitude")),
                     str(forecast.get("amplitude_source") or ""), str(forecast.get("method") or ""),
+                    _f(adjustment.get("extent_scale")), _f(adjustment.get("close_drift_pct")),
+                    _f(rt.get("latency_ms")), str(signal.get("action") or ""),
+                    blocked,
                 ),
             )
             conn.commit()
@@ -217,13 +302,24 @@ def _mean(values: List[float]) -> Optional[float]:
     return sum(values) / len(values) if values else None
 
 
+def _price_apes(items: List[tuple], pred_i: int, actual_i: int) -> List[float]:
+    """逐价位绝对百分误差（模块级，避免在循环里定义闭包捕获 loop 变量）。"""
+    return [abs(r[pred_i] - r[actual_i]) / r[actual_i] * 100.0
+            for r in items if r[pred_i] and r[actual_i]]
+
+
 def summary(trade_date: Optional[str] = None) -> Dict[str, Any]:
-    """按检查点汇总误差：close MAPE / 偏置、high·low 包住率（这就是动态档精度）。"""
+    """按检查点汇总误差（动态档精度）。
+
+    原有四指标（close MAPE / 偏置、high·low 包住率）保持**字段名与口径不变**；
+    迭代版追加逐价位 MAPE、链路延迟与交易日数，供 ``accuracy()`` / 监控页消费。
+    """
     try:
         conn = _connect()
         try:
-            sql = ("SELECT checkpoint, dyn_close, dyn_high, dyn_low, actual_close, actual_high,"
-                   " actual_low FROM intraday_four_price WHERE actual_close IS NOT NULL")
+            sql = ("SELECT checkpoint, dyn_open, dyn_close, dyn_high, dyn_low, actual_open,"
+                   " actual_close, actual_high, actual_low, pipeline_latency_ms, trade_date"
+                   " FROM intraday_four_price WHERE actual_close IS NOT NULL")
             params: tuple = ()
             if trade_date:
                 sql += " AND trade_date = ?"
@@ -235,24 +331,150 @@ def summary(trade_date: Optional[str] = None) -> Dict[str, Any]:
         return {"error": str(exc), "samples": 0}
 
     by_ck: Dict[str, List[tuple]] = {}
+    days: set = set()
     for row in rows:
         by_ck.setdefault(str(row[0]), []).append(tuple(row))
-    out: Dict[str, Any] = {"samples": len(rows), "by_checkpoint": {}}
+        if row[10]:
+            days.add(str(row[10])[:10])
+    out: Dict[str, Any] = {"samples": len(rows), "by_checkpoint": {},
+                          "trading_days": len(days)}
     for ck in sorted(by_ck):
         items = by_ck[ck]
-        devs = [((c - a) / a * 100.0) for _ck, c, _h, _l, a, _ah, _al in items if c and a]
-        hit_h = sum(1 for _ck, _c, h, _l, _a, ah, _al in items if h and ah and float(h) >= float(ah))
-        hit_l = sum(1 for _ck, _c, _h, low, _a, _ah, al in items if low and al and float(low) <= float(al))
-        n_h = sum(1 for _ck, _c, h, _l, _a, ah, _al in items if h and ah)
-        n_l = sum(1 for _ck, _c, _h, low, _a, _ah, al in items if low and al)
+        devs = [((r[2] - r[6]) / r[6] * 100.0) for r in items if r[2] and r[6]]
+        hit_h = sum(1 for r in items if r[3] and r[7] and float(r[3]) >= float(r[7]))
+        hit_l = sum(1 for r in items if r[4] and r[8] and float(r[4]) <= float(r[8]))
+        n_h = sum(1 for r in items if r[3] and r[7])
+        n_l = sum(1 for r in items if r[4] and r[8])
+        latencies = [float(r[9]) for r in items if r[9] is not None]
         out["by_checkpoint"][ck] = {
             "n": len(items),
             "close_mape_pct": round(_mean([abs(d) for d in devs]), 3) if devs else None,
             "close_bias_pct": round(_mean(devs), 3) if devs else None,
             "cover_high_pct": round(hit_h / n_h * 100.0, 1) if n_h else None,
             "cover_low_pct": round(hit_l / n_l * 100.0, 1) if n_l else None,
+            # 迭代版新增（不改变上方既有指标）
+            "open_mape_pct": round(_mean(_price_apes(items, 1, 5)), 3) if _price_apes(items, 1, 5) else None,
+            "high_mape_pct": round(_mean(_price_apes(items, 3, 7)), 3) if _price_apes(items, 3, 7) else None,
+            "low_mape_pct": round(_mean(_price_apes(items, 4, 8)), 3) if _price_apes(items, 4, 8) else None,
+            "avg_pipeline_latency_ms": round(_mean(latencies), 3) if latencies else None,
         }
     return out
+
+
+def verified_rows(trade_date: Optional[str] = None) -> List[Dict[str, Any]]:
+    """取已回填真实四价的留痕行（供精度校验 / 权重迭代复用）。"""
+    try:
+        conn = _connect()
+        try:
+            sql = ("SELECT trade_date, checkpoint, stock_code, dyn_open, dyn_high, dyn_low,"
+                   " dyn_close, actual_open, actual_high, actual_low, actual_close,"
+                   " prev_close, last, pipeline_latency_ms, factor_extent_scale,"
+                   " factor_close_drift_pct, signal_action, risk_blocked, method,"
+                   " remaining_extent FROM intraday_four_price WHERE actual_close IS NOT NULL")
+            params: tuple = ()
+            if trade_date:
+                sql += " AND trade_date = ?"
+                params = (str(trade_date)[:10],)
+            cur = conn.execute(sql, params)
+            names = [d[0] for d in cur.description]
+            return [dict(zip(names, row, strict=False)) for row in cur.fetchall()]
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[intraday-ledger] 读取留痕失败: %s", exc)
+        return []
+
+
+def accuracy(trade_date: Optional[str] = None) -> Dict[str, Any]:
+    """实盘精度汇总（持续对比预测值与实际 OHLC 的偏差）。
+
+    输出形状与 ``intraday_accuracy_monitor.aggregate`` 一致，可直接作为
+    ``monitor_status(live_aggregate=...)`` 的输入；``standards_met`` 由完整门槛判定。
+    """
+    from src.services.intraday_accuracy_monitor import aggregate, evaluate_prediction
+
+    rows = verified_rows(trade_date)
+    if not rows:
+        return {"samples": 0, "standards_met": False, "reason": "暂无已回填留痕"}
+    evaluated = []
+    for row in rows:
+        predicted = {"open": row["dyn_open"], "high": row["dyn_high"],
+                     "low": row["dyn_low"], "close": row["dyn_close"]}
+        actual = {"open": row["actual_open"], "high": row["actual_high"],
+                  "low": row["actual_low"], "close": row["actual_close"],
+                  "prev_close": row["prev_close"]}
+        evaluated.append(evaluate_prediction(predicted, actual, prev_close=row["prev_close"]))
+    out = aggregate(evaluated)
+    out["source"] = "intraday_four_price_ledger"
+    out["trading_days"] = len({str(r["trade_date"])[:10] for r in rows if r["trade_date"]})
+    return out
+
+
+def stability(trade_date: Optional[str] = None) -> Dict[str, Any]:
+    """实盘运行稳定性：链路延迟分位、数据丢失率、计算异常率（v2 行口径）。"""
+    from src.services.intraday_accuracy_monitor import _percentile
+
+    try:
+        conn = _connect()
+        try:
+            sql = ("SELECT dyn_high, dyn_low, dyn_close, pipeline_latency_ms, signal_action,"
+                   " method, factor_extent_scale, last FROM intraday_four_price")
+            params: tuple = ()
+            if trade_date:
+                sql += " WHERE trade_date = ?"
+                params = (str(trade_date)[:10],)
+            rows = conn.execute(sql, params).fetchall()
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc), "rows": 0}
+    total = len(rows)
+    v2 = [r for r in rows if r[3] is not None]
+    latencies = [float(r[3]) for r in v2]
+    missing = sum(1 for r in rows if None in (r[0], r[1], r[2]))
+    missing_v2 = sum(1 for r in v2 if None in (r[0], r[1], r[2]))
+    # 计算异常：v2 行没有因子调整量或方法字段（说明链路中途降级）
+    errors = sum(1 for r in v2 if r[6] is None or not r[5])
+    # 区分「上游无行情」与「链路计算异常」：二者根因与处置完全不同，
+    # 不能混成一个 data_loss_pct 去调参。
+    upstream_missing = sum(1 for r in rows if r[7] is None)
+    degraded = sum(1 for r in rows if "no_quote_fallback" in (r[5] or ""))
+    p99 = _percentile(latencies, 0.99)
+    return {
+        "rows": total, "v2_rows": len(v2), "legacy_rows": total - len(v2),
+        "latency_p50_ms": round(_percentile(latencies, 0.5), 3) if latencies else None,
+        "latency_p95_ms": round(_percentile(latencies, 0.95), 3) if latencies else None,
+        "latency_p99_ms": round(p99, 3) if p99 is not None else None,
+        "latency_budget_ms": 1000.0,
+        "latency_ok": (p99 <= 1000.0) if p99 is not None else None,
+        "data_loss_pct": round(missing / total * 100, 4) if total else None,
+        "v2_data_loss_pct": round(missing_v2 / len(v2) * 100, 4) if v2 else None,
+        "compute_error_pct": round(errors / len(v2) * 100, 4) if v2 else None,
+        "availability_pct": round((1 - missing / total) * 100, 4) if total else None,
+        "upstream_missing_rows": upstream_missing,
+        "upstream_missing_pct": round(upstream_missing / total * 100, 4) if total else None,
+        "degraded_rows": degraded,
+        "note": "data_loss_pct 含历史 v1 上游缺行情行；v2 行请用 v2_data_loss_pct，"
+                "上游缺失用 upstream_missing_pct 单独观测",
+    }
+
+
+def iterative_calibration(
+    current: Optional[Dict[str, float]] = None, trade_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    """基于实盘留痕**单步有界**迭代因子参数/权重（闭环到配置层）。"""
+    from src.services.intraday_accuracy_monitor import calibrate, evaluate_prediction
+
+    rows = verified_rows(trade_date)
+    if not rows:
+        return {"applied": False, "reason": "暂无已回填留痕"}
+    evaluated = [evaluate_prediction(
+        {"open": r["dyn_open"], "high": r["dyn_high"], "low": r["dyn_low"],
+         "close": r["dyn_close"]},
+        {"open": r["actual_open"], "high": r["actual_high"], "low": r["actual_low"],
+         "close": r["actual_close"]},
+        prev_close=r["prev_close"]) for r in rows]
+    return calibrate(evaluated, current=current)
 
 
 def purge(days: Optional[int] = None) -> int:

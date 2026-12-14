@@ -23,7 +23,6 @@ import requests
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.config import Config
-from src.notification_sender import feishu_sender
 from src.notification_sender import (
     WECHAT_IMAGE_MAX_BYTES,
     AstrbotSender,
@@ -39,6 +38,7 @@ from src.notification_sender import (
     SlackSender,
     TelegramSender,
     WechatSender,
+    feishu_sender,
 )
 
 

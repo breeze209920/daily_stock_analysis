@@ -15,7 +15,6 @@ from datetime import date, timedelta
 
 import duckdb
 import pandas as pd
-import pytest
 
 from src.services.kronos import service as kronos_service
 from src.services.quant import next_day_four_price_all as fp_all

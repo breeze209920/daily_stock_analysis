@@ -1,3 +1,4 @@
+import { getVisibilityToggleAriaLabel, getVisibilityToggleTone } from '../../utils/visibilityToggle';
 import React, { useMemo, useState } from 'react';
 import useSWR from 'swr';
 import { useNavigate } from 'react-router-dom';
@@ -201,10 +202,10 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
             🎯
           </span>
           <h2 className="text-sm font-bold tracking-wider text-primary">{uiText('auto.components.855')}</h2>
-          <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-400 ring-1 ring-amber-500/30">
+          <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-labelToken font-semibold text-amber-400 ring-1 ring-amber-500/30">
             {statusLabel}
           </span>
-          {taskTime ? <span className="text-[11px] text-muted-text">{taskTime}</span> : null}
+          {taskTime ? <span className="text-labelToken text-muted-text">{taskTime}</span> : null}
         </div>
         <p className="mt-2 text-xs leading-5 text-muted-text">{reasonText}</p>
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/40 pt-3">
@@ -217,7 +218,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
           {task?._id ? (
-            <span className="font-mono text-[10px] text-muted-text/70">{uiText('auto.components.857')} {task._id.slice(0, 24)}</span>
+            <span className="font-mono text-caption text-muted-text/70">{uiText('auto.components.857')} {task._id.slice(0, 24)}</span>
           ) : null}
         </div>
       </div>
@@ -310,17 +311,17 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
             {finalStocks.length} {uiText('auto.components.292')}
           </span>
           {actionMessage ? (
-            <span className="text-[11px] text-emerald-400">{actionMessage}</span>
+            <span className="text-labelToken text-emerald-400">{actionMessage}</span>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-text">
+        <div className="flex flex-wrap items-center gap-1.5 text-labelToken text-muted-text">
           {engineSignalsByCode.size > 0 && (
             <button
               type="button"
               onClick={() => setSortByEngine((v) => !v)}
               aria-pressed={sortByEngine}
               title={sortByEngine ? uiText('auto.components.2516') : uiText('auto.components.2517')}
-              className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-medium transition-all ${
+              className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-caption font-medium transition-all ${
                 sortByEngine
                   ? 'bg-violet-500/15 text-violet-400 ring-1 ring-violet-500/25'
                   : 'bg-surface/50 text-muted-text hover:bg-surface hover:text-foreground ring-1 ring-border/40'
@@ -334,20 +335,8 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
             <button
               type="button"
               onClick={onToggleVisibility}
-              aria-label={
-                visibilityMode === 'auto'
-                  ? uiText('auto.components.2518')
-                  : visibilityMode === 'pinned-closed'
-                    ? uiText('auto.components.2519')
-                    : uiText('auto.components.2520')
-              }
-              className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-medium transition-all ${
-                visibilityMode === 'auto'
-                  ? 'bg-primary/10 text-primary hover:bg-primary/20'
-                  : visibilityMode === 'pinned-open'
-                    ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
-                    : 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
-              }`}
+              aria-label={getVisibilityToggleAriaLabel(visibilityMode)}
+              className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-caption font-medium transition-all ${getVisibilityToggleTone(visibilityMode)}`}
             >
               {visibilityMode === 'auto' ? (
                 <Sparkles className="h-3.5 w-3.5" />
@@ -415,22 +404,22 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="flex items-center gap-1.5 truncate text-sm font-semibold text-foreground">
                   {stock.name || stock.code}
-                  <span className="font-mono text-[10px] font-normal text-muted-text">
+                  <span className="font-mono text-caption font-normal text-muted-text">
                     {stock.code}
                   </span>
                   {screeningDirectionLabel(task?.direction) ? (
-                    <span className="flex items-center gap-0.5 rounded bg-amber-500/10 px-1 py-0.5 text-[9px] font-semibold text-amber-400 ring-1 ring-amber-500/25">
+                    <span className="flex items-center gap-0.5 rounded bg-amber-500/10 px-1 py-0.5 text-microToken font-semibold text-amber-400 ring-1 ring-amber-500/25">
                       <Sparkles className="h-2.5 w-2.5" />
                       {screeningDirectionLabel(task?.direction)}
                     </span>
                   ) : null}
                   {tracked ? (
-                    <span className="flex items-center gap-0.5 rounded bg-emerald-500/10 px-1 py-0.5 text-[9px] text-emerald-400 ring-1 ring-emerald-500/20">
+                    <span className="flex items-center gap-0.5 rounded bg-emerald-500/10 px-1 py-0.5 text-microToken text-emerald-400 ring-1 ring-emerald-500/20">
                       <Check className="h-2.5 w-2.5" /> {uiText('auto.components.863')}
                     </span>
                   ) : null}
                 </span>
-                <span className="truncate text-[11px] text-muted-text">
+                <span className="truncate text-labelToken text-muted-text">
                   {stock.reason || stock.advice || uiText('auto.components.135')}
                 </span>
               </span>
@@ -451,7 +440,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
                 <Tooltip content={uiText('auto.components.864')}>
                   <span className={`flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 ring-1 ${engineClass}`}>
                     <span className="font-mono text-xs font-bold">{engineScore.toFixed(0)}</span>
-                    <span className="text-[9px] font-medium leading-none">⚙</span>
+                    <span className="text-microToken font-medium leading-none">⚙</span>
                   </span>
                 </Tooltip>
               ) : null}
@@ -463,7 +452,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="mx-auto flex items-center gap-1 px-2 py-1 text-[11px] text-muted-text transition-colors hover:text-primary"
+            className="mx-auto flex items-center gap-1 px-2 py-1 text-labelToken text-muted-text transition-colors hover:text-primary"
           >
             {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
             {expanded ? uiText('auto.components.102') : `展开其余 ${finalStocks.length - 5} 只`}

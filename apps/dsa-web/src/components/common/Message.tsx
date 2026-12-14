@@ -101,7 +101,7 @@ const NoticeGroupCard: React.FC<{ notice: Notice; onClose: () => void }> = ({ no
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="min-w-0 truncate text-sm font-semibold">{notice.groupLabel ?? notice.message}</span>
-            <span className="shrink-0 rounded-full bg-black/10 px-1.5 py-px text-[10px] font-bold dark:bg-white/15">
+            <span className="shrink-0 rounded-full bg-black/10 px-1.5 py-px text-caption font-bold dark:bg-white/15">
               {items.length} {uiText('auto.components.292')}
             </span>
           </div>
@@ -119,7 +119,7 @@ const NoticeGroupCard: React.FC<{ notice: Notice; onClose: () => void }> = ({ no
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-semibold">{item.title}</span>
                   {item.detail ? (
-                    <span className="block truncate text-[11px] opacity-80">{item.detail}</span>
+                    <span className="block truncate text-labelToken opacity-80">{item.detail}</span>
                   ) : null}
                 </span>
               </button>
@@ -130,7 +130,7 @@ const NoticeGroupCard: React.FC<{ notice: Notice; onClose: () => void }> = ({ no
             <button
               type="button"
               onClick={() => setExpanded((value) => !value)}
-              className="mt-1.5 text-[11px] font-semibold opacity-80 transition-opacity hover:opacity-100"
+              className="mt-1.5 text-labelToken font-semibold opacity-80 transition-opacity hover:opacity-100"
             >
               {expanded ? uiText('auto.components.293') : `展开全部 ${items.length} 只 ▾`}
             </button>

@@ -403,23 +403,23 @@ export const LockedStocksPanel: React.FC = () => {
                 <Card className="p-3 overflow-hidden shadow-sm border-primary/20 bg-muted/10">
                   <form onSubmit={handleAddSubmit} className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1845')}</label>
+                      <label className="block text-caption text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1845')}</label>
                       <Input className="h-8 text-sm" value={addForm.code} onChange={e => setAddForm(prev => ({...prev, code: e.target.value}))} required placeholder={uiText('auto.components.1846')} />
                     </div>
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1847')}</label>
+                      <label className="block text-caption text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1847')}</label>
                       <Input className="h-8 text-sm" value={addForm.name} onChange={e => setAddForm(prev => ({...prev, name: e.target.value}))} required placeholder={uiText('auto.components.1848')} />
                     </div>
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1849')}</label>
+                      <label className="block text-caption text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1849')}</label>
                       <Input className="h-8 text-sm font-mono" type="number" step="0.01" value={addForm.buyPrice} onChange={e => setAddForm(prev => ({...prev, buyPrice: e.target.value}))} required />
                     </div>
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1850')}</label>
+                      <label className="block text-caption text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1850')}</label>
                       <Input className="h-8 text-sm font-mono" type="number" step="0.01" value={addForm.lockPrice} onChange={e => setAddForm(prev => ({...prev, lockPrice: e.target.value}))} required />
                     </div>
                     <div className="col-span-1">
-                      <label className="block text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1851')}</label>
+                      <label className="block text-caption text-muted-foreground uppercase tracking-wider mb-1">{uiText('auto.components.1851')}</label>
                       <Input className="h-8 text-sm font-mono" type="number" value={addForm.volume} onChange={e => setAddForm(prev => ({...prev, volume: e.target.value}))} required />
                     </div>
                     <div className="col-span-2 md:col-span-1">
@@ -489,7 +489,7 @@ export const LockedStocksPanel: React.FC = () => {
                         </td>
                         <td className="p-3 font-medium">
                           {stock.name} <span className="text-muted-foreground text-xs ml-1">{stock.code}</span>
-                          {stock.is_today && <span className="ml-2 text-[10px] bg-blue-500/10 text-blue-500 px-1 rounded border border-blue-500/30">{uiText('auto.components.1859')}</span>}
+                          {stock.is_today && <span className="ml-2 text-caption bg-blue-500/10 text-blue-500 px-1 rounded border border-blue-500/30">{uiText('auto.components.1859')}</span>}
                         </td>
                         <td className="p-3 text-muted-foreground">{formatLocalDateTime(stock.locked_at)}</td>
                         <td className="p-3 text-right font-mono">
@@ -763,7 +763,7 @@ export const LockedStocksPanel: React.FC = () => {
                               <span className="font-bold text-foreground capitalize">{log.action}</span>
                               <span className="text-muted-foreground/60">{new Date(log.created_at).toLocaleString()}</span>
                             </div>
-                            <pre className="mt-1 text-[10px] text-muted-foreground bg-black/5 dark:bg-white/5 p-2 rounded whitespace-pre-wrap font-mono">
+                            <pre className="mt-1 text-caption text-muted-foreground bg-black/5 dark:bg-white/5 p-2 rounded whitespace-pre-wrap font-mono">
                               {log.details}
                             </pre>
                           </div>

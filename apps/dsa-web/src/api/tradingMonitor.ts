@@ -45,6 +45,8 @@ export interface TradingMonitorSignal {
   prevClose?: number | null;
   targetDate?: string;
   dataAgeMs?: number | null;
+  /** 关注池来源标签：holding=持仓 / pick=选股 / watch=自选。 */
+  watchSource?: string;
 }
 
 export interface TradingMonitorSnapshot {
@@ -57,6 +59,8 @@ export interface TradingMonitorSnapshot {
   dataAgeMs?: number | null;
   snapshotElapsedMs?: number | null;
   universe: number;
+  universeTotal?: number;
+  watchUniverse?: WatchUniverseSnapshot | null;
   quoted: number;
   evaluated: number;
   counts: Record<string, number>;
@@ -87,7 +91,26 @@ export interface TradingMonitorAlert {
   devAvgAbsPct?: number | null;
   matchScore?: number | null;
   dataAgeMs?: number | null;
+  /** 关注池来源标签：holding=持仓 / pick=选股 / watch=自选。 */
+  watchSource?: string;
   reasons?: string[];
+}
+
+/** 关注池（持仓 ∪ 四价选股 ∪ 自选盯盘），三模块打通对齐的统一数据源。 */
+export interface WatchUniverseSnapshot {
+  mode: 'all' | 'focused';
+  codes: string[];
+  sources: Record<string, string>;
+  allSources?: Record<string, string[]>;
+  counts: { holding: number; pick: number; watch: number; total: number };
+  errors?: string[];
+  cachedAt?: number;
+  config?: {
+    includeHoldings?: boolean;
+    includePicks?: boolean;
+    picksLimit?: number;
+    watchCodes?: string;
+  };
 }
 
 const BASE = '/api/v1/trading-monitor';
@@ -97,12 +120,13 @@ export const getTradingMonitorSnapshot = async (): Promise<TradingMonitorSnapsho
   return toCamelCase<TradingMonitorSnapshot>(data?.data ?? data);
 };
 
-export const getTradingMonitorAlerts = async (
-  limit = 50,
-): Promise<{ items: TradingMonitorAlert[]; logPath: string }> => {
-  const { data } = await apiClient.get(`${BASE}/alerts`, {
-    params: { limit },
+export const getTradingMonitorUniverse = async (
+  refresh = false,
+): Promise<WatchUniverseSnapshot> => {
+  const { data } = await apiClient.get(`${BASE}/universe`, {
+    params: { refresh },
     silent: true,
   });
-  return toCamelCase(data?.data ?? data);
+  return toCamelCase<WatchUniverseSnapshot>(data?.data ?? data);
 };
+

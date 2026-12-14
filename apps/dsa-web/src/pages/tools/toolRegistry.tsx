@@ -87,6 +87,13 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
         Component: lazy(() => import('../BacktestPage')),
       },
       {
+        key: 'global-strategy',
+        path: '/global-strategy',
+        label: '全局策略',
+        hint: '选股 / 盯盘 / 止盈止损闭环',
+        Component: lazy(() => import('../GlobalStrategyPage')),
+      },
+      {
         key: 'workflows',
         path: '/workflows',
         label: '深度工作流',

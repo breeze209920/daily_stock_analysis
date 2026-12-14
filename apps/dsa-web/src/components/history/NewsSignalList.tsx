@@ -61,20 +61,20 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
       {/* 头部：说明 + 外围姿态 + 事件量 + 刷新 */}
       <div className="rounded-lg border border-border/40 bg-surface/30 p-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-bold text-secondary-text uppercase tracking-wider select-none">
+          <span className="text-caption font-bold text-secondary-text uppercase tracking-wider select-none">
             {uiText('auto.components.1420')}
           </span>
           <button
             type="button"
             onClick={onRefresh}
             disabled={isLoading}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] text-muted-text transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-caption text-muted-text transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`} />
             {uiText('auto.components.547')}
           </button>
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-text">
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-muted-text">
           <span className="rounded bg-primary/10 px-1.5 py-0.5 text-primary">{postureLabel}</span>
           {meta?.global_score != null && (
             <span className="rounded bg-surface/60 px-1.5 py-0.5">
@@ -86,11 +86,11 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
       </div>
 
       {isLoading && stocks.length === 0 ? (
-        <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-3 text-center text-[10px] text-muted-text">
+        <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-3 text-center text-caption text-muted-text">
           {uiText('auto.components.1424')}
         </div>
       ) : stocks.length === 0 ? (
-        <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-3 text-center text-[10px] text-muted-text">
+        <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-3 text-center text-caption text-muted-text">
           {uiText('auto.components.1425')}
         </div>
       ) : (
@@ -110,17 +110,17 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
               title={stock.explanation}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[11px] font-bold text-foreground">
+                <span className="flex items-center gap-1.5 text-labelToken font-bold text-foreground">
                   <span className={`h-1.5 w-1.5 rounded-full ${stance.dot}`} />
                   {stock.name || uiText('auto.components.1426')}
-                  <span className="font-mono text-[10px] font-normal text-muted-text">{stock.code}</span>
+                  <span className="font-mono text-caption font-normal text-muted-text">{stock.code}</span>
                 </span>
-                <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${stance.className}`}>
+                <span className={`rounded border px-1.5 py-0.5 text-caption font-semibold ${stance.className}`}>
                   {stock.stance}
                 </span>
               </div>
 
-              <div className="mt-1 flex items-center gap-2 text-[10px]">
+              <div className="mt-1 flex items-center gap-2 text-caption">
                 <span className={`font-mono font-bold ${stance.scoreClass}`}>
                   {formatScore(stock.fused_score ?? stock.impact)}
                 </span>
@@ -130,10 +130,10 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
 
               {topNews && (
                 <div className="mt-1 flex items-start gap-1.5">
-                  <span className={`mt-px shrink-0 rounded px-1 py-px text-[9px] ${SENTIMENT_TAG[topNews.sentiment]?.className ?? SENTIMENT_TAG.neutral.className}`}>
+                  <span className={`mt-px shrink-0 rounded px-1 py-px text-microToken ${SENTIMENT_TAG[topNews.sentiment]?.className ?? SENTIMENT_TAG.neutral.className}`}>
                     {SENTIMENT_TAG[topNews.sentiment]?.label ?? uiText('auto.components.636')}
                   </span>
-                  <span className="line-clamp-2 text-[10px] leading-snug text-secondary-text">
+                  <span className="line-clamp-2 text-caption leading-snug text-secondary-text">
                     {topNews.title}
                     {topNews.source && <span className="text-muted-text">（{topNews.source}）</span>}
                   </span>
@@ -143,7 +143,7 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
               {(stock.factors?.length ?? 0) > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1">
                   {stock.factors!.slice(0, 5).map((factor) => (
-                    <span key={`${factor.category}-${factor.keyword}`} className="rounded bg-primary/5 px-1 py-px text-[9px] text-primary/80">
+                    <span key={`${factor.category}-${factor.keyword}`} className="rounded bg-primary/5 px-1 py-px text-microToken text-primary/80">
                       {factor.keyword}
                     </span>
                   ))}

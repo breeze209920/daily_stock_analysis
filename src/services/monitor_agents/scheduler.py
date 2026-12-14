@@ -214,7 +214,7 @@ class DagScheduler:
                 if done:
                     done_set.add(future)
 
-        for future, (key, queued_at) in futures.items():
+        for future, (key, _queued_at) in futures.items():
             agent = self.registry.get(key) if self.registry is not None else None
             if agent is None:
                 continue

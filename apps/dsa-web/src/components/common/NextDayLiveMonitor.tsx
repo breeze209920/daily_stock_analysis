@@ -1,3 +1,4 @@
+import { formatShanghaiTimeOfDay } from '../../utils/format';
 /**
  * 「实时动态」行 —— 甲乙K线分析预测卡片的下半行。
  *
@@ -135,14 +136,6 @@ const BIAS_STYLE: Record<string, { box: string; text: string; label: string }> =
   unknown: { box: 'border-border/50 bg-background/60', text: 'text-muted-text', label: '预估待定' },
 };
 
-const timeOf = (value?: string | null): string => {
-  if (!value) return '--';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return '--';
-  return parsed.toLocaleTimeString('zh-CN', {
-    timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  });
-};
 
 /** 取当日 1min 分时收盘序列（只保留最新交易日，供波动曲线使用）。 */
 const latestSessionPoints = (
@@ -378,12 +371,12 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
       className={`${compact ? 'mt-1.5 rounded-md px-2.5 py-1.5' : 'mt-2 rounded-lg px-3 py-2'} border border-dashed border-primary/45 bg-primary/[0.07] ${className}`}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
+        <span className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-microToken font-bold text-primary">
           <Activity className={`h-3 w-3 ${monitor?.isTrading ? 'animate-pulse' : ''}`} />
           {uiText('auto.components.338')}
         </span>
-        <span className="text-[10px] font-medium text-foreground/80">{uiText('auto.components.339')}</span>
-        <span className="text-[10px] text-muted-text">
+        <span className="text-caption font-medium text-foreground/80">{uiText('auto.components.339')}</span>
+        <span className="text-caption text-muted-text">
           {closedSession
             ? uiText('auto.components.298')
             : monitor?.isTrading
@@ -392,7 +385,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
         </span>
         <span
           data-testid="next-day-live-session"
-          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold ${
+          className={`rounded-md border px-1.5 py-0.5 text-microToken font-bold ${
             monitor?.isTrading
               ? 'border-danger/30 bg-danger/10 text-danger'
               : 'border-border/50 bg-background/60 text-muted-text'
@@ -404,14 +397,14 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
           <Tooltip content={`行情时间戳距现在约 ${Math.round(liveStaleSeconds ?? 0)}s，可能上游延迟；数字仍在自动刷新。`}>
             <span
               data-testid="next-day-live-stale"
-              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-500"
+              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-microToken font-bold text-amber-500"
             >
               {uiText('auto.components.2640')} {Math.round(liveStaleSeconds ?? 0)}s
             </span>
           </Tooltip>
         )}
-        <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-text">
-          <span className="font-mono">{timeOf(dynamic?.updatedAt)}</span>
+        <span className="ml-auto flex items-center gap-1 text-caption text-muted-text">
+          <span className="font-mono">{formatShanghaiTimeOfDay(dynamic?.updatedAt)}</span>
           <Tooltip content={closedSession ? uiText('auto.components.2491') : uiText('auto.components.2492')}>
             <button
               type="button"
@@ -427,26 +420,26 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
       </div>
 
       {error ? (
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-text">
           <span>{uiText('auto.components.342')}</span>
           <button
             type="button"
             data-testid="next-day-live-retry"
             onClick={() => void mutate()}
-            className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 text-[9px] font-medium text-foreground/80 transition-colors hover:bg-background"
+            className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 text-microToken font-medium text-foreground/80 transition-colors hover:bg-background"
           >
             {uiText('auto.components.206')}
           </button>
         </div>
       ) : !monitor || !monitor.liveAvailable ? (
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-text">
           <span>{isLoading ? uiText('auto.components.343') : uiText('auto.components.344')}</span>
           {!isLoading && !monitor ? (
             <button
               type="button"
               data-testid="next-day-live-retry"
               onClick={() => void mutate()}
-              className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 text-[9px] font-medium text-foreground/80 transition-colors hover:bg-background"
+              className="rounded border border-border/50 bg-background/60 px-1.5 py-0.5 text-microToken font-medium text-foreground/80 transition-colors hover:bg-background"
             >
               {uiText('auto.components.206')}
             </button>
@@ -475,7 +468,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 </span>
               ) : null}
               {dynamic?.closeEstimate != null ? (
-                <span className="font-mono text-[11px] text-muted-text">
+                <span className="font-mono text-labelToken text-muted-text">
                   {closedSession ? uiText('auto.components.284') : uiText('auto.components.345')}{' '}
                   <span className="font-bold text-foreground">{formatPrice(dynamic.closeEstimate)}</span>
                   {dynamic.prevClose != null ? (
@@ -488,7 +481,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               {biasProbabilityPct !== null ? (
                 <span
                   data-testid="next-day-today-bias-probability"
-                  className="font-mono text-[11px] text-muted-text"
+                  className="font-mono text-labelToken text-muted-text"
                   data-tooltip={bias.uncertaintyNote ?? undefined}
                 >
                   {uiText('auto.components.347')}{' '}
@@ -506,7 +499,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 </span>
               ) : null}
               {bias.strength ? (
-                <span className={`rounded border px-1 py-px text-[9px] font-bold ${biasStyle.box} ${biasStyle.text}`}>
+                <span className={`rounded border px-1 py-px text-microToken font-bold ${biasStyle.box} ${biasStyle.text}`}>
                   {bias.strength === 'strong' ? uiText('auto.components.349') : uiText('auto.components.350')}
                 </span>
               ) : null}
@@ -516,7 +509,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                   : (dynamic?.closeEstimateNote ?? uiText('auto.components.2495'))}
                 className="ml-auto"
               >
-                <span className="cursor-help text-[9px] underline decoration-dotted underline-offset-2 text-muted-text">
+                <span className="cursor-help text-microToken underline decoration-dotted underline-offset-2 text-muted-text">
                   {closedSession ? uiText('auto.components.351') : uiText('auto.components.352')}
                 </span>
               </Tooltip>
@@ -531,20 +524,20 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
             className="mt-1.5 rounded-md border border-primary/30 bg-card/70 px-2.5 py-1.5"
           >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-[10px] font-bold tracking-wider text-foreground/85">
+              <span className="text-caption font-bold tracking-wider text-foreground/85">
                 {uiText('auto.components.353')}
               </span>
               <span
                 data-testid="next-day-live-four-date"
-                className="rounded border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-bold text-primary"
+                className="rounded border border-primary/30 bg-primary/10 px-1 py-px text-microToken font-bold text-primary"
               >
                 {dynamic?.tradeDate ? `${dynamic.tradeDate.slice(5)} 当日` : uiText('auto.components.354')}
               </span>
-              <span className="text-[9px] text-muted-text">
-                {closedSession ? uiText('auto.components.355') : uiText('auto.components.356')} · {timeOf(dynamic?.updatedAt)}
+              <span className="text-microToken text-muted-text">
+                {closedSession ? uiText('auto.components.355') : uiText('auto.components.356')} · {formatShanghaiTimeOfDay(dynamic?.updatedAt)}
               </span>
               {asNumber(dynForecast?.amplitude) !== null ? (
-                <span className="text-[9px] text-muted-text">
+                <span className="text-microToken text-muted-text">
                   {uiText('auto.components.357')} {formatPrice(dynForecast?.amplitude)}
                   （{amplitudeSourceText}）
                 </span>
@@ -553,7 +546,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 <Tooltip content={describeOhlcIssues(dynOhlc.issues)}>
                   <span
                     data-testid="next-day-live-four-warning"
-                    className="cursor-help rounded border border-amber-500/30 bg-amber-500/10 px-1 py-px text-[9px] font-bold text-amber-500"
+                    className="cursor-help rounded border border-amber-500/30 bg-amber-500/10 px-1 py-px text-microToken font-bold text-amber-500"
                   >
                     {uiText('auto.components.2639')}
                   </span>
@@ -578,7 +571,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 return (
                   <div
                     data-testid="next-day-live-accum-context"
-                    className="mt-1 rounded border border-fuchsia-500/25 bg-fuchsia-500/[0.06] px-1.5 py-0.5 text-[9px] leading-snug"
+                    className="mt-1 rounded border border-fuchsia-500/25 bg-fuchsia-500/[0.06] px-1.5 py-0.5 text-microToken leading-snug"
                   >
                     <span className="font-bold text-fuchsia-400">主力吸筹</span>
                     <span className="ml-1 font-mono text-muted-text">
@@ -604,7 +597,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                     style={{ width: `${(dynProgress * 100).toFixed(1)}%` }}
                   />
                 </div>
-                <span className="font-mono text-[8px] tabular-nums text-muted-text">
+                <span className="font-mono text-nanoToken tabular-nums text-muted-text">
                   {uiText('auto.pages.224')} {(dynProgress * 100).toFixed(0)}%
                 </span>
               </div>
@@ -616,12 +609,12 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                   data-testid={`next-day-live-four-${cell.key}`}
                   className="min-w-0 rounded-md border border-border/40 bg-background/40 px-2 py-1.5"
                 >
-                  <div className="text-[10px] font-bold tracking-wider text-muted-text">{cell.label}</div>
+                  <div className="text-caption font-bold tracking-wider text-muted-text">{cell.label}</div>
                   <div className={`mt-0.5 font-mono font-extrabold leading-none tabular-nums text-foreground ${compact ? 'text-lg' : 'text-xl'}`}>
                     {formatPrice(cell.prediction)}
                   </div>
                   {compact ? null : (
-                    <div className="mt-1 text-[9px] leading-tight text-muted-text">
+                    <div className="mt-1 text-microToken leading-tight text-muted-text">
                       {closedSession ? `${cell.liveLabel} · 已收盘实际值` : cell.caliber}
                     </div>
                   )}
@@ -636,7 +629,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                     return (
                       <div
                         data-testid={`next-day-${cell.liveTestid}-ref`}
-                        className="mt-0.5 flex items-baseline gap-1 font-mono text-[10px] tabular-nums text-muted-text"
+                        className="mt-0.5 flex items-baseline gap-1 font-mono text-caption tabular-nums text-muted-text"
                       >
                         <span
                           data-testid={`next-day-${cell.liveTestid}`}
@@ -644,7 +637,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                         >
                           {formatPrice(live)}
                         </span>
-                        <span className="text-[9px]">{cell.liveLabel}</span>
+                        <span className="text-microToken">{cell.liveLabel}</span>
                         {delta !== null ? (
                           <span className={toneClass[toneOf(delta)]}>{pctText(delta)}</span>
                         ) : null}
@@ -657,7 +650,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
             {ensemble?.available ? (
               <div
                 data-testid="next-day-live-forecast-context"
-                className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 px-1.5 py-1 text-[9px] text-muted-text"
+                className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 px-1.5 py-1 text-microToken text-muted-text"
               >
                 <Tooltip content={uiText('auto.components.358')}>
                   <span className="cursor-help font-bold text-sky-400 underline decoration-dotted underline-offset-2">
@@ -686,7 +679,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
             ) : technicalContext?.available ? (
               <div
                 data-testid="next-day-live-technical-context"
-                className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 px-1.5 py-1 text-[9px] text-muted-text"
+                className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 px-1.5 py-1 text-microToken text-muted-text"
               >
                 <Tooltip content={uiText('auto.components.360')}>
                   <span className="cursor-help font-bold text-sky-400 underline decoration-dotted underline-offset-2">
@@ -709,7 +702,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
             {/* 固定预测：只留这一行对照（不逐格平行摆放），并说明它当天不再变 */}
             <div
               data-testid="next-day-live-fixed-refs"
-              className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/30 pt-1.5 font-mono text-[9px] tabular-nums text-muted-text"
+              className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/30 pt-1.5 font-mono text-microToken tabular-nums text-muted-text"
             >
               <span className="font-sans font-bold">
                 {uiText('auto.components.365')}{predictionTargetDateText ? `（${predictionTargetDateText.slice(5)}，仅对照）` : uiText('auto.components.366')}：
@@ -719,11 +712,50 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               <span>{uiText('auto.components.113')} {formatPrice(predictedLow)}</span>
               <span>{uiText('auto.components.114')} {formatPrice(predictedClose)}</span>
             </div>
-            {compact ? null : <div className="mt-1 text-[9px] leading-snug text-muted-text">
+            {compact ? null : <div className="mt-1 text-microToken leading-snug text-muted-text">
               {uiText('auto.components.367')} {dynProgress !== null ? `${(dynProgress * 100).toFixed(0)}%` : '--'}
               {asNumber(dynForecast?.remainingExtent) !== null ? `、剩余空间 ±${formatPrice(dynForecast?.remainingExtent)}` : ''}
               {uiText('auto.components.368')}{dynamic?.closeEstimateNote ? `；${dynamic.closeEstimateNote}` : ''}{uiText('auto.components.369')}
             </div>}
+            {/* 实时链路状态：延迟预算、信号、回测/实盘有效性、因子贡献（后端 v2 可选字段） */}
+            {compact || !monitor?.pipeline ? null : (
+              <div
+                data-testid="next-day-live-pipeline"
+                className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/30 pt-1.5 text-microToken text-muted-text"
+              >
+                <span className="font-sans font-bold text-sky-400">实时链路</span>
+                <span className="font-mono">
+                  {asNumber(monitor.pipeline.latencyMs) !== null
+                    ? `${Number(monitor.pipeline.latencyMs).toFixed(2)}ms`
+                    : '--'}
+                  {asNumber(monitor.pipeline.budgetMs) !== null
+                    ? ` / ${Number(monitor.pipeline.budgetMs).toFixed(0)}ms` : ''}
+                </span>
+                <span className={monitor.pipeline.budgetOk ? 'text-success' : 'text-amber-500'}>
+                  {monitor.pipeline.budgetOk ? '延迟达标' : '超预算'}
+                </span>
+                {monitor.signal?.label ? (
+                  <span className="text-foreground/75">{monitor.signal.label}</span>
+                ) : null}
+                {monitor.validation ? (
+                  <span className="font-mono">
+                    回测{monitor.validation.backtestEffective ? '有效' : '未达标'}
+                    {' · '}实盘{monitor.validation.liveEffective ? '有效' : '未判定'}
+                  </span>
+                ) : null}
+                {(forecastContext?.contributions ?? [])
+                  .slice()
+                  .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution))
+                  .slice(0, 3)
+                  .map((item) => (
+                    <Tooltip key={item.key} content={item.detail}>
+                      <span className="cursor-help rounded border border-border/40 bg-background/50 px-1 py-px font-mono">
+                        {item.key} {item.contribution > 0 ? '+' : ''}{item.contribution.toFixed(2)}
+                      </span>
+                    </Tooltip>
+                  ))}
+              </div>
+            )}
           </div>
 
       {/* 波动曲线：实时走势 × 固定预测区间。两条标签各自带交易日，
@@ -740,7 +772,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
 
       {!compact && comparable && rangePositionPct !== null ? (
             <div data-testid="next-day-live-range-bar" className="mt-2">
-              <div className="flex items-center justify-between text-[9px] text-muted-text">
+              <div className="flex items-center justify-between text-microToken text-muted-text">
                 <span>{uiText('auto.components.370')}</span>
                 <span className="font-mono">{rangePositionPct.toFixed(0)}%</span>
               </div>
@@ -758,7 +790,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
       {!sameCaliber ? (
         <div
           data-testid="next-day-live-caliber-skew"
-          className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-1 text-[10px] leading-snug text-amber-500"
+          className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-1 text-caption leading-snug text-amber-500"
         >
           {uiText('auto.components.371')}
         </div>
@@ -770,7 +802,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
             <div
               key={warning.code}
               data-testid={`next-day-live-warning-${warning.code}`}
-              className={`flex items-start gap-1 rounded-md border px-1.5 py-1 text-[10px] leading-snug ${
+              className={`flex items-start gap-1 rounded-md border px-1.5 py-1 text-caption leading-snug ${
                 warningClass[warning.level] ?? warningClass.info
               }`}
             >
@@ -783,7 +815,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
         </div>
       ) : null}
 
-      {compact ? null : <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[9px] text-muted-text">
+      {compact ? null : <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-microToken text-muted-text">
         <span>
           {uiText('auto.components.372')}
         </span>

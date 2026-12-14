@@ -7,8 +7,9 @@ import json
 
 import pytest
 
-from src.services.quant import industry_map, relative_strength as rs, strength_config
 from scripts import build_strength_report as report
+from src.services.quant import industry_map, strength_config
+from src.services.quant import relative_strength as rs
 
 
 @pytest.fixture(autouse=True)

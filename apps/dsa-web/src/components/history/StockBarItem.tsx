@@ -82,9 +82,9 @@ const FACTOR_META: Record<FactorKey, { label: string; desc: string }> = {
  */
 const CARD_BODY = 'flex min-w-0 flex-1 flex-col gap-1.5';
 /** 次级信息块：指标、依据、建议、预测等「补充说明」统一外观 */
-const CARD_INFO_BLOCK = 'flex flex-col gap-1 rounded-md border border-border/30 bg-black/[0.03] px-2 py-1 text-[9px] leading-snug dark:bg-white/[0.04]';
+const CARD_INFO_BLOCK = 'flex flex-col gap-1 rounded-md border border-border/30 bg-black/[0.03] px-0 py-1 text-microToken leading-snug dark:bg-white/[0.04]';
 /** 单行小字号信息行（meta / 标签）：统一横向间距与行距 */
-const CARD_CHIP_ROW = 'flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[9px] leading-none';
+const CARD_CHIP_ROW = 'flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-microToken leading-none';
 
 /** 安全清洗显示名称或行业板块名称（消除 {'name': '乳品', 'code': '...'} 等原始字典字符串） */
 function cleanDisplayName(raw: any, fallback = ''): string {
@@ -421,7 +421,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
   const coherenceTooltip = ces?.coherenceNotes?.length
     ? (
-      <div className="max-w-[260px] space-y-1 text-[11px] leading-snug">
+      <div className="max-w-[260px] space-y-1 text-labelToken leading-snug">
         <div className="font-bold text-primary">{uiText('auto.components.1513')}</div>
         {ces.coherenceNotes.map((note) => (
           <div key={note} className="text-secondary-text">• {note}</div>
@@ -551,7 +551,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     <Badge
       variant="default"
       size="sm"
-      className="shrink-0 whitespace-nowrap text-[10px] font-semibold leading-none shadow-none"
+      className="shrink-0 whitespace-nowrap text-caption font-semibold leading-none shadow-none"
       style={{
         color: '#f59e0b',
         borderColor: 'rgba(245,158,11,0.3)',
@@ -564,7 +564,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     <Badge
       variant="default"
       size="sm"
-      className="home-history-sentiment-badge shrink-0 whitespace-nowrap text-[10px] font-semibold leading-none shadow-none transition-opacity duration-200 group-hover/item:opacity-0"
+      className="home-history-sentiment-badge shrink-0 whitespace-nowrap text-caption font-semibold leading-none shadow-none transition-opacity duration-200 group-hover/item:opacity-0"
       style={{
         color: finalBadgeColor,
         borderColor: `${finalBadgeColor}40`,
@@ -699,7 +699,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
         }
       }}
       aria-label={t('history.itemAria', { name: stockName, code: item.stockCode })}
-      className={`home-history-item w-full min-w-0 flex-1 text-left p-2.5 group/item transition-all duration-300 ${
+      className={`home-history-item w-full min-w-0 flex-1 text-left py-2.5 pr-2 group/item transition-all duration-300 ${
         isViewing ? 'home-history-item-selected' : ''
       } ${
         stopTriggered ? 'ring-1 ring-danger/40 border-danger/30 bg-danger/[0.03]' : stopNear ? 'ring-1 ring-amber-400/25 border-amber-400/20' : ''
@@ -708,9 +708,9 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       }`}
       style={isPinned ? { boxShadow: '0 0 15px rgba(59,130,246,0.15)' } : undefined}
     >
-      <div className="relative z-10 flex items-start gap-2">
+      <div className="relative z-10 flex items-start gap-1">
         {isMarketReview ? (
-          <div className="mt-0.5 h-5 w-1 rounded-full flex-shrink-0 bg-amber-400" style={{ boxShadow: '0 0 10px rgba(251,191,36,0.4)' }} />
+          <div className="mt-0.5 h-5 w-1 rounded-full flex-shrink-0 bg-amber-400" style={{ boxShadow: '0 0 12px rgba(251,191,36,0.4)' }} />
         ) : isExtreme ? (
           <div className="relative mt-0.5 h-5 w-1 flex-shrink-0">
             <motion.div
@@ -736,7 +736,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           <div className="flex min-w-0 items-center gap-2 transition-all">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Tooltip content={stockName} className="min-w-0">
-                <span className="block truncate text-[15px] font-bold text-foreground tracking-tight">
+                <span className="block truncate text-lgToken font-bold text-foreground tracking-tight">
                   {stockName}
                 </span>
               </Tooltip>
@@ -755,7 +755,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                       e.stopPropagation();
                       handleT0Toggle();
                     }}
-                    className={`rounded-sm border px-1 py-px text-[9px] font-bold leading-none transition-colors ${
+                    className={`rounded-sm border px-1 py-px text-microToken font-bold leading-none transition-colors ${
                       t0Watched
                         ? 'border-amber-400/40 bg-amber-400/15 text-amber-400'
                         : 'border-white/15 bg-white/5 text-muted-text hover:border-amber-400/40 hover:text-amber-400'
@@ -772,7 +772,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 <Tooltip content={uiText('auto.components.1514')}>
                   <span
                     data-testid="stock-bar-pool-badge"
-                    className="shrink-0 rounded-sm border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-medium leading-none text-primary"
+                    className="shrink-0 rounded-sm border border-primary/30 bg-primary/10 px-1 py-px text-microToken font-medium leading-none text-primary"
                   >
                     {uiText('auto.components.1515')}
                   </span>
@@ -790,7 +790,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   style={{ width: `${Math.max(4, Math.min(100, taskProgress))}%` }}
                 />
               </div>
-              <span className="shrink-0 text-[9px] font-medium tabular-nums text-primary">
+              <span className="shrink-0 text-microToken font-medium tabular-nums text-primary">
                 {uiText('auto.components.1521')} {Math.round(taskProgress)}%
               </span>
             </div>
@@ -801,7 +801,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {quote ? (
                 <span
-                  className="inline-flex items-center gap-1 font-mono text-[14px] font-bold tracking-tight tabular-nums"
+                  className="inline-flex items-center gap-1 font-mono text-baseToken font-bold tracking-tight tabular-nums"
                   style={
                     quoteChangePct !== null && quoteChangePct !== 0
                       ? { color: quoteChangePct > 0 ? 'var(--home-price-up)' : 'var(--home-price-down)' }
@@ -810,18 +810,18 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   data-tooltip={quotePriceInvalid ? '行情价格缺失或非法，暂不可用' : undefined}
                 >
                   <span data-testid="stock-bar-quote-price">{quotePrice !== null ? quotePrice.toFixed(2) : '--'}</span>
-                  <span className="text-[13px]" data-testid="stock-bar-quote-change">
+                  <span className="text-smToken" data-testid="stock-bar-quote-change">
                     ({quoteChangePct !== null ? `${quoteChangePct > 0 ? '+' : ''}${quoteChangePct.toFixed(2)}%` : '--'})
                   </span>
                 </span>
               ) : isQuoteLoading ? (
                 <div className="h-[20px] w-[120px] animate-pulse rounded bg-border/40" />
               ) : (
-                <span className="inline-block font-mono text-[14px] font-medium tracking-tight text-muted-foreground">--</span>
+                <span className="inline-block font-mono text-baseToken font-medium tracking-tight text-muted-foreground">--</span>
               )}
               {quotePriceInvalid && (
                 <span
-                  className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.5 text-[9px] font-medium leading-none text-amber-500"
+                  className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.5 text-microToken font-medium leading-none text-amber-500"
                   data-testid="stock-bar-quote-invalid"
                   data-tooltip="行情返回的价格为空 / 非数 / 非正，已隐藏异常值"
                 >
@@ -830,7 +830,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               )}
               {engineSignal?.available && engineSignal.score != null && (
                 <Tooltip content={`K线引擎评分（日线多周期）· ${engineSignal.bias ?? uiText('auto.components.636')}${engineSignal.weekly_trend === 'up' ? uiText('auto.components.2558') : engineSignal.weekly_trend === 'down' ? uiText('auto.components.2559') : ''}`}>
-                  <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[9px] font-bold leading-none ring-1 ${engineScoreClass}`}>
+                  <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-microToken font-bold leading-none ring-1 ${engineScoreClass}`}>
                     <span className="font-mono">{engineSignal.score.toFixed(0)}</span>
                     <span className="font-medium opacity-80">{engineSignal.action_label ?? '--'}</span>
                   </span>
@@ -850,10 +850,10 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               {ohlcRows.filter((row) => row.visible).map((row) => (
                 <Tooltip key={row.key} content={row.hint} className="w-full">
                   <div className="flex w-full min-w-0 flex-col gap-1" data-testid={`stock-bar-${row.key}-ohlc`}>
-                    <div className="flex w-full min-w-0 flex-wrap items-center gap-1 font-mono text-[10px] leading-none tabular-nums">
+                    <div className="flex w-full min-w-0 items-center gap-1 font-mono text-caption leading-none tabular-nums">
                       {row.anomalous && (
                         <span
-                          className="shrink-0 cursor-help text-[9px] leading-none text-amber-500"
+                          className="shrink-0 cursor-help text-microToken leading-none text-amber-500"
                           data-tooltip={row.hint}
                           data-testid={`stock-bar-${row.key}-ohlc-warning`}
                           aria-label={uiText('auto.components.2699')}
@@ -861,32 +861,36 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                           ⚠
                         </span>
                       )}
-                      {row.points.map((point) => (
-                        <span
-                          key={point.key}
-                          className={`inline-flex shrink-0 flex-col items-center rounded px-1 py-0.5 ${
-                            row.accent
-                              ? 'border border-primary/25 bg-primary/5'
-                              : 'border border-border/35 bg-black/10 dark:bg-white/5'
-                          }`}
-                          data-tooltip={`${point.label} ${point.value != null ? point.value.toFixed(2) : '--'}`}
-                        >
-                          <span className="text-[8px] leading-none text-muted-text">{point.label}</span>
-                          <span className={`mt-0.5 whitespace-nowrap text-[11px] font-semibold leading-none ${ohlcPointTone(point.value, row.base)}`}>
-                            {point.value != null ? point.value.toFixed(2) : '--'}
+                      <div className="grid min-w-0 flex-1 grid-cols-4 gap-1">
+                        {row.points.map((point) => (
+                          <span
+                            key={point.key}
+                            className={`flex min-w-0 flex-col items-center rounded px-1 py-0.5 ${
+                              row.accent
+                                ? 'border border-primary/25 bg-primary/5'
+                                : 'border border-border/35 bg-black/10 dark:bg-white/5'
+                            }`}
+                            data-tooltip={`${point.label} ${point.value != null ? point.value.toFixed(2) : '--'}`}
+                          >
+                            <span className="text-nanoToken leading-none text-muted-text">{point.label}</span>
+                            <span className={`mt-0.5 w-full whitespace-nowrap text-center text-labelToken font-semibold leading-none ${ohlcPointTone(point.value, row.base)}`}>
+                              {point.value != null ? point.value.toFixed(2) : '--'}
+                            </span>
                           </span>
-                        </span>
-                      ))}
+                        ))}
+                      </div>
                     </div>
                     <div
-                      className="flex items-center gap-1 font-mono text-[10px] leading-none tabular-nums"
+                      className="flex w-full items-center justify-between gap-1 font-mono text-caption leading-none tabular-nums"
                       data-testid={`stock-bar-${row.key}-lc`}
                     >
-                      <span className={`text-[10px] font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
-                        {row.label}
+                      <span className="flex items-center gap-1">
+                        <span className={`text-caption font-semibold ${row.accent ? 'text-primary/80' : 'text-muted-text'}`}>
+                          {row.label}
+                        </span>
+                        <span className="text-microToken leading-none text-muted-text">LC</span>
                       </span>
-                      <span className="text-[9px] leading-none text-muted-text">LC</span>
-                      <span className={`text-[11px] font-semibold leading-none ${lcTone(row.pct)}`}>{formatLcPct(row.pct)}</span>
+                      <span className={`text-labelToken font-semibold leading-none ${lcTone(row.pct)}`}>{formatLcPct(row.pct)}</span>
                     </div>
                   </div>
                 </Tooltip>
@@ -911,12 +915,12 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                         e.stopPropagation();
                         onImportPoolNewer?.(item.stockCode);
                       }}
-                      className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
+                      className="rounded-sm px-1 py-px text-microToken font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
                     >
                       {uiText('auto.components.1517')}
                     </button>
                   </Tooltip>
-                  <span className="text-[9px] leading-none text-amber-400/40">|</span>
+                  <span className="text-microToken leading-none text-amber-400/40">|</span>
                   <Tooltip content={uiText('auto.components.1518')}>
                     <button
                       type="button"
@@ -925,7 +929,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                         e.stopPropagation();
                         onReanalyze?.(item.stockCode, item.stockName || item.stockCode);
                       }}
-                      className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
+                      className="rounded-sm px-1 py-px text-microToken font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
                     >
                       {uiText('auto.components.1519')}
                     </button>
@@ -935,7 +939,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               {assessment?.change_direction === 'upgrade' || assessment?.change_direction === 'downgrade' ? (
                 <Tooltip content={assessment.change_direction === 'upgrade' ? uiText('auto.components.2553') : uiText('auto.components.2554')}>
                   <span
-                    className={`shrink-0 text-[10px] font-bold leading-none ${
+                    className={`shrink-0 text-caption font-bold leading-none ${
                       assessment.change_direction === 'upgrade' ? 'text-emerald-400' : 'text-red-400'
                     }`}
                   >
@@ -944,7 +948,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 </Tooltip>
               ) : null}
               {assessment?.stale && assessment.rating ? (
-                <span className="shrink-0 text-[9px] font-medium leading-none text-muted-text/50">
+                <span className="shrink-0 text-microToken font-medium leading-none text-muted-text/50">
                   {uiText('auto.components.1520')}
                 </span>
               ) : null}
@@ -953,7 +957,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 技术指标 + 筹码数据：补充 MACD/RSI/KDJ 数值与筹码集中度/获利/主力动向；悬浮查看关联性分析 */}
           {!isMarketReview && (techIndicatorText || chipDetailText) && (
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border/30 bg-black/[0.03] px-2 py-1 text-[9px] leading-snug text-muted-text dark:bg-white/[0.04]">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border/30 bg-black/[0.03] px-0 py-1 text-microToken leading-snug text-muted-text dark:bg-white/[0.04]">
               {coherenceTooltip ? (
                 <Tooltip content={coherenceTooltip}>
                   <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -974,13 +978,13 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 市场状态：开市状态 + 交易日（仅开市时突出开盘信息，非开市弱化） */}
           {isMarketReview && (item.operationAdvice || item.sentimentScore) && (
-            <div className="flex items-start gap-1.5 rounded-md border border-amber-500/20 bg-amber-500/[0.05] px-2 py-1 text-[10px] leading-snug text-secondary-text">
+            <div className="flex items-start gap-1.5 rounded-md border border-amber-500/20 bg-amber-500/[0.05] px-0 py-1 text-caption leading-snug text-secondary-text">
               <span className="shrink-0 font-semibold text-amber-500/90">{uiText('auto.components.1523')}</span>
               <span className="min-w-0 flex-1 leading-snug">{item.operationAdvice || `当前情绪得分：${item.sentimentScore}`}</span>
             </div>
           )}
           {quote && (
-            <div className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[9px] leading-none ${quote.isTrading ? 'text-emerald-500/90' : 'text-muted-text/45'}`}>
+            <div className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-microToken leading-none ${quote.isTrading ? 'text-emerald-500/90' : 'text-muted-text/45'}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${quote.isTrading ? 'bg-emerald-400 animate-pulse' : 'bg-muted-text/40'}`} />
               <span className="font-semibold">{marketPhaseLabel}</span>
               {isQuoteStale(quote) && (
@@ -998,7 +1002,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 做T操作：标题（信号 + 分数）与低吸/高抛/止损价分两层，窄栏也不会挤成一行 */}
           {(t0Opportunity.basis === 'prediction' || quote?.isTrading) && t0Signal && t0Signal.action !== 'NO_TRADE' && (
             <div
-              className="flex flex-col gap-1 rounded-md border border-primary/15 bg-primary/5 px-2 py-1 text-[9px] leading-snug text-secondary-text"
+              className="flex flex-col gap-1 rounded-md border border-primary/15 bg-primary/5 px-0 py-1 text-microToken leading-snug text-secondary-text"
               data-tooltip="做T信号按下一交易日预测四价判定（与顶部摘要同源）"
             >
               <div className="flex min-w-0 items-center justify-between gap-2">
@@ -1039,7 +1043,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 迷你分时图：仅开市时展示（非交易时段不拉取，控制请求量） */}
           {quote?.isTrading && (
             <div className="flex items-center gap-1.5">
-              <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-muted-text/60 select-none">{uiText('auto.components.410')}</span>
+              <span className="shrink-0 text-microToken font-semibold uppercase tracking-wider text-muted-text/60 select-none">{uiText('auto.components.410')}</span>
               <div className="min-w-0 flex-1">
                 <IntradayMiniChart stockCode={item.stockCode} height={36} />
               </div>
@@ -1064,7 +1068,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                     onManage(item.stockCode, item.stockName || item.stockCode);
                   }
                 }}
-                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold font-mono leading-none shrink-0 ${
+                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-caption font-bold font-mono leading-none shrink-0 ${
                   onManage ? 'cursor-pointer hover:brightness-125 active:scale-95 transition-all' : ''
                 } ${
                   lockedInfo.profitPct >= 0
@@ -1080,13 +1084,13 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 </Tooltip>
               </span>
               {onManage && (
-                <span className="text-[10px] text-muted-text/80 font-mono leading-none">
+                <span className="text-caption text-muted-text/80 font-mono leading-none">
                   {uiText('auto.components.706')} {lockedInfo.buyPrice.toFixed(2)}
                 </span>
               )}
               {stopPrice != null && (
                 <span
-                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9px] font-mono leading-none shrink-0 ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-microToken font-mono leading-none shrink-0 ${
                     stopTriggered
                       ? 'border-danger/50 bg-danger/10 text-danger'
                       : stopNear
@@ -1104,7 +1108,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               )}
             </div>
             {stopTriggered && (
-              <div className="flex items-start gap-1 rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[9px] leading-snug text-danger">
+              <div className="flex items-start gap-1 rounded-md border border-danger/30 bg-danger/5 px-0 py-1 text-microToken leading-snug text-danger">
                 <span className="shrink-0 font-bold">{uiText('auto.components.1529')}</span>
                 <span className="min-w-0 flex-1">{stopCutAdvice}</span>
               </div>
@@ -1115,16 +1119,16 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 价值时效信号：何时持有 / 何时卖出 */}
           {assessment?.rating && (assessment.hold_signal || assessment.sell_signal) && (
             <div className={`${CARD_INFO_BLOCK} text-secondary-text`}>
-              <span className="flex items-start gap-1 text-[9px] leading-snug text-secondary-text">
+              <span className="flex items-start gap-1 text-microToken leading-snug text-secondary-text">
                 <span className="shrink-0 font-semibold text-emerald-500/90">{uiText('auto.components.1530')}</span>
                 <Tooltip content={assessment.hold_signal} className="min-w-0 flex-1">
-                  <span className="truncate block">{assessment.hold_signal}</span>
+                  <span className="line-clamp-2 block">{assessment.hold_signal}</span>
                 </Tooltip>
               </span>
-              <span className="flex items-start gap-1 text-[9px] leading-snug text-secondary-text">
+              <span className="flex items-start gap-1 text-microToken leading-snug text-secondary-text">
                 <span className="shrink-0 font-semibold text-red-500/80">{uiText('auto.components.1525')}</span>
                 <Tooltip content={assessment.sell_signal || uiText('auto.components.1531')} className="min-w-0 flex-1">
-                  <span className="truncate block">{assessment.sell_signal || uiText('auto.components.1531')}</span>
+                  <span className="line-clamp-2 block">{assessment.sell_signal || uiText('auto.components.1531')}</span>
                 </Tooltip>
               </span>
             </div>
@@ -1134,27 +1138,27 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {assessment?.rating && assessment.factors && assessment.score != null && (
             <div
               data-testid="stock-card-factors"
-              className="flex min-w-0 items-center gap-1.5 rounded-md border border-border/30 bg-black/[0.03] px-2 py-1 text-[9px] leading-snug dark:bg-white/[0.04]"
+              className="flex min-w-0 items-center gap-1.5 rounded-md border border-border/30 bg-black/[0.03] px-0 py-1 text-microToken leading-snug dark:bg-white/[0.04]"
             >
               <Tooltip
                 content={`时效价值分 ${assessment.score.toFixed(1)}：≥62 高价值（值得入手）/ <62 低价值（完全远离）；每日开盘后/收盘后自动更新`}
               >
                 <span className="flex items-baseline gap-0.5 shrink-0">
-                  <span className="text-[9px] font-semibold text-secondary-text">{uiText('auto.components.1532')}</span>
-                  <span className={`text-[11px] font-mono font-bold leading-none ${scoreColor}`}>
+                  <span className="text-microToken font-semibold text-secondary-text">{uiText('auto.components.1532')}</span>
+                  <span className={`text-labelToken font-mono font-bold leading-none ${scoreColor}`}>
                     {Math.round(assessment.score)}
                   </span>
                 </span>
               </Tooltip>
               <span className="h-3 w-px bg-border/40 shrink-0" />
-              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
+              <div className="grid min-w-0 flex-1 grid-cols-3 gap-x-2 gap-y-0.5">
                 {FACTOR_KEYS.map((key) => {
                   const value = assessment.factors?.[key];
                   if (value == null) return null;
                   const meta = FACTOR_META[key];
                   return (
                     <Tooltip key={key} content={`${meta.label}：${meta.desc}`}>
-                      <span className="flex items-center gap-0.5 text-[9px] font-mono text-muted-text">
+                      <span className="flex items-center gap-0.5 text-microToken font-mono text-muted-text">
                         <span className="h-1 w-1 rounded-full bg-primary/50" />
                         {meta.label}
                         <span className="text-secondary-text font-semibold">{Math.round(value)}</span>
@@ -1168,13 +1172,13 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 3日上涨趋势与涨幅预测（交易范式、波动率区间与背离深度融合） */}
           {forecast && forecast.available && (
-            <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-[9px]">
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-sky-500/20 bg-sky-500/5 px-0 py-1 text-microToken">
               <Tooltip
                 content={
-                  <div className="space-y-1 text-[11px] p-1 max-w-[260px]">
+                  <div className="space-y-1 text-labelToken p-1 max-w-[260px]">
                     <div className="flex items-center justify-between font-semibold text-sky-400">
                       <span>{uiText('auto.components.2560')}</span>
-                      <span className={`text-[10px] px-1 py-0.5 rounded font-normal ${
+                      <span className={`text-caption px-1 py-0.5 rounded font-normal ${
                         forecast.trade_mode === 'right_trend' ? 'bg-emerald-500/20 text-emerald-300' :
                         forecast.trade_mode === 'left_reversal' ? 'bg-amber-500/20 text-amber-300' :
                         forecast.trade_mode === 'breakdown_bear' ? 'bg-rose-500/20 text-rose-300' :
@@ -1195,7 +1199,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                       <div>{uiText('auto.components.2566')}<span className="font-mono text-emerald-400">{forecast.stop_loss_price.toFixed(2)}</span></div>
                     )}
                     {forecast.reasons && forecast.reasons.length > 0 && (
-                      <div className="pt-1 border-t border-border/40 text-muted-text text-[10px] leading-tight">
+                      <div className="pt-1 border-t border-border/40 text-muted-text text-caption leading-tight">
                         {uiText('auto.components.99')}{forecast.reasons.join(' · ')}
                       </div>
                     )}
@@ -1204,26 +1208,26 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               >
                 <span className="flex items-center gap-1 cursor-pointer">
                   {forecast.trade_mode === 'right_trend' && (
-                    <span className="text-[8px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 font-medium">{uiText('auto.components.1533')}</span>
+                    <span className="text-nanoToken px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 font-medium">{uiText('auto.components.1533')}</span>
                   )}
                   {forecast.trade_mode === 'left_reversal' && (
-                    <span className="text-[8px] px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 font-medium">{uiText('auto.components.1534')}</span>
+                    <span className="text-nanoToken px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 font-medium">{uiText('auto.components.1534')}</span>
                   )}
                   {forecast.trade_mode === 'breakdown_bear' && (
-                    <span className="text-[8px] px-1 py-0.2 rounded bg-rose-500/15 text-rose-400 font-medium">{uiText('auto.components.1535')}</span>
+                    <span className="text-nanoToken px-1 py-0.2 rounded bg-rose-500/15 text-rose-400 font-medium">{uiText('auto.components.1535')}</span>
                   )}
                   <span className={`font-mono font-bold ${forecast.predicted_change_pct_3d >= 0 ? 'text-danger' : 'text-success'}`}>
                     {forecast.predicted_change_pct_3d > 0 ? '+' : ''}{forecast.predicted_change_pct_3d.toFixed(1)}%
                   </span>
-                  <span className="text-[8px] px-1 py-0.2 rounded bg-sky-500/10 text-sky-300 font-mono">
+                  <span className="text-nanoToken px-1 py-0.2 rounded bg-sky-500/10 text-sky-300 font-mono">
                     {forecast.up_probability.toFixed(0)}{uiText('auto.components.1536')}
                   </span>
                 </span>
               </Tooltip>
               {/* 周期标识：这里的方向是「未来 3 个交易日」预测，必须与中控台的
                   「下一交易日 OHLC」区分开，否则会被误读成同一周期的矛盾结论。 */}
-              <span className="flex items-center gap-1 text-[9px] text-muted-text font-medium truncate max-w-[130px]">
-                <span className="shrink-0 rounded bg-sky-500/10 px-1 py-0.2 text-[8px] font-bold text-sky-300">
+              <span className="flex items-center gap-1 text-microToken text-muted-text font-medium truncate max-w-[45%]">
+                <span className="shrink-0 rounded bg-sky-500/10 px-1 py-0.2 text-nanoToken font-bold text-sky-300">
                   {uiText('auto.components.1368')}
                 </span>
                 <span className="truncate">
@@ -1235,7 +1239,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
 
           {/* 分红红利机会与权益获取条件 */}
           {dividend && dividend.has_dividend_opportunity && (
-            <div className={`flex flex-col gap-0.5 rounded-md border px-2 py-1 text-[9px] ${
+            <div className={`flex flex-col gap-0.5 rounded-md border px-0 py-1 text-microToken ${
               dividend.is_near_term_3d
                 ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
                 : 'bg-emerald-500/5 border-emerald-500/20 text-secondary-text'
@@ -1250,7 +1254,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 </span>
               </div>
               {dividend.harvest_condition && (
-                <div className="text-[8px] text-muted-text truncate">
+                <div className="text-nanoToken text-muted-text truncate">
                   {uiText('auto.components.1537')} {dividend.harvest_condition}
                 </div>
               )}
@@ -1283,7 +1287,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   </div>
                 ) : null}
                 {phaseLabel ? (
-                  <Badge variant="default" size="sm" className="shrink-0 whitespace-nowrap px-1 py-0.5 text-[9px] leading-none shadow-none">
+                  <Badge variant="default" size="sm" className="shrink-0 whitespace-nowrap px-1 py-0.5 text-microToken leading-none shadow-none">
                     {phaseLabel}
                   </Badge>
                 ) : null}

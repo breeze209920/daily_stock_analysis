@@ -346,7 +346,7 @@ const TIER_META: Record<string, { label: string; className: string }> = {
  *  short 用于四列窄指标卡：只保留首字「实」，避免「实时」二字把标签挤出卡片外。 */
 const DataTag: React.FC<{ kind: 'realtime' | 'forecast'; className?: string; short?: boolean }> = ({ kind, className = '', short = false }) => (
   <span
-    className={`inline-flex shrink-0 items-center gap-1 rounded-full border py-px text-[10px] font-bold leading-none ${
+    className={`inline-flex shrink-0 items-center gap-1 rounded-full border py-px text-caption font-bold leading-none ${
       kind === 'realtime'
         ? 'border-success/25 bg-success/10 text-success'
         : 'border-forecast/25 bg-forecast/10 text-forecast'
@@ -413,12 +413,12 @@ const QuantSignalMatrix: React.FC<{ data: KLineData[] | null }> = React.memo(({ 
 
   const renderSignal = (name: string, val: string, signal: string, colorCls: string) => (
     <div className="flex min-w-0 flex-col items-center justify-center rounded-lg border bg-card/30 px-1.5 py-1.5 transition-all hover:bg-card/60">
-      <span className="mb-1 inline-flex max-w-full items-center justify-center gap-0.5 text-[10px] font-medium uppercase tracking-normal text-muted-text">
+      <span className="mb-1 inline-flex max-w-full items-center justify-center gap-0.5 text-caption font-medium uppercase tracking-normal text-muted-text">
         <span className="min-w-0 truncate">{name}</span>
         <DataTag kind="realtime" short />
       </span>
       <span className="mb-1.5 font-mono text-sm font-bold text-foreground">{val}</span>
-      <span className={`rounded-full border px-2 py-0.5 text-[10px] ${colorCls}`}>
+      <span className={`rounded-full border px-2 py-0.5 text-caption ${colorCls}`}>
         {signal}
       </span>
     </div>
@@ -1882,7 +1882,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
         {/* 主力吸筹区间摘要：强度分级 / 持续天数 / 回溯验证 / 潜在空间参考 */}
         {selectedPeriod === 'day' && accumulation && accumulation.dataQuality === 'ok' && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/40 bg-card/40 px-3 py-1.5 text-[11px] leading-tight">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/40 bg-card/40 px-3 py-1.5 text-labelToken leading-tight">
             <span className="shrink-0 font-medium text-muted-text">主力吸筹</span>
             {accumulation.earlySignal && (
               <span className={`shrink-0 rounded border px-1.5 py-0.5 font-bold ${ACCUM_GRADE_STYLES[accumulation.earlySignal.zonePreview?.grade ?? 'weak'] ?? ACCUM_GRADE_STYLES.weak}`}>
@@ -1955,7 +1955,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             <div className="flex items-center gap-1.5 text-xs font-bold">
               <TrendingUp className="h-3.5 w-3.5" />
               <span>主力吸筹预警</span>
-              <span className="rounded border border-fuchsia-500/40 px-1 text-[10px]">
+              <span className="rounded border border-fuchsia-500/40 px-1 text-caption">
                 {ACCUM_GRADE_LABELS[accumToast.grade] ?? ''}
               </span>
               <button
@@ -1994,7 +1994,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             </div>
             <p className="mt-0.5 text-caption leading-snug text-foreground/90">{t0Toast.text}</p>
             {t0Toast.reasons && t0Toast.reasons.length > 0 && (
-              <p className="mt-0.5 text-[10px] leading-snug text-muted-text">{t0Toast.reasons.join('；')}</p>
+              <p className="mt-0.5 text-caption leading-snug text-muted-text">{t0Toast.reasons.join('；')}</p>
             )}
           </div>
         )}
@@ -2046,7 +2046,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         : { label: '区间震荡', cls: 'text-gray-400', icon: <Info className="h-4 w-4" /> };
     return (
       <div className="flex h-full min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 px-2.5 py-1.5">
-        <div className="mb-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10px] font-medium tracking-normal text-muted-text">
+        <div className="mb-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-caption font-medium tracking-normal text-muted-text">
           <span className="min-w-0 whitespace-nowrap">{`长线方向（${params.predLen}日）`}</span>
           <DataTag kind="forecast" />
         </div>
@@ -2055,7 +2055,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           <span>{dirMap.label}</span>
         </div>
         {summary.directionRevised ? (
-          <div className="mt-1 line-clamp-2 text-[10px] leading-tight text-amber-500/80">
+          <div className="mt-1 line-clamp-2 text-caption leading-tight text-amber-500/80">
             {uiText('auto.components.422')}{summary.directionReviseReason ? `：${summary.directionReviseReason}` : ''}
           </div>
         ) : null}
@@ -2080,7 +2080,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             { label: '止盈目标', value: strategyLevels?.takeProfit, cls: 'text-sky-500' },
           ].map((level) => (
             <div key={level.label} className="min-w-0">
-              <div className="truncate text-[10px] text-muted-text">{level.label}</div>
+              <div className="truncate text-caption text-muted-text">{level.label}</div>
               <div className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${level.value ? level.cls : 'text-muted-text'}`}>
                 {level.value || '—'}
               </div>
@@ -2109,7 +2109,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           {data && (
             <>
               {data.engineTier ? (
-                <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${
+                <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-caption font-bold whitespace-nowrap ${
                   TIER_META[data.engineTier]?.className ?? 'bg-muted/40 text-muted-text border-border/30'
                 }`}>
                   {TIER_META[data.engineTier]?.label ?? data.engineTier}
@@ -2122,7 +2122,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 data.engineSignal?.score != null && (
                   <span
                     aria-label={`本系统引擎 v3.x 信号：${data.engineSignal.score} 分 ${data.engineSignal.actionCn ?? ''}（${data.engineSignal.bias ?? ''}）· 情绪高潮旗标 ${data.engineSignal.climaxFlags ?? 0}/4（${data.engineSignal.climaxDetail ?? uiText('auto.pages.448')}）· 周线 ${data.engineSignal.weeklyTrend ?? uiText('auto.components.2496')}`}
-                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-forecast/25 bg-forecast/10 text-forecast text-[10px] font-bold whitespace-nowrap"
+                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-forecast/25 bg-forecast/10 text-forecast text-caption font-bold whitespace-nowrap"
                   >
                     {uiText('auto.components.426')} {data.engineSignal.score} {data.engineSignal.actionCn ?? ''} {uiText('auto.components.427')} {data.engineSignal.climaxFlags ?? 0}/4
                   </span>
@@ -2131,13 +2131,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 <Tooltip content={uiText('auto.components.428')}>
                   <span
                     data-testid="engine-non-trading-signal"
-                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-border/50 bg-background/60 text-muted-text text-[10px] font-bold whitespace-nowrap"
+                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-border/50 bg-background/60 text-muted-text text-caption font-bold whitespace-nowrap"
                   >
                     {uiText('auto.components.273')}
                   </span>
                 </Tooltip>
               )}
-              <span className="text-[10px] sm:text-[10px] text-muted-text font-mono truncate max-w-[60px] sm:max-w-none hidden xs:inline-block">
+              <span className="text-caption sm:text-caption text-muted-text font-mono truncate max-w-[60px] sm:max-w-none hidden xs:inline-block">
                 {data.modelType ?? params.modelType}
               </span>
             </>
@@ -2179,7 +2179,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             <Button
               variant="secondary"
               size="sm"
-              className="whitespace-nowrap px-2 text-[10px] sm:text-xs h-6 sm:h-7 min-w-[32px]"
+              className="whitespace-nowrap px-2 text-caption sm:text-xs h-6 sm:h-7 min-w-[32px]"
               aria-label={`${uiText('auto.components.446')}${params.predLen}${uiText('auto.components.429')}`}
               aria-haspopup="menu"
             >
@@ -2199,7 +2199,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             >
               <button
                 onClick={handleToggleMonitor}
-                className={`whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7 rounded-lg border transition-colors ${
+                className={`whitespace-nowrap px-2 sm:px-3 text-caption sm:text-xs h-6 sm:h-7 rounded-lg border transition-colors ${
                   isTracked
                     ? 'border-warning/40 bg-warning/10 text-warning font-semibold hover:bg-warning/15'
                     : 'border-border/60 bg-card/80 text-muted-text hover:text-foreground hover:border-warning/30'
@@ -2460,7 +2460,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               disabled={loading}
               variant={params.predLen === days ? 'primary' : 'secondary'}
               size="sm"
-              className="px-2 text-[10px] sm:text-xs h-6 sm:h-7 min-w-[32px]"
+              className="px-2 text-caption sm:text-xs h-6 sm:h-7 min-w-[32px]"
             >
               {days}{uiText('auto.components.429')}
             </Button>
@@ -2485,7 +2485,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           >
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-foreground">{uiText('auto.components.447')}</div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-text">
+              <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted-text">
                 {summary.bullBearRatio != null && (
                   <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
                     {uiText('auto.components.448')} <span className="font-mono font-semibold text-foreground">{summary.bullBearRatio.toFixed(1)}</span>
@@ -2517,15 +2517,15 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                   <div key={item.horizon} className="rounded-lg border border-border/40 bg-card/45 px-2.5 py-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-caption font-semibold text-foreground">{item.label}</span>
-                      <span className="font-mono text-[10px] text-muted-text">{item.confidence.toFixed(0)}%</span>
+                      <span className="font-mono text-caption text-muted-text">{item.confidence.toFixed(0)}%</span>
                     </div>
                     <div className={`mt-1 font-mono text-sm font-bold ${item.changePct >= 0 ? 'text-danger' : 'text-success'}`}>
                       {item.predClose.toFixed(2)}
-                      <span className="ml-1 text-[10px]">
+                      <span className="ml-1 text-caption">
                         {item.changePct >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%
                       </span>
                     </div>
-                    <div className="mt-1 text-[10px] text-muted-text">
+                    <div className="mt-1 text-caption text-muted-text">
                       {uiText('auto.components.452')} {item.intervalLow.toFixed(2)}~{item.intervalHigh.toFixed(2)}
                     </div>
                   </div>
@@ -2589,7 +2589,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 }
                 sourceBadge={
                   projection.synced
-                    ? (projection.ledgerSynced
+                    ? ('ledgerSynced' in projection && projection.ledgerSynced
                         ? '四价与四强榜同源 · 入库台账'
                         : '四价与列表页同源 · 评分快照')
                     : liveForecastIsKronos
@@ -2749,7 +2749,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-caption font-semibold text-foreground">{s.label}</span>
                     {s.prob != null && (
-                      <span className="text-[10px] font-mono text-muted-text bg-background/60 rounded px-1.5 py-0.5 border border-border/40">{s.prob}%</span>
+                      <span className="text-caption font-mono text-muted-text bg-background/60 rounded px-1.5 py-0.5 border border-border/40">{s.prob}%</span>
                     )}
                   </div>
                   <p className="mt-1 text-caption text-muted-text leading-relaxed">{s.desc}</p>
@@ -2759,26 +2759,26 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             {data.scenario.keyLevels && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-[10px] text-muted-text mb-0.5">{uiText('auto.components.271')}</div>
-                  <div className="text-[12px] font-mono font-semibold text-foreground">
+                  <div className="text-caption text-muted-text mb-0.5">{uiText('auto.components.271')}</div>
+                  <div className="text-xsToken font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.predLow?.toFixed(2)} ~ {data.scenario.keyLevels.predHigh?.toFixed(2)}
                   </div>
                 </div>
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-[10px] text-muted-text mb-0.5">{uiText('auto.components.491')}</div>
-                  <div className="text-[12px] font-mono font-semibold text-foreground">
+                  <div className="text-caption text-muted-text mb-0.5">{uiText('auto.components.491')}</div>
+                  <div className="text-xsToken font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.support?.map((v) => v.toFixed(2)).join(' / ') ?? '--'}
                   </div>
                 </div>
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-[10px] text-muted-text mb-0.5">{uiText('auto.components.492')}</div>
-                  <div className="text-[12px] font-mono font-semibold text-foreground">
+                  <div className="text-caption text-muted-text mb-0.5">{uiText('auto.components.492')}</div>
+                  <div className="text-xsToken font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.resistance?.map((v) => v.toFixed(2)).join(' / ') ?? '--'}
                   </div>
                 </div>
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
-                  <div className="text-[10px] text-muted-text mb-0.5">{uiText('auto.components.493')}</div>
-                  <div className="text-[12px] font-mono font-semibold text-foreground">
+                  <div className="text-caption text-muted-text mb-0.5">{uiText('auto.components.493')}</div>
+                  <div className="text-xsToken font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.vwapEst != null ? `≈ ${data.scenario.keyLevels.vwapEst.toFixed(2)}` : '--'}
                   </div>
                 </div>
@@ -2863,19 +2863,19 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             <span>{uiText('auto.components.503')}</span>
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center bg-red-500 text-white">●</span>
+            <span className="w-2.5 h-2.5 rounded-full text-caption leading-none flex items-center justify-center bg-red-500 text-white">●</span>
             <span>{uiText('auto.components.504')}</span>
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center text-green-500">▲</span>
+            <span className="w-2.5 h-2.5 rounded-full text-caption leading-none flex items-center justify-center text-green-500">▲</span>
             <span>{uiText('auto.components.505')}</span>
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center text-warning">▼</span>
+            <span className="w-2.5 h-2.5 rounded-full text-caption leading-none flex items-center justify-center text-warning">▼</span>
             <span>{uiText('auto.components.144')}</span>
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center text-blue-500">▼</span>
+            <span className="w-2.5 h-2.5 rounded-full text-caption leading-none flex items-center justify-center text-blue-500">▼</span>
             <span>{uiText('auto.components.506')}</span>
           </div>
         </div>

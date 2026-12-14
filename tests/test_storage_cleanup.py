@@ -9,7 +9,6 @@
 import datetime
 import sqlite3
 import time
-from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -141,7 +140,8 @@ def test_cleanup_does_not_throw_when_backtest_results_references_old_parent(
         "(analysis_history_id, code, eval_window_days, engine_version, eval_status) "
         "VALUES (1, '600519', 10, 'v1', 'pending')"
     )
-    raw.commit(); raw.close()
+    raw.commit()
+    raw.close()
 
     # 显式重置单例，避免前序测试的残留连接/引擎影响本次验证
     DatabaseManager._instance = None

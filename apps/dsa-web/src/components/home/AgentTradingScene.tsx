@@ -219,8 +219,8 @@ function HubRouteMatrix({
   return (
     <section data-testid="scene-hub-route-matrix" className="rounded-lg border border-border/50 bg-card/40 p-2">
       <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h3 className="text-[11px] font-semibold text-foreground">路由接口 · 中枢打通状态</h3>
-        <span className="text-[10px] text-muted-foreground">
+        <h3 className="text-labelToken font-semibold text-foreground">路由接口 · 中枢打通状态</h3>
+        <span className="text-caption text-muted-foreground">
           {value.staticMode ? '静态部署 · 仅登记接口'
             : value.loading ? '正在探测…'
               : summary.hasResult
@@ -232,7 +232,7 @@ function HubRouteMatrix({
           data-testid="scene-hub-route-refresh"
           disabled={value.staticMode || value.loading}
           onClick={value.refresh}
-          className="ml-auto rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+          className="ml-auto rounded border border-border/60 px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
         >
           重新探测
         </button>
@@ -240,7 +240,7 @@ function HubRouteMatrix({
       <div className="space-y-1">
         {HUB_ROUTE_GROUPS.map((group) => (
           <div key={group.key}>
-            <p className="mb-0.5 text-[10px] font-semibold text-muted-foreground">{group.label}</p>
+            <p className="mb-0.5 text-caption font-semibold text-muted-foreground">{group.label}</p>
             <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
               {HUB_ROUTES.filter((route) => route.group === group.key).map((route) => {
                 const status = value.statuses[route.key] ?? (route.probe ? 'unknown' : 'registered');
@@ -256,14 +256,14 @@ function HubRouteMatrix({
                       type="button"
                       onClick={() => onNavigate(route.path)}
                       title={`${route.hint} · ${route.endpoint}`}
-                      className="min-w-0 shrink-0 truncate text-left text-[11px] font-semibold text-foreground underline-offset-2 hover:underline"
+                      className="min-w-0 shrink-0 truncate text-left text-labelToken font-semibold text-foreground underline-offset-2 hover:underline"
                     >
                       {route.label}
                     </button>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-muted-foreground" title={route.endpoint}>
+                    <span className="min-w-0 flex-1 truncate font-mono text-microToken text-muted-foreground" data-tooltip={route.endpoint}>
                       {route.endpoint}
                     </span>
-                    <span className={`shrink-0 rounded border px-1 py-0.5 text-[9px] ${STATUS_TONE[status]}`}>
+                    <span className={`shrink-0 rounded border px-1 py-0.5 text-microToken ${STATUS_TONE[status]}`}>
                       {hubRouteStatusLabel(status)}{latency != null && status !== 'unknown' ? ` ${latency}ms` : ''}
                     </span>
                   </div>
@@ -273,7 +273,7 @@ function HubRouteMatrix({
           </div>
         ))}
       </div>
-      <p className="mt-1.5 text-[9px] text-muted-foreground">
+      <p className="mt-1.5 text-microToken text-muted-foreground">
         节点颜色来自对应主接口的轻量 GET 探测；「已登记」表示该路由无轻量 GET，只登记不探测。
         点击名称直接打开对应前端路由。
       </p>
@@ -618,6 +618,20 @@ export function AgentTradingScene({
     : routeStatus.summary.hasResult
       ? `路由 ${routeStatus.summary.online}/${routeStatus.summary.probed} 在线`
       : routeStatus.loading ? '路由探测中' : '路由待探测';
+
+  /**
+   * 右上角状态条的「需要关注」态：中枢链路非在线，或路由探测出异常节点。
+   * 这样用户不展开工作台也能在余光里看到系统是否带病运行（截图里 15/16 即为此态）。
+   */
+  const routeIssueCount = (routeStatus.summary.degraded ?? 0) + (routeStatus.summary.offline ?? 0);
+  const attention = !routeStatus.staticMode
+    && routeStatus.summary.hasResult
+    && (ambient.link !== 'online' || routeIssueCount > 0);
+  const attentionText = ambient.link !== 'online' ? hubStatusText : `异常 ${routeIssueCount}`;
+  const hudTone = attention
+    ? 'border-amber-500/45 shadow-[0_0_14px_rgba(245,158,11,0.20)]'
+    : 'border-primary/30 shadow-[0_0_14px_rgba(56,225,255,0.16)]';
+  const fullStatusText = `${hubStatusText} · ${agentHeadline} · ${routeSummaryText}`;
   return (
     <div
       ref={wrapRef}
@@ -634,10 +648,19 @@ export function AgentTradingScene({
           onMouseLeave={(event) => { event.currentTarget.style.cursor = ''; }}
         />
 
-        {/* 右下角 HUD：单一场景，锚点固定，不再随镜头切换上下漂移 */}
-        <div className="pointer-events-none absolute bottom-[6.5%] right-3 z-10 flex max-w-[calc(100%-1.5rem)] items-end gap-2">
+        {/*
+         * 右上角统一状态条：锚在画布顶部留白（显示器上沿之上的平滑背景带），
+         * 与人物 / 显示器 / 键盘 / 巡检粒子完全无交集。
+         * 「盯盘工作台」与「推理中枢 · 在线」合并进同一枚玻璃胶囊：少一层边框与圆角，
+         * 状态点共用一组语义；异常时整条转琥珀并给出「异常 N」徽标，不必展开工作台。
+         */}
+        <div
+          data-testid="scene-status-hud"
+          className="pointer-events-none absolute right-3 top-2 z-10 flex max-w-[calc(100%-1.5rem)] items-center"
+        >
           <div
-            className={`min-w-0 transition-opacity duration-200 ${
+            data-testid="scene-status-pill"
+            className={`flex min-w-0 max-w-full items-center gap-2 rounded-full border bg-background/85 px-2.5 py-1 text-labelToken backdrop-blur-md transition-opacity duration-200 ${hudTone} ${
               workbenchVisible ? 'pointer-events-none invisible opacity-0' : 'pointer-events-auto opacity-100'
             }`}
           >
@@ -645,28 +668,46 @@ export function AgentTradingScene({
               type="button"
               data-testid="scene-workbench-open"
               aria-expanded={false}
+              aria-label={`${uiText('auto.components.2629')} · ${fullStatusText}`}
+              data-tooltip={fullStatusText}
               onClick={toggleWorkbench}
-              className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-primary/30 bg-background/85 px-2.5 py-1 text-[11px] shadow-[0_0_14px_rgba(56,225,255,0.16)] backdrop-blur-md transition-colors hover:border-primary/60 hover:bg-background/95"
+              className="group inline-flex min-w-0 items-center gap-1.5 text-left"
             >
               <span className="relative flex h-1.5 w-1.5 shrink-0">
                 <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${hubDotClass}`} />
                 <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
               </span>
               <span className="shrink-0 font-semibold text-foreground">{uiText('auto.components.2629')}</span>
-              <span className="hidden truncate text-muted-foreground sm:inline">
-                {hubStatusText} · {agentHeadline} · {routeSummaryText}
+              <span className="hidden min-w-0 truncate text-muted-foreground sm:inline" data-tooltip={fullStatusText}>
+                {fullStatusText}
               </span>
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground">
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-caption text-muted-foreground">
                 {uiText('auto.components.1936')}
                 <span aria-hidden className="transition-transform duration-300 group-hover:-translate-y-0.5">▲</span>
               </span>
             </button>
-          </div>
 
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground backdrop-blur">
-            <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
-            {uiText('auto.components.1584')} {hubStatusText}
-          </span>
+            {attention ? (
+              <button
+                type="button"
+                data-testid="scene-status-attention"
+                data-tooltip="点击展开工作台查看异常路由"
+                onClick={toggleWorkbench}
+                className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-microToken text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
+              >
+                {attentionText}
+              </button>
+            ) : null}
+
+            <span aria-hidden className="h-3 w-px shrink-0 bg-border/50" />
+
+            <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground" data-tooltip={fullStatusText}>
+              <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
+              {/* 整段单文本节点，保证既有的 /推理中枢 · / 文案契约不被拆散；窄屏只收起前缀 */}
+              <span className="hidden sm:inline">{uiText('auto.components.1584')} {hubStatusText}</span>
+              <span className="sm:hidden">{hubStatusText}</span>
+            </span>
+          </div>
         </div>
 
         {/* 工作台展开态：就地铺满同一块画布区域，不往下撑开页面 */}
@@ -691,10 +732,10 @@ export function AgentTradingScene({
               <span className="font-normal text-muted-foreground">
                 {hubStatusText} · {agentHeadline} · {routeSummaryText}
               </span>
-              <span aria-hidden className="text-[10px] text-muted-foreground transition-transform duration-300 group-hover:-translate-y-0.5">▲</span>
-              <span className="text-[10px] font-normal text-muted-foreground">{uiText('auto.components.2630')}</span>
+              <span aria-hidden className="text-caption text-muted-foreground transition-transform duration-300 group-hover:-translate-y-0.5">▲</span>
+              <span className="text-caption font-normal text-muted-foreground">{uiText('auto.components.2630')}</span>
             </button>
-            <span className="ml-auto hidden text-[10px] text-muted-foreground sm:inline">
+            <span className="ml-auto hidden text-caption text-muted-foreground sm:inline">
               {uiText('auto.components.2631')}
             </span>
           </div>
@@ -732,7 +773,7 @@ export function AgentTradingScene({
                 type="button"
                 data-testid="scene-agent-back"
                 onClick={() => setAgentPage(null)}
-                className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+                className="rounded border border-border/60 px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground"
               >
                 {uiText('auto.components.2632')}
               </button>
@@ -741,9 +782,9 @@ export function AgentTradingScene({
                   focusedOutput ? AGENT_STATUS_DOT[focusedOutput.status] : 'bg-slate-400'
                 }`} />
                 {focusedSkill?.label ?? agentPage}
-                <span className="font-mono text-[10px] text-muted-foreground">{agentPage}</span>
+                <span className="font-mono text-caption text-muted-foreground">{agentPage}</span>
               </span>
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-caption text-muted-foreground">
                 {focusedSkill?.sub ?? ''} · {focusedOutput ? statusTextOf(focusedOutput.status) : uiText('auto.pages.433')}
               </span>
               <span className="ml-auto inline-flex items-center gap-1.5">
@@ -752,7 +793,7 @@ export function AgentTradingScene({
                   data-testid="scene-agent-run"
                   disabled={agents.disabled || agents.loading}
                   onClick={() => void agents.debugAgent(agentPage)}
-                  className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+                  className="rounded border border-border/60 px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
                 >
                   {uiText('auto.components.2633')}
                 </button>
@@ -760,7 +801,7 @@ export function AgentTradingScene({
                   type="button"
                   disabled={agents.disabled}
                   onClick={() => void agents.toggleAgent(agentPage, !focusedEnabled)}
-                  className={`rounded px-1.5 py-0.5 text-[10px] transition-colors disabled:opacity-40 ${
+                  className={`rounded px-1.5 py-0.5 text-caption transition-colors disabled:opacity-40 ${
                     focusedEnabled
                       ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                       : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
@@ -774,53 +815,53 @@ export function AgentTradingScene({
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-2">
               {focusedOutput ? (
                 <>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-caption text-muted-foreground">
                     {focusedDescriptor?.description ?? focusedSkill?.sub ?? ''}
                   </p>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
-                      <p className="text-[10px] text-muted-foreground">{uiText('auto.components.2634')}</p>
+                      <p className="text-caption text-muted-foreground">{uiText('auto.components.2634')}</p>
                       <p className="font-mono text-sm font-semibold text-foreground">
                         {focusedOutput.score == null ? '—' : focusedOutput.score.toFixed(0)}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
-                      <p className="text-[10px] text-muted-foreground">{uiText('auto.components.764')}</p>
+                      <p className="text-caption text-muted-foreground">{uiText('auto.components.764')}</p>
                       <p className="text-sm font-semibold text-foreground">
                         {BIAS_CHAR[focusedOutput.bias] ?? focusedOutput.bias}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
-                      <p className="text-[10px] text-muted-foreground">{uiText('auto.components.270')}</p>
+                      <p className="text-caption text-muted-foreground">{uiText('auto.components.270')}</p>
                       <p className="font-mono text-sm font-semibold text-foreground">
                         {focusedOutput.confidence.toFixed(2)}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border/50 bg-card/40 px-2 py-1.5">
-                      <p className="text-[10px] text-muted-foreground">{uiText('auto.pages.132')}</p>
+                      <p className="text-caption text-muted-foreground">{uiText('auto.pages.132')}</p>
                       <p className="font-mono text-sm font-semibold text-foreground">
                         {focusedOutput.elapsedMs.toFixed(0)}ms
                       </p>
                     </div>
                   </div>
                   {focusedOutput.notes.filter(Boolean).length > 0 ? (
-                    <ul className="space-y-0.5 text-[10px] text-muted-foreground">
+                    <ul className="space-y-0.5 text-caption text-muted-foreground">
                       {focusedOutput.notes.filter(Boolean).slice(0, 5).map((note) => (
                         <li key={note}>· {note}</li>
                       ))}
                     </ul>
                   ) : null}
                   {focusedOutput.error ? (
-                    <p className="text-[10px] text-rose-500">{uiText('auto.components.2635')}{focusedOutput.error}</p>
+                    <p className="text-caption text-rose-500">{uiText('auto.components.2635')}{focusedOutput.error}</p>
                   ) : null}
                   {focusedFeatures.length > 0 ? (
                     <div>
-                      <p className="mb-1 text-[10px] font-semibold text-muted-foreground">{uiText('auto.components.2636')}</p>
+                      <p className="mb-1 text-caption font-semibold text-muted-foreground">{uiText('auto.components.2636')}</p>
                       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-3">
                         {focusedFeatures.map(([key, value]) => (
                           <div key={key} className="flex items-baseline justify-between gap-2 border-b border-border/40 pb-0.5">
-                            <dt className="truncate text-[10px] text-muted-foreground">{key}</dt>
-                            <dd className="font-mono text-[10px] text-foreground">
+                            <dt className="truncate text-caption text-muted-foreground">{key}</dt>
+                            <dd className="font-mono text-caption text-foreground">
                               {typeof value === 'number' ? Number(value.toFixed(4)) : String(value)}
                             </dd>
                           </div>
@@ -830,7 +871,7 @@ export function AgentTradingScene({
                   ) : null}
                 </>
               ) : (
-                <p className="text-[11px] text-muted-foreground">{uiText('auto.components.2637')}</p>
+                <p className="text-labelToken text-muted-foreground">{uiText('auto.components.2637')}</p>
               )}
             </div>
           </div>

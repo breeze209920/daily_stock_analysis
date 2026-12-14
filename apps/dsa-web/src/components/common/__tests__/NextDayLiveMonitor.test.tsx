@@ -740,4 +740,46 @@ describe('NextDayLiveMonitor', () => {
     expect(line).toHaveTextContent('已上破吸筹区间');
     expect(line).toHaveTextContent('不追高');
   });
+
+  it('后端返回 v2 链路时展示延迟预算、信号、有效性区分与因子贡献', async () => {
+    liveMock.mockResolvedValue({
+      items: [item({
+        engine: { version: 'intraday-realtime-v2', computeMs: 0.21, incremental: true },
+        pipeline: {
+          latencyMs: 0.62, budgetMs: 1000, budgetOk: true,
+          stages: [{ key: 'ingest', label: '数据源接入', status: 'ok', latencyMs: 0.01, detail: '' }],
+          version: 'intraday-realtime-v2',
+        },
+        validation: {
+          mode: 'live', backtestEffective: false, liveEffective: false,
+          note: '回测有效 ≠ 实盘有效',
+        },
+        signal: { action: 'observe', label: '观察', suppressed: true },
+        forecastContext: {
+          ensemble: null,
+          contributions: [
+            { key: 'boll_state', category: 'bollinger', value: 1, weight: 1,
+              contribution: 0.2, detail: '布林开口放大剩余波动空间' },
+          ],
+        },
+      }, '600020')],
+      missing: [], fetchedAt: null,
+    });
+    render(<NextDayLiveMonitor stockCode="600020" />);
+    const line = await screen.findByTestId('next-day-live-pipeline');
+    expect(line).toHaveTextContent('0.62ms');
+    expect(line).toHaveTextContent('延迟达标');
+    expect(line).toHaveTextContent('观察');
+    expect(line).toHaveTextContent('回测未达标');
+    expect(line).toHaveTextContent('实盘未判定');
+    expect(line).toHaveTextContent('boll_state +0.20');
+  });
+
+  it('旧口径（无 pipeline）不渲染链路信息带，其它展示完全不受影响', async () => {
+    liveMock.mockResolvedValue({ items: [item({}, '600021')], missing: [], fetchedAt: null });
+    render(<NextDayLiveMonitor stockCode="600021" />);
+    await screen.findByTestId('next-day-live-four-price');
+    expect(screen.queryByTestId('next-day-live-pipeline')).toBeNull();
+    expect(screen.getByTestId('next-day-live-fixed-refs')).toBeInTheDocument();
+  });
 });

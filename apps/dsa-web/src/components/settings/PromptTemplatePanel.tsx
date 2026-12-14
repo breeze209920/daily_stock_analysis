@@ -297,7 +297,7 @@ export const PromptTemplatePanel: React.FC = () => {
   if (authBlocked) {
     return (
       <SettingsSectionCard title={t('settings.prompt.title')} description={t('settings.prompt.description')}>
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-500">
+        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-labelToken text-amber-500">
           {t('settings.prompt.authRequired')}
         </p>
       </SettingsSectionCard>
@@ -315,9 +315,9 @@ export const PromptTemplatePanel: React.FC = () => {
             aria-label={t('settings.prompt.searchPlaceholder')}
             placeholder={t('settings.prompt.searchPlaceholder')}
             onChange={(event) => setKeyword(event.target.value)}
-            className="min-w-[160px] flex-1 rounded-md border border-border/50 bg-background/40 px-2 py-1 text-[11px] text-foreground outline-none focus:border-primary/50"
+            className="min-w-[160px] flex-1 rounded-md border border-border/50 bg-background/40 px-2 py-1 text-labelToken text-foreground outline-none focus:border-primary/50"
           />
-          <span className="font-mono text-[10px] text-muted-text">
+          <span className="font-mono text-caption text-muted-text">
             {t('settings.prompt.total', { count: listRows.length })}
           </span>
           <Button
@@ -332,20 +332,20 @@ export const PromptTemplatePanel: React.FC = () => {
         </div>
 
         {catalogLoading ? (
-          <p className="py-6 text-center text-[11px] text-muted-text">{t('common.loading')}</p>
+          <p className="py-6 text-center text-labelToken text-muted-text">{t('common.loading')}</p>
         ) : catalogError ? (
-          <p className="py-6 text-center text-[11px] text-danger">{catalogError}</p>
+          <p className="py-6 text-center text-labelToken text-danger">{catalogError}</p>
         ) : (
           <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
             {/* ── 左侧：按 group 分组的条目列表 ── */}
             <div className="flex max-h-96 w-full shrink-0 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border/30 p-1.5 lg:w-64">
               {grouped.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-muted-text">
+                <p className="py-4 text-center text-labelToken text-muted-text">
                   {keyword.trim() ? t('settings.prompt.noResult') : t('settings.prompt.emptyCatalog')}
                 </p>
               ) : grouped.map(([group, groupItems]) => (
                 <div key={group} className="flex flex-col gap-0.5">
-                  <span className="px-1 font-mono text-[10px] uppercase tracking-wider text-muted-text/70">
+                  <span className="px-1 font-mono text-caption uppercase tracking-wider text-muted-text/70">
                     {groupLabel(group)}
                   </span>
                   {groupItems.map((item) => (
@@ -361,23 +361,23 @@ export const PromptTemplatePanel: React.FC = () => {
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-1">
-                        <span className="shrink-0 rounded border border-border/45 px-1 text-[9px] text-muted-text">
+                        <span className="shrink-0 rounded border border-border/45 px-1 text-microToken text-muted-text">
                           {kindLabel(item.kind)}
                         </span>
-                        <span className="min-w-0 truncate text-[11px] text-foreground">{item.title}</span>
+                        <span className="min-w-0 truncate text-labelToken text-foreground">{item.title}</span>
                       </span>
                       <span className="flex min-w-0 items-center gap-1">
                         {item.override_content ? (
-                          <span className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 text-[9px] text-amber-400">
+                          <span className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 text-microToken text-amber-400">
                             {t('settings.prompt.overrideBadge')}
                           </span>
                         ) : null}
                         {item.freshness?.is_stale ? (
-                          <span className="shrink-0 rounded border border-danger/30 bg-danger/10 px-1 text-[9px] text-danger">
+                          <span className="shrink-0 rounded border border-danger/30 bg-danger/10 px-1 text-microToken text-danger">
                             {t('settings.prompt.staleBadge')}
                           </span>
                         ) : null}
-                        <span className="truncate font-mono text-[9px] text-muted-text/70">{item.id}</span>
+                        <span className="truncate font-mono text-microToken text-muted-text/70">{item.id}</span>
                       </span>
                     </button>
                   ))}
@@ -392,26 +392,26 @@ export const PromptTemplatePanel: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs font-semibold text-foreground">{selected.title}</span>
                     {isOverridden ? (
-                      <span className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 text-[9px] text-amber-400">
+                      <span className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1 text-microToken text-amber-400">
                         {t('settings.prompt.overrideBadge')}
                       </span>
                     ) : (
-                      <span className="shrink-0 rounded border border-border/45 px-1 text-[9px] text-muted-text">
+                      <span className="shrink-0 rounded border border-border/45 px-1 text-microToken text-muted-text">
                         {t('settings.prompt.defaultBadge')}
                       </span>
                     )}
                   </div>
 
                   {selected.description ? (
-                    <p className="text-[11px] leading-5 text-muted-text">{selected.description}</p>
+                    <p className="text-labelToken leading-5 text-muted-text">{selected.description}</p>
                   ) : null}
 
-                  <span className="truncate font-mono text-[10px] text-muted-text/70">
+                  <span className="truncate font-mono text-caption text-muted-text/70">
                     {t('settings.prompt.sourcePath', { path: selected.source_path })}
                   </span>
 
                   {selected.freshness?.policy ? (
-                    <p className={`text-[10px] leading-5 ${selected.freshness.is_stale ? 'text-danger' : 'text-muted-text/80'}`}>
+                    <p className={`text-caption leading-5 ${selected.freshness.is_stale ? 'text-danger' : 'text-muted-text/80'}`}>
                       {selected.freshness.is_stale
                         ? t('settings.prompt.staleNotice', {
                           latest: selected.freshness.latest_date ?? '',
@@ -427,16 +427,16 @@ export const PromptTemplatePanel: React.FC = () => {
                   ) : null}
 
                   <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[10px] text-muted-text">{t('settings.prompt.variables')}</span>
+                    <span className="text-caption text-muted-text">{t('settings.prompt.variables')}</span>
                     {(selected.variables ?? []).length > 0 ? (selected.variables ?? []).map((variable) => (
                       <code
                         key={variable}
-                        className="rounded border border-border/45 bg-background/40 px-1 font-mono text-[10px] text-cyan"
+                        className="rounded border border-border/45 bg-background/40 px-1 font-mono text-caption text-cyan"
                       >
                         {`{${variable}}`}
                       </code>
                     )) : (
-                      <span className="text-[10px] text-muted-text/70">{t('settings.prompt.variablesEmpty')}</span>
+                      <span className="text-caption text-muted-text/70">{t('settings.prompt.variablesEmpty')}</span>
                     )}
                   </div>
 
@@ -445,15 +445,15 @@ export const PromptTemplatePanel: React.FC = () => {
                     aria-label={t('settings.prompt.editorAria', { title: selected.title })}
                     spellCheck={false}
                     onChange={(event) => setDraftState({ id: selected.id, content: event.target.value })}
-                    className="min-h-[240px] w-full resize-y rounded-lg border border-border/45 bg-background/40 px-2 py-1.5 font-mono text-[11px] leading-5 text-foreground outline-none focus:border-primary/50"
+                    className="min-h-[240px] w-full resize-y rounded-lg border border-border/45 bg-background/40 px-2 py-1.5 font-mono text-labelToken leading-5 text-foreground outline-none focus:border-primary/50"
                   />
 
                   {!isOverridden ? (
-                    <p className="text-[10px] text-muted-text/70">{t('settings.prompt.defaultHint')}</p>
+                    <p className="text-caption text-muted-text/70">{t('settings.prompt.defaultHint')}</p>
                   ) : null}
 
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="font-mono text-[10px] text-muted-text/80">
+                    <span className="font-mono text-caption text-muted-text/80">
                       {t('settings.prompt.charCount', { count: activeContent.length })}
                       {isDirty ? ` · ${t('settings.prompt.unsaved')}` : ''}
                     </span>
@@ -498,13 +498,13 @@ export const PromptTemplatePanel: React.FC = () => {
                   </div>
 
                   {status ? (
-                    <p className={`text-[11px] ${status.type === 'success' ? 'text-emerald-500' : 'text-danger'}`}>
+                    <p className={`text-labelToken ${status.type === 'success' ? 'text-emerald-500' : 'text-danger'}`}>
                       {status.text}
                     </p>
                   ) : null}
 
                   {validationErrors.length > 0 ? (
-                    <div className="rounded-lg border border-danger/30 bg-danger/10 px-2 py-1.5 text-[11px] text-danger">
+                    <div className="rounded-lg border border-danger/30 bg-danger/10 px-2 py-1.5 text-labelToken text-danger">
                       <p className="font-semibold">{t('settings.prompt.validationFailed')}</p>
                       <ul className="mt-0.5 list-inside list-disc">
                         {validationErrors.map((error) => <li key={error}>{error}</li>)}
@@ -513,7 +513,7 @@ export const PromptTemplatePanel: React.FC = () => {
                   ) : null}
                 </>
               ) : (
-                <p className="py-6 text-center text-[11px] text-muted-text">{t('settings.prompt.emptyCatalog')}</p>
+                <p className="py-6 text-center text-labelToken text-muted-text">{t('settings.prompt.emptyCatalog')}</p>
               )}
             </div>
           </div>
@@ -531,7 +531,7 @@ export const PromptTemplatePanel: React.FC = () => {
         {preview ? (
           <div className="flex flex-col gap-2">
             {preview.errors.length > 0 ? (
-              <div className="rounded-lg border border-danger/30 bg-danger/10 px-2 py-1.5 text-[11px] text-danger">
+              <div className="rounded-lg border border-danger/30 bg-danger/10 px-2 py-1.5 text-labelToken text-danger">
                 <p className="font-semibold">{t('settings.prompt.previewErrors')}</p>
                 <ul className="mt-0.5 list-inside list-disc">
                   {preview.errors.map((error) => <li key={error}>{error}</li>)}
@@ -539,14 +539,14 @@ export const PromptTemplatePanel: React.FC = () => {
               </div>
             ) : null}
             {preview.warnings.length > 0 ? (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-400">
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-labelToken text-amber-400">
                 <p className="font-semibold">{t('settings.prompt.previewWarnings')}</p>
                 <ul className="mt-0.5 list-inside list-disc">
                   {preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}
                 </ul>
               </div>
             ) : null}
-            <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/30 bg-background/40 p-2 text-[11px] leading-5 text-foreground">
+            <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/30 bg-background/40 p-2 text-labelToken leading-5 text-foreground">
               {preview.rendered || t('settings.prompt.previewEmpty')}
             </pre>
           </div>
@@ -566,11 +566,11 @@ export const PromptTemplatePanel: React.FC = () => {
         size="large"
       >
         {versionsLoading ? (
-          <p className="py-2 text-[11px] text-muted-text">{t('common.loading')}</p>
+          <p className="py-2 text-labelToken text-muted-text">{t('common.loading')}</p>
         ) : versionsError ? (
-          <p className="py-2 text-[11px] text-danger">{versionsError}</p>
+          <p className="py-2 text-labelToken text-danger">{versionsError}</p>
         ) : versions.length === 0 ? (
-          <p className="py-2 text-[11px] text-muted-text">{t('settings.prompt.versionEmpty')}</p>
+          <p className="py-2 text-labelToken text-muted-text">{t('settings.prompt.versionEmpty')}</p>
         ) : (
           <div className="flex flex-col gap-1">
             {versions.map((version) => (
@@ -579,14 +579,14 @@ export const PromptTemplatePanel: React.FC = () => {
                 className="flex items-center justify-between gap-2 rounded border border-border/30 px-2 py-1"
               >
                 <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-[11px] text-foreground">
+                  <span className="truncate text-labelToken text-foreground">
                     #{version.id} · {actionLabel(version.action)}
                     {version.summary ? ` · ${version.summary}` : ''}
                     {typeof version.changed === 'number'
                       ? ` · ${t('settings.prompt.versionChangedCount', { count: version.changed })}`
                       : ''}
                   </span>
-                  <span className="truncate font-mono text-[10px] text-muted-text/80">
+                  <span className="truncate font-mono text-caption text-muted-text/80">
                     {version.created_at} · {version.operator || t('settings.prompt.versionOperatorUnknown')}
                   </span>
                 </div>
@@ -627,7 +627,7 @@ export const PromptTemplatePanel: React.FC = () => {
           </>
         )}
       >
-        <p className="text-[11px] leading-5 text-muted-text">{t('settings.prompt.resetConfirmMessage')}</p>
+        <p className="text-labelToken leading-5 text-muted-text">{t('settings.prompt.resetConfirmMessage')}</p>
       </Modal>
     </SettingsSectionCard>
   );

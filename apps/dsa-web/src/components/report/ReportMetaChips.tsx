@@ -106,7 +106,7 @@ export const ReportMetaChips: React.FC<ReportMetaChipsProps> = ({ meta, classNam
   return (
     <div className={`flex flex-wrap items-center gap-1.5 ${className}`} data-testid="report-meta-chips">
       {marketPhaseLabel ? (
-        <Badge variant="info" className="shrink-0 gap-1 text-[10px] shadow-none" aria-label={marketPhaseLabel}>
+        <Badge variant="info" className="shrink-0 gap-1 text-caption shadow-none" aria-label={marketPhaseLabel}>
           {marketPhaseLabel}
         </Badge>
       ) : null}
@@ -129,14 +129,14 @@ export const ReportMetaChips: React.FC<ReportMetaChipsProps> = ({ meta, classNam
         />
       ) : null}
       {partialBarLabel ? (
-        <Badge variant="warning" className="shrink-0 text-[10px] shadow-none" aria-label={partialBarLabel}>
+        <Badge variant="warning" className="shrink-0 text-caption shadow-none" aria-label={partialBarLabel}>
           {partialBarLabel}
         </Badge>
       ) : null}
       {!isMarketReview ? (
         <button
           onClick={handleMultiDimensionAsk}
-          className="shrink-0 inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
+          className="shrink-0 inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 text-caption font-medium text-primary transition-colors hover:bg-primary/20"
           aria-label={uiText('auto.components.1932')}
         >
           <Sparkles className="h-3 w-3" />
@@ -144,7 +144,7 @@ export const ReportMetaChips: React.FC<ReportMetaChipsProps> = ({ meta, classNam
         </button>
       ) : null}
       {createdAtLabel ? (
-        <span className="shrink-0 text-[10px] text-muted-text">{createdAtLabel}</span>
+        <span className="shrink-0 text-caption text-muted-text">{createdAtLabel}</span>
       ) : null}
     </div>
   );

@@ -24,12 +24,6 @@ export const MOMENTUM_TONE_TEXT: Record<MomentumTone, string> = {
   flat: 'text-muted-text',
 };
 
-/** chip 上的涨跌徽标底色（同样红涨绿跌）。 */
-export const MOMENTUM_TONE_BADGE: Record<MomentumTone, string> = {
-  up: 'border-danger/30 bg-danger/10 text-danger',
-  down: 'border-success/30 bg-success/10 text-success',
-  flat: 'border-border/50 bg-surface/60 text-muted-text',
-};
 
 export function momentumTone(changePct: number | null | undefined): MomentumTone {
   if (typeof changePct !== 'number' || !Number.isFinite(changePct)) return 'flat';

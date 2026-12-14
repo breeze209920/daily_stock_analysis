@@ -49,7 +49,7 @@ export const IntradayBandChart: React.FC<IntradayBandChartProps> = ({
     return (
       <div
         data-testid="intraday-band-chart-empty"
-        className={`flex h-[52px] items-center justify-center rounded-md border border-dashed border-border/50 text-[10px] text-muted-text ${className}`}
+        className={`flex h-[52px] items-center justify-center rounded-md border border-dashed border-border/50 text-caption text-muted-text ${className}`}
       >
         {uiText('auto.components.213')}
       </div>
@@ -84,7 +84,7 @@ export const IntradayBandChart: React.FC<IntradayBandChartProps> = ({
 
   return (
     <div data-testid="intraday-band-chart" className={`mt-2 ${className}`}>
-      <div className="flex items-center justify-between text-[9px] text-muted-text">
+      <div className="flex items-center justify-between text-microToken text-muted-text">
         <span>
           {pathLabel} <span className="font-mono">{closes[closes.length - 1].toFixed(2)}</span>
         </span>

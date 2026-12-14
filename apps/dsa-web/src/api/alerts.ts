@@ -1,5 +1,5 @@
 import apiClient from './index';
-import { toCamelCase } from './utils';
+import { omitUndefined, toCamelCase } from './utils';
 import type {
   AlertDeleteResponse,
   AlertNotificationListQuery,
@@ -12,12 +12,6 @@ import type {
   AlertTriggerListQuery,
   AlertTriggerListResponse,
 } from '../types/alerts';
-
-function omitUndefined(input: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(input).filter(([, value]) => value !== undefined),
-  );
-}
 
 function toSnakeRulePayload(payload: AlertRuleCreateRequest): Record<string, unknown> {
   const request: Record<string, unknown> = {};

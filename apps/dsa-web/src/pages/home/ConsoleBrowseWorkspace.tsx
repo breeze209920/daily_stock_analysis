@@ -48,7 +48,7 @@ export const ConsoleBrowseWorkspace: React.FC<ConsoleBrowseWorkspaceProps> = ({
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 items-baseline gap-1.5">
-          <span className="shrink-0 text-[10px] font-medium text-muted-text">{uiText('auto.pages.661')}</span>
+          <span className="shrink-0 text-caption font-medium text-muted-text">{uiText('auto.pages.661')}</span>
           <span
             data-testid="console-browse-stock-name"
             className="truncate text-lg font-bold text-foreground"

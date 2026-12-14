@@ -203,7 +203,7 @@ export const RobotDashboardPage: React.FC = () => {
         {stock.pick_labels.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1.5">
             {stock.pick_labels.map(label => (
-              <span key={label} className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/60 text-slate-500">{label}</span>
+              <span key={label} className="text-caption px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/60 text-slate-500">{label}</span>
             ))}
           </div>
         )}
@@ -211,15 +211,15 @@ export const RobotDashboardPage: React.FC = () => {
       
       <div className="flex items-center gap-5 shrink-0">
         <div className="text-center">
-          <div className="text-[11px] text-slate-500 mb-0.5">{uiText('auto.pages.731')}</div>
+          <div className="text-labelToken text-slate-500 mb-0.5">{uiText('auto.pages.731')}</div>
           <div className="font-bold text-slate-800 dark:text-slate-200">{formatNumber(stock.score, 1)}</div>
         </div>
         <div className="text-center">
-          <div className="text-[11px] text-slate-500 mb-0.5">{uiText('auto.components.136')}</div>
+          <div className="text-labelToken text-slate-500 mb-0.5">{uiText('auto.components.136')}</div>
           <div className="font-bold text-slate-800 dark:text-slate-200">{formatNumber(stock.vol_ratio)}</div>
         </div>
         <div className="text-center px-3 py-1.5 bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-800/60 dark:to-slate-800/30 rounded-lg border border-slate-200/50 dark:border-slate-700/40">
-          <div className="text-[10px] text-slate-500 mb-0.5 flex items-center gap-1 justify-center"><ShieldCheck className="w-3 h-3"/> {uiText('auto.pages.732')}</div>
+          <div className="text-caption text-slate-500 mb-0.5 flex items-center gap-1 justify-center"><ShieldCheck className="w-3 h-3"/> {uiText('auto.pages.732')}</div>
           <div className={clsx("font-black", (stock.momentum20 ?? 0) >= 0 ? "text-red-500" : "text-emerald-600 dark:text-emerald-400")}>{formatPercent(stock.momentum20)}</div>
         </div>
         <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-blue-500 transition-colors" />
@@ -425,7 +425,7 @@ export const RobotDashboardPage: React.FC = () => {
                       { label: '连续上涨', value: selectedStock.consecutive_up === null ? '—' : `${selectedStock.consecutive_up} 天` },
                     ].map(item => (
                       <div key={item.label} className="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-lg border border-slate-100 dark:border-slate-800">
-                        <div className="text-[11px] font-medium text-slate-500 mb-1">{item.label}</div>
+                        <div className="text-labelToken font-medium text-slate-500 mb-1">{item.label}</div>
                         <div className="text-sm font-bold text-slate-700 dark:text-slate-300">{item.value}</div>
                       </div>
                     ))}
@@ -433,7 +433,7 @@ export const RobotDashboardPage: React.FC = () => {
                   {selectedStock.pick_labels.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-3">
                       {selectedStock.pick_labels.map(label => (
-                        <span key={label} className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/40">{label}</span>
+                        <span key={label} className="text-labelToken px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/40">{label}</span>
                       ))}
                     </div>
                   )}
@@ -465,7 +465,7 @@ export const RobotDashboardPage: React.FC = () => {
                         msg.role === 'user' ? "ml-auto items-end" : "items-start"
                       )}
                     >
-                      <span className="text-[10px] text-slate-400 mb-1 ml-1">{msg.role === 'user' ? uiText('auto.pages.329') : uiText('auto.pages.330')}</span>
+                      <span className="text-caption text-slate-400 mb-1 ml-1">{msg.role === 'user' ? uiText('auto.pages.329') : uiText('auto.pages.330')}</span>
                       <div className={clsx(
                         "p-3 rounded-2xl text-sm shadow-sm",
                         msg.role === 'user' 

@@ -161,12 +161,12 @@ const DimensionRow: React.FC<{
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-semibold text-foreground">{label}</span>
-            <Badge variant={tone} className="gap-1 shadow-none px-1.5 py-0 text-[10px]">
+            <Badge variant={tone} className="gap-1 shadow-none px-1.5 py-0 text-caption">
               <StatusDot tone={dotTone} className="h-1.5 w-1.5" />
               {statusLabel}
             </Badge>
           </div>
-          <p className="mt-0.5 line-clamp-2 text-[10px] leading-4 text-muted-text">
+          <p className="mt-0.5 line-clamp-2 text-caption leading-4 text-muted-text">
             {dimension.summary}
           </p>
         </div>
@@ -175,7 +175,7 @@ const DimensionRow: React.FC<{
         {/* 缺失维度（无分值）时不再叠加「未知」方向：状态徽标已标注「缺失」，
             方向「未知」只是同一空值的第二种说法，收敛掉以降噪。 */}
         {score != null ? (
-          <span className={`text-[10px] font-semibold ${directionClass(dimension.direction)}`}>
+          <span className={`text-caption font-semibold ${directionClass(dimension.direction)}`}>
             {directionLabel}
           </span>
         ) : null}
@@ -226,7 +226,7 @@ export const ComprehensiveAnalysisPanel: React.FC<ComprehensiveAnalysisPanelProp
               <StatusDot tone={dotTone} className="h-1.5 w-1.5" />
               {text.score} {score != null ? score.toFixed(1) : '--'}
             </Badge>
-            <span className="text-[10px] text-muted-text">
+            <span className="text-caption text-muted-text">
               {text.coverage} {Math.round((overall.coverage || 0) * 100)}%
             </span>
           </div>
@@ -262,7 +262,7 @@ export const ComprehensiveAnalysisPanel: React.FC<ComprehensiveAnalysisPanelProp
               <p className="mt-2 text-caption leading-5 text-foreground/85">
                 {recommendation.thesis}
               </p>
-              <dl className="mt-3 space-y-2 text-[10px]">
+              <dl className="mt-3 space-y-2 text-caption">
                 <div className="flex gap-2">
                   <dt className="w-16 shrink-0 text-muted-text">{text.position}</dt>
                   <dd className="text-foreground">{recommendation.position}</dd>
@@ -285,11 +285,11 @@ export const ComprehensiveAnalysisPanel: React.FC<ComprehensiveAnalysisPanelProp
 
               {riskWarnings.length > 0 ? (
                 <div className="mt-3 border-t border-border/35 pt-3">
-                  <div className="flex items-center gap-1.5 text-[10px] font-semibold text-warning">
+                  <div className="flex items-center gap-1.5 text-caption font-semibold text-warning">
                     <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                     {recommendation.hardVetoes?.length ? text.veto : text.limitations}
                   </div>
-                  <ul className="mt-1.5 space-y-1 text-[10px] leading-4 text-muted-text">
+                  <ul className="mt-1.5 space-y-1 text-caption leading-4 text-muted-text">
                     {riskWarnings.slice(0, 4).map((warning) => (
                       <li key={warning} className="flex gap-1.5">
                         <span aria-hidden="true">·</span>

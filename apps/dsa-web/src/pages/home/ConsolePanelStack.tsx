@@ -8,6 +8,7 @@ import { cn } from '../../utils/cn';
 import type { MarketReviewPayload, ReportLanguage, SectorRankings } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 import {
+  AccumMonitorPanel,
   AllGoodZhuangPanel,
   DashboardNewStockStrip,
   FourPriceRankPanel,
@@ -57,7 +58,7 @@ const ConsoleFollowPanel: React.FC = () => {
     <div className="dashboard-card p-2.5 md:p-3" data-testid="console-follow-panel">
       <div className="flex items-center gap-2">
         <span className="min-w-0 truncate text-sm font-bold text-foreground">{uiText('auto.pages.738')}</span>
-        <span className="shrink-0 rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-text">
+        <span className="shrink-0 rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-caption text-muted-text">
           {account?.id ? `模拟账户 #${account.id}` : uiText('auto.pages.739')}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -78,7 +79,7 @@ const ConsoleFollowPanel: React.FC = () => {
         {account?.id ? (
           <SimFollowPanel
             accountId={account.id}
-            onChanged={() => mutate()}
+            onChanged={() => { void mutate(); }}
             refreshToken={refreshToken}
           />
         ) : (
@@ -220,6 +221,12 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
       <ModuleCollapse name="trading-monitor" visible={activeConsoleTab === 'trading-monitor'}>
         <div className="mb-2 transition-all duration-300 ease-in-out">
           <TradingMonitorPanel onSelectStock={onSelectStock} />
+        </div>
+        <div className="mb-2 transition-all duration-300 ease-in-out">
+          <AccumMonitorPanel
+            onSelectStock={onSelectStock}
+            active={activeConsoleTab === 'trading-monitor'}
+          />
         </div>
       </ModuleCollapse>
 

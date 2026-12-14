@@ -16,6 +16,8 @@
  * 5. 无现价 / 无预测 H/L / 非法数字 / 日期缺失或不一致 → level=null（静默降级，不伪造提醒）。
  */
 
+import { touchGapPct } from './monitorCaliber';
+
 export type OhlcTouchLevel = 'high' | 'low' | null;
 
 /** 默认容差：0.3%。A 股常见波动下既不会被日常抖动误触发，也能在真正接近时提醒。 */
@@ -80,8 +82,9 @@ export function evaluateOhlcTouch(
   const qDate = normalizeTradeDate(quoteDate);
   const dateAligned = fDate != null && qDate != null && fDate === qDate;
 
-  const gapToHighPct = validPositive(price) && validPositive(high) ? ((high - price) / high) * 100 : null;
-  const gapToLowPct = validPositive(price) && validPositive(low) ? ((price - low) / low) * 100 : null;
+  // 统一走 monitorCaliber 的唯一 gap 实现，口径与「口径对齐」说明保持一致。
+  const gapToHighPct = validPositive(price) && validPositive(high) ? touchGapPct(price, high, 'high') : null;
+  const gapToLowPct = validPositive(price) && validPositive(low) ? touchGapPct(price, low, 'low') : null;
 
   let level: OhlcTouchLevel = null;
   if (dateAligned) {

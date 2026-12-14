@@ -65,7 +65,7 @@ describe('buildAccumulationBuyPlan', () => {
   });
 
   it('目标价优先用后端 outlook 上沿，缺省按区间高度等距上移', () => {
-    const withOutlook = buildAccumulationBuyPlan({ zone: zone({ outlook: { forwardBars: 10, breakout: false, targetPriceHigh: 12.8 } }) });
+    const withOutlook = buildAccumulationBuyPlan({ zone: zone({ outlook: { targetPriceHigh: 12.8 } }) });
     expect(withOutlook!.targetPrice).toBe(12.8);
     const without = buildAccumulationBuyPlan({ zone: zone() });
     expect(without!.targetPrice).toBe(12);

@@ -51,33 +51,45 @@ vi.mock('../../../api/acceptance', () => ({
  */
 const hubRouteMocks = vi.hoisted(() => {
   const refresh = vi.fn();
-  return { refresh };
-});
-
-vi.mock('../useHubRouteStatus', () => {
   const statuses: Record<string, string> = {};
   // 不在此处 import HUB_ROUTES（hoisted 工厂无法引用外部模块），直接按注册顺序给全在线
   const keys = [
     'home', 'chat', 'screening', 'decision-signals', 'ipo',
     'portfolio', 'sim', 'playbook', 'alerts', 'robot-dashboard', 'workflows',
-    'backtest', 'usage', 'notepad', 'sanctum', 'tools', 'settings', 'server-files',
+    'backtest', 'usage', 'notepad', 'tools', 'settings', 'server-files',
   ];
   for (const key of keys) statuses[key] = key === 'backtest' || key === 'server-files' ? 'registered' : 'ok';
   const probed = keys.filter((key) => statuses[key] === 'ok').length;
   const value = {
     statuses,
-    latencyMs: Object.fromEntries(keys.map((key) => [key, 12])),
+    latencyMs: Object.fromEntries(keys.map((key: string) => [key, 12])),
     summary: {
       total: keys.length, probed, online: probed, degraded: 0, offline: 0,
       ratio: 1, hasResult: true,
     },
     checkedAt: 1_766_000_000_000,
     loading: false,
-    refresh: hubRouteMocks.refresh,
+    refresh,
     staticMode: false,
   };
-  return { useHubRouteStatus: () => value };
+  return { refresh, value };
 });
+
+vi.mock('../useHubRouteStatus', () => ({
+  useHubRouteStatus: () => hubRouteMocks.value,
+}));
+
+/** 中枢长连接：默认在线，便于分别断言右上角状态条的正常态与异常态。 */
+const hubMocks = vi.hoisted(() => ({
+  value: { status: 'online' as string, weather: null, capabilities: null },
+}));
+
+vi.mock('../../../contexts/ReasoningHubContext', () => ({
+  reasoningHubStatusLabel: (status: string) => (
+    ({ online: '在线', offline: '离线', connecting: '握手中' } as Record<string, string>)[status] ?? '未知'
+  ),
+  useOptionalReasoningHub: () => hubMocks.value,
+}));
 
 const navigateMock = vi.hoisted(() => vi.fn());
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -223,6 +235,10 @@ describe('AgentTradingScene', () => {
     monitorMocks.toggle.mockImplementation(async (key: string, enabled: boolean) => ({ key, enabled }));
     navigateMock.mockClear();
     hubRouteMocks.refresh.mockClear();
+    // 每个用例都从「中枢在线 + 路由全绿」起步，避免异常态用例污染后续断言
+    hubMocks.value.status = 'online';
+    hubRouteMocks.value.summary.degraded = 0;
+    hubRouteMocks.value.summary.offline = 0;
   });
 
   afterEach(() => {
@@ -404,5 +420,46 @@ describe('AgentTradingScene', () => {
     await waitFor(() => {
       expect(screen.getByTestId('scene-workbench-open')).toHaveTextContent(/路由 \d+\/\d+ 在线/);
     });
+  });
+
+  it('pins the status HUD to the top-right empty band instead of over the animation', async () => {
+    render(<AgentTradingScene />);
+    await settle();
+
+    const hud = screen.getByTestId('scene-status-hud');
+    expect(hud).toHaveClass('absolute', 'right-3', 'top-2');
+    expect(hud.className).not.toMatch(/bottom-/);
+    // 两个在线标签合并进同一枚胶囊，不再各占一个圆角 pill
+    const pill = screen.getByTestId('scene-status-pill');
+    expect(pill).toContainElement(screen.getByTestId('scene-workbench-open'));
+    expect(pill).toHaveTextContent(/推理中枢 · 在线/);
+    expect(pill.className).toContain('border-primary/30');
+    // 窄屏被 truncate 的完整状态仍可通过 aria / 主题化 data-tooltip 读到
+    const open = screen.getByTestId('scene-workbench-open');
+    expect(open.getAttribute('data-tooltip')).toContain('Agent 10/10 正常');
+    expect(open.getAttribute('aria-label')).toContain('盯盘工作台');
+    // 全绿时不渲染异常徽标
+    expect(screen.queryByTestId('scene-status-attention')).not.toBeInTheDocument();
+  });
+
+  it('flags degraded routes in the corner and opens the workbench on click', async () => {
+    hubRouteMocks.value.summary.degraded = 2;
+    render(<AgentTradingScene />);
+    await settle();
+
+    const flag = screen.getByTestId('scene-status-attention');
+    expect(flag).toHaveTextContent('异常 2');
+    expect(screen.getByTestId('scene-status-pill').className).toContain('border-amber-500/45');
+    fireEvent.click(flag);
+    expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('flags an offline hub link in the corner chip', async () => {
+    hubMocks.value.status = 'offline';
+    render(<AgentTradingScene />);
+    await settle();
+
+    expect(screen.getByTestId('scene-status-attention')).toHaveTextContent('离线');
+    expect(screen.getByText(/推理中枢 · /)).toBeInTheDocument();
   });
 });

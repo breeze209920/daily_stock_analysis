@@ -167,26 +167,6 @@ const HomePage: React.FC = () => {
   const { language: uiLanguage, t } = useUiLanguage();
   const { isFullscreenOrMaximized } = useScreenMode();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  // 个股栏独立显示/隐藏开关（持久化；桌面端隐藏时保留恢复条）。
-  // 默认打开：用户要求个股栏回到默认展示。
-  const [stockBarVisible, setStockBarVisible] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    try {
-      // v3：上一版曾把默认值改成「隐藏」，那一版会在本地写下 false；
-      // 换新 key 避免这些残留把个股栏一直藏起来。
-      return window.localStorage.getItem('dsa_stock_bar_visible_v3') !== 'false';
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('dsa_stock_bar_visible_v3', String(stockBarVisible));
-    } catch {
-      /* localStorage 不可用时忽略 */
-    }
-  }, [stockBarVisible]);
-
   useEffect(() => {
     if (sidebarOpen) {
       document.body.style.overflow = 'hidden';
@@ -1029,8 +1009,6 @@ const HomePage: React.FC = () => {
           onDismissDuplicateBanner={dismissDuplicateBanner}
           isAnalyzing={isAnalyzing}
           isFullscreenOrMaximized={isFullscreenOrMaximized}
-          stockBarVisible={stockBarVisible}
-          onToggleStockBar={() => setStockBarVisible((value) => !value)}
           onOpenSidebar={() => setSidebarOpen(true)}
           showStrategyMenu={analysisSkills.length > 0}
           strategyMenuOpen={strategyMenuOpen}
@@ -1055,6 +1033,7 @@ const HomePage: React.FC = () => {
           }}
           activeTaskCount={activeTasks.length}
           onOpenTaskDrawer={() => setIsTaskDrawerOpen(true)}
+          onSelectAlertLog={(log) => handleOpenOrAnalyzeStock(log.code)}
           setupNeedsAction={setupNeedsAction}
           setupMissingLabels={setupMissingLabels}
           onOpenSettings={() => navigate('/settings')}
@@ -1063,7 +1042,6 @@ const HomePage: React.FC = () => {
 
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <HomeSidebarLayout
-            visible={stockBarVisible}
             mobileOpen={sidebarOpen}
             onCloseMobile={() => setSidebarOpen(false)}
             isFullscreenOrMaximized={isFullscreenOrMaximized}
@@ -1076,7 +1054,6 @@ const HomePage: React.FC = () => {
               handleDeleteStock={handleDeleteStock}
               handleHistoryItemClick={handleHistoryItemClick}
               handleImportPoolNewer={(code) => void handleImportPoolNewer(code)}
-              handleOpenOrAnalyzeStock={handleOpenOrAnalyzeStock}
               handleReanalyzeStockBarItem={handleReanalyzeStockBarItem}
               handleSubmitAnalysis={handleSubmitAnalysis}
               isLoadingStockBar={isLoadingStockBar}
@@ -1134,8 +1111,6 @@ const HomePage: React.FC = () => {
               onOpenConsoleTab={openConsoleTab}
               onPrefetchConsoleTab={handlePrefetchConsoleTab}
               hasCollapsedModule={hasCollapsedModule}
-              stockBarVisible={stockBarVisible}
-              onRestoreStockBar={() => setStockBarVisible(true)}
               onRestoreWeather={() => {
                 weatherVis.backToAuto();
                 setWorkbenchOpen(true);

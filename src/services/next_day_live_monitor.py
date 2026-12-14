@@ -130,6 +130,16 @@ def _session_progress(now: Optional[datetime]) -> float:
     return round(min(1.0, max(0.0, elapsed / _SESSION_MINUTES)), 4)
 
 
+def session_progress(now: Optional[datetime] = None) -> float:
+    """公开口径：当日连续竞价进度 0~1（供实时特征链路复用，避免多套进度算法）。"""
+    return _session_progress(now)
+
+
+def quote_stale_seconds(updated_at: Any, now: Optional[datetime] = None) -> Optional[float]:
+    """公开口径：行情时间戳距现在的秒数（供实时链路的新鲜度门禁复用）。"""
+    return _stale_seconds(updated_at, now)
+
+
 def _estimate_close(
     last: Optional[float],
     vwap: Optional[float],
@@ -318,6 +328,8 @@ def _dynamic_four_price(
     code: str = "",
     change_pct: Optional[float] = None,
     exp: float = DEFAULT_REMAINING_RANGE_EXP,
+    adjustment: Optional[Dict[str, Any]] = None,
+    stale_seconds: Optional[float] = None,
 ) -> Dict[str, Any]:
     """当日四价的**实时预测**（与「收盘后生成、当天不再变」的固定预测是两回事）。
 
@@ -334,6 +346,13 @@ def _dynamic_four_price(
       · 收盘：动态预估收盘（``est_close``，以当日均价为锚随时间切换到最新价）。
 
     没有可用振幅（既无盘中振幅也无固定区间）时不臆造：高低退化为当日已实现极值，标注 ``last_only``。
+
+    **因子增强（2026-12-13 实时动态板块迭代）**：可选 ``adjustment`` 来自
+    ``intraday_realtime_pipeline``，只做三件有界的事——
+      · ``extent_scale`` 缩放剩余波动空间（五大类因子 + 日内衍生 + 市场适配折算）；
+      · ``close_drift_pct`` 对盘中预估收盘做 ≤0.8% 的漂移修正；
+      · ``confidence_delta`` 只影响置信度读数，不改价格。
+    不传 ``adjustment`` 时本函数行为与迭代前**完全一致**（既有回归用例钉住这一点）。
     """
     realized_candidates = [v for v in (live_high, live_low, live_open, last) if v]
     realized_high = max(realized_candidates) if realized_candidates else None
@@ -357,6 +376,10 @@ def _dynamic_four_price(
     elif amplitude and last is not None:
         extent = round(
             (amplitude / 2.0) * (max(0.0, 1.0 - progress) ** max(0.05, exp)), 4)
+        if adjustment is not None:
+            scale = _signed_num((adjustment or {}).get("extent_scale"))
+            if scale is not None:
+                extent = round(extent * max(0.70, min(1.60, scale)), 4)
         raw_high, raw_low = last + extent, last - extent
         if limit_up is not None:
             raw_high = min(raw_high, float(limit_up))
@@ -372,6 +395,16 @@ def _dynamic_four_price(
 
     dyn_open = live_open if live_open is not None else pred_open
     dyn_close = est_close if est_close is not None else last
+    # 因子漂移：只对**盘中预估收盘**做 ≤0.8% 的有界修正，收盘/已实现口径不动
+    drift_pct: Optional[float] = None
+    if adjustment is not None and not day_closed and dyn_close is not None:
+        drift_pct = _signed_num((adjustment or {}).get("close_drift_pct"))
+        if drift_pct is not None:
+            dyn_close = round(float(dyn_close) * (1.0 + max(-0.8, min(0.8, drift_pct)) / 100.0), 4)
+            if dyn_high is not None:
+                dyn_high = max(float(dyn_high), dyn_close)
+            if dyn_low is not None:
+                dyn_low = min(float(dyn_low), dyn_close)
     amplitude_text = {
         "intraday": "振幅取自当日已实现振幅按进度外推",
         "intraday_big_move": "当日振幅已明显超过固定区间，按盘中口径外推（大跌/大涨补偿）",
@@ -381,7 +414,7 @@ def _dynamic_four_price(
     if band_position in ("above", "below"):
         amplitude_text += "；现价已在固定预测区间%s，该区间只作对照" % (
             "之上" if band_position == "above" else "之下")
-    return {
+    out: Dict[str, Any] = {
         "open": dyn_open,
         "high": dyn_high,
         "low": dyn_low,
@@ -410,6 +443,28 @@ def _dynamic_four_price(
             "close": "动态预估收盘（当日均价→最新价加权）",
         },
     }
+    if adjustment is not None:
+        delta = _signed_num((adjustment or {}).get("confidence_delta")) or 0.0
+        # 置信度只作读数：行情越新、进度越靠后、口径越确定越高；因子修正有界叠加
+        freshness_penalty = 0.0
+        if stale_seconds is not None:
+            freshness_penalty = min(0.20, max(0.0, (float(stale_seconds) - 60.0) / 600.0))
+        base = 0.42 + 0.35 * progress + 0.10 * (1.0 if method == "closed" else 0.0)
+        base += max(-0.2, min(0.2, delta)) - freshness_penalty
+        overall = round(max(5.0, min(95.0, base * 100.0)), 1)
+        out["factor_adjustment"] = {
+            "extent_scale": _signed_num((adjustment or {}).get("extent_scale")),
+            "close_drift_pct": drift_pct,
+            "confidence_delta": round(delta, 3),
+            "factor_derived": bool((adjustment or {}).get("factor_derived")),
+        }
+        out["confidence"] = {
+            "open": (round(min(95.0, overall + 12.0), 1) if live_open is not None else None),
+            "high": overall, "low": overall, "close": overall,
+            "overall": overall,
+            "note": "随行情新鲜度、竞价进度与因子共振度变化（只影响可信度读数，不改价格）",
+        }
+    return out
 
 
 def reference_prediction(
@@ -451,12 +506,16 @@ def build_live_monitor(
     now: Optional[datetime] = None,
     band_warn_pct: float = DEFAULT_BAND_WARN_PCT,
     stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
+    realtime: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """把「固定预测」与「实时动态」组装成给前端的一段结构化数据（含风险提示）。
 
     Args:
         prediction: 评分快照里的 ``prediction``（含 open/high/low/close/prev_close/target_date）。
         live: 实时行情（含 price/high/low/prev_close/market_phase/trade_date/updated_at/is_trading）。
+        realtime: 可选，``intraday_realtime_pipeline.run_realtime_pipeline`` 的结果。
+            传入后把因子 adjustment 用于四价动态预测，并把链路延迟、五层证据链、
+            校验与风控信号透传给前端；不传时输出与迭代前完全一致。
     """
     warnings: List[Dict[str, str]] = []
     pred_open = _num((prediction or {}).get("open"))
@@ -496,6 +555,8 @@ def build_live_monitor(
         is_trading=is_trading, session=session,
         prev_close=live_prev_close, code=live_code,
         change_pct=live_change_pct,
+        adjustment=(realtime or {}).get("adjustment"),
+        stale_seconds=stale,
     )
 
     # 当天涨跌预判：以「动态预估收盘」对昨收的偏离为准（口径=预估，不是固定预测）
@@ -632,6 +693,18 @@ def build_live_monitor(
                             f"{'看涨' if pred_dir == 'up' else '看跌'}不一致，注意修正预期",
                 })
 
+    # 实时链路预警并入既有 warnings（按 code 去重，前端同一套风险提示渲染）
+    if realtime:
+        existing_codes = {str(w.get("code")) for w in warnings}
+        for alert in (realtime.get("alerts") or []):
+            code = str(alert.get("code") or "")
+            if code and code not in existing_codes:
+                warnings.append({
+                    "level": "warn" if alert.get("level") in ("warn", "danger") else "info",
+                    "code": code, "text": str(alert.get("text") or code),
+                })
+                existing_codes.add(code)
+
     return {
         "prediction_status": "ok" if pred_high is not None and pred_low is not None else "unavailable",
         "prediction_target_date": pred_target,
@@ -667,4 +740,19 @@ def build_live_monitor(
             "comparable": bool(pred_target and live_trade_date and pred_target == live_trade_date),
         },
         "warnings": warnings,
+        # ── 实时动态板块迭代（可选）：不传 realtime 时这些键为 None/空，前端自动隐藏 ──
+        "engine": (realtime or {}).get("engine"),
+        "technical_context": (realtime or {}).get("technical_context"),
+        "forecast_context": (realtime or {}).get("forecast_context"),
+        "validation": (realtime or {}).get("validation"),
+        "signal": (realtime or {}).get("signal"),
+        "pipeline": ({
+            "latency_ms": (realtime or {}).get("latency_ms"),
+            "budget_ms": (realtime or {}).get("budget_ms"),
+            "budget_ok": (realtime or {}).get("budget_ok"),
+            "stages": (realtime or {}).get("stages") or [],
+            "risk": (realtime or {}).get("risk"),
+            "dedup_key": (realtime or {}).get("dedup_key"),
+            "version": "intraday-realtime-v2",
+        } if realtime else None),
     }
