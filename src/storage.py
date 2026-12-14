@@ -2219,30 +2219,42 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             raise
 
     def _ensure_schema_migration_record(self) -> None:
-        session = self._SessionLocal()
         values = {
             "version": CURRENT_SCHEMA_VERSION,
             "description": "Baseline schema created through SQLAlchemy metadata.create_all",
         }
-        try:
-            if self._is_sqlite_engine:
-                statement = sqlite_insert(DatabaseSchemaMigration).values(**values)
-                statement = statement.on_conflict_do_nothing(index_elements=["version"])
-                session.execute(statement)
-            else:
-                session.execute(DatabaseSchemaMigration.__table__.insert().values(**values))
-            session.commit()
-        except IntegrityError:
-            session.rollback()
-            with self._SessionLocal() as verify_session:
-                existing = verify_session.get(DatabaseSchemaMigration, CURRENT_SCHEMA_VERSION)
-            if existing is None:
+        max_retries = self._sqlite_write_retry_max if self._is_sqlite_engine else 0
+        for attempt in range(max_retries + 1):
+            session = self._SessionLocal()
+            try:
+                if self._is_sqlite_engine:
+                    statement = sqlite_insert(DatabaseSchemaMigration).values(**values)
+                    statement = statement.on_conflict_do_nothing(index_elements=["version"])
+                    session.execute(statement)
+                else:
+                    session.execute(DatabaseSchemaMigration.__table__.insert().values(**values))
+                session.commit()
+                return
+            except IntegrityError:
+                session.rollback()
+                with self._SessionLocal() as verify_session:
+                    existing = verify_session.get(DatabaseSchemaMigration, CURRENT_SCHEMA_VERSION)
+                if existing is None:
+                    raise
+                return
+            except OperationalError as exc:
+                session.rollback()
+                if self._is_sqlite_locked_error(exc) and attempt < max_retries:
+                    delay = self._sqlite_write_retry_base_delay * (2 ** attempt)
+                    if delay > 0:
+                        time.sleep(delay)
+                    continue
                 raise
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+            except Exception:
+                session.rollback()
+                raise
+            finally:
+                session.close()
 
     def _ensure_intelligence_items_unique_index(self) -> None:
         if not self._is_sqlite_engine:
@@ -3413,14 +3425,21 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
     @staticmethod
     def _is_sqlite_locked_error(exc: OperationalError) -> bool:
         err_text = str(getattr(exc, "orig", exc)).lower()
-        return any(
+        if any(
             token in err_text
             for token in (
                 "database is locked",
                 "database schema is locked",
                 "database table is locked",
             )
-        )
+        ):
+            return True
+        # On Windows, acquiring the WAL writer lock at BEGIN IMMEDIATE while another
+        # connection holds it is reported as "attempt to write a readonly database"
+        # instead of "database is locked" (sqlite3 winsock/locking mapping). Treat it
+        # as a transient lock contention so callers can back off and retry; a genuinely
+        # read-only file would fail the same way on every retry and still surface.
+        return "readonly database" in err_text
 
     @staticmethod
     def _is_sqlite_duplicate_column_error(exc: OperationalError, column: str) -> bool:

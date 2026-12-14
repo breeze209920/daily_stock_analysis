@@ -19,7 +19,8 @@ pytdx>=1.72
 baostock>=0.8.0
 yfinance>=0.2.0
 tickflow>=0.1.24
-# 可选增强源：实时批量快照 / 涨停复盘 / 同花顺热股；未安装时相关增强自动跳过
+# Optional enhancement source: realtime batch snapshot / limit-up review / hot stocks.
+# Related enhancements are skipped automatically when this package is not installed.
 zzshare>=0.4.19
 
 # Feishu & Discord & DingTalk

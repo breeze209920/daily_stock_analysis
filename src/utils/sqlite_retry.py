@@ -27,6 +27,9 @@ _LOCK_TOKENS = (
     "database is locked",
     "database schema is locked",
     "database table is locked",
+    # Windows + WAL reports writer-lock contention at BEGIN IMMEDIATE as a
+    # readonly-database error instead of "database is locked".
+    "readonly database",
 )
 
 

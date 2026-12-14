@@ -37,14 +37,17 @@ from src.llm.local_cli_backend import (  # noqa: E402
 def _process_exists(pid: int) -> bool:
     if os.name == "nt":
         try:
+            # Compare as bytes: tasklist emits the active Windows code page (e.g. GBK on
+            # zh-CN hosts), which is not valid UTF-8. Decoding with text=True raises
+            # UnicodeDecodeError on those systems. PIDs are ASCII digits, so a byte
+            # substring check is both encoding-agnostic and sufficient here.
             output = subprocess.check_output(
                 ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                text=True,
                 stderr=subprocess.DEVNULL,
             )
         except (OSError, subprocess.SubprocessError):
             return False
-        return str(pid) in output
+        return str(pid).encode("ascii") in output
 
     try:
         os.kill(pid, 0)

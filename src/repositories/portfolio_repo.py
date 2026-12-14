@@ -7,6 +7,7 @@ Provides DB access helpers for portfolio account/events/snapshot tables.
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -134,17 +135,38 @@ class PortfolioRepository:
     # ------------------------------------------------------------------
     # Event writes
     # ------------------------------------------------------------------
+    def _acquire_write_session(self):
+        """Open a session and acquire the SQLite writer lock with bounded retries.
+
+        The lock must be taken *before* any pre-write reads so existence checks and
+        the upsert share one consistent write window. Under concurrency the losing
+        contender may surface as a locked/readonly-database OperationalError; in
+        that case we back off and retry so it re-enters the transaction and re-runs
+        the business validation (oversell / duplicate-uid) against committed state.
+        Only after retries are exhausted do we translate the failure to a busy error.
+        """
+        max_retries = self.db._sqlite_write_retry_max if self.db._is_sqlite_engine else 0
+        base_delay = self.db._sqlite_write_retry_base_delay
+        last_exc: Optional[OperationalError] = None
+        for attempt in range(max_retries + 1):
+            session = self.db.get_session()
+            try:
+                session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                return session
+            except OperationalError as exc:
+                session.close()
+                if not DatabaseManager._is_sqlite_locked_error(exc):
+                    raise
+                last_exc = exc
+                if attempt < max_retries:
+                    delay = base_delay * (2 ** attempt)
+                    if delay > 0:
+                        time.sleep(delay)
+        raise PortfolioBusyError("Portfolio ledger is busy; please retry shortly.") from last_exc
+
     @contextmanager
     def portfolio_write_session(self):
-        session = self.db.get_session()
-        try:
-            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-        except OperationalError as exc:
-            session.close()
-            if DatabaseManager._is_sqlite_locked_error(exc):
-                raise PortfolioBusyError("Portfolio ledger is busy; please retry shortly.") from exc
-            raise
-
+        session = self._acquire_write_session()
         try:
             yield session
             session.commit()

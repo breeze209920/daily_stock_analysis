@@ -1387,15 +1387,45 @@ class PortfolioServiceTestCase(unittest.TestCase):
             sqlite3.OperationalError("database is locked"),
         )
 
-        with patch.object(self.db, "get_session", return_value=session):
-            with patch.object(
-                session.connection(),
-                "exec_driver_sql",
-                side_effect=stmt_exc,
-            ):
-                with self.assertRaises(PortfolioBusyError):
-                    with repo.portfolio_write_session():
-                        pass
+        # Disable retries so this isolates the error-mapping contract: a lock
+        # error at BEGIN IMMEDIATE must surface as PortfolioBusyError. The retry
+        # path is validated by the concurrent sell tests and the exhaustion case
+        # below.
+        with patch.object(self.db, "_sqlite_write_retry_max", 0):
+            with patch.object(self.db, "get_session", return_value=session):
+                with patch.object(
+                    session.connection(),
+                    "exec_driver_sql",
+                    side_effect=stmt_exc,
+                ):
+                    with self.assertRaises(PortfolioBusyError):
+                        with repo.portfolio_write_session():
+                            pass
+
+    def test_portfolio_write_session_maps_sqlite_locked_error_after_retries(self) -> None:
+        """Persistent lock contention maps to PortfolioBusyError once retries run out."""
+        repo = PortfolioRepository(db_manager=self.db)
+        stmt_exc = OperationalError(
+            "BEGIN IMMEDIATE",
+            None,
+            sqlite3.OperationalError("database is locked"),
+        )
+
+        real_get_session = self.db.get_session
+
+        def _fresh_session():
+            fresh = real_get_session()
+            patcher = patch.object(fresh.connection(), "exec_driver_sql", side_effect=stmt_exc)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            return fresh
+
+        with patch.object(self.db, "_sqlite_write_retry_max", 2):
+            with patch.object(self.db, "_sqlite_write_retry_base_delay", 0):
+                with patch.object(self.db, "get_session", side_effect=_fresh_session):
+                    with self.assertRaises(PortfolioBusyError):
+                        with repo.portfolio_write_session():
+                            pass
 
 
 if __name__ == "__main__":

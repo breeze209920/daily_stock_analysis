@@ -20,6 +20,11 @@ def _lock_error() -> OperationalError:
     return OperationalError("BEGIN IMMEDIATE", {}, Exception("database is locked"))
 
 
+def _wal_contention_error() -> OperationalError:
+    # Windows + WAL surfaces BEGIN IMMEDIATE writer-lock contention this way.
+    return OperationalError("BEGIN IMMEDIATE", {}, Exception("attempt to write a readonly database"))
+
+
 def _other_error() -> OperationalError:
     return OperationalError("BEGIN IMMEDIATE", {}, Exception("no such table: sp_x"))
 
@@ -99,4 +104,5 @@ def test_raises_original_lock_error_after_exhausting_retries(monkeypatch):
 
 def test_is_sqlite_locked_error_detection():
     assert sqlite_retry.is_sqlite_locked_error(_lock_error())
+    assert sqlite_retry.is_sqlite_locked_error(_wal_contention_error())
     assert not sqlite_retry.is_sqlite_locked_error(_other_error())
