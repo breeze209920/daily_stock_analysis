@@ -105,36 +105,33 @@ function ThresholdChip({
 }
 
 /**
- * 指标磁贴：小标签 + 大数字 + 小副值，构成每张卡第二层的统一节奏。
- * 旧版是 6 列裸表格数字，字号/颜色几乎同级，6 只票连起来看非常累；
- * 这里把「名称 → 数值 → 辅助」做成固定的三级字号差，扫视时先落到数字上。
- * 副行恒定占位（\u00a0），保证四格等高、边界对齐。
+ * 指标磁贴：紧凑两行制（标签行 + 数值行），构成每张卡第二层的统一节奏。
+ * 旧版是「标签 / 大数字 / 副值」三行、副行还用 \u00a0 占位，几只票连起来偏高；
+ * 现在压成两行：成本与现价在数值行一左一右、数量 N 跟在标签后，整体更矮更清晰。
+ * 数值行用 flex，单个值靠左、成对值由调用方用 ml-auto 推到右侧。
  */
 function MetricTile({
   label,
   value,
-  sub,
   tone,
   emphasize,
 }: {
-  label: string;
-  value: string;
-  sub?: string;
+  label: ReactNode;
+  value: ReactNode;
   tone?: string;
   emphasize?: boolean;
 }) {
   return (
     <div
       className={cn(
-        'min-w-0 rounded-lg border px-2 py-1',
+        'min-w-0 rounded-lg border px-2 py-0.5',
         emphasize ? 'border-border/50 bg-holding-tile' : 'border-border/30 bg-holding-inset/70',
       )}
     >
-      <div className="truncate text-microToken text-muted-text">{label}</div>
-      <div className={cn('mt-0.5 truncate font-mono tabular-nums text-lgToken font-bold leading-tight', tone ?? 'text-foreground')}>
+      <div className="truncate text-microToken leading-tight text-muted-text">{label}</div>
+      <div className={cn('mt-0.5 flex items-baseline justify-between gap-1 font-mono tabular-nums text-lgToken font-bold leading-tight', tone ?? 'text-foreground')}>
         {value}
       </div>
-      <div className="mt-0.5 truncate font-mono text-microToken text-muted-text">{sub ?? '\u00a0'}</div>
     </div>
   );
 }
@@ -580,8 +577,25 @@ export function HoldingsSummaryBar({
 
                     {/* ② 核心数据层：四个等高指标磁贴，大数字是唯一视觉焦点 */}
                     <div className="mt-1.5 grid grid-cols-2 gap-1 sm:grid-cols-4">
-                      <MetricTile label="成本 / 现价" value={fmtPrice(holding.avgCost)} sub={`现价 ${fmtPrice(holding.price)}`} />
-                      <MetricTile label="数量 (可用)" value={fmtQty(holding.quantity)} sub={`可用 ${fmtQty(holding.availableQuantity)}`} />
+                      <MetricTile
+                        label="成本 / 现价"
+                        value={
+                          <>
+                            <span className="truncate">{fmtPrice(holding.avgCost)}</span>
+                            <span className="ml-auto shrink-0 text-smToken font-semibold text-secondary-text">{fmtPrice(holding.price)}</span>
+                          </>
+                        }
+                      />
+                      <MetricTile
+                        label={
+                          <>
+                            数量 (可用) <span className="font-semibold text-foreground">{fmtQty(holding.quantity)}</span>
+                          </>
+                        }
+                        value={
+                          <span className="text-smToken font-semibold text-secondary-text">可用 {fmtQty(holding.availableQuantity)}</span>
+                        }
+                      />
                       <MetricTile label="今日" value={fmtPct(holding.dayChangePct)} tone={holdingPctTone(holding.dayChangePct)} emphasize />
                       <MetricTile label="浮盈" value={fmtPct(holding.pnlPct)} tone={holdingPctTone(holding.pnlPct)} emphasize />
                     </div>
