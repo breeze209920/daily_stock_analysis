@@ -85,19 +85,30 @@ class ClickHouseManager:
         user = os.getenv("CLICKHOUSE_USER", "default")
         password = os.getenv("CLICKHOUSE_PASSWORD", "")
         db = os.getenv("CLICKHOUSE_DB", "quant_db")
+        # ClickHouse 不可达时，urllib3 默认无连接超时，在 Windows 上会停在
+        # SynSent 永久阻塞（曾导致全量测试挂死）。显式设置超时并保证异常能
+        # 被上层 try/except 捕获，走 SQLite 降级路径。默认值与客户端一致，
+        # 部署可通过环境变量收紧。
+        client_timeouts = {
+            "connect_timeout": int(os.getenv("CLICKHOUSE_CONNECT_TIMEOUT", "10")),
+            "send_receive_timeout": int(os.getenv("CLICKHOUSE_SEND_RECEIVE_TIMEOUT", "300")),
+        }
 
         logger.info(f"Connecting to ClickHouse at {host}:{port}/{db}")
 
         try:
             cc = _import_clickhouse_connect()
             # First connect without DB to ensure DB exists
-            temp_client = cc.get_client(host=host, port=port, username=user, password=password)
+            temp_client = cc.get_client(
+                host=host, port=port, username=user, password=password, **client_timeouts
+            )
             temp_client.command(f"CREATE DATABASE IF NOT EXISTS {db}")
             temp_client.close()
 
             # Connect to specific DB
             self._client = cc.get_client(
-                host=host, port=port, username=user, password=password, database=db
+                host=host, port=port, username=user, password=password, database=db,
+                **client_timeouts,
             )
             logger.info("ClickHouse connection established.")
         except Exception as e:

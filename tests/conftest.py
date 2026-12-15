@@ -401,8 +401,18 @@ starlette.testclient.TestClient = _ThreadlessTestClient
 
 @pytest.fixture(autouse=True)
 def _fast_fail_clickhouse():
-    """Point ClickHouse at a closed local port so offline tests fail fast and fall back to SQLite."""
-    saved = {key: os.environ.get(key) for key in ("CLICKHOUSE_HOST", "CLICKHOUSE_PORT")}
+    """Disable ClickHouse for offline tests so no test touches the network.
+
+    原先仅把 host 指向关闭的本地端口 127.0.0.1:1 期待「快速失败后回退 SQLite」，
+    但在 Windows 上连接会停在 SynSent，且客户端当时未设连接超时，导致全量测试
+    永久挂死。显式关闭后 query_df 直接返回空 DataFrame，调用方自然走既有 SQLite
+    降级路径，既无网络依赖也无等待。
+    """
+    saved = {
+        key: os.environ.get(key)
+        for key in ("CLICKHOUSE_ENABLED", "CLICKHOUSE_HOST", "CLICKHOUSE_PORT")
+    }
+    os.environ["CLICKHOUSE_ENABLED"] = "false"
     os.environ["CLICKHOUSE_HOST"] = "127.0.0.1"
     os.environ["CLICKHOUSE_PORT"] = "1"
     yield
