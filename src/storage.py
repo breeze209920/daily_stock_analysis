@@ -3187,13 +3187,26 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     cur.execute(
                         f'ALTER TABLE "{tmp_name}" RENAME TO "{table_name}"'
                     )
-                # 提交前校验数据无孤儿；有问题则回滚，不动真实库
-                problems = cur.execute("PRAGMA foreign_key_check").fetchall()
+                # 提交前校验重建后的表无孤儿；有问题则回滚，不动真实库。
+                # 关键：只对本次参与重建的表做检查。无参数的
+                # ``PRAGMA foreign_key_check`` 会扫描全库，导致任何无关表
+                # （例如 sp_audit_logs 的历史孤儿记录）阻塞本次迁移，使
+                # portfolio_* 的 FK 级联永远无法对齐。带表名的形式只校验
+                # 该表的出边外键，正是此处需要的语义。
+                problems = []
+                for model, _ in to_rebuild:
+                    table_name = model.__tablename__
+                    problems.extend(
+                        cur.execute(
+                            f'PRAGMA foreign_key_check("{table_name}")'
+                        ).fetchall()
+                    )
                 if problems:
                     cur.execute("ROLLBACK")
                     logger.error(
-                        "[FK migration] foreign_key_check found violations after "
-                        "rebuild, rolled back. Violations: %s", problems,
+                        "[FK migration] foreign_key_check found violations in "
+                        "rebuilt tables after rebuild, rolled back. Violations: %s",
+                        problems,
                     )
                     return
                 cur.execute("COMMIT")

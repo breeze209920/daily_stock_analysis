@@ -33,7 +33,7 @@ target-version = "py311"
 exclude = [
     ".git", "__pycache__", "build", "dist", "static", "data", "logs", "reports",
     "node_modules", "venv", ".venv", "docs", "templates", "agent_config",
-    "strategies", "longbridge_tokens",
+    "strategies", "longbridge_tokens", "archive",
 ]
 
 [tool.ruff.lint]

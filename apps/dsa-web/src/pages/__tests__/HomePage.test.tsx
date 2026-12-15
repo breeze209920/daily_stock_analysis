@@ -1382,7 +1382,9 @@ describe('HomePage', () => {
     expect(historyCalls).toHaveLength(3);
     expect(historyCalls[1][0]).toHaveProperty('startDate');
     expect(historyCalls[2][0]).not.toHaveProperty('startDate');
-  }, 15_000);
+    // 该用例含多轮历史抽屉渲染 + lazy 个股栏挂载，是全文件最重的一个；
+    // 全量并跑时会被同机其它 jsdom worker 拖慢，单独放宽超时（隔离跑远低于此）。
+  }, 45_000);
 
   it('renders active task content in the task drawer instead of the sidebar', async () => {
     const activeTask = {

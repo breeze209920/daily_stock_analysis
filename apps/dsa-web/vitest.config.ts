@@ -12,6 +12,12 @@ export default defineConfig({
     // 这里放宽到 20s；测试自身的正确性不受影响。
     testTimeout: 20000,
     hookTimeout: 20000,
+    // vitest 默认按 os.cpus().length 起 worker，这台机器报告 16 逻辑核但实际只有
+    // 2 物理核；16 个 jsdom worker 同时渲染会把 HomePage/StockBar 这类重测试文件
+    // 拖到 20s 超时（隔离单 worker 跑全部通过，证明是并发争抢而非断言问题）。
+    // 把并发度压到与物理核匹配，可用 VITEST_MAX_WORKERS 在 CI 上覆盖。
+    maxWorkers: Number(process.env.VITEST_MAX_WORKERS || 4),
+    minWorkers: 1,
     exclude: [...configDefaults.exclude, 'e2e/**', 'playwright.config.ts'],
     coverage: {
       provider: 'v8',

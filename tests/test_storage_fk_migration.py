@@ -210,6 +210,61 @@ def test_migration_converts_no_action_to_declared_ondelete(tmp_path) -> None:
         DatabaseManager._instance = None
 
 
+def test_fk_migration_not_blocked_by_unrelated_table_orphans(tmp_path) -> None:
+    """无关表的孤儿记录不得阻塞 portfolio FK 迁移。
+
+    历史库里 ``sp_audit_logs.user_id`` 指向已删除用户，而无参数的
+    ``PRAGMA foreign_key_check`` 会扫描全库，导致整个重建事务回滚，
+    8 张 portfolio 表的级联规则永远停留在 NO ACTION。迁移改为只校验
+    参与重建的表后，无关表的脏数据应被忽略且原样保留。
+    """
+    db_path = tmp_path / "orphan_block.db"
+    DatabaseManager._instance = None
+    db = DatabaseManager(db_url=f"sqlite:///{db_path}")
+    _seed_relationship_data(db)
+    db._engine.dispose()
+    DatabaseManager._instance = None
+
+    _downgrade_to_no_action(str(db_path), [c for c, _, _, _ in EXPECTED_FKS])
+
+    # 注入不参与重建的 sp_users / sp_audit_logs，并放入一条指向不存在用户的孤儿
+    con = sqlite3.connect(str(db_path))
+    try:
+        con.execute("PRAGMA foreign_keys=OFF")
+        con.execute("CREATE TABLE sp_users (id INTEGER PRIMARY KEY)")
+        con.execute(
+            "CREATE TABLE sp_audit_logs (id INTEGER PRIMARY KEY, user_id INTEGER, "
+            "action TEXT, FOREIGN KEY(user_id) REFERENCES sp_users(id) ON DELETE SET NULL)"
+        )
+        con.execute(
+            "INSERT INTO sp_audit_logs (id, user_id, action) "
+            "VALUES (1, 999, 'bootstrap_admin')"
+        )
+        con.commit()
+        # 全库检查确实能发现这条孤儿——证明它足以触发旧逻辑的回滚
+        assert con.execute("PRAGMA foreign_key_check").fetchall(), "孤儿数据未生效"
+    finally:
+        con.close()
+
+    db = DatabaseManager(db_url=f"sqlite:///{db_path}")
+    try:
+        # 迁移没有被无关表孤儿阻塞：所有 FK 已对齐 ORM 声明
+        for child, parent, col, expected in EXPECTED_FKS:
+            actual = _fk_on_delete(str(db_path), child, parent, col)
+            assert actual == expected, (
+                f"迁移被阻塞：{child}.{col} 应为 {expected}，实际 {actual}"
+            )
+        # 孤儿记录原样保留（迁移没有删业务数据）
+        con = sqlite3.connect(str(db_path))
+        try:
+            assert con.execute("SELECT COUNT(*) FROM sp_audit_logs").fetchone()[0] == 1
+        finally:
+            con.close()
+    finally:
+        db._engine.dispose()
+        DatabaseManager._instance = None
+
+
 def test_cascade_and_set_null_behavior_after_migration(tmp_path) -> None:
     """迁移后删父行：CASCADE 子行跟随删除，SET NULL 列置空但行保留。"""
     db_path = tmp_path / "behavior.db"

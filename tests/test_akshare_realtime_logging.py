@@ -1,6 +1,7 @@
 import logging
 import sys
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -341,3 +342,41 @@ def test_limit_up_pool_zero_pads_first_seal_times_before_sorting(monkeypatch, ak
     assert [row["code"] for row in result] == ["000001", "000003", "000002"]
     assert result[0]["first_limit_time"] == "092500"
     assert result[0]["last_limit_time"] == "093000"
+
+
+def test_sector_rankings_retries_eastmoney_before_sina(monkeypatch):
+    """东财板块排行瞬时 RemoteDisconnected：重试第 2 次成功，不应降级到新浪。"""
+    from http.client import RemoteDisconnected
+
+    fetcher = AkshareFetcher(sleep_min=0, sleep_max=0)
+    board_df = pd.DataFrame({
+        "板块名称": ["半导体", "白酒", "医药"],
+        "涨跌幅": [3.5, 2.0, -1.0],
+    })
+    calls = {"em": 0, "sina": 0}
+
+    def em():
+        calls["em"] += 1
+        if calls["em"] == 1:
+            raise RemoteDisconnected("remote end closed connection without response")
+        return board_df
+
+    def sina(indicator=None):
+        calls["sina"] += 1
+        return pd.DataFrame({"板块": ["兜底"], "涨跌幅": [0.0]})
+
+    fake = SimpleNamespace(
+        stock_board_industry_name_em=em,
+        stock_sector_spot=sina,
+    )
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    monkeypatch.setattr(fetcher, "_set_random_user_agent", lambda: None)
+    monkeypatch.setattr(fetcher, "_enforce_rate_limit", lambda: None)
+
+    with patch("data_provider.akshare_fetcher.time.sleep"):
+        top, bottom = fetcher.get_sector_rankings(n=2)
+
+    assert calls["em"] == 2, calls  # 重试了一次
+    assert calls["sina"] == 0, calls  # 没有降级
+    assert top[0]["name"] == "半导体" and top[0]["change_pct"] == 3.5
+    assert bottom[0]["name"] == "医药"

@@ -390,7 +390,9 @@ describe('StockBar 排序方式与切换稳定性', () => {
     await waitFor(() => {
       expect(readCodes()).toEqual(expected.lc);
     }, { timeout: 4000 });
-  });
+    // 连续 12 次排序切换，全量并跑时易被同机其它 jsdom worker 拖慢；
+    // 隔离跑远低于此阈值，这里单独放宽避免并发误判。
+  }, 45_000);
 });
 
 describe('StockBar 分段式价值展示（卡片无评级标签）', () => {

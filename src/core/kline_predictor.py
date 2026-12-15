@@ -670,7 +670,14 @@ class KLinePredictor:
         # 9 日滚动极值走 numpy 窗口视图（rolling_min/max 自带 skipna + min_periods=1 语义）
         low_min = rolling_min(low_arr, 9, min_periods=1)
         high_max = rolling_max(high_arr, 9, min_periods=1)
-        rsv = np.where((high_max - low_min) == 0, 0, 100 * (close_arr - low_min) / (high_max - low_min))
+        # np.where 会先算第二个分支的除法再筛选，分母为 0 时仍触发 RuntimeWarning。
+        # np.divide(where=) 只在分母非 0 处做除法，其余位置用 out 的初始值（0）。
+        rsv = np.divide(
+            100 * (close_arr - low_min),
+            high_max - low_min,
+            out=np.zeros_like(close_arr, dtype=float),
+            where=(high_max - low_min) != 0,
+        )
         if np.isnan(rsv).any():
             rsv_s = pd.Series(rsv, index=close.index)
             kdj_k = rsv_s.ewm(com=2, adjust=False).mean()
@@ -686,7 +693,13 @@ class KLinePredictor:
         vol_arr = vol.to_numpy(dtype=float)
         vol_ma5 = rolling_mean(vol_arr, 5)
         vol_ma5_prev = rolling_shift(vol_ma5, 1)
-        vol_ratio = np.where(vol_ma5_prev == 0, 1.0, vol_arr / vol_ma5_prev)
+        # 同上：只在分母非 0 处做除法，避免 ZeroDivision RuntimeWarning。
+        vol_ratio = np.divide(
+            vol_arr,
+            vol_ma5_prev,
+            out=np.ones_like(vol_arr, dtype=float),
+            where=vol_ma5_prev != 0,
+        )
         vol_ma20 = rolling_mean(vol_arr, 20, min_periods=10)
 
         columns = {

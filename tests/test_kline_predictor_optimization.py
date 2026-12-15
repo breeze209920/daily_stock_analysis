@@ -3,6 +3,8 @@
 单元测试：KLinePredictor 优化打磨验证（放量大阴线一票否决、高潮抑制与大盘联动）
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -35,6 +37,32 @@ def _generate_synthetic_kline(trend: str = "up", days: int = 60, last_drop: floa
         "amount": amounts,
     })
     return df
+
+
+def test_indicator_columns_no_divide_by_zero_warning():
+    """全平价格(high==low)与前段零成交量不得产生 divide by zero RuntimeWarning。
+
+    rsv 与 vol_ratio 的分母可能为 0；np.where 会先算除法再筛选，仍需避免。
+    用 np.divide(where=) 后，除零位置用 out 初始值填充且完全不触发 warning。
+    """
+    days = 30
+    dates = pd.date_range(end="2026-08-19", periods=days)
+    df = pd.DataFrame({
+        "date": dates,
+        "open": [10.0] * days,
+        "high": [10.0] * days,  # high == low -> rsv 分母恒为 0
+        "low": [10.0] * days,
+        "close": [10.0] * days,
+        "volume": [0] * 10 + [1000] * (days - 10),  # 前 10 日零量 -> vol_ma5_prev 含 0
+        "amount": [0.0] * days,
+    })
+    predictor = KLinePredictor()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        cols = predictor._indicator_columns(df)
+    div_warnings = [w for w in caught if "divide by zero" in str(w.message).lower()]
+    assert not div_warnings, [str(w.message) for w in div_warnings]
+    assert "vol_ratio" in cols and "kdj_j" in cols
 
 
 def test_indicators_are_reused_between_signal_and_paths():

@@ -16,10 +16,6 @@ vi.mock('../../../api/system', () => ({
   systemApi: { clearCache: clearCacheMock },
 }));
 
-vi.mock('../../i18n/UiLanguageToggle', () => ({
-  UiLanguageToggle: () => null,
-}));
-
 vi.mock('../../theme/ThemeToggle', () => ({
   ThemeToggle: () => null,
 }));

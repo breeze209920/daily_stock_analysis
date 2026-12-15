@@ -2582,20 +2582,34 @@ class AkshareFetcher(BaseFetcher):
             ]
             return top_sectors, bottom_sectors
 
-        # 优先东财接口
-        try:
-            self._set_random_user_agent()
-            self._enforce_rate_limit()
+        # 优先东财接口。东财对本机房间歇性 RemoteDisconnected（瞬时抖动，
+        # 常有短暂放行窗口），失败一次就降级过于激进——做 2 次短退避重试，
+        # 仍失败才走新浪，与文件内其他东财调用的重试约定保持一致。
+        sector_df = None
+        for attempt in range(1, 3):
+            try:
+                self._set_random_user_agent()
+                self._enforce_rate_limit()
 
-            logger.info("[API调用] ak.stock_board_industry_name_em() 获取板块排行...")
-            df = ak.stock_board_industry_name_em()
-            if df is not None and not df.empty:
-                change_col = '涨跌幅'
-                name = '板块名称'
-                return _get_rank_top_n(df, change_col, name, n)
-
-        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
-            logger.warning(f"[Akshare] 东财接口获取行业板块排行失败: {e}，尝试新浪接口")
+                logger.info(
+                    "[API调用] ak.stock_board_industry_name_em() 获取板块排行... "
+                    f"(attempt {attempt}/2)"
+                )
+                sector_df = ak.stock_board_industry_name_em()
+                if sector_df is not None and not sector_df.empty:
+                    change_col = '涨跌幅'
+                    name = '板块名称'
+                    return _get_rank_top_n(sector_df, change_col, name, n)
+                # 空 DataFrame 也视为失败，重试一次；不再 fall through 到新浪前先退避
+                raise RuntimeError("东财板块排行返回空数据")
+            except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
+                logger.info(
+                    f"[API错误] ak.stock_board_industry_name_em 失败 "
+                    f"(attempt {attempt}/2): {e}"
+                )
+                if attempt < 2:
+                    time.sleep(min(2 ** attempt, 5))
+        logger.warning("[Akshare] 东财接口获取行业板块排行失败（已重试2次），尝试新浪接口")
 
         # 东财失败后，尝试新浪接口
         try:
