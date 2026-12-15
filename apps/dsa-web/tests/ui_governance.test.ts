@@ -3,7 +3,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const srcRoot = join(process.cwd(), 'src');
-const nativeTitlePattern = /<(button|a|input|textarea|select|div|span)\b[^>]*\btitle=/;
+// 覆盖所有常见原生 HTML 元素：交互控件、文本容器、表格、列表、媒体、标题。
+// 组件 prop（如 <Card title=...>）不在该标签集合内，不会被误判。
+const nativeTitlePattern =
+  /<(button|a|input|textarea|select|div|span|p|td|th|tr|table|li|ul|ol|img|h[1-6]|section|article|label|small|strong|em|i|b|header|footer|nav|aside|figure|figcaption|time|code|pre|blockquote)\b[^>]*\btitle=/;
 const inputTerminalPattern = /\binput-terminal\b/;
 
 function collectSourceFiles(dir: string): string[] {

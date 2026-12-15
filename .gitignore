@@ -153,6 +153,9 @@ data/jiayi_score/
 # 每日盯盘对账/全链路评估由脚本自动生成，按日期落盘，不作为仓库文件合入
 /docs/eval-baseline/
 
+# 根目录历史遗留的对账草稿快照（权威版本在 docs/eval-baseline/），不再入库
+/live-market-reconciliation-*.json
+
 # GitHub Pages 构建产物：由 deploy-pages.yml 在 CI 中重建，不入库
 /static-pages/
 

@@ -26,8 +26,10 @@
 """
 
 import asyncio
+import hashlib
 import logging
 import re
+import urllib.parse
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
@@ -39,6 +41,17 @@ from src.agent_core.settings import settings
 from src.utils.data_processing import safe_json_loads
 
 logger = logging.getLogger(__name__)  # 审计 H3 第九批：降级留痕
+
+
+def _cls_sign(params: Dict[str, Any]) -> str:
+    """财联社接口签名：md5(sha1(按 key 排序的 "k=v&k=v" 查询串))。
+
+    2026-12-15：nodeapi/updateTelegraphList 已 404，改用 v1/roll/get_roll_list。
+    该接口要求 sign，算法为「参数按 key 排序 → SHA1 → MD5」，无需密钥。
+    """
+    query = urllib.parse.urlencode(sorted((str(k), str(v)) for k, v in params.items()))
+    return hashlib.md5(hashlib.sha1(query.encode()).hexdigest().encode()).hexdigest()
+
 
 # ==================== 数据源基类 ====================
 
@@ -87,8 +100,8 @@ class HotNewsSource(ABC):
 class CLSSource(HotNewsSource):
     """
     财联社电报
-    
-    API: https://www.cls.cn/nodeapi/updateTelegraphList
+
+    API: https://www.cls.cn/v1/roll/get_roll_list （需 sign 签名）
     """
 
     name = "cls"
@@ -99,16 +112,25 @@ class CLSSource(HotNewsSource):
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取财联社电报"""
         try:
-            url = "https://www.cls.cn/nodeapi/updateTelegraphList"
+            url = "https://www.cls.cn/v1/roll/get_roll_list"
             params = {
                 "app": "CailianpressWeb",
                 "os": "web",
-                "sv": "8.4.6",
+                "sv": "8.7.9",
+                "rn": 30,
             }
-            resp = await self.client.get(url, params=params)
+            params["sign"] = _cls_sign(params)
+            resp = await self.client.get(
+                url,
+                params=params,
+                headers={"Referer": "https://www.cls.cn/telegraph"},
+            )
             resp.raise_for_status()
 
             data = resp.json()
+            # 接口以 errno 返回业务错误（如签名错误 10012），raise_for_status 不会拦截
+            if data.get("errno") not in (0, "0", None):
+                raise ValueError(f"CLS API error: errno={data.get('errno')} msg={data.get('msg', '')}")
             items = data.get("data", {}).get("roll_data", [])
 
             result = []

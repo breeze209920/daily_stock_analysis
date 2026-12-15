@@ -99,53 +99,16 @@ class GovSource(HotNewsSource):
             logger.warning(f"[GovSource] Fetch error: {e}", exc_info=True)
             return []
 
-class MIITSource(HotNewsSource):
-    name = "miit"
-    display_name = "工信部"
-    color = "red"
-    column = "tech"
-
-    async def fetch(self) -> List[Dict[str, Any]]:
-        try:
-            url = "https://www.miit.gov.cn/search-api/search/interface/miit/front/search/moreNews"
-            payload = {
-                "websiteId": "110000000000000",
-                "pColumn": "zwgk",
-                "pageSize": 30,
-                "pageNum": 1,
-            }
-            resp = await self.client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            items = data.get("data", {}).get("list", [])
-
-            result = []
-            for _idx, item in enumerate(items[:30]):
-                title = item.get("title", "")
-                title = re.sub(r'<[^>]+>', '', title).strip()
-                url = item.get("url", "")
-                if url and not url.startswith("http"):
-                    url = f"https://www.miit.gov.cn{url}"
-                if not title or not url:
-                    continue
-                result.append({
-                    "title": title,
-                    "url": url,
-                    "hot": 30 - len(result),
-                    "rank": len(result) + 1,
-                    "extra": {"pubDate": item.get("publishDate", "")}
-                })
-            return result
-        except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
-            logger.warning(f"[MIITSource] Fetch error: {e}", exc_info=True)
-            return []
+# 注：MIITSource（工信部 search-api/moreNews）于 2026-12 起持续 404，
+# jpaas 替代接口亦返回 500，且无稳定公开接口。该类已移除以消除每日
+# 数十次 404 + traceback 日志污染；同类政务/政策新闻由 GovSource 覆盖。
 
 async def fetch_all_news() -> Dict[str, List[Dict[str, Any]]]:
     sources = [
         CLSSource(), XueqiuSource(), WallstreetcnSource(), GelonghuiSource(),
         Jin10Source(), DouyinSource(), BilibiliSource(), GithubSource(),
         JuejinSource(), KaopuSource(), ThePaperSource(), ITHomeSource(),
-        GovSource(), MIITSource()
+        GovSource()
     ]
     results = {}
     import asyncio

@@ -610,7 +610,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                 <th
                   colSpan={8}
                   className="px-1 py-0.5 text-center font-semibold"
-                  title={uiText('auto.components.2489')}
+                  data-tooltip={uiText('auto.components.2489')}
                 >
                   <div className="grid grid-cols-4 gap-0 text-center">
                     <span>{uiText('auto.components.111')}</span><span>{uiText('auto.components.112')}</span><span>{uiText('auto.components.269')}</span><span>{uiText('auto.components.114')}</span>

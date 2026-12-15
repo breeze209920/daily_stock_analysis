@@ -162,7 +162,7 @@ const MetricCard: React.FC<{ label: string; value: React.ReactNode; hint?: strin
 }) => (
   <div className="rounded-xl border border-border/70 bg-background/45 px-4 py-3">
     <p className="text-xs text-secondary-text">{label}</p>
-    <p className="mt-1 truncate text-lg font-semibold text-foreground" title={title}>
+    <p className="mt-1 truncate text-lg font-semibold text-foreground" data-tooltip={title}>
       {value}
     </p>
     {hint ? <p className="mt-1 text-xs text-muted-text">{hint}</p> : null}
@@ -570,7 +570,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                         <td className="px-3 py-3 font-mono text-secondary-text">
                           {formatNumber(item.turnoverRate, 2)}{isPresent(item.turnoverRate) ? '%' : ''}
                         </td>
-                        <td className="truncate px-3 py-3 text-secondary-text" title={item.modelUsed || t('stockTrend.noModelTitle')}>
+                        <td className="truncate px-3 py-3 text-secondary-text" data-tooltip={item.modelUsed || t('stockTrend.noModelTitle')}>
                           {formatModelName(item.modelUsed, t)}
                         </td>
                         <td className="px-3 py-3">
