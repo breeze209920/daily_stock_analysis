@@ -9,9 +9,15 @@
  *
  * 交互闭环：候选每日自动生成，填金额/股数确认（仅标记不下单），未确认次日失效重生成。
  *
- * 数据源与容错：
- *   · 选股基础字段来自候选本身（后端 ensure_today 从 rank 落库）——无额外请求、瞬时展示；
- *   · T+2 / 吸筹为独立低频 hook（60s + allSettled），任一失败静默降级，不影响确认主流程。
+ * 2026-12 卡片重构：
+ *   · 主视觉三价（高/低/收）改为 15~18px 独立数字块，标签与数值分行，不再挤成一行；
+ *   · 所有数值统一 tabular-nums + 语义色，辅助文字保持 13px，杜绝 12px 密排导致的"看不清"；
+ *   · 单卡压缩为「身份 / 三价+方向 / 信号+强度 / T+2+吸筹 / 操作」五段，分段用细线分隔；
+ *   · 长文案（吸筹信号、tooltip）截断保留，不撑高卡片。
+ *
+ * 2026-12-16 买入信号：实时价到达预测低点 L（触及 ≤L / 接近 L×1.003）时，
+ *   整卡复用监控面板的 monitorHlHitLow / monitorHlNearLow 绿色闪烁，并显示「可买入」信号条。
+ *   判定容差与 MultiStockMonitorPanel 同源（MONITOR_HL_NEAR_PCT），仅作提示不下单。
  */
 import { useMemo, useState } from 'react';
 import useSWR from 'swr';
@@ -33,8 +39,17 @@ import {
 } from '../../api/tempHoldings';
 import { useTempHoldingsT2 } from '../../hooks/useTempHoldingsT2';
 import { useMonitorAccumulation } from '../../hooks/useMonitorAccumulation';
+import { useRealtimeQuotesBatch } from '../../hooks/useRealtimeQuote';
+import { useLowEntrySignal } from '../../hooks/useLowEntrySignal';
+import type { RealtimeQuote } from '../../api/kline';
 import type { DecisionAssist } from '../../api/jiayiScore';
 import type { CapitalAccumulationAnalysis } from '../../api/capitalAccumulation';
+import {
+  evaluateLowEntrySignal,
+  evaluatePricePosition,
+  computeEntryDecision,
+  type EntryGrade,
+} from '../../utils/tempHoldingEntryDecision';
 import { fmtPct, fmtPrice, pctToneClass } from './formatters';
 
 const TODAY_KEY = 'temp-holdings:today';
@@ -53,12 +68,18 @@ const TIER_LABEL: Record<string, string> = {
   engine: '引擎', kronos: 'Kronos', random: '随机', fallback: '兜底',
 };
 
-/** T+2 可行性 → 徽标色调（与 NextDayLiveMonitor 口径一致） */
-function feasibilityTone(feasibility?: string | null): string {
-  if (feasibility === 'watch') return 'border-amber-500/50 bg-amber-500/10 text-amber-400';
-  if (feasibility === 'neutral') return 'border-border/60 bg-background/40 text-muted-text';
-  return 'border-border/40 bg-background/30 text-muted-text';
-}
+const feasibilityTone = (f?: string | null): string =>
+  f === 'watch' ? 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+    : f === 'neutral' ? 'border-border/50 bg-background/40 text-muted-text'
+      : 'border-border/40 bg-background/30 text-muted-text';
+
+/** 入手决策档位 → 徽标样式（红涨绿跌语义：偏多=红，谨慎=绿/灰） */
+const entryGradeTone: Record<EntryGrade, string> = {
+  priority: 'border-danger/50 bg-danger/15 text-danger',
+  candidate: 'border-primary/50 bg-primary/10 text-primary',
+  watch: 'border-amber-500/50 bg-amber-500/10 text-amber-400',
+  avoid: 'border-border/60 bg-background/40 text-muted-text',
+};
 
 function accumGrade(grade?: string | null): { text: string; tone: string } {
   if (grade === 'strong') return { text: '强', tone: 'text-fuchsia-400' };
@@ -67,38 +88,79 @@ function accumGrade(grade?: string | null): { text: string; tone: string } {
   return { text: '', tone: 'text-muted-text' };
 }
 
-/** 纯展示：T+2 决策辅助一行；无数据不渲染。 */
+// 低点判定与入手决策均为纯函数，已抽到 utils/tempHoldingEntryDecision.ts，
+// 这里仅为兼容既有测试保留再导出。
+export { evaluateLowEntrySignal };
+
+/** 可复用的数字原子：统一 tabular-nums，标签 13px，数值 15px 起 */
+function Metric({
+  label, value, tone = 'text-foreground', size = 'text-smToken', suffix, tooltip,
+}: {
+  label: string; value: string; tone?: string; size?: string; suffix?: string; tooltip?: string;
+}) {
+  return (
+    <span className="inline-flex items-baseline gap-1 whitespace-nowrap" data-tooltip={tooltip}>
+      <span className="text-caption text-muted-text">{label}</span>
+      <b className={cn('font-mono tabular-nums font-semibold', size, tone)}>{value}</b>
+      {suffix ? <span className="text-caption text-muted-text">{suffix}</span> : null}
+    </span>
+  );
+}
+
+/**
+ * 现价在预测区间的位置可视化：细条 + 游标。
+ * L(0%) ── 收 ── H(100%)，游标落在越左侧越接近低吸点。
+ */
+function PricePositionBar({
+  position,
+}: {
+  position: ReturnType<typeof evaluatePricePosition>;
+}) {
+  if (!position) return null;
+  return (
+    <div className="flex items-center gap-2 text-caption text-muted-text" data-tooltip="现价在预测低点 L 与高点 H 之间的相对位置，越靠左越贴近低吸点">
+      <span className="shrink-0">价位</span>
+      <div className="relative h-1.5 min-w-[6rem] flex-1 overflow-hidden rounded-full bg-muted/50">
+        <div className="absolute inset-y-0 left-0 bg-success/35" style={{ width: `${position.pct}%` }} />
+        <span
+          className="absolute top-1/2 h-2.5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-sm bg-foreground"
+          style={{ left: `${position.pct}%` }}
+        />
+      </div>
+      <span className="shrink-0 font-semibold text-foreground/85">{position.zoneLabel}</span>
+    </div>
+  );
+}
+
+/** T+2 决策辅助行：独立成行，数字放大到 14~15px */
 function T2Line({ assist }: { assist?: DecisionAssist }) {
   if (!assist?.available) return null;
   const t = assist.target;
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-microToken">
-      <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-sky-400" data-tooltip="短线 T+2：把 T+1 预测喂回模型再迭代一日，情景区间非收益承诺">
-        <TrendingUp className="h-2.5 w-2.5" /> T+2
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
+      <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-sky-400" data-tooltip="短线 T+2：把 T+1 预测喂回模型再迭代一日，情景区间非收益承诺">
+        <TrendingUp className="h-3 w-3" /> T+2
       </span>
       {t?.close != null ? (
-        <span className="text-muted-text">
-          收 <b className={cn('font-mono font-semibold', pctToneClass(t.changePct))}>{fmtPrice(t.close)}</b>
-          <b className={cn('ml-1 font-mono', pctToneClass(t.changePct))}>{fmtPct(t.changePct)}</b>
-        </span>
+        <Metric label="收" value={fmtPrice(t.close)} tone={pctToneClass(t.changePct)} size="text-smToken" suffix={fmtPct(t.changePct)} />
       ) : null}
       {t?.high != null && t?.low != null ? (
-        <span className="text-muted-text">区间 <b className="font-mono text-foreground/85">{fmtPrice(t.low)}~{fmtPrice(t.high)}</b></span>
+        <Metric label="区间" value={`${fmtPrice(t.low)}~${fmtPrice(t.high)}`} size="text-caption" />
       ) : null}
-      <span className={cn('shrink-0 rounded border px-1 font-semibold', feasibilityTone(assist.feasibility))} data-tooltip={assist.feasibilityCn}>
+      <span className={cn('shrink-0 rounded border px-1.5 py-0.5 font-semibold', feasibilityTone(assist.feasibility))} data-tooltip={assist.feasibilityCn}>
         {assist.feasibility === 'watch' ? '可关注' : assist.feasibility === 'neutral' ? '中性' : '数据不足'}
       </span>
       {assist.upsidePct != null ? (
-        <span className="text-muted-text">空间 <b className="font-mono text-danger">{fmtPct(assist.upsidePct)}</b></span>
+        <Metric label="空间" value={fmtPct(assist.upsidePct)} tone="text-danger" tooltip="参考情景上行空间，非收益承诺" />
       ) : null}
       {assist.rewardRiskRatio != null ? (
-        <span className="text-muted-text" data-tooltip="参考情景盈亏比，非收益承诺">盈亏比 <b className="font-mono text-foreground/85">{assist.rewardRiskRatio.toFixed(2)}</b></span>
+        <Metric label="盈亏比" value={assist.rewardRiskRatio.toFixed(2)} tooltip="参考情景盈亏比，非收益承诺" />
       ) : null}
     </div>
   );
 }
 
-/** 纯展示：吸筹提醒一行；无数据不渲染。 */
+/** 吸筹提醒行 */
 function AccumLine({ accumulation }: { accumulation?: CapitalAccumulationAnalysis }) {
   const zone = accumulation?.activeZone ?? accumulation?.zones?.[accumulation.zones.length - 1] ?? null;
   const signal = accumulation?.earlySignal;
@@ -107,21 +169,21 @@ function AccumLine({ accumulation }: { accumulation?: CapitalAccumulationAnalysi
   const grade = accumGrade(zone?.grade ?? signal?.zonePreview?.grade);
   const signalText = signal?.message || signal?.signal || '';
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-microToken">
-      <span className="inline-flex shrink-0 items-center gap-0.5 text-fuchsia-400" data-tooltip="主力资金行为：由日线 OHLCV 推导的吸筹区间与早期信号">
-        <Activity className="h-2.5 w-2.5" /> 吸筹
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
+      <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-fuchsia-400" data-tooltip="主力资金行为：由日线 OHLCV 推导的吸筹区间与早期信号">
+        <Activity className="h-3 w-3" /> 吸筹
       </span>
-      {grade.text ? <span className={cn('shrink-0 rounded bg-fuchsia-500/10 px-1 font-semibold', grade.tone)}>{grade.text}</span> : null}
+      {grade.text ? <span className={cn('shrink-0 rounded bg-fuchsia-500/10 px-1.5 py-0.5 font-semibold', grade.tone)}>{grade.text}</span> : null}
       {zone ? (
         <>
-          <span className={cn('shrink-0', closed ? 'text-muted-text' : 'text-fuchsia-400')}>{closed ? '近段' : '活跃'}</span>
-          <span className="text-muted-text"><b className="font-mono text-foreground/85">{fmtPrice(zone.priceLow)}~{fmtPrice(zone.priceHigh)}</b></span>
-          {zone.durationDays > 0 ? <span className="text-muted-text">{zone.durationDays}天</span> : null}
+          <span className={cn('shrink-0 font-semibold', closed ? 'text-muted-text' : 'text-fuchsia-400')}>{closed ? '近段' : '活跃'}</span>
+          <Metric label="区间" value={`${fmtPrice(zone.priceLow)}~${fmtPrice(zone.priceHigh)}`} tone="text-foreground" />
+          {zone.durationDays > 0 ? <Metric label="持续" value={`${zone.durationDays}`} suffix="天" /> : null}
         </>
       ) : null}
       {signalText ? (
         <span className="min-w-0 text-muted-text" data-tooltip={signalText}>
-          信号 <b className="inline-block max-w-[10rem] truncate font-semibold text-fuchsia-400 align-bottom">{signalText}</b>
+          信号 <b className="inline-block max-w-[11rem] truncate font-semibold text-fuchsia-400 align-bottom">{signalText}</b>
         </span>
       ) : null}
     </div>
@@ -134,6 +196,7 @@ function CandidateCard({
   busy,
   assist,
   accumulation,
+  quote,
   onConfirm,
   onUndo,
   onIgnore,
@@ -142,6 +205,7 @@ function CandidateCard({
   busy: boolean;
   assist?: DecisionAssist;
   accumulation?: CapitalAccumulationAnalysis;
+  quote?: RealtimeQuote;
   onConfirm: (code: string, amount: number, quantity: number) => void;
   onUndo: (code: string) => void;
   onIgnore: (code: string) => void;
@@ -151,109 +215,185 @@ function CandidateCard({
   const confirmed = item.status === 'confirmed';
   const up = (item.expectedPct ?? item.lowToClosePct ?? 0) >= 0;
 
+  // 实时价到达预测低点 L → 买入信号（去重 + 首次触发时间 + 可停止闪烁）
+  const lowEntryState = useLowEntrySignal({
+    code: item.code,
+    tradeDate: item.tradeDate,
+    price: quote?.price,
+    predLow: item.predLow,
+  });
+  const lowEntry = lowEntryState.signal;
+  const cardStyle = lowEntry && lowEntryState.flashing ? {
+    borderColor: `hsl(var(--success)${lowEntry.hit ? '' : ' / 0.8'})`,
+    animation: `${lowEntry.hit ? 'monitorHlHitLow' : 'monitorHlNearLow'} ${lowEntry.hit ? '0.9s' : '1.8s'} ease-in-out infinite`,
+  } : lowEntry ? {
+    borderColor: `hsl(var(--success) / 0.55)`,
+  } : undefined;
+
+  // 入手价值决策：把零散信号融合成明确档位与结论
+  const decision = computeEntryDecision({
+    price: quote?.price,
+    predLow: item.predLow,
+    predClose: item.predClose,
+    predHigh: item.predHigh,
+    probUp: item.probUp,
+    expectedPct: item.expectedPct,
+    lowToCloseAdjPct: item.lowToCloseAdjPct,
+    lowToClosePct: item.lowToClosePct,
+    fillProb: item.fillProb,
+    compositeScore: item.compositeScore,
+    rewardRiskRatio: assist?.rewardRiskRatio,
+    recentAccuratePct: item.recentAccuratePct,
+    recentVerified: item.recentVerified,
+    accumulationGrade: accumulation?.activeZone?.grade ?? accumulation?.earlySignal?.zonePreview?.grade,
+    lowEntryHit: lowEntry?.hit ?? false,
+  });
+  const position = evaluatePricePosition(quote?.price, item.predLow, item.predClose, item.predHigh);
+
+  // 三价主视觉：高=红，低=绿，收=按预期方向着色
+  const hlc = [
+    { label: '高', value: item.predHigh, tone: 'text-danger' },
+    { label: '低', value: item.predLow, tone: 'text-success' },
+    { label: '收', value: item.predClose, tone: pctToneClass(item.expectedPct) },
+  ] as const;
+
   return (
     <div
+      style={cardStyle}
+      data-low-entry={lowEntry ? (lowEntry.hit ? 'hit' : 'near') : 'idle'}
       className={cn(
-        'relative rounded-lg border bg-card/60 px-3 py-2 pl-4 transition-colors',
-        confirmed ? 'border-emerald-500/40' : 'border-border/50 hover:border-primary/40',
+        'relative overflow-hidden rounded-lg border bg-card/70 pl-4 pr-3 py-2.5 transition-colors',
+        confirmed ? 'border-emerald-500/40' : 'border-border/60 hover:border-primary/40',
       )}
     >
-      <span
-        className={cn(
-          'absolute bottom-2 left-0 top-2 w-[3px] rounded-full',
-          confirmed ? 'bg-emerald-500' : 'bg-amber-400',
-        )}
-      />
+      <span className={cn('absolute inset-y-2 left-0 w-[3px] rounded-full', confirmed ? 'bg-emerald-500' : 'bg-amber-400')} />
 
-      {/* 第 1 行：名次 + 名称代码 + 档位 + 状态 */}
+      {/* ① 身份行：名次 / 名称 / 代码 / 档位 / 状态 */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-caption font-bold text-primary">#{item.rank}</span>
-        <span className="font-semibold text-foreground">{item.name}</span>
-        <span className="rounded bg-muted/20 px-1.5 py-0.5 font-mono text-caption text-muted-text">{item.code}</span>
+        <span className="text-label font-semibold text-foreground">{item.name}</span>
+        <span className="font-mono text-caption text-muted-text">{item.code}</span>
         {item.engineTier ? (
-          <span className="rounded border border-border/50 px-1.5 py-0.5 font-mono text-caption text-muted-text">
-            {TIER_LABEL[item.engineTier] ?? item.engineTier}
-          </span>
+          <span className="rounded border border-border/50 px-1.5 py-0.5 font-mono text-caption text-muted-text">{TIER_LABEL[item.engineTier] ?? item.engineTier}</span>
         ) : null}
         {item.accuracyLabel ? (
           <span className="rounded border border-border/50 px-1.5 py-0.5 font-mono text-caption text-muted-text" data-tooltip="近3期精度标签">{item.accuracyLabel}</span>
         ) : null}
         <span
-          className={cn(
-            'ml-auto flex items-center gap-1 rounded px-2 py-0.5 text-caption font-semibold',
-            confirmed ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-400/15 text-amber-400',
-          )}
+          className={cn('rounded border px-1.5 py-0.5 text-caption font-semibold', entryGradeTone[decision.grade])}
+          data-tooltip={`入手价值 ${decision.score} 分：${decision.headline}${decision.reasons.length ? ` · ${decision.reasons.join('、')}` : ''}`}
         >
+          {decision.label} {Math.round(decision.score)}
+        </span>
+        <span className={cn(
+          'ml-auto flex items-center gap-1 rounded px-2 py-0.5 text-caption font-semibold',
+          confirmed ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-400/15 text-amber-400',
+        )}>
           {confirmed ? <Check className="h-3 w-3" /> : <Clock3 className="h-3 w-3" />}
           {confirmed ? '已确认' : '待确认'}
         </span>
       </div>
 
-      {/* 第 2 行：预测 HLC 三价（主视觉）+ 预期涨幅 —— 选股核心 */}
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-microToken text-muted-text" data-tooltip="强度榜台账预测的高/低/收，与榜单同口径">预测 HLC</span>
-        {([
-          ['高', item.predHigh, 'text-danger'],
-          ['低', item.predLow, 'text-success'],
-          ['收', item.predClose, pctToneClass(item.expectedPct)],
-        ] as const).map(([label, value, tone]) => (
-          <span key={label} className="inline-flex items-baseline gap-1">
+      {/* ② 主视觉：预测 HLC 三价 + 预期涨幅 */}
+      <div className="mt-2 flex flex-wrap items-end gap-x-4 gap-y-2 rounded-md bg-background/40 px-3 py-2">
+        <span className="self-center text-caption font-medium text-muted-text" data-tooltip="强度榜台账预测的高/低/收，与榜单同口径">预测 HLC</span>
+        {hlc.map(({ label, value, tone }) => (
+          <span key={label} className="flex flex-col items-start leading-tight">
             <span className="text-caption text-muted-text">{label}</span>
-            <b className={cn('font-mono text-sm font-bold', value != null ? tone : 'text-muted-text')}>{fmtPrice(value)}</b>
+            <b className={cn('font-mono tabular-nums text-lgToken font-bold', value != null ? tone : 'text-muted-text')}>{fmtPrice(value)}</b>
           </span>
         ))}
-        <span
-          className={cn(
-            'ml-auto rounded px-1.5 py-0.5 font-mono text-caption font-bold',
-            up ? 'bg-danger/10 text-danger' : 'bg-success/10 text-success',
-          )}
-          data-tooltip="预期收盘相对锚定前收涨幅"
-        >
+        <span className="flex flex-col items-start leading-tight" data-tooltip={quote ? `实时行情 ${quote.marketPhase ?? ''} · ${quote.updatedAt}` : '实时行情尚未到达'}>
+          <span className="text-caption text-muted-text">现价</span>
+          <b className={cn('font-mono tabular-nums text-lgToken font-bold', quote?.price != null ? pctToneClass(quote.changePct) : 'text-muted-text')}>{fmtPrice(quote?.price)}</b>
+        </span>
+        <span className={cn(
+          'ml-auto self-center rounded-md px-2.5 py-1 font-mono tabular-nums text-baseToken font-bold',
+          up ? 'bg-danger/15 text-danger' : 'bg-success/15 text-success',
+        )} data-tooltip="预期收盘相对锚定前收涨幅">
           {up ? '+' : ''}{fmtNum(item.expectedPct ?? item.lowToClosePct)}%
         </span>
       </div>
 
-      {/* 第 3 行：入手信号（上涨概率 / 可捕获空间 / 成交概率 / 振幅） */}
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-border/40 pt-1.5 text-microToken">
-        <span className="text-muted-text">上涨概率 <b className={cn('font-mono font-semibold', (item.probUp ?? 0) >= 55 ? 'text-danger' : (item.probUp ?? 50) < 45 ? 'text-success' : 'text-foreground/85')}>{item.probUp != null ? `${fmtNum(item.probUp, 0)}%` : '--'}</b></span>
-        <span className="text-muted-text" data-tooltip="低→收调整后可捕获空间">可捕获 <b className="font-mono font-semibold text-foreground/85">{item.lowToCloseAdjPct != null ? `${fmtNum(item.lowToCloseAdjPct)}%` : item.lowToClosePct != null ? `${fmtNum(item.lowToClosePct)}%` : '--'}</b></span>
-        <span className="text-muted-text" data-tooltip="预测低点挂单的成交概率">挂单成交 <b className="font-mono font-semibold text-foreground/85">{item.fillProb != null ? `${fmtNum(item.fillProb * 100, 0)}%` : '--'}</b></span>
-        <span className="text-muted-text" data-tooltip="预测振幅">振幅 <b className="font-mono font-semibold text-foreground/85">{item.amplitudePct != null ? `${fmtNum(item.amplitudePct)}%` : '--'}</b></span>
-        <span className="ml-auto text-muted-text">强度 <b className="font-mono font-semibold text-primary">{fmtNum(item.compositeScore, 1)}</b></span>
+      {/* 到达 L 临界点：买入信号条（首次触发时间 + 停闪；仅触发时渲染） */}
+      {lowEntry ? (
+        <div
+          className={cn(
+            'mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border px-2.5 py-1 text-caption font-semibold',
+            lowEntry.hit ? 'border-success/60 bg-success/15 text-success' : 'border-success/30 bg-success/5 text-success',
+          )}
+          data-tooltip="实时价到达预测低点 L：触及或接近仅为数据信号，不构成买入指令；确认仅作标记不下单"
+        >
+          <span className={cn('inline-block h-1.5 w-1.5 rounded-full bg-success', lowEntryState.flashing && 'animate-pulse')} />
+          <span>{lowEntry.hit ? '可买入 · 已触及 L' : '留意买入 · 接近 L'} {fmtPrice(lowEntry.target)}</span>
+          {lowEntryState.firstHitAt != null ? (
+            <span className="font-mono text-muted-text">首次 {new Date(lowEntryState.firstHitAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
+          ) : null}
+          {quote?.price != null ? (
+            <span className="font-mono tabular-nums">现价 {fmtPrice(quote.price)}{quote.changePct != null ? ` ${fmtPct(quote.changePct)}` : ''}</span>
+          ) : null}
+          {lowEntryState.flashing ? (
+            <button type="button" onClick={lowEntryState.acknowledge}
+              className="ml-auto rounded border border-border/50 px-1.5 py-0.5 text-caption text-muted-text transition-colors hover:text-foreground">
+              知道了
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 入手结论 + 现价区间位置：决策引擎输出 */}
+      <div className="mt-1.5 flex flex-col gap-1 border-t border-border/40 pt-1.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption">
+          <span className="font-semibold text-foreground/85">{decision.headline}</span>
+          {decision.reasons.length ? (
+            <span className="text-muted-text" data-tooltip="按贡献排序的主要支撑因素">· {decision.reasons.join(' · ')}</span>
+          ) : null}
+          {decision.risks.length ? (
+            <span className="text-amber-400" data-tooltip="需要留意的风险点">⚠ {decision.risks.join(' · ')}</span>
+          ) : null}
+        </div>
+        <PricePositionBar position={position} />
       </div>
 
-      {/* 第 4 行：T+2 决策辅助 */}
-      <div className="mt-1"><T2Line assist={assist} /></div>
+      {/* ③ 入手信号 + 强度 */}
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/40 pt-1.5 text-caption">
+        <Metric label="上涨概率" value={item.probUp != null ? `${fmtNum(item.probUp, 0)}%` : '--'} tone={(item.probUp ?? 0) >= 55 ? 'text-danger' : (item.probUp ?? 50) < 45 ? 'text-success' : 'text-foreground'} />
+        <Metric label="可捕获" value={item.lowToCloseAdjPct != null ? `${fmtNum(item.lowToCloseAdjPct)}%` : item.lowToClosePct != null ? `${fmtNum(item.lowToClosePct)}%` : '--'} tooltip="低→收调整后可捕获空间" />
+        <Metric label="挂单成交" value={item.fillProb != null ? `${fmtNum(item.fillProb * 100, 0)}%` : '--'} tooltip="预测低点挂单的成交概率" />
+        <Metric label="振幅" value={item.amplitudePct != null ? `${fmtNum(item.amplitudePct)}%` : '--'} />
+        <span className="ml-auto text-caption text-muted-text">强度 <b className="font-mono tabular-nums text-smToken font-bold text-primary">{fmtNum(item.compositeScore, 1)}</b></span>
+      </div>
 
-      {/* 第 5 行：吸筹提醒 */}
-      <div className="mt-1"><AccumLine accumulation={accumulation} /></div>
+      {/* ④ T+2 + 吸筹：合并为一个信息带，数据密集但不挤 */}
+      {(assist?.available || accumulation) ? (
+        <div className="mt-1.5 flex flex-col gap-1 border-t border-border/40 pt-1.5">
+          {assist?.available ? <T2Line assist={assist} /> : null}
+          {accumulation ? <AccumLine accumulation={accumulation} /> : null}
+        </div>
+      ) : null}
 
-      {/* 第 6 行：确认输入 或 已确认明细 */}
+      {/* ⑤ 操作区 */}
       {confirmed ? (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/40 pt-1.5 text-caption">
-          <span className="text-muted-text">投入 <b className="font-mono text-emerald-400">{money(item.amount)}</b></span>
-          <span className="text-muted-text">数量 <b className="font-mono text-emerald-400">{item.quantity} 股</b></span>
-          <span className="text-muted-text">均价 <b className="font-mono text-foreground">{item.amount && item.quantity ? fmtNum(item.amount / item.quantity, 3) : '--'}</b></span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onUndo(item.code)}
-            className="ml-auto flex items-center gap-1 rounded border border-border/50 px-2 py-0.5 text-muted-text transition-colors hover:text-foreground disabled:opacity-50"
-          >
+          <Metric label="投入" value={money(item.amount)} tone="text-emerald-400" />
+          <Metric label="数量" value={`${item.quantity ?? '--'}`} suffix="股" tone="text-emerald-400" />
+          <Metric label="均价" value={item.amount && item.quantity ? fmtNum(item.amount / item.quantity, 3) : '--'} />
+          <button type="button" disabled={busy} onClick={() => onUndo(item.code)}
+            className="ml-auto flex items-center gap-1 rounded border border-border/50 px-2 py-0.5 text-muted-text transition-colors hover:text-foreground disabled:opacity-50">
             <RotateCcw className="h-3 w-3" /> 撤销
           </button>
         </div>
       ) : (
         <div className="mt-1.5 flex flex-wrap items-end gap-2 border-t border-border/40 pt-1.5">
-          <label className="flex flex-col gap-1">
+          <label className="flex flex-col gap-0.5">
             <span className="text-caption text-muted-text">计划金额（元）</span>
             <input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="输入金额"
-              className="w-24 rounded border border-border/60 bg-background/50 px-2 py-1 font-mono text-caption text-foreground outline-none focus:border-primary" />
+              className="w-24 rounded border border-border/60 bg-background/60 px-2 py-1 font-mono tabular-nums text-caption text-foreground outline-none focus:border-primary" />
           </label>
-          <label className="flex flex-col gap-1">
+          <label className="flex flex-col gap-0.5">
             <span className="text-caption text-muted-text">计划股数</span>
             <input type="number" min="0" step="100" value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="100 的倍数"
-              className="w-24 rounded border border-border/60 bg-background/50 px-2 py-1 font-mono text-caption text-foreground outline-none focus:border-primary" />
+              className="w-24 rounded border border-border/60 bg-background/60 px-2 py-1 font-mono tabular-nums text-caption text-foreground outline-none focus:border-primary" />
           </label>
           <button type="button" disabled={busy}
             onClick={() => {
@@ -296,10 +436,11 @@ export function TempHoldingsPanel() {
   );
 
   const items = data?.items ?? [];
-  // 稳定 codes 引用：两个低频 hook 内部再做去重+排序生成稳定 SWR key，空列表零请求。
   const codes = useMemo(() => Array.from(new Set(items.map((i) => i.code).filter(Boolean))), [items]);
   const t2 = useTempHoldingsT2(codes);
   const accumulation = useMonitorAccumulation(codes);
+  // 实时行情：WS 推送 + HTTP 兜底；仅在「今日候选」页订阅，切走即退订省连接
+  const realtime = useRealtimeQuotesBatch(codes, { enabled: tab === 'today' });
 
   const pending = useMemo(() => items.filter((i) => i.status === 'pending'), [items]);
   const confirmedCount = items.filter((i) => i.status === 'confirmed').length;
@@ -331,7 +472,7 @@ export function TempHoldingsPanel() {
         <span className="text-sm font-bold text-foreground">每日强度前5 · 临时持仓</span>
         <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-caption text-primary">{items.length} 只</span>
         <div className="ml-auto flex items-center gap-3 text-caption text-muted-text">
-          <span>交易日 <b className="font-mono text-foreground">{data?.tradeDate ?? '--'}</b></span>
+          <span>交易日 <b className="font-mono tabular-nums text-foreground">{data?.tradeDate ?? '--'}</b></span>
           <button type="button" onClick={() => void mutate()} disabled={isValidating} data-tooltip="刷新（后端自动处理跨日失效与重新生成）"
             className="rounded border border-border/50 px-1.5 py-0.5 transition-colors hover:text-foreground disabled:opacity-50">
             {isValidating ? '刷新中…' : '刷新'}
@@ -368,7 +509,7 @@ export function TempHoldingsPanel() {
           ) : (
             <>
               <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-text">
-                <span>强度榜目标日 <b className="font-mono text-foreground">{items[0]?.targetDate || '--'}</b></span>
+                <span>强度榜目标日 <b className="font-mono tabular-nums text-foreground">{items[0]?.targetDate || '--'}</b></span>
                 <span>·</span>
                 <span>来源：高精度综合强度前5（全量百分位均值）</span>
                 <span className="ml-auto text-amber-400">未确认的次日自动失效并重生成</span>
@@ -381,6 +522,7 @@ export function TempHoldingsPanel() {
                     busy={busyCode === item.code}
                     assist={t2.byCode.get(item.code)}
                     accumulation={accumulation.byCode.get(item.code)}
+                    quote={realtime.quotes.get(item.code)}
                     onConfirm={onConfirm}
                     onUndo={onUndo}
                     onIgnore={onIgnore}
@@ -403,11 +545,11 @@ export function TempHoldingsPanel() {
                     className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border/50 bg-card/50 px-3 py-1.5 text-caption">
                     <span className="font-semibold text-foreground">{item.name}</span>
                     <span className="font-mono text-muted-text">{item.code}</span>
-                    <span className="font-mono text-muted-text">{item.tradeDate}</span>
+                    <span className="font-mono tabular-nums text-muted-text">{item.tradeDate}</span>
                     {tab === 'confirmed' ? (
                       <>
-                        <span className="text-muted-text">投入 <b className="font-mono text-emerald-400">{money(item.amount)}</b></span>
-                        <span className="text-muted-text">数量 <b className="font-mono text-emerald-400">{item.quantity} 股</b></span>
+                        <span className="text-muted-text">投入 <b className="font-mono tabular-nums text-emerald-400">{money(item.amount)}</b></span>
+                        <span className="text-muted-text">数量 <b className="font-mono tabular-nums text-emerald-400">{item.quantity} 股</b></span>
                       </>
                     ) : (
                       <span className="text-muted-text">{item.note || '已失效'}</span>
@@ -423,7 +565,8 @@ export function TempHoldingsPanel() {
       {/* 脚注 */}
       <div className="border-t border-border/40 px-3 py-2 text-caption leading-relaxed text-muted-text">
         HLC 为强度榜台账预测值；T+2 为两段迭代情景区间、吸筹为日线资金行为推导，均非收益承诺；
-        「可关注/中性」仅为数据支撑结论，不构成买入指令。确认仅作标记，不接入下单与资金账户。数据仅供参考，不构成投资建议。
+        「可关注/中性」仅为数据支撑结论，不构成买入指令。卡片闪烁仅表示实时价触及/接近预测低点 L（容差 0.3%）的数据信号，非买入指令；
+        非交易时段现价为最近行情快照。确认仅作标记，不接入下单与资金账户。数据仅供参考，不构成投资建议。
       </div>
     </section>
   );
