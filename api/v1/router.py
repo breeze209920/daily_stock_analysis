@@ -22,6 +22,7 @@ from api.v1.endpoints import (
     auth,
     backtest_experiments,
     call_auction,
+    candidate_pool,
     capital_accumulation,
     dashboard,
     decision_signals,
@@ -71,6 +72,7 @@ from api.v1.endpoints import (
     system_config,
     system_tree,
     system_version,
+    temp_holdings,
     tracked_prediction,
     trading_monitor,
     trend_eval,
@@ -381,6 +383,18 @@ router.include_router(
 router.include_router(
     kline.router,
     tags=["KLine", "Realtime"],
+)
+
+router.include_router(
+    temp_holdings.router,
+    prefix="/temp-holdings",
+    tags=["Temp Holdings"],
+)
+
+router.include_router(
+    candidate_pool.router,
+    prefix="/candidate-pool",
+    tags=["Candidate Pool"],
 )
 
 router.include_router(

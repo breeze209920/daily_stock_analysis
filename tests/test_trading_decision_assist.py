@@ -124,3 +124,52 @@ def test_verify_assist_reports_honestly():
 def test_verify_assist_handles_missing():
     assert tda.verify_assist(None, {})["available"] is False
     assert tda.verify_assist({"available": False}, {})["available"] is False
+
+
+# ---- 2026-12-15 全流程审计修复回归（P03/P04/P05/P09） ----
+
+def test_unavailable_payload_matches_available_shape():
+    """P05：降级回执必须与成功回执同字段形状，前端全必填契约不能在降级路径拿到缺字段。"""
+    full = tda.build_decision_assist(_bars(), "600519", "short")
+    empty = tda.build_decision_assist([], "600519", "short")
+    assert empty["available"] is False
+    assert set(full.keys()).issubset(set(empty.keys())), "降级回执缺少成功回执的字段"
+    assert set(empty["target"].keys()) == set(full["target"].keys())
+    assert empty["target"]["open"] is None and empty["target"]["date_hint"] is None
+    assert empty["t1"] is None and empty["holding"] is None and empty["confidence"] is None
+    assert empty["feasibility"] == "insufficient" and empty["actionable"] is False
+    assert empty["abstain"] is True and empty["reason"]
+
+
+def test_extreme_latest_price_falls_back_to_anchor():
+    """P03：传入 1e12 这类脏最新价不得产出 upside/downside=-100% 的失真空间。"""
+    normal = tda.build_decision_assist(_bars(), "600519", "short")
+    extreme = tda.build_decision_assist(_bars(), "600519", "short", latest_price=1e12)
+    assert extreme["available"] is True
+    assert extreme["base_price"] == normal["base_price"], "极端价应回落到锚定前收"
+    assert extreme["upside_pct"] is not None and extreme["upside_pct"] > -100
+    assert extreme["downside_pct"] is not None and extreme["downside_pct"] > -100
+    assert extreme["upside_pct"] == normal["upside_pct"]
+    assert any("最新价" in r for r in extreme["reasons"]), "降级理由必须如实记录"
+
+
+def test_dirty_ohlc_rows_are_dropped():
+    """P04：high<low 的错位 K 线整行丢弃，不能污染预测区间。"""
+    bars = _bars(30)
+    bars[-1]["high"], bars[-1]["low"] = 1.0, 99.0  # 末根脏数据
+    result = tda.build_decision_assist(bars, "600519", "short")
+    assert result["available"] is True
+    target = result["target"]
+    assert target["high"] >= target["low"], "脏行不得导致区间倒挂"
+    assert all(v is None or v > 0 for v in (target["open"], target["high"], target["low"], target["close"]))
+
+
+def test_date_hint_is_target_not_first_bar():
+    """P09：date_hint 必须是目标日（末根顺延），不是历史首根 K 线日期。"""
+    bars = _bars(30)  # 2026-11-01 ~ 2026-11-30
+    for mode in ("short", "long"):
+        result = tda.build_decision_assist(bars, "600519", mode)
+        hint = result["target"]["date_hint"]
+        assert hint is not None
+        assert hint > bars[-1]["date"], f"{mode}: 目标日必须晚于末根 K 线日期"
+        assert hint != bars[0]["date"], f"{mode}: 不得再取历史首根日期"

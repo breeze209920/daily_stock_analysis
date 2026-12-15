@@ -388,12 +388,15 @@ def test_litellm_openai_prompt_cache_key_is_not_passed_through_without_verified_
         """
     )
 
+    # P01：litellm 冷导入在慢速/冷缓存环境实测可达 ~17s（子进程内还要起本地 HTTP
+    # server 并等请求回环），旧的 15s 上限会稳定 TimeoutExpired，属测试基建误报。
+    # 这里放宽到 90s：既能容纳冷导入，又远小于 CI 单测整体超时，不会掩盖真正的挂死。
     completed = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
         env=sanitized_env,
         text=True,
-        timeout=15,
+        timeout=90,
     )
     if completed.returncode == 77:
         if "LOCAL_SOCKET_UNAVAILABLE" in completed.stdout + completed.stderr:

@@ -193,7 +193,14 @@ async function readHudGeometry(page: Page) {
   return { canvasBox, workbenchBox, hubBox, rotation };
 }
 
-/** 断言「盯盘工作台」胶囊位于画布底部右侧、与中枢胶囊同基线、不重叠、不旋转。 */
+/**
+ * 断言 HUD 布局：工作台胶囊与推理中枢胶囊同处画布**顶部状态条**（scene-status-hud，
+ * `absolute right-3 top-2`），二者垂直居中对齐、横向相邻不重叠、不旋转、不越界。
+ *
+ * 2026-12-15 契约同步：旧版把工作台胶囊做在画布底部、按「底边对齐 + 下半区」断言；
+ * 现设计已改为顶部单条状态条（起播/17s 后锚点恒定），断言须跟随实现，否则只是陈旧
+ * 断言导致的假失败——见问题清单 P02。
+ */
 async function assertHudLayout(page: Page, scene: string) {
   const { canvasBox, workbenchBox, hubBox, rotation } = await readHudGeometry(page);
 
@@ -213,17 +220,19 @@ async function assertHudLayout(page: Page, scene: string) {
   expect(bench.y + bench.height, `[${scene}] 工作台胶囊下溢出画布`)
     .toBeLessThanOrEqual(canvas.y + canvas.height + 1);
 
-  const bottomDelta = Math.abs((bench.y + bench.height) - (hub.y + hub.height));
-  expect(bottomDelta, `[${scene}] 工作台与中枢胶囊底边未对齐（差 ${bottomDelta}px）`)
+  // 顶部状态条用 items-center：两胶囊按垂直中心对齐（字号不同，底边不再强制相等）。
+  const centerDelta = Math.abs((bench.y + bench.height / 2) - (hub.y + hub.height / 2));
+  expect(centerDelta, `[${scene}] 工作台与中枢胶囊垂直中心未对齐（差 ${centerDelta}px）`)
     .toBeLessThanOrEqual(6);
 
+  // 工作台在左、中枢在右，横向相邻不重叠（HUD 自左向右排列，中间仅一条分隔线）。
   expect(bench.x + bench.width, `[${scene}] 工作台胶囊与中枢胶囊重叠`)
     .toBeLessThanOrEqual(hub.x + 1);
 
   expect(bench.x + bench.width / 2, `[${scene}] 工作台胶囊不在画布右半区`)
     .toBeGreaterThan(canvas.x + canvas.width * 0.5);
-  expect(bench.y + bench.height / 2, `[${scene}] 工作台胶囊不在画布下半区`)
-    .toBeGreaterThan(canvas.y + canvas.height * 0.5);
+  expect(bench.y + bench.height / 2, `[${scene}] 工作台胶囊不在画布上半区`)
+    .toBeLessThan(canvas.y + canvas.height * 0.5);
 
   expect(rotation.rotated, `[${scene}] 工作台胶囊被旋转：${rotation.node}`).toBe(false);
 }

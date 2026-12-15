@@ -11,7 +11,8 @@
  * - <640px：行内摘要按 `hidden sm:inline-flex` 整块隐藏；
  * - >=640px：摘要出现，且四档计数不把榜单行撑成两行；
  * - 面板与每一行均无横向溢出；
- * - 320px 起的窄屏：口径 / 档位按钮组内部不被拆行，组不越出面板，控制区不超过 3 行；
+ * - 320px 起的窄屏：口径下拉的触发按钮内部不被拆行，触发器不越出面板，控制区不超过 3 行；
+ *   （档位筛选组已在 2026-12-13 口径去重中移除，不再断言其存在）
  * - 1023px → 1024px：单列切换为左右双列；
  * - 悬停摘要可看到「收盘 MAPE / ≤1% / 区间覆盖」明细；
  * - 全档位截图落到 Playwright 的 testInfo.outputPath（默认 test-results/ 下）。
@@ -189,10 +190,9 @@ type PanelMetrics = {
   visibleChips: number;
   rowHeights: number[];
   stackedGap: number;
-  /** 口径开关组内部是否被拆成多行（按钮 top 值数量 > 1 视为组内换行） */
+  /** 口径下拉「触发按钮」内部是否被拆成多行（子元素 top 值数量 > 1 视为换行）。
+   *  当前口径已收敛为单个 details 下拉，旧断言按一组 button 计数，契约已过时。 */
   modeGroupLines: number;
-  /** 档位筛选组内部是否被拆成多行 */
-  tierGroupLines: number;
   /** 口径组是否越出面板左右边界（负值表示超出） */
   modeGroupInsidePx: number;
   /** 控制区整体占了几行（按组/开关的 top 值统计） */
@@ -214,15 +214,20 @@ async function readPanelMetrics(page: Page): Promise<PanelMetrics> {
     );
     const rowHeights = rows.map((row) => Math.round(row.getBoundingClientRect().height));
 
-    /** 组内按钮按 top 分行的数量：1 = 未换行，2+ = 组被拆开（边框会断开） */
-    const groupLines = (testId: string) => {
-      const group = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
-      if (!group) return 0;
-      const tops = new Set(
-        Array.from(group.querySelectorAll<HTMLElement>('button'))
-          .map((btn) => Math.round(btn.getBoundingClientRect().top)),
-      );
-      return tops.size;
+    /** 触发器占几行：用「实际高度 ÷ 单行行高」判断，不按子元素 top 计数。
+     *  summary 里是 <span>文本 + <svg>箭头，items-center 下两者顶部本就差几像素，
+     *  按 top 去重会把单行误判成两行（实测所有宽度都恒为 2，属度量伪像）。
+     *  当前口径收敛为 details + summary 下拉，下拉项默认隐藏垂直排列，也不按
+     *  「组里几个 button」判定换行。 */
+    const triggerLines = (summaryTestId: string) => {
+      const summary = document.querySelector<HTMLElement>(`[data-testid="${summaryTestId}"]`);
+      if (!summary) return 0;
+      const rect = summary.getBoundingClientRect();
+      const span = summary.querySelector<HTMLElement>('span');
+      const lineHeight = span ? span.getBoundingClientRect().height : rect.height;
+      if (lineHeight <= 0) return 1;
+      // 允许 1.6 倍容差：边框/padding 让高度略大于纯文本行高，真换行会接近 2 倍。
+      return Math.max(1, Math.round(rect.height / (lineHeight * 1.6)));
     };
     const mode = document.querySelector<HTMLElement>('[data-testid="four-price-gain-mode"]');
     const panelRect = panel?.getBoundingClientRect();
@@ -248,8 +253,7 @@ async function readPanelMetrics(page: Page): Promise<PanelMetrics> {
       stackedGap: gainers && losers
         ? Math.round(losers.getBoundingClientRect().top - gainers.getBoundingClientRect().top)
         : 0,
-      modeGroupLines: groupLines('four-price-gain-mode'),
-      tierGroupLines: groupLines('four-price-tier-filter'),
+      modeGroupLines: triggerLines('four-price-basis-menu'),
       modeGroupInsidePx: inside,
       controlLines,
     };
@@ -276,8 +280,7 @@ test.describe('四价强弱榜 · 最近3期摘要响应式', () => {
       // 换行诊断需要实测数字，直接落在运行日志里，便于回看每个宽度的断点
       console.log(
         `[four-price ${width}px] mode=${metrics.modeGroupLines} row(s) ` +
-          `tier=${metrics.tierGroupLines} row(s) controls=${metrics.controlLines} row(s) ` +
-          `inside=${metrics.modeGroupInsidePx}px`,
+          `controls=${metrics.controlLines} row(s) inside=${metrics.modeGroupInsidePx}px`,
       );
 
       const shot = await page.screenshot({ path: testInfo.outputPath(`four-price-${width}.png`) });
@@ -316,15 +319,11 @@ test.describe('四价强弱榜 · 最近3期摘要响应式', () => {
       expect(metrics.panelOverflow, `${width}px 面板出现横向溢出`).toBe(false);
       expect(metrics.rowOverflowCount, `${width}px 有 ${metrics.rowOverflowCount} 行横向溢出`).toBe(0);
 
-      // 口径 / 档位按钮组是带圆角边框的独立控件：组内一旦被 flex-wrap 拆成两行，
-      // 边框会在中间断开，视觉上像两个互不相干的按钮，所以必须整组保持单行。
+      // 口径收敛为单个 details 下拉：摘要触发器（文本 + 箭头）必须保持同一行，
+      // 否则带圆角边框的控件会在中间断开。档位筛选组已在口径去重中移除，不再断言。
       expect(
         metrics.modeGroupLines,
-        `${width}px 口径按钮组被拆成 ${metrics.modeGroupLines} 行`,
-      ).toBe(1);
-      expect(
-        metrics.tierGroupLines,
-        `${width}px 档位按钮组被拆成 ${metrics.tierGroupLines} 行`,
+        `${width}px 口径下拉触发器被拆成 ${metrics.modeGroupLines} 行`,
       ).toBe(1);
       // 窄屏下按钮变宽时最先在面板边界溢出，这里连同行内溢出一起兜住
       expect(

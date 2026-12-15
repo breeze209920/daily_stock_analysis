@@ -28,6 +28,8 @@ import {
   type HoldingDecision,
 } from '../../utils/holdingDecision';
 import { HoldingsSummaryBar } from '../holdings/HoldingsSummaryBar';
+import { TempHoldingsPanel } from '../holdings/TempHoldingsPanel';
+import { CandidateScorePanel } from '../holdings/CandidateScorePanel';
 import { FourPriceRankHelpButton } from './FourPriceRankHelpButton';
 import { HoldingBadge } from '../holdings/HoldingBadge';
 import { PositionQuickActions } from '../holdings/PositionQuickActions';
@@ -1105,6 +1107,12 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         decisions={holdingDecisions}
         ohlcByCode={holdingOhlc.byCode}
       />
+
+      {/* 数据层：多维强弱评分与动态标的池（阶段一） */}
+      <CandidateScorePanel />
+
+      {/* 每日强度前5临时持仓：待用户确认金额/数量，未确认次日失效重生成 */}
+      <TempHoldingsPanel />
 
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-caption text-muted-text">
         <Tooltip content={uiText('auto.components.656')}>

@@ -117,6 +117,10 @@ describe('DecisionAssistPanel', () => {
     expect(badge.textContent).toContain('数据不足');
     expect(badge.textContent).not.toContain('买入');
     expect(screen.getByTestId('decision-assist-probability').textContent).toContain('观望');
+    // P11：数据不足以支持决策时，不得展示「参考空间 / 盈亏比」这类可被误读为可操作的结论
+    const panel = screen.getByTestId('decision-assist-panel');
+    expect(panel.textContent).not.toContain('参考空间');
+    expect(panel.textContent).not.toContain('盈亏比');
   });
 
   it('后端不可用时给出降级文案而不是编造建议', async () => {

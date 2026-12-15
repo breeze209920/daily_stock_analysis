@@ -967,13 +967,24 @@ class HotNewsCollector(BaseCollector):
         fail_count = 0
         total_news = 0
 
+        # P15：0 条不能被当成「成功」。上游永久关停（如 Kaopu blob 409
+        # PublicAccessNotPermitted）或临时 502（Wallstreetcn）时，旧口径把返回 [] 的来源
+        # 计入 success，只留一行 warning，采集汇总永远「全绿」，覆盖度退化不可见。
+        # 现将 0 条来源单列为 empty，并从 success 中剔除，让降级在汇总/返回值里可见。
+        empty_sources: list[str] = []
         for source, result in zip(sources, results, strict=False):
             if isinstance(result, Exception):
                 self.logger.error(f"[{source.name}] Fetch failed: {result}")
                 fail_count += 1
             elif isinstance(result, dict):
-                success_count += 1
-                total_news += result.get("count", 0)
+                count = int(result.get("count", 0) or 0)
+                if count <= 0:
+                    empty_sources.append(source.name)
+                    self.logger.warning(
+                        f"[{source.name}] 本轮 0 条（上游不可用或永久关停），不计入成功")
+                else:
+                    success_count += 1
+                total_news += count
 
         # 关闭所有 HTTP 客户端
         for source in sources:
@@ -981,12 +992,15 @@ class HotNewsCollector(BaseCollector):
 
         self.logger.info(
             f"Hot news collection done: success={success_count}, "
-            f"fail={fail_count}, total_news={total_news}"
+            f"fail={fail_count}, empty={len(empty_sources)} "
+            f"[{', '.join(empty_sources)}], total_news={total_news}"
         )
 
         return {
             "success_count": success_count,
             "fail_count": fail_count,
+            "empty_count": len(empty_sources),
+            "empty_sources": empty_sources,
             "total_news": total_news,
         }
 

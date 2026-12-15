@@ -24,9 +24,16 @@
 from __future__ import annotations
 
 import math
+from datetime import date as _date
+from datetime import timedelta as _timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 SCHEMA_VERSION = 1
+
+# 最新价相对「锚定前收」的合理偏离上限：A 股单日涨跌停多为 10%（创业板/科创板 20%，
+# ST 5%），留一档缓冲后仍远超任一单日可想象波动。超出即视为脏输入（如误传 1e12、
+# 复权价错位），回落到锚定前收计算空间，避免产出 upside=-100% 这类失真值（P03）。
+MAX_LATEST_PRICE_DRIFT = 0.35
 
 # 可行性判定阈值：只有在方向 actionable 且预期盈亏比达到门槛时，才给出「可关注」。
 # 门槛刻意偏高——宁可少给结论，也不给无数据支撑的买入倾向。
@@ -76,6 +83,12 @@ def _normalize_bars(bars: Optional[Sequence[Any]]) -> List[Dict[str, Any]]:
         o, h, low, c = (field(bar, k) for k in ("open", "high", "low", "close"))
         if None in (o, h, low, c) or (c or 0) <= 0:
             continue
+        # 脏 OHLC 守卫（P04）：high 必须是四价最高、low 必须是四价最低。字段错位
+        # （如 high<low、high<open/close、low>open/close）时整行丢弃，绝不喂给预测核心，
+        # 否则会算出负区间/负空间等失真结果却被标记 available=True。
+        assert o is not None and h is not None and low is not None and c is not None
+        if h < low or h < o or h < c or low > o or low > c:
+            continue
         date_val = bar.get("date") or bar.get("trade_date") if isinstance(bar, Mapping) else getattr(bar, "date", None)
         out.append({
             "date": str(date_val or "")[:10],
@@ -90,6 +103,67 @@ def _first_trade_date(bars: Sequence[Mapping[str, Any]]) -> Optional[str]:
         if bar.get("date"):
             return str(bar["date"])[:10]
     return None
+
+
+def _target_date_hint(last_date: Optional[str], days: int) -> Optional[str]:
+    """按最后一根 K 线日期顺延 N 个交易日的**估算**目标日（跳过周末，不含节假日）。
+
+    P09：旧实现把 ``date_hint`` 取成历史首根 K 线日期，语义完全错误。这里给出的是
+    预测目标日的近似值——只按周一至周五顺延，不含法定节假日调休，故字段名保持 hint，
+    前端只能当作「大致落在哪天」的参考，不能当作精确交易日。
+    """
+    if not last_date:
+        return None
+    try:
+        current = _date.fromisoformat(str(last_date)[:10])
+    except (ValueError, TypeError):
+        return None
+    added = 0
+    while added < max(0, int(days)):
+        current += _timedelta(days=1)
+        if current.weekday() < 5:  # 周一=0 ... 周五=4
+            added += 1
+    return current.isoformat()
+
+
+def _unavailable_assist(code: str, mode: str, reason: str) -> Dict[str, Any]:
+    """数据不足时的完整回执（P05）。
+
+    与 ``available=True`` 分支保持同一字段形状与类型，仅把数值位置填 None、布尔/枚举
+    填中性降级值，避免前端 ``DecisionAssist`` 全必填契约在降级路径下拿到缺字段的对象
+    （toCamelCase 后访问 target/t1/confidence 等会得到 undefined）。
+    """
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "available": False,
+        "code": code,
+        "mode": mode,
+        "horizon_days": 2 if mode == "short" else LONG_DEFAULT_HORIZON,
+        "as_of": None,
+        "base_price": None,
+        "target": {
+            "open": None, "high": None, "low": None, "close": None,
+            "change_pct": None, "date_hint": None,
+        },
+        "t1": None,
+        "holding": None,
+        "up_probability": 0.5,
+        "direction_label": "观望",
+        "actionable": False,
+        "abstain": True,
+        "upside_pct": None,
+        "downside_pct": None,
+        "close_change_pct": None,
+        "reward_risk_ratio": None,
+        "feasibility": "insufficient",
+        "feasibility_cn": "数据不足以支持明确决策",
+        "reasons": [reason] if reason else [],
+        "confidence": None,
+        "method": None,
+        "factors": None,
+        "disclaimer": DISCLAIMER,
+        "reason": reason,
+    }
 
 
 def _forecast(bars: List[Dict[str, Any]], code: str, target: str) -> Dict[str, Any]:
@@ -199,38 +273,22 @@ def build_decision_assist(
         数据不足时 ``available=False``，不抛错。
     """
     normalized = _normalize_bars(bars)
+    requested_mode = str(mode or "short").strip().lower()
+    if requested_mode not in ("short", "long"):
+        requested_mode = "short"
     if len(normalized) < 2:
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "available": False,
-            "code": code,
-            "mode": mode,
-            "reason": "日线不足 2 根，无法生成决策辅助",
-        }
+        return _unavailable_assist(code, requested_mode, "有效日线不足 2 根，无法生成决策辅助")
 
-    mode = str(mode or "short").strip().lower()
-    if mode not in ("short", "long"):
-        mode = "short"
+    mode = requested_mode
     horizon = int(max(LONG_MIN_HORIZON, min(LONG_MAX_HORIZON, horizon)))
 
     try:
         forecast = _build_short(normalized, code) if mode == "short" else _build_long(normalized, code, horizon)
     except Exception as exc:  # noqa: BLE001 - 预测核心异常时降级，不伪造
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "available": False,
-            "code": code,
-            "mode": mode,
-            "reason": f"预测核心不可用: {type(exc).__name__}: {str(exc)[:120]}",
-        }
+        return _unavailable_assist(
+            code, mode, f"预测核心不可用: {type(exc).__name__}: {str(exc)[:120]}")
     if not forecast.get("available"):
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "available": False,
-            "code": code,
-            "mode": mode,
-            "reason": forecast.get("reason", "预测不可用"),
-        }
+        return _unavailable_assist(code, mode, forecast.get("reason") or "预测不可用")
 
     direction = forecast.get("direction") or {}
     # 概率：直接复用经标定的方向信号，禁止二次放大。
@@ -240,9 +298,21 @@ def build_decision_assist(
     abstain = bool(direction.get("abstain"))
     actionable = bool(direction.get("actionable"))
 
-    base_price = _num(latest_price)
-    if base_price is None or base_price <= 0:
-        base_price = _num((forecast.get("inputs") or {}).get("prev_close")) or normalized[-1]["close"]
+    # 空间基准：优先用前收（与预测锚点同源），其次最新收盘，最后才用调用方传的最新价。
+    # 传入的最新价必须落在锚定前收的合理波动带内，否则视为脏输入（P03）：
+    # 复权错位 / 单位错误 / 误传 1e12 时不再产出 upside=downside=-100% 的失真结果。
+    anchor_price = _num((forecast.get("inputs") or {}).get("prev_close")) or normalized[-1]["close"]
+    requested_price = _num(latest_price)
+    price_note = ""
+    base_price = anchor_price
+    if requested_price is not None and requested_price > 0:
+        if abs(requested_price / anchor_price - 1.0) <= MAX_LATEST_PRICE_DRIFT:
+            base_price = requested_price
+        else:
+            price_note = (
+                f"传入最新价 {requested_price:.2f} 偏离锚定前收 {anchor_price:.2f} 超过 "
+                f"{MAX_LATEST_PRICE_DRIFT:.0%}，已回落到前收作为空间基准"
+            )
 
     # 盈利空间：以目标日情景区间相对现价的偏离表示（参考，不是承诺）。
     if mode == "short":
@@ -269,6 +339,8 @@ def build_decision_assist(
     for text in ((direction.get("calibration") or {}).get("reasons") or []):
         if text not in reasons:
             reasons.append(text)
+    if price_note and price_note not in reasons:
+        reasons.insert(0, price_note)
 
     if not actionable:
         feasibility = "insufficient"
@@ -280,7 +352,9 @@ def build_decision_assist(
         feasibility = "neutral"
         feasibility_cn = "方向优势弱或盈亏比不足，维持中性"
 
-    target_date = _first_trade_date(normalized) or None
+    # P09：目标日按最后一根 K 线顺延交易日的估算，而非历史首根日期。
+    last_bar_date = normalized[-1].get("date") if normalized else None
+    target_date = _target_date_hint(last_bar_date, 2 if mode == "short" else horizon)
     return {
         "schema_version": SCHEMA_VERSION,
         "available": True,

@@ -203,11 +203,15 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
    * 决策辅助：切换模式才重取，盘中随行情低频刷新（60s，与后端缓存同节奏）。
    * 基准价用当前最新价，让盈利空间以「此刻买入」为口径；无行情时不传，后端回落到最近收盘。
    * 关闭开关或无标的代码时 key=null，不发请求。
+   *
+   * P10：key 只含 code+mode，**不含实时最新价**。盘中最新价每次跳动都会变，若入 key
+   * 会让 SWR 把每一次跳动当成新 key 立即重取，请求被放大到秒级；现在由 refreshInterval
+   * 按 60s 节奏重取，fetcher 闭包在每次重取时读取当时的 assistLatest，仍以现价为口径。
    */
   const assistEnabled = enabled && enableDecisionAssist;
   const assistLatest = asNumber(data?.items?.[0]?.monitor?.dynamic?.last);
   const { data: assistData, isLoading: assistLoading, mutate: mutateAssist } = useSWR(
-    assistEnabled ? ['jiayi-decision-assist', stockCode, assistMode, assistLatest ?? ''] : null,
+    assistEnabled ? ['jiayi-decision-assist', stockCode, assistMode] : null,
     () => jiayiScoreApi.getDecisionAssist(
       String(stockCode),
       assistMode,
@@ -1000,16 +1004,21 @@ function DecisionAssistPanel({
             </span>
           </div>
 
-          {/* 盈利空间（参考情景，不是承诺）+ 盈亏比 */}
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-microToken text-muted-text">
-            <span>参考空间</span>
-            <span className="text-danger">上 {pctText(assist.upsidePct)}</span>
-            <span className="text-success">下 {pctText(assist.downsidePct)}</span>
-            {assist.rewardRiskRatio != null ? (
-              <span>盈亏比 <b className="tabular-nums text-foreground/80">{assist.rewardRiskRatio.toFixed(2)}</b></span>
-            ) : null}
-            <span className="font-sans text-muted-text">· 以现价为基准的情景区间，非收益承诺</span>
-          </div>
+          {/* 盈利空间（参考情景，不是承诺）+ 盈亏比。
+              P11：feasibility=insufficient / 非 actionable 时数据不足以支撑明确决策，
+              此时继续展示「参考空间 / 盈亏比」会被误读为可操作结论，故整行隐藏，
+              只留下面的降级理由与免责声明——诚实性优先于信息密度。 */}
+          {assist.feasibility !== 'insufficient' && assist.actionable ? (
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-microToken text-muted-text">
+              <span>参考空间</span>
+              <span className="text-danger">上 {pctText(assist.upsidePct)}</span>
+              <span className="text-success">下 {pctText(assist.downsidePct)}</span>
+              {assist.rewardRiskRatio != null ? (
+                <span>盈亏比 <b className="tabular-nums text-foreground/80">{assist.rewardRiskRatio.toFixed(2)}</b></span>
+              ) : null}
+              <span className="font-sans text-muted-text">· 以现价为基准的情景区间，非收益承诺</span>
+            </div>
+          ) : null}
 
           {/* 数据依据（仅展示后端给出的理由，不自行推断） */}
           {assist.reasons.length > 0 ? (

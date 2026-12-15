@@ -1,0 +1,534 @@
+# -*- coding: utf-8 -*-
+"""每日强度前5「临时待确认持仓」（按登录用户隔离，可跨设备同步）。
+
+业务语义（用户 2026-12-15 需求）
+    1. 每个交易日自动取「高精度 · 综合强度前5」临时挂入持仓，状态 = 待确认；
+    2. 用户逐只填「计划金额 + 股数」并确认 → 状态 = 已确认（**仅标记，不下单、不接账户**）；
+    3. 当日未确认的临时候选，在**下一交易日**自动失效（status = expired）；
+    4. 下一交易日重新生成当日新的强度前5，循环往复。
+
+设计口径（与 ``notepad.py`` 完全一致的 per-user 落库方式）
+    - 数据行落在该用户独立 SQLite（``UserDataBase`` / ``<storage_key>.db``）；
+    - 变更通过既有 ``SyncEventHub``（``domain="temp_holdings"``）推给同账号其它设备；
+    - ``UserDataBase.metadata.create_all`` 建引擎时自动补齐新表，老库无需手工迁移。
+
+关键不变量
+    - **每天每个用户只有一组当日候选**：``UNIQUE(user_id 隐含, trade_date, code)``，
+      per-user 库本身已隔离用户，故唯一键用 ``(trade_date, code)``；
+    - **幂等**：同一交易日重复调用 ``ensure_today`` 不会重复生成（已存在即返回）；
+    - **失效只针对待确认**：已确认（confirmed）是用户已决策的结果，**不随次日失效**，
+      永久保留在「已确认」列表里可追溯；只有 pending 在跨日时置 expired；
+    - **数据源只读**：强度榜来自 ``ledger_four_price_rank.rank``（只读台账），
+      台账缺失/空榜时返回可解释的空结果与 error_code，绝不伪造候选。
+
+交易日口径
+    “今日”取 A 股有效交易日（``get_effective_trading_date``），非交易日沿用最近交易日，
+    保证周末/节假日不会误触发生效与失效；失效判定按 ``trade_date < 今日``。
+"""
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    UniqueConstraint,
+    inspect,
+    select,
+    text,
+)
+
+from src.stock_platform.models import utcnow_naive
+from src.stock_platform.sync_event_hub import SyncEvent, SyncEventHub
+from src.stock_platform.user_data import PlatformUserDatabaseManager, UserDataBase
+
+logger = logging.getLogger("TempHoldings")
+
+#: 状态常量（与前端契约一致）
+STATUS_PENDING = "pending"
+STATUS_CONFIRMED = "confirmed"
+STATUS_EXPIRED = "expired"
+STATUS_IGNORED = "ignored"
+
+#: 每次生成取前几名（与截图「强度前5」一致）
+TOP_N = 5
+
+#: 单用户最多保留多少个历史交易日的候选（超出裁剪，避免无限增长）
+KEEP_DAYS = 120
+
+
+class UserDailyCandidate(UserDataBase):
+    """当日强度前5临时候选行（每行 = 一只待确认/已确认标的）。"""
+
+    __tablename__ = "user_daily_candidates"
+    __table_args__ = (
+        UniqueConstraint("trade_date", "code", name="uq_daily_candidate_day_code"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    #: 生成候选的交易日（YYYY-MM-DD，A 股有效交易日）
+    trade_date = Column(String(10), nullable=False, index=True)
+    #: 强度榜目标交易日（台账口径，可能与生成日不同）
+    target_date = Column(String(10), default="")
+    #: 裸 6 位股票代码
+    code = Column(String(16), nullable=False, index=True)
+    name = Column(String(64), default="")
+    #: 当日强度名次（1~5）
+    rank = Column(Integer, default=0)
+    #: 综合强度分（三口径百分位均值 0~100）
+    composite_score = Column(Float)
+    #: 低→收涨幅（%）
+    low_to_close_pct = Column(Float)
+    #: 近 3 期准确率（0~100）
+    recent_accurate_pct = Column(Float)
+    #: 近 3 期已核对期数
+    recent_verified = Column(Integer)
+    #: 档位/精度标签（如 3期1标1）
+    accuracy_label = Column(String(32), default="")
+
+    # ── 选股决策字段（2026-12-15 扩展，直接来自强度榜台账，零额外请求） ──
+    #: 预测四价（与强度榜同口径，非 dashboard 二次推断）
+    pred_open = Column(Float)
+    pred_high = Column(Float)
+    pred_low = Column(Float)
+    pred_close = Column(Float)
+    #: 预期收盘涨幅（%）：(预测收 - 锚定前收)/锚定前收
+    expected_pct = Column(Float)
+    #: 低点挂单成交概率（0~1）
+    fill_prob = Column(Float)
+    #: 上涨概率（0~100）
+    prob_up = Column(Float)
+    #: 预测振幅（%）
+    amplitude_pct = Column(Float)
+    #: 预测波动带（低/高，来自台账区间）
+    range_low = Column(Float)
+    range_high = Column(Float)
+    #: 低→收调整后空间（%，曲线标定后可捕获）
+    low_to_close_adj_pct = Column(Float)
+    #: 预测来源档（kronos/engine/...）
+    engine_tier = Column(String(24), default="")
+    #: 状态：pending / confirmed / expired / ignored
+    status = Column(String(16), nullable=False, default=STATUS_PENDING, index=True)
+    #: 用户确认的计划金额（元）
+    amount = Column(Float)
+    #: 用户确认的计划股数
+    quantity = Column(Float)
+    #: 用户确认时间
+    confirmed_at = Column(DateTime)
+    #: 失效/忽略原因
+    note = Column(String(128), default="")
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    updated_at = Column(
+        DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False, index=True
+    )
+
+
+def _effective_trade_date() -> str:
+    """当前 A 股有效交易日（YYYY-MM-DD）；日历不可用时回落本地日期（跳过周末）。
+
+    ``get_effective_trading_date`` 返回 ``datetime.date``：盘中/非交易日给出上一
+    完整交易日，盘后给出当日——与强度榜台账「完整交易日」口径一致。
+    """
+    try:
+        from src.core.trading_calendar import get_effective_trading_date
+
+        result = get_effective_trading_date("cn", datetime.now())
+        if isinstance(result, date):
+            return result.isoformat()
+        # 兼容未来改成结构化返回的情形
+        value = getattr(result, "effective_date", None) or getattr(result, "date", None)
+        if value is not None:
+            return str(value)[:10]
+    except Exception as exc:  # noqa: BLE001 - 日历不可用不阻断功能
+        logger.debug("[temp-holdings] 交易日历不可用，回落本地日期: %s", exc)
+    from datetime import timedelta
+
+    fallback = date.today()
+    while fallback.weekday() >= 5:  # 5=周六 6=周日
+        fallback -= timedelta(days=1)
+    return fallback.isoformat()
+
+
+def _ensure_decision_columns(engine) -> None:
+    """老库补列：模型新增的选股决策字段在已存在的 per-user 库里可能缺失。
+
+    ``create_all`` 只建新表、不给已有表加列；这里用 SQLAlchemy inspect + ALTER
+    做幂等补列（同时兼容 SQLite / PostgreSQL）。补列失败只记日志，不阻断主流程。
+    """
+    try:
+        inspector = inspect(engine)
+        table = UserDailyCandidate.__tablename__
+        if table not in inspector.get_table_names():
+            return  # 表还不存在，create_all 会用完整模型建表
+        existing = {c["name"] for c in inspector.get_columns(table)}
+        # 与模型字段一一对应；DDL 用通用的 DOUBLE PRECISION 兼容 PG，SQLite 亦接受
+        wanted = {
+            "pred_open": "FLOAT",
+            "pred_high": "FLOAT",
+            "pred_low": "FLOAT",
+            "pred_close": "FLOAT",
+            "expected_pct": "FLOAT",
+            "fill_prob": "FLOAT",
+            "prob_up": "FLOAT",
+            "amplitude_pct": "FLOAT",
+            "range_low": "FLOAT",
+            "range_high": "FLOAT",
+            "low_to_close_adj_pct": "FLOAT",
+            "engine_tier": "VARCHAR(24)",
+        }
+        missing = [(name, ddl) for name, ddl in wanted.items() if name not in existing]
+        if not missing:
+            return
+        with engine.begin() as conn:
+            for name, ddl in missing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+        logger.info("[temp-holdings] 已补决策字段: %s", [n for n, _ in missing])
+    except Exception as exc:  # noqa: BLE001 - 迁移失败不影响读取旧数据
+        logger.warning("[temp-holdings] 决策字段补列跳过: %s", exc)
+
+
+def _accuracy_label(item: Dict[str, Any]) -> Tuple[str, Optional[float], Optional[int]]:
+    """从强度榜行的 recent_accuracy 提取「X期Y标Z」标签与准确率高亮值。"""
+    acc = item.get("recent_accuracy") or {}
+    verified = int(acc.get("verified") or 0)
+    grades = acc.get("grades") or {}
+    precise = int(grades.get("精准") or 0)
+    standard = int(grades.get("标准") or 0)
+    label = f"{verified}期{precise}标{standard}" if verified else ""
+    accurate_pct: Optional[float] = None
+    if verified > 0:
+        accurate_pct = round((precise + standard) / verified * 100.0, 1)
+    return label, accurate_pct, (verified or None)
+
+
+def _serialize(row: UserDailyCandidate) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "tradeDate": row.trade_date,
+        "targetDate": row.target_date or "",
+        "code": row.code,
+        "name": row.name or row.code,
+        "rank": row.rank,
+        "compositeScore": row.composite_score,
+        "lowToClosePct": row.low_to_close_pct,
+        "recentAccuratePct": row.recent_accurate_pct,
+        "recentVerified": row.recent_verified,
+        "accuracyLabel": row.accuracy_label or "",
+        # 选股决策字段（HLC四价 + 入手信号）
+        "predOpen": row.pred_open,
+        "predHigh": row.pred_high,
+        "predLow": row.pred_low,
+        "predClose": row.pred_close,
+        "expectedPct": row.expected_pct,
+        "fillProb": row.fill_prob,
+        "probUp": row.prob_up,
+        "amplitudePct": row.amplitude_pct,
+        "rangeLow": row.range_low,
+        "rangeHigh": row.range_high,
+        "lowToCloseAdjPct": row.low_to_close_adj_pct,
+        "engineTier": row.engine_tier or "",
+        "status": row.status,
+        "amount": row.amount,
+        "quantity": row.quantity,
+        "confirmedAt": row.confirmed_at.isoformat(timespec="seconds") if row.confirmed_at else None,
+        "note": row.note or "",
+    }
+
+
+def _decision_fields(item: Dict[str, Any]) -> Dict[str, Any]:
+    """从强度榜行提取选股决策字段（四价 + 入手信号），类型容错、缺失留 None。"""
+    def f(key: str) -> Optional[float]:
+        value = item.get(key)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    return {
+        "pred_open": f("open"),
+        "pred_high": f("high"),
+        "pred_low": f("low"),
+        "pred_close": f("close"),
+        "expected_pct": f("expected_pct"),
+        "fill_prob": f("fill_prob"),
+        "prob_up": f("prob_up"),
+        "amplitude_pct": f("amplitude_pct"),
+        "range_low": f("range_low"),
+        "range_high": f("range_high"),
+        "low_to_close_adj_pct": f("low_to_close_adj_pct"),
+        "engine_tier": str(item.get("engine_tier") or "")[:24] or None,
+    }
+
+
+class PlatformUserTempHoldingsService:
+    """每日强度前5临时持仓服务：所有读写都带 user_id，天然按账号隔离。"""
+
+    domain = "temp_holdings"
+
+    def __init__(self, database: Optional[PlatformUserDatabaseManager] = None):
+        self.db = database or PlatformUserDatabaseManager.get_instance()
+
+    # ── 同步 ────────────────────────────────────────────────────────────────
+    def _publish(self, user_id: int) -> None:
+        try:
+            SyncEventHub.get_instance().publish(
+                int(user_id), SyncEvent(self.domain, self.version(user_id))
+            )
+        except Exception as exc:  # noqa: BLE001 - 同步失败不影响主流程
+            logger.debug("[temp-holdings] 同步事件推送失败: %s", exc)
+
+    def version(self, user_id: int) -> str:
+        with self.db.session(int(user_id)) as session:
+            record = session.scalar(
+                select(UserDailyCandidate)
+                .order_by(UserDailyCandidate.updated_at.desc())
+                .limit(1)
+            )
+        if record is None or record.updated_at is None:
+            return ""
+        return record.updated_at.isoformat()
+
+    # ── 核心：确保当日候选 ────────────────────────────────────────────────────
+    def ensure_today(self, user_id: int) -> Dict[str, Any]:
+        """获取当日候选：先跨日失效未确认项，再按需生成当日强度前5（幂等）。
+
+        返回 ``{tradeDate, items, generated, expired, error, errorCode}``。
+        """
+        uid = int(user_id)
+        today = _effective_trade_date()
+
+        # 0) 老库幂等补列：必须在开启 immediate 写事务之前做。
+        #    SQLite WAL 下 immediate 事务持写锁，若补列放到事务内用独立连接 ALTER
+        #    会因锁冲突失败；且 ORM SELECT 已按新模型列生成，缺列会直接报错。
+        #    用普通 session 取 bind（未持锁），补列走独立短事务，随后关闭。
+        with self.db.session(uid) as probe:
+            _ensure_decision_columns(probe.get_bind())
+
+        with self.db.transaction(uid, immediate=True) as session:
+            # 1) 跨日失效：所有 trade_date < 今日 且仍 pending 的候选 → expired
+            stale = list(
+                session.scalars(
+                    select(UserDailyCandidate).where(
+                        UserDailyCandidate.trade_date < today,
+                        UserDailyCandidate.status == STATUS_PENDING,
+                    )
+                ).all()
+            )
+            expired_count = 0
+            for row in stale:
+                row.status = STATUS_EXPIRED
+                row.note = "当日未确认，次日自动失效"
+                expired_count += 1
+
+            # 2) 当日是否已有候选（幂等）
+            existing = list(
+                session.scalars(
+                    select(UserDailyCandidate)
+                    .where(UserDailyCandidate.trade_date == today)
+                    .order_by(UserDailyCandidate.rank.asc(), UserDailyCandidate.id.asc())
+                ).all()
+            )
+            generated = 0
+            error = None
+            error_code = None
+            # 3) 生成当日强度前5；或对已有行回填决策字段（老库升级场景）
+            #    两种情况都需要榜单数据，故统一取一次：无候选时不发多余请求。
+            need_rank = not existing or any(
+                r.pred_high is None or r.pred_low is None or r.pred_close is None
+                or r.expected_pct is None for r in existing
+            )
+            if need_rank:
+                try:
+                    from src.services.ledger_four_price_rank import rank
+
+                    payload = rank(limit=TOP_N, basis="composite", accuracy="high")
+                    if payload.get("error_code"):
+                        error_code = payload["error_code"]
+                        error = str(payload.get("error") or "强度榜数据源不可用")
+                    else:
+                        target_date = str(payload.get("target_date") or "")
+                        gainers = list(payload.get("gainers") or [])
+                        by_code = {str(it.get("stock_code") or ""): it for it in gainers}
+
+                        if not existing:
+                            # 3a) 首次生成
+                            for position, item in enumerate(gainers, 1):
+                                label, acc_pct, verified = _accuracy_label(item)
+                                session.add(
+                                    UserDailyCandidate(
+                                        trade_date=today,
+                                        target_date=target_date,
+                                        code=str(item.get("stock_code") or ""),
+                                        name=str(item.get("stock_name") or "") or None,
+                                        rank=int(position),
+                                        composite_score=item.get("composite_score"),
+                                        low_to_close_pct=item.get("low_to_close_pct"),
+                                        recent_accurate_pct=acc_pct,
+                                        recent_verified=verified,
+                                        accuracy_label=label,
+                                        status=STATUS_PENDING,
+                                        **_decision_fields(item),
+                                    )
+                                )
+                                generated += 1
+                        else:
+                            # 3b) 回填：只补决策字段，绝不动 status / amount / confirmed_at
+                            for row in existing:
+                                item = by_code.get(row.code)
+                                if not item:
+                                    continue
+                                for field, value in _decision_fields(item).items():
+                                    if getattr(row, field) is None and value is not None:
+                                        setattr(row, field, value)
+
+                        if not gainers:
+                            error = "强度榜当日无可用候选（台账未生成或高精度过滤后为空）"
+                except Exception as exc:  # noqa: BLE001 - 榜单异常返回可解释空结果
+                    logger.warning("[temp-holdings] 生成强度前5失败: %s", exc)
+                    error_code = "rank_failed"
+                    error = str(exc)[:300]
+
+            # 4) 历史裁剪（仅删极老记录，不动已确认的当日数据）
+            self._prune(session, today)
+
+            items = list(
+                session.scalars(
+                    select(UserDailyCandidate)
+                    .where(UserDailyCandidate.trade_date == today)
+                    .order_by(UserDailyCandidate.rank.asc(), UserDailyCandidate.id.asc())
+                ).all()
+            )
+            result = {
+                "tradeDate": today,
+                "items": [_serialize(r) for r in items],
+                "generated": generated,
+                "expired": expired_count,
+                "error": error,
+                "errorCode": error_code,
+            }
+        if generated or expired_count:
+            self._publish(uid)
+        return result
+
+    def _prune(self, session, today: str) -> None:
+        """保留最近 KEEP_DAYS 个交易日的候选行（纯字符串日期按字典序即时间序）。"""
+        try:
+            cutoff_rows = session.execute(
+                select(UserDailyCandidate.trade_date)
+                .distinct()
+                .order_by(UserDailyCandidate.trade_date.desc())
+                .limit(KEEP_DAYS)
+            ).scalars().all()
+            cutoff = min(cutoff_rows) if cutoff_rows else today
+            session.query(UserDailyCandidate).filter(
+                UserDailyCandidate.trade_date < cutoff,
+                UserDailyCandidate.status.in_([STATUS_EXPIRED, STATUS_IGNORED]),
+            ).delete(synchronize_session=False)
+        except Exception as exc:  # noqa: BLE001 - 裁剪失败不影响主流程
+            logger.debug("[temp-holdings] 历史裁剪跳过: %s", exc)
+
+    # ── 用户操作 ────────────────────────────────────────────────────────────
+    def confirm(
+        self, user_id: int, code: str, amount: float, quantity: float
+    ) -> Optional[Dict[str, Any]]:
+        """确认一只当日候选（仅标记，不下单）。金额/数量必须为正。"""
+        uid = int(user_id)
+        today = _effective_trade_date()
+        norm_code = str(code or "").strip().upper()
+        amount = float(amount)
+        quantity = float(quantity)
+        if amount <= 0 or quantity <= 0:
+            raise ValueError("金额与数量必须大于 0")
+        with self.db.transaction(uid, immediate=True) as session:
+            row = session.scalar(
+                select(UserDailyCandidate).where(
+                    UserDailyCandidate.trade_date == today,
+                    UserDailyCandidate.code == norm_code,
+                )
+            )
+            if row is None or row.status != STATUS_PENDING:
+                return None
+            row.status = STATUS_CONFIRMED
+            row.amount = amount
+            row.quantity = quantity
+            row.confirmed_at = datetime.now()
+            row.note = "仅标记确认，未下单"
+            payload = _serialize(row)
+        self._publish(uid)
+        return payload
+
+    def undo_confirm(self, user_id: int, code: str) -> Optional[Dict[str, Any]]:
+        """撤销确认，恢复为待确认（清空金额/数量）。"""
+        uid = int(user_id)
+        today = _effective_trade_date()
+        norm_code = str(code or "").strip().upper()
+        with self.db.transaction(uid, immediate=True) as session:
+            row = session.scalar(
+                select(UserDailyCandidate).where(
+                    UserDailyCandidate.trade_date == today,
+                    UserDailyCandidate.code == norm_code,
+                )
+            )
+            if row is None or row.status != STATUS_CONFIRMED:
+                return None
+            row.status = STATUS_PENDING
+            row.amount = None
+            row.quantity = None
+            row.confirmed_at = None
+            row.note = ""
+            payload = _serialize(row)
+        self._publish(uid)
+        return payload
+
+    def ignore(self, user_id: int, code: str) -> Optional[Dict[str, Any]]:
+        """忽略一只当日候选（主动放弃，不进入正式持仓）。"""
+        uid = int(user_id)
+        today = _effective_trade_date()
+        norm_code = str(code or "").strip().upper()
+        with self.db.transaction(uid, immediate=True) as session:
+            row = session.scalar(
+                select(UserDailyCandidate).where(
+                    UserDailyCandidate.trade_date == today,
+                    UserDailyCandidate.code == norm_code,
+                )
+            )
+            if row is None or row.status != STATUS_PENDING:
+                return None
+            row.status = STATUS_IGNORED
+            row.note = "用户主动忽略"
+            payload = _serialize(row)
+        self._publish(uid)
+        return payload
+
+    # ── 查询 ────────────────────────────────────────────────────────────────
+    def confirmed_holdings(self, user_id: int, *, limit: int = 100) -> List[Dict[str, Any]]:
+        """所有已确认（跨日保留）的候选，按确认时间倒序。"""
+        with self.db.session(int(user_id)) as session:
+            rows = list(
+                session.scalars(
+                    select(UserDailyCandidate)
+                    .where(UserDailyCandidate.status == STATUS_CONFIRMED)
+                    .order_by(UserDailyCandidate.confirmed_at.desc(), UserDailyCandidate.id.desc())
+                    .limit(max(1, min(int(limit), 500)))
+                ).all()
+            )
+        return [_serialize(r) for r in rows]
+
+    def history(
+        self, user_id: int, *, limit: int = 50
+    ) -> List[Dict[str, Any]]:
+        """失效/忽略历史（可追溯），按交易日倒序。"""
+        with self.db.session(int(user_id)) as session:
+            rows = list(
+                session.scalars(
+                    select(UserDailyCandidate)
+                    .where(
+                        UserDailyCandidate.status.in_([STATUS_EXPIRED, STATUS_IGNORED])
+                    )
+                    .order_by(UserDailyCandidate.trade_date.desc(), UserDailyCandidate.id.desc())
+                    .limit(max(1, min(int(limit), 500)))
+                ).all()
+            )
+        return [_serialize(r) for r in rows]

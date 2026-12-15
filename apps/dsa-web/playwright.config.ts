@@ -33,6 +33,11 @@ function resolveBackendCommand() {
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
+  // P12：本套 E2E 共享一个本地 dev server（webServer），多 worker 并发起停会让
+  // Vite 的 websocket 在高频 page.goto 下抛 ECONNABORTED，造成随机的 toBeVisible
+  // 超时假失败（全量 6 失败里 4 个属此类，隔离单跑即通过）。布局/路由验收用例
+  // 本身不追求吞吐，固定单 worker 换取确定性；真实并发由后端单元测试覆盖。
+  workers: 1,
   retries: process.env.CI ? 2 : 0,
   reporter: 'list',
   use: {
