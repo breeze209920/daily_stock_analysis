@@ -654,6 +654,60 @@ export interface JiayiLiveMonitorResult {
   fetchedAt: string | null;
 }
 
+/** 交易决策辅助模式：short=短线 T+2（下下个交易日）/ long=中长线 5~20 交易日 */
+export type DecisionAssistMode = 'short' | 'long';
+
+/** 决策辅助的目标情景四价（参考区间，不是收益承诺） */
+export interface DecisionAssistTarget {
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  changePct: number | null;
+  dateHint: string | null;
+}
+
+/** 决策辅助回执。诚实性契约：abstain/非 actionable 时 feasibility 必为 insufficient。 */
+export interface DecisionAssist {
+  available: boolean;
+  code: string;
+  mode: DecisionAssistMode;
+  horizonDays: number;
+  asOf: string | null;
+  basePrice: number | null;
+  target: DecisionAssistTarget;
+  t1: Record<string, number | null> | null;
+  holding: {
+    horizonDays: number;
+    scenarioCenter: number;
+    scenarioLow: number;
+    scenarioHigh: number;
+    bandPct: number;
+    note: string;
+  } | null;
+  /** 上涨概率，经实证标定钳制在 0.38~0.62（弱信号，非模型置信度） */
+  upProbability: number;
+  directionLabel: string;
+  /** 方向是否可据以行动；false 时绝不显示任何买入倾向 */
+  actionable: boolean;
+  abstain: boolean;
+  /** 情景区间相对基准价的偏离（%），参考值 */
+  upsidePct: number | null;
+  downsidePct: number | null;
+  closeChangePct: number | null;
+  rewardRiskRatio: number | null;
+  /** watch=统计略占优可观察 / neutral=中性 / insufficient=数据不足以支持决策 */
+  feasibility: 'watch' | 'neutral' | 'insufficient';
+  feasibilityCn: string;
+  reasons: string[];
+  confidence: { level: string; score: number } | null;
+  method: string | null;
+  factors: Record<string, number | string> | null;
+  disclaimer: string;
+  source?: string;
+  reason?: string;
+}
+
 /** 次日预测四价（甲乙K线分析口径；open/high/low/close 为融合后展示值，已按涨跌停裁剪） */
 export interface JiayiPrediction {
   open: number | null;
@@ -1049,6 +1103,31 @@ export const jiayiScoreApi = {
    * `reference` 传「本卡片正在展示的那组固定预测四价」时，后端的偏差与风险提示即以它为准——
    * 保证同一张卡上的预测数字只有一组。
    */
+  /**
+   * 交易决策辅助：短线 T+2 / 中长线 5~20 日的数据支撑参考。
+   *
+   * 后端取历史日线 + 技术因子生成，失败时返回 available=false，不抛错；
+   * 调用方据此展示「数据不足」而非编造买入建议。
+   */
+  async getDecisionAssist(
+    code: string,
+    mode: DecisionAssistMode,
+    options?: { horizon?: number; latestPrice?: number | null; refresh?: boolean },
+  ): Promise<DecisionAssist | null> {
+    const wanted = normalizeCodes([code])[0];
+    if (!wanted) return null;
+    const params: Record<string, string | number | boolean> = { code: wanted, mode };
+    if (options?.horizon !== undefined) params.horizon = options.horizon;
+    if (options?.latestPrice != null && options.latestPrice > 0) params.latest_price = options.latestPrice;
+    if (options?.refresh) params.refresh = true;
+    const response = await apiClient.get<Record<string, unknown>>(`${BASE}/decision-assist`, {
+      params,
+      silent: true,
+    });
+    const parsed = toCamelCase<{ success: boolean; data?: DecisionAssist }>(response.data);
+    return parsed?.data ?? null;
+  },
+
   async getLiveMonitor(
     codes: string[],
     reference?: JiayiLiveReference | null,

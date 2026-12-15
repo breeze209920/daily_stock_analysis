@@ -9,11 +9,13 @@ import { formatShanghaiTimeOfDay } from '../../utils/format';
  * 只有「预测目标日 == 实时行情所属交易日」时，后端才给出偏差与区间对照；
  * 其余情况并列展示 + 口径提示，绝不拿明天的预测去比今天的实时价。
  */
-import React from 'react';
+import React, { useState } from 'react';
 import useSWR from 'swr';
-import { Activity, ArrowDownRight, ArrowUpRight, Minus, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Activity, ArrowDownRight, ArrowUpRight, ChevronRight, Minus, RefreshCw, ShieldAlert, Target } from 'lucide-react';
 import {
   jiayiScoreApi,
+  type DecisionAssist,
+  type DecisionAssistMode,
   type JiayiLiveMonitor,
   type JiayiLiveMonitorItem,
   type JiayiLiveReference,
@@ -47,6 +49,11 @@ interface NextDayLiveMonitorProps {
     grade?: string;
     active?: boolean;
   } | null;
+  /**
+   * 交易决策辅助开关（默认开启）：在四价区下方展示长短线模式切换与数据支撑参考。
+   * 关闭则完全不请求、不渲染，供紧凑/嵌入场景使用。
+   */
+  enableDecisionAssist?: boolean;
 }
 
 /**
@@ -161,9 +168,12 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
   className = '',
   compact = false,
   accumulationContext,
+  enableDecisionAssist = true,
 }) => {
   // 没有标的代码就没有可刷新的对象：直接不渲染，避免留一条「时段未知」的空壳。
   const enabled = Boolean(stockCode);
+  // 长短线模式：短线看 T+2（下下个交易日），中长线看 5~20 交易日持有期。
+  const [assistMode, setAssistMode] = useState<DecisionAssistMode>('short');
   // 对照值换了就必须重取：否则卡片换成另一组固定预测后，偏差仍按旧的那组算。
   const referenceKey = referencePrediction
     ? [
@@ -183,6 +193,29 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
       // 盘中 8 秒一刷（行情接口本身有 10s 缓存，再密不产生新数据）；
       // 已收盘/非交易日彻底停表，午休与盘前低频探测开市。
       refreshInterval: (latest) => liveRefreshIntervalFor(latest?.items?.[0]?.monitor),
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    },
+  );
+
+  /**
+   * 决策辅助：切换模式才重取，盘中随行情低频刷新（60s，与后端缓存同节奏）。
+   * 基准价用当前最新价，让盈利空间以「此刻买入」为口径；无行情时不传，后端回落到最近收盘。
+   * 关闭开关或无标的代码时 key=null，不发请求。
+   */
+  const assistEnabled = enabled && enableDecisionAssist;
+  const assistLatest = asNumber(data?.items?.[0]?.monitor?.dynamic?.last);
+  const { data: assistData, isLoading: assistLoading, mutate: mutateAssist } = useSWR(
+    assistEnabled ? ['jiayi-decision-assist', stockCode, assistMode, assistLatest ?? ''] : null,
+    () => jiayiScoreApi.getDecisionAssist(
+      String(stockCode),
+      assistMode,
+      { latestPrice: assistLatest ?? undefined },
+    ),
+    {
+      // 决策辅助取数较重，收盘后无需重复刷新；盘中 60s 一次与后端缓存对齐。
+      refreshInterval: () => (data?.items?.[0]?.monitor?.isTrading ? 60000 : 0),
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
       shouldRetryOnError: false,
@@ -561,13 +594,15 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 const inZone = dynClose != null && dynClose >= accumulationContext.low && dynClose <= accumulationContext.high;
                 const above = dynClose != null && dynClose > accumulationContext.high;
                 const tone = inZone ? 'text-fuchsia-400' : above ? 'text-danger' : 'text-muted-text';
+                // 只做位置陈述，不给行动暗示：买/卖判断统一由下方「决策辅助」基于
+                // 方向概率 + 盈利空间 + 盈亏比给出，避免仅凭吸筹位置触发追涨式参考。
                 const verdict = dynClose == null
                   ? '暂无动态收盘，待盘中预测'
                   : inZone
-                    ? '动态收盘落在吸筹区间内 · 可留意准备买入'
+                    ? '动态收盘落在吸筹区间内（位置参考，非买入信号）'
                     : above
-                      ? '动态收盘已上破吸筹区间 · 不追高'
-                      : '动态收盘在吸筹区间下方 · 结构偏弱';
+                      ? '动态收盘已上破吸筹区间（不追高，仅位置参考）'
+                      : '动态收盘在吸筹区间下方（结构偏弱参考）';
                 return (
                   <div
                     data-testid="next-day-live-accum-context"
@@ -758,6 +793,19 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
             )}
           </div>
 
+      {/* 交易决策辅助：长短线模式切换 + 数据支撑参考。
+          诚实性契约由后端保证：abstain / 非 actionable 时 feasibility=insufficient，
+          此处只如实渲染，绝不把弱信号包装成买入指令。 */}
+      {assistEnabled ? (
+        <DecisionAssistPanel
+          assist={assistData ?? null}
+          loading={assistLoading}
+          mode={assistMode}
+          onModeChange={setAssistMode}
+          onRefresh={() => void mutateAssist()}
+        />
+      ) : null}
+
       {/* 波动曲线：实时走势 × 固定预测区间。两条标签各自带交易日，
           收盘后（预测下一交易日 vs 当日实时）不会被误读成"正在预测区间内运行"。 */}
       {compact ? null : (
@@ -827,5 +875,166 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
     </div>
   );
 };
+
+/**
+ * 交易决策辅助面板（独立子组件）。
+ *
+ * 只做如实渲染：上涨概率（0.38~0.62 的弱信号）、情景区间、盈亏比与可行性判断
+ * 全部来自后端；feasibility=insufficient / actionable=false 时不显示任何买入倾向，
+ * 并固定展示免责声明。模式切换在组件内完成，切 short/long 触发父级 SWR 重取。
+ */
+function DecisionAssistPanel({
+  assist,
+  loading,
+  mode,
+  onModeChange,
+  onRefresh,
+}: {
+  assist: DecisionAssist | null;
+  loading: boolean;
+  mode: DecisionAssistMode;
+  onModeChange: (mode: DecisionAssistMode) => void;
+  onRefresh: () => void;
+}) {
+  const modeBtn = (target: DecisionAssistMode, label: string) => (
+    <button
+      type="button"
+      data-testid={`decision-assist-mode-${target}`}
+      aria-pressed={mode === target}
+      onClick={() => onModeChange(target)}
+      className={`rounded px-2 py-0.5 text-microToken font-bold transition-colors ${
+        mode === target
+          ? 'border border-primary/40 bg-primary/15 text-primary'
+          : 'border border-border/40 bg-background/50 text-muted-text hover:text-foreground'
+      }`}
+    >
+      {label}
+    </button>
+  );
+
+  const feasibilityTone = (f: DecisionAssist['feasibility'] | undefined): string => (
+    f === 'watch'
+      ? 'border-danger/40 bg-danger/10 text-danger'
+      : f === 'neutral'
+        ? 'border-amber-500/30 bg-amber-500/10 text-amber-500'
+        : 'border-border/50 bg-background/60 text-muted-text'
+  );
+
+  const target = assist?.available ? assist.target : null;
+  const isShort = mode === 'short';
+
+  return (
+    <div
+      data-testid="decision-assist-panel"
+      className="mt-2 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.04] px-2.5 py-2"
+    >
+      {/* 标题 + 模式切换 */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="inline-flex items-center gap-1 text-caption font-bold text-foreground/85">
+          <Target className="h-3.5 w-3.5 text-emerald-500" />
+          决策辅助
+        </span>
+        <div className="flex items-center gap-1">
+          {modeBtn('short', '短线 · T+2')}
+          {modeBtn('long', '中长线 · 5-20日')}
+        </div>
+        <span className="text-microToken text-muted-text">
+          {isShort ? '下下个交易日情景' : `持有期情景 · ${assist?.horizonDays ?? 10} 交易日`}
+        </span>
+        <button
+          type="button"
+          data-testid="decision-assist-refresh"
+          onClick={onRefresh}
+          disabled={loading}
+          aria-label="刷新决策辅助"
+          className="ml-auto rounded border border-border/50 bg-background/60 p-0.5 text-muted-text transition-colors hover:text-foreground disabled:opacity-40"
+        >
+          <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+
+      {!assist || !assist.available ? (
+        <div className="mt-1.5 text-caption leading-snug text-muted-text">
+          {loading ? '正在生成数据支撑参考…' : (assist?.reason ?? '数据不足，暂无法生成决策参考')}
+        </div>
+      ) : (
+        <>
+          {/* 情景区间 + 概率 + 可行性，一行内分清「价格情景」与「方向能力」 */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            {isShort ? (
+              <>
+                <span className="font-mono text-caption text-muted-text">
+                  情景四价
+                  <span className="ml-1 text-foreground/85">
+                    开 {formatPrice(target?.open)} 高 {formatPrice(target?.high)} 低 {formatPrice(target?.low)} 收 {formatPrice(target?.close)}
+                  </span>
+                </span>
+                {target?.changePct != null ? (
+                  <span className={`font-mono text-caption font-bold ${toneClass[toneOf(target.changePct)]}`}>
+                    {pctText(target.changePct)}
+                  </span>
+                ) : null}
+              </>
+            ) : assist.holding ? (
+              <span className="font-mono text-caption text-muted-text">
+                持有期情景
+                <span className="ml-1 text-foreground/85">
+                  {formatPrice(assist.holding.scenarioLow)} ~ {formatPrice(assist.holding.scenarioHigh)}
+                  （中值 {formatPrice(assist.holding.scenarioCenter)}）
+                </span>
+              </span>
+            ) : null}
+            <span
+              data-testid="decision-assist-probability"
+              className="rounded border border-border/40 bg-background/50 px-1.5 py-0.5 font-mono text-microToken text-foreground/80"
+              data-tooltip="上涨概率为历史实证标定的弱信号（0.38~0.62），不是收益保证"
+            >
+              上涨概率 <b className="tabular-nums">{Math.round(assist.upProbability * 100)}%</b>
+              <span className="ml-1 text-muted-text">{assist.directionLabel}</span>
+            </span>
+            <span
+              data-testid="decision-assist-feasibility"
+              className={`rounded border px-1.5 py-0.5 text-microToken font-bold ${feasibilityTone(assist.feasibility)}`}
+            >
+              {assist.feasibilityCn}
+            </span>
+          </div>
+
+          {/* 盈利空间（参考情景，不是承诺）+ 盈亏比 */}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-microToken text-muted-text">
+            <span>参考空间</span>
+            <span className="text-danger">上 {pctText(assist.upsidePct)}</span>
+            <span className="text-success">下 {pctText(assist.downsidePct)}</span>
+            {assist.rewardRiskRatio != null ? (
+              <span>盈亏比 <b className="tabular-nums text-foreground/80">{assist.rewardRiskRatio.toFixed(2)}</b></span>
+            ) : null}
+            <span className="font-sans text-muted-text">· 以现价为基准的情景区间，非收益承诺</span>
+          </div>
+
+          {/* 数据依据（仅展示后端给出的理由，不自行推断） */}
+          {assist.reasons.length > 0 ? (
+            <div className="mt-1 flex flex-wrap items-center gap-x-1 text-microToken text-muted-text">
+              <ChevronRight className="h-3 w-3 text-emerald-500" />
+              {assist.reasons.slice(0, 3).map((reason, idx) => (
+                <span key={idx} className="rounded border border-border/40 bg-background/50 px-1 py-px">
+                  {reason}
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          {/* 免责声明：固定展示，不可关闭 */}
+          <div
+            data-testid="decision-assist-disclaimer"
+            className="mt-1.5 border-t border-border/30 pt-1 text-microToken leading-snug text-muted-text"
+          >
+            <ShieldAlert className="mr-1 inline h-3 w-3" />
+            {assist.disclaimer}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 export default NextDayLiveMonitor;

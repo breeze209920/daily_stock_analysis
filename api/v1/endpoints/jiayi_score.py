@@ -5,6 +5,7 @@
 - GET /api/v1/jiayi-score/snapshot   全量快照（含元信息、权重、评级档）
 - GET /api/v1/jiayi-score/stocks     按代码批量取（供列表页/详情页）
 - GET /api/v1/jiayi-score/live       固定预测四价 × 实时动态高低收（含偏差与风险提示）
+- GET /api/v1/jiayi-score/decision-assist  交易决策辅助（短线 T+2 / 中长线 5-20 日，数据支撑参考）
 - GET /api/v1/jiayi-score/meta       仅元信息（数据时间/覆盖情况）
 - GET /api/v1/jiayi-score/four-price-rank      四价强弱榜（前 N，limit ≤ 50）
 - GET /api/v1/jiayi-score/four-price-rank.csv  四价强弱榜**全量**导出（同口径）
@@ -33,6 +34,10 @@ router = APIRouter()
 # 四价强弱榜是纯台账只读视图，算一次约 0.3s；面板 60s 轮询一次，缓存 45s 后绝大多数
 # 打开/刷新都是毫秒级（2026-10-17）。
 _FOUR_PRICE_RANK_CACHE = TTLCache(ttl_seconds=45, max_entries=32)
+
+# 决策辅助需要取 160 日日线 + 两段预测，单次约 0.3~1s；卡片切换模式后读取，
+# 缓存 60s 既避免高频刷新打爆上游，也保证盘中数据有合理新鲜度。
+_DECISION_ASSIST_CACHE = TTLCache(ttl_seconds=60, max_entries=64)
 
 
 @router.get("/meta")
@@ -216,6 +221,55 @@ async def get_live_monitor(
         "success": True,
         "data": {"items": payload, "missing": missing, "fetched_at": fetched_at},
     }
+
+
+@router.get("/decision-assist", summary="交易决策辅助（短线 T+2 / 中长线，数据支撑参考）")
+async def get_decision_assist(
+    code: str = Query(..., description="股票代码"),
+    mode: str = Query(default="short", pattern="^(short|long)$", description="short=短线T+2 / long=中长线"),
+    horizon: int = Query(default=10, ge=5, le=20, description="中长线持有交易日（5~20），仅 long 模式生效"),
+    latest_price: Optional[float] = Query(default=None, gt=0, description="最新价，缺省用最近收盘作为空间基准"),
+    refresh: bool = Query(default=False, description="忽略缓存强制重算"),
+):
+    """为「实时动态」卡片提供数据支撑的交易决策辅助。
+
+    口径（务必与卡片其余部分一致）：
+        · 短线 short：预测**下下个交易日（T+2）**四价，用两段迭代（T+1→T+2）；
+        · 中长线 long：以 T+1 预测为方向锚，评估 5~20 日持有期的情景区间；
+        · 上涨概率复用经实证标定的方向信号（0.38~0.62），方向被判 abstain /
+          反向校准时 feasibility 强制降级为「数据不足以支持明确决策」；
+        · 本接口不承诺收益、不构成投资建议，输出恒带免责声明。
+
+    取数复用既有 K 线日线通道；单票失败返回 available=False，不影响其它接口。
+    """
+    key = code.strip().upper()
+    if not key:
+        raise HTTPException(status_code=400, detail="code 不能为空")
+    cache_key = f"{key}|{mode}|{horizon}|{latest_price or ''}"
+    if not refresh:
+        cached = _DECISION_ASSIST_CACHE.get(cache_key)
+        if cached is not None:
+            return {"success": True, "data": cached, "cached": True}
+
+    def _compute():
+        from api.v1.endpoints.dashboard import _df_to_rows
+        from api.v1.endpoints.kline import _fetch_daily_bars
+        from src.services.trading_decision_assist import build_decision_assist
+
+        frame, source = _fetch_daily_bars(key, 160)
+        rows = _df_to_rows(frame)
+        assist = build_decision_assist(
+            rows, key, mode, horizon=horizon, latest_price=latest_price)
+        assist["source"] = source
+        return assist
+
+    try:
+        assist = await run_in_threadpool(_compute)
+    except Exception as exc:  # noqa: BLE001 - 单票决策辅助失败不阻断
+        raise HTTPException(status_code=500, detail=f"决策辅助生成失败: {exc}") from exc
+
+    _DECISION_ASSIST_CACHE.set(cache_key, assist)
+    return {"success": True, "data": assist, "cached": False}
 
 
 @router.get("/four-price-rank")

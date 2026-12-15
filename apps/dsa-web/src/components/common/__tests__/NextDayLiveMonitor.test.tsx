@@ -7,10 +7,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextDayLiveMonitor, liveRefreshIntervalFor } from '../NextDayLiveMonitor';
 import type { JiayiLiveMonitorItem } from '../../../api/jiayiScore';
 
-const { liveMock, klineMock } = vi.hoisted(() => ({ liveMock: vi.fn(), klineMock: vi.fn() }));
+const { liveMock, klineMock, assistMock } = vi.hoisted(() => ({
+  liveMock: vi.fn(), klineMock: vi.fn(), assistMock: vi.fn(),
+}));
 
 vi.mock('../../../api/jiayiScore', () => ({
-  jiayiScoreApi: { getLiveMonitor: liveMock },
+  jiayiScoreApi: { getLiveMonitor: liveMock, getDecisionAssist: assistMock },
 }));
 
 vi.mock('../../../api/kline', () => ({
@@ -75,7 +77,10 @@ describe('NextDayLiveMonitor', () => {
   beforeEach(() => {
     liveMock.mockReset();
     klineMock.mockReset();
+    assistMock.mockReset();
     klineMock.mockResolvedValue({ periods: [] });
+    // 决策辅助默认返回不可用：让既有「实时动态」用例聚焦原逻辑，不受新面板影响。
+    assistMock.mockResolvedValue({ available: false, reason: '测试未配置决策辅助' });
   });
 
   it('未提供标的代码时不渲染（旧布局不受影响）', () => {
