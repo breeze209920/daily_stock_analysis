@@ -529,3 +529,86 @@ def optimize(universe: list[dict], scores: tuple[int, ...] = (68, 72, 76, 80),
         "scores": list(scores), "caps": list(caps), "grid": grid,
         "best": {"score": scores[best_ci], "volCap": caps[best_ri], "hitRate": best_v},
     }
+
+
+# ---------------------------------------------------------------- 组合决策（选股 → 买多少）
+def build_portfolio(
+    result: dict,
+    capital: float = 100_000.0,
+    max_positions: int = 5,
+    max_weight: float = 0.20,
+    risk_budget: float = 0.02,
+    cash_reserve: float = 0.10,
+) -> dict:
+    """把扫描信号转成可执行仓位建议：从「选哪只」闭环到「买多少」。
+
+    风控口径：
+      - 只取 strong/watch 且 mcOk 的信号，按分数 × 盈亏比 × 胜率 定优先级；
+      - 单票风险（止损距离 × 股数）≤ 总资金 × risk_budget / 持仓数，即风险平价；
+      - 单票市值 ≤ 总资金 × max_weight；保留 cash_reserve 现金；
+      - A 股 100 股取整；止损/目标直接用评分层口径，杜绝另起一套算法。
+    """
+    if capital <= 0 or max_positions <= 0 or not 0 < max_weight <= 1 \
+            or risk_budget <= 0 or not 0 <= cash_reserve < 1:
+        return {"error": "invalid parameters", "positions": [], "summary": {}}
+
+    usable = capital * (1 - cash_reserve)
+    per_name_cap = min(usable / max_positions, capital * max_weight)
+    risk_per_name = capital * risk_budget / max_positions
+
+    cands = []
+    for x in result.get("signals", []):
+        sc, pr = x["sc"], x["pr"]
+        if sc["grade"] not in ("strong", "watch") or not sc["mcOk"]:
+            continue
+        entry = x["price"]  # 以当前价为基准预估（挂单带另见 _order_band）
+        stop = sc["stop"]
+        risk_px = max(entry - stop, 0.01)  # 每股最大亏损，防 0/负
+        weight_hint = sc["score"] / 100 * sc["rr"] * sc["pWin"]
+        cands.append({"x": x, "sc": sc, "pr": pr, "entry": entry,
+                      "risk_px": risk_px, "weight_hint": weight_hint})
+    cands.sort(key=lambda c: c["weight_hint"], reverse=True)
+    cands = cands[:max_positions]
+
+    positions = []
+    used = 0.0
+    for c in cands:
+        x, sc = c["x"], c["sc"]
+        entry = c["entry"]
+        # 双重上限：风险预算定股数，同时不超过单票市值上限与剩余可用资金
+        by_risk = risk_per_name / c["risk_px"]
+        by_cap = per_name_cap / entry
+        by_cash = max(0.0, usable - used) / entry
+        qty = int(min(by_risk, by_cap, by_cash) // 100 * 100)
+        if qty < 100:
+            continue
+        amount = qty * entry
+        used += amount
+        positions.append({
+            "code": x["code"], "name": x["name"], "grade": sc["grade"],
+            "score": sc["score"], "qty": qty,
+            "entry": r2(entry),
+            "amount": r2(amount),
+            "weight": round(amount / capital, 4),
+            "stop": r2(sc["stop"]), "target": r2(sc["target"]),
+            "risk_px": r2(c["risk_px"]),
+            "risk_amount": r2(c["risk_px"] * qty),
+            "rr": round(sc["rr"], 2), "pWin": round(sc["pWin"], 3),
+        })
+
+    invested = sum(p["amount"] for p in positions)
+    total_risk = sum(p["risk_amount"] for p in positions)
+    return {
+        "positions": positions,
+        "summary": {
+            "capital": r2(capital),
+            "invested": r2(invested),
+            "cash": r2(capital - invested),
+            "invested_pct": round(invested / capital * 100, 2) if capital else 0.0,
+            "total_risk": r2(total_risk),
+            "risk_pct": round(total_risk / capital * 100, 2) if capital else 0.0,
+            "count": len(positions),
+        },
+        "params": {"max_positions": max_positions, "max_weight": max_weight,
+                   "risk_budget": risk_budget, "cash_reserve": cash_reserve},
+    }

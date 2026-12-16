@@ -10,6 +10,7 @@
     GET  /api/v1/signals?limit=20&grade=strong
     POST /api/v1/backtest        {"pool":800, "params":{...}}
     POST /api/v1/optimize        {}
+    POST /api/v1/portfolio       {"pool":300,"capital":100000,"max_positions":5,...}
     GET  /api/v1/stats          最近一次落库的统计
 
 盘后定时扫描：设置环境变量 SCAN_CRON_HOUR / SCAN_CRON_MINUTE 即启用（默认关闭）。
@@ -30,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from engine import CONFIG, DemoFeed, backtest, optimize, scan_market
+from engine import CONFIG, DemoFeed, backtest, build_portfolio, optimize, scan_market
 
 DB_PATH = Path(__file__).parent / "scan_results.db"
 _scan_lock = threading.Lock()
@@ -74,6 +75,26 @@ def safe_pool(raw: object, default: int) -> int:
         return clamp_pool(int(raw))
     except (TypeError, ValueError, OverflowError):
         return default
+
+
+def portfolio_args(body: dict) -> dict:
+    """解析组合决策参数：有限数值 + 区间钳制，非法值回退默认。"""
+    def num(key, default, lo, hi):
+        try:
+            v = float(body[key])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return default
+        if not math.isfinite(v):
+            return default
+        return min(hi, max(lo, v))
+
+    return {
+        "capital": num("capital", 100_000.0, 1000.0, 1e9),
+        "max_positions": int(num("max_positions", 5, 1, 20)),
+        "max_weight": num("max_weight", 0.20, 0.01, 1.0),
+        "risk_budget": num("risk_budget", 0.02, 0.001, 0.20),
+        "cash_reserve": num("cash_reserve", 0.10, 0.0, 0.90),
+    }
 
 
 def get_universe(pool: int) -> list[dict]:
@@ -279,6 +300,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(b)
             elif u.path == "/api/v1/optimize":
                 self._json(optimize(get_universe(safe_pool(body.get("pool", 500), 500))))
+            elif u.path == "/api/v1/portfolio":
+                pool = safe_pool(body.get("pool", 300), 300)
+                cfg = sanitize_params(body.get("params"))
+                result = scan_market(get_universe(pool), cfg)
+                self._json(build_portfolio(result, **portfolio_args(body)))
             else:
                 self._json({"error": "not found"}, 404)
         except Exception as exc:

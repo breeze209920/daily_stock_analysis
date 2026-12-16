@@ -25,6 +25,32 @@ class EngineTest(unittest.TestCase):
         cls.u300 = engine.build_universe(300)
         cls.u800 = engine.build_universe(800)
 
+    def test_portfolio_risk_constraints(self):
+        """组合建议必须满足：100股取整 / 单票上限 / 不超可用资金 / 单票风险≤预算。"""
+        result = engine.scan_market(self.u300)
+        capital = 100_000.0
+        pf = engine.build_portfolio(result, capital=capital, max_positions=5,
+                                    max_weight=0.20, risk_budget=0.02, cash_reserve=0.10)
+        self.assertLessEqual(len(pf["positions"]), 5)
+        usable = capital * 0.90
+        risk_per_name = capital * 0.02 / 5
+        for p in pf["positions"]:
+            self.assertEqual(p["qty"] % 100, 0, "A股必须100股整数倍")
+            self.assertLessEqual(p["amount"], min(usable / 5, capital * 0.20) + 1e-6,
+                                 "单票市值不得超上限")
+            self.assertLessEqual(p["risk_amount"], risk_per_name + 1,
+                                 "单票风险敞口不得超预算（1元容差来自取整）")
+        self.assertLessEqual(pf["summary"]["invested"], usable + 1e-6)
+        self.assertAlmostEqual(pf["summary"]["invested"] + pf["summary"]["cash"], capital, places=2)
+        self.assertLessEqual(pf["summary"]["count"], len(pf["positions"]))
+
+    def test_portfolio_invalid_params(self):
+        """非法组合参数应返回 error 而非抛异常。"""
+        r = engine.scan_market(self.u300)
+        self.assertIn("error", engine.build_portfolio(r, capital=0))
+        self.assertIn("error", engine.build_portfolio(r, cash_reserve=1.0))
+        self.assertIn("error", engine.build_portfolio(r, max_weight=0))
+
     def test_deterministic_feed(self):
         a = engine.gen_candles(20, 123)
         b = engine.gen_candles(20, 123)
@@ -252,10 +278,21 @@ class ServiceTest(unittest.TestCase):
             t.start()
         for t in threads:
             t.join()
-        with sqlite3.connect(service.DB_PATH) as c:
+        from contextlib import closing
+        with closing(sqlite3.connect(service.DB_PATH)) as c:
             max_id = c.execute("SELECT max(id) FROM scan_runs").fetchone()[0]
         self.assertEqual(service._last_stats["run_id"], max_id,
                          "stats 必须指向最新落库记录，不能被先落库的线程覆盖")
+
+    def test_portfolio_api(self):
+        d = self._post("/api/v1/portfolio", {"pool": 300, "capital": 100000,
+                                             "max_positions": 4, "risk_budget": 0.02})
+        self.assertIn("positions", d)
+        self.assertIn("summary", d)
+        self.assertLessEqual(len(d["positions"]), 4)
+        self.assertAlmostEqual(d["summary"]["invested"] + d["summary"]["cash"], 100000, places=2)
+        for p in d["positions"]:
+            self.assertEqual(p["qty"] % 100, 0)
 
     def test_backtest_api(self):
         d = self._post("/api/v1/backtest", {"pool": 300})

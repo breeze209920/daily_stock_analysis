@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-HTMLS = ["fullmarket-scanner.html", "holdings-entry-bridge.html", "strength-top5-temp-holdings.html"]
+HTMLS = ["hub.html", "fullmarket-scanner.html", "holdings-entry-bridge.html", "strength-top5-temp-holdings.html"]
 TS = os.path.join(ROOT, "dsa-web-modules")
 PY = os.path.join(ROOT, "scanner")
 fails = []
@@ -41,7 +41,7 @@ if "--with-ts" in sys.argv:
 
 # 2) Python unittest
 code, out = run([sys.executable, "-m", "unittest", "-q", "test_scanner"], PY)
-check("scanner 单元测试 (29项)", code == 0, out.splitlines()[-1] if out else "")
+check("scanner 单元测试 (32项)", code == 0, out.splitlines()[-1] if out else "")
 
 # 2.5) 持仓打通交互测试（模拟 DOM）
 interaction = os.path.join(ROOT, "tests", "holdings_bridge_interaction.test.js")
