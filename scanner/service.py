@@ -188,13 +188,15 @@ def run_scan(pool: int, params: dict | None) -> dict:
     t0 = time.perf_counter()
     result = scan_market(get_universe(pool), cfg)
     latency = (time.perf_counter() - t0) * 1000
-    with _scan_lock:
-        run_id = persist_scan(result, latency)
     counts = grade_counts(result)
     global _last_stats
-    _last_stats = {"run_id": run_id, "scanned": result["scanned"],
-                   "latency_ms": latency, **counts,
-                   "at": datetime.now().isoformat(timespec="seconds")}
+    with _scan_lock:
+        run_id = persist_scan(result, latency)
+        # stats 赋值必须紧邻落库且同在锁内：否则并发 scan 时，
+        # 先落库的线程可能后写 stats，导致 /stats 指向非最新 run_id。
+        _last_stats = {"run_id": run_id, "scanned": result["scanned"],
+                       "latency_ms": latency, **counts,
+                       "at": datetime.now().isoformat(timespec="seconds")}
     return {
         "run_id": run_id, "scanned": result["scanned"],
         "strong": counts["strong"], "watch": counts["watch"],

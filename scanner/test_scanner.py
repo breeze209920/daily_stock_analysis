@@ -237,6 +237,26 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(it["grade"], "strong")
             self.assertIn("低分位", it["factors"])
 
+    def test_concurrent_scan_stats_points_to_latest_run(self):
+        """并发 scan 后，_last_stats.run_id 必须等于 DB 最新记录（stats 赋值与落库同锁）。"""
+        import sqlite3
+
+        results = {}
+
+        def worker(tag, pool):
+            results[tag] = service.run_scan(pool, None)
+
+        threads = [threading.Thread(target=worker, args=(tag, pool))
+                   for tag, pool in [("A", 300), ("B", 50), ("C", 80)]]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        with sqlite3.connect(service.DB_PATH) as c:
+            max_id = c.execute("SELECT max(id) FROM scan_runs").fetchone()[0]
+        self.assertEqual(service._last_stats["run_id"], max_id,
+                         "stats 必须指向最新落库记录，不能被先落库的线程覆盖")
+
     def test_backtest_api(self):
         d = self._post("/api/v1/backtest", {"pool": 300})
         self.assertIn("winRate", d)

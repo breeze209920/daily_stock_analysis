@@ -295,9 +295,11 @@
     var day = String(d.getDate()).padStart(2, "0");
     return y + "-" + m + "-" + day;
   }
-  function makeItems(dayIndex){
+  function makeItems(dayIndex, date){
     var snap = SNAPSHOTS[dayIndex % SNAPSHOTS.length];
-    var date = snap.date;
+    // date 必须由调用方传入真实交易日，不能取 snap.date：
+    // 快照只有 3 份，dayIndex 回绕后 snap.date 会倒退，与 currentDate 桶 key 错位，
+    // 导致确认持仓 fromDate 记错、失效列表按 date 排序错乱。
     return snap.stocks.map(function(s){
       return {
         date: date,
@@ -316,12 +318,21 @@
       currentDate: SNAPSHOTS[0].date,
       days: (function(){
         var o = {};
-        o[SNAPSHOTS[0].date] = makeItems(0);
+        o[SNAPSHOTS[0].date] = makeItems(0, SNAPSHOTS[0].date);
         return o;
       })(),
       formal: [],
       advancedCount: 0
     };
+  }
+  // 自愈：旧版本 makeItems 用 snap.date 作 item.date，快照回绕后与 days 桶 key 错位。
+  // 读取历史 localStorage 时按桶 key 纠正，避免确认持仓 fromDate / 失效排序继续错乱。
+  function healDateMismatch(st){
+    if(!st || !st.days) return st;
+    Object.keys(st.days).forEach(function(day){
+      (st.days[day] || []).forEach(function(it){ if(it.date !== day) it.date = day; });
+    });
+    return st;
   }
   function load(){
     try{
@@ -329,7 +340,7 @@
       if(!raw) return initState();
       var parsed = JSON.parse(raw);
       if(!parsed || !parsed.days || !parsed.currentDate) return initState();
-      return parsed;
+      return healDateMismatch(parsed);
     }catch(e){ return initState(); }
   }
   function save(){
@@ -549,7 +560,7 @@
     state.currentDate = nextTradeDate(state.currentDate);
     state.advancedCount += 1;
     // 3) 生成当日新的强度前5
-    state.days[state.currentDate] = makeItems(state.dayIndex);
+    state.days[state.currentDate] = makeItems(state.dayIndex, state.currentDate);
     save(); renderAll();
     toast("已进入 " + state.currentDate + "：失效 " + expiredCount + " 只未确认，已重新生成今日强度前5");
   }

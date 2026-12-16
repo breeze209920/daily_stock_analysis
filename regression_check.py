@@ -41,7 +41,7 @@ if "--with-ts" in sys.argv:
 
 # 2) Python unittest
 code, out = run([sys.executable, "-m", "unittest", "-q", "test_scanner"], PY)
-check("scanner 单元测试 (28项)", code == 0, out.splitlines()[-1] if out else "")
+check("scanner 单元测试 (29项)", code == 0, out.splitlines()[-1] if out else "")
 
 # 2.5) 持仓打通交互测试（模拟 DOM）
 interaction = os.path.join(ROOT, "tests", "holdings_bridge_interaction.test.js")
