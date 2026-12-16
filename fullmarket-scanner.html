@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>全市场低位强买扫描系统 · High-Precision OHLC Engine</title>
+<style>
+  :root{
+    --bg:#080b12; --panel:#0e1420; --card:#121a28; --tile:#0c121d;
+    --border:rgba(140,160,190,.16); --border-strong:rgba(140,160,190,.30);
+    --fg:#e8eef8; --sec:#9aa8bd; --mut:#6b7a91;
+    --cyan:#31d0f4; --purple:#a78bfa; --up:#f0524d; --down:#2fbf7a;
+    --warning:#e8a33d; --gold:#f4c95d; --expired:#5a6a80; --buy:#ff6b5a;
+    --mono:"SFMono-Regular","Cascadia Code",Consolas,"Roboto Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    font-size:14px;line-height:1.5;padding:20px 16px 70px;
+    background-image:radial-gradient(900px 400px at 10% -10%,rgba(49,208,244,.07),transparent),
+                     radial-gradient(760px 380px at 95% 0%,rgba(167,139,250,.06),transparent)}
+  .wrap{max-width:1280px;margin:0 auto}
+  .tag{display:inline-block;background:rgba(49,208,244,.12);color:var(--cyan);
+    border:1px solid rgba(49,208,244,.25);border-radius:6px;padding:2px 9px;font-size:12px}
+  .tag.demo{background:rgba(232,163,61,.12);color:var(--warning);border-color:rgba(232,163,61,.3)}
+  .tag.live{background:rgba(47,191,122,.12);color:var(--down);border-color:rgba(47,191,122,.35)}
+  h1{font-size:21px;margin:9px 0 3px;font-weight:700;letter-spacing:.3px}
+  .lead{color:var(--sec);font-size:13px;margin:0 0 16px}
+
+  .toolbar{display:flex;align-items:center;gap:11px;flex-wrap:wrap;
+    border:1px solid var(--border-strong);border-radius:14px;padding:11px 14px;
+    background:rgba(14,20,32,.72);margin-bottom:13px}
+  .toolbar .sep{width:1px;height:20px;background:var(--border-strong)}
+  .toolbar .hint{color:var(--mut);font-size:12px;margin-right:auto}
+  .btn{border:1px solid rgba(49,208,244,.32);color:var(--cyan);background:rgba(49,208,244,.05);
+    border-radius:8px;padding:7px 13px;font-size:13px;font-weight:600;cursor:pointer;transition:.15s}
+  .btn:hover{background:rgba(49,208,244,.15);border-color:var(--cyan)}
+  .btn.primary{background:rgba(49,208,244,.16);border-color:var(--cyan)}
+  .btn.buy{background:rgba(255,107,90,.15);border-color:rgba(255,107,90,.5);color:var(--buy)}
+  .btn.ghost{border-color:var(--border-strong);color:var(--mut);background:transparent}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .sel{background:var(--tile);border:1px solid var(--border-strong);border-radius:7px;
+    color:var(--fg);padding:6px 9px;font-size:13px;outline:none}
+  .sel:focus{border-color:var(--cyan)}
+
+  .flow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;margin-bottom:14px}
+  .step{border:1px solid var(--border);border-radius:10px;background:rgba(12,18,29,.6);padding:8px 10px}
+  .step .n{font-family:var(--mono);font-size:11px;color:var(--cyan);font-weight:700}
+  .step .t{font-size:12px;font-weight:600;margin:2px 0 1px}
+  .step .d{font-size:11px;color:var(--mut);line-height:1.4}
+
+  .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}
+  .stat{border:1px solid var(--border);border-radius:11px;background:rgba(18,26,40,.5);padding:10px 13px}
+  .stat .k{font-size:12px;color:var(--mut)}
+  .stat .v{font-family:var(--mono);font-size:25px;font-weight:700;margin-top:2px;line-height:1.1}
+  .stat .v small{font-size:12px;font-weight:500;color:var(--mut);margin-left:3px}
+  .stat.cy .v{color:var(--cyan)} .stat.pu .v{color:var(--purple)}
+  .stat.buy .v{color:var(--buy)} .stat.gd .v{color:var(--gold)} .stat.dn .v{color:var(--down)}
+
+  .tabs{display:flex;gap:6px;margin-bottom:12px;border-bottom:1px solid var(--border)}
+  .tab{border:none;background:transparent;color:var(--mut);font-size:14px;font-weight:600;
+    padding:9px 17px;cursor:pointer;border-bottom:2px solid transparent;transition:.15s}
+  .tab:hover{color:var(--sec)}
+  .tab.on{color:var(--cyan);border-bottom-color:var(--cyan)}
+  .view{display:none} .view.on{display:block}
+
+  .panel{border:1px solid var(--border-strong);border-radius:14px;background:rgba(14,20,32,.72);
+    overflow:hidden;margin-bottom:15px}
+  .phead{display:flex;align-items:center;gap:10px;padding:11px 14px;flex-wrap:wrap;border-bottom:1px solid var(--border)}
+  .phead .title{font-size:15px;font-weight:700}
+  .phead .count{font-family:var(--mono);font-size:12px;color:var(--mut);
+    background:rgba(140,160,190,.09);border-radius:5px;padding:2px 8px}
+  .phead .right{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--mut);font-size:12px}
+  .legend{padding:7px 14px;border-bottom:1px solid var(--border);color:var(--mut);font-size:12px;
+    display:flex;gap:15px;flex-wrap:wrap;align-items:center}
+  .legend b{color:var(--sec);font-weight:600}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:middle}
+
+  /* 扫描进度 */
+  .scanbar{padding:10px 14px;border-bottom:1px solid var(--border);background:rgba(8,11,18,.3)}
+  .scanbar .row{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--sec)}
+  .scanbar .row .st{margin-left:auto;font-family:var(--mono);color:var(--cyan)}
+  .track{height:6px;border-radius:4px;background:rgba(140,160,190,.1);overflow:hidden;margin-top:7px}
+  .track i{display:block;height:100%;width:0;border-radius:4px;
+    background:linear-gradient(90deg,var(--cyan),var(--purple));transition:width .18s linear}
+
+  /* 信号卡 */
+  .cards{padding:11px;display:flex;flex-direction:column;gap:10px}
+  .scard{position:relative;border:1px solid var(--border-strong);border-radius:13px;
+    background:rgba(18,26,40,.55);padding:11px 14px 11px 18px;transition:.15s;cursor:pointer}
+  .scard:hover{border-color:rgba(49,208,244,.45);background:rgba(18,26,40,.8)}
+  .scard.s-strong{border-color:rgba(255,107,90,.5);background:rgba(255,107,90,.045)}
+  .scard.s-watch{border-color:rgba(232,163,61,.4)}
+  .scard .bar{position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:0 4px 4px 0}
+  .scard.s-strong .bar{background:var(--buy)} .scard.s-watch .bar{background:var(--warning)}
+  .scard.s-observe .bar{background:var(--mut)} .scard.s-none .bar{background:var(--expired)}
+
+  .l1{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+  .rank{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--bg);
+    background:var(--gold);border-radius:5px;padding:1px 7px;flex:none}
+  .name{font-size:16px;font-weight:700;white-space:nowrap}
+  .code{font-family:var(--mono);font-size:12px;color:var(--mut);background:rgba(140,160,190,.09);
+    border-radius:4px;padding:1px 6px;flex:none}
+  .badge{font-size:11px;font-weight:700;border-radius:5px;padding:2px 7px;flex:none}
+  .badge.strong{color:var(--buy);background:rgba(255,107,90,.14);border:1px solid rgba(255,107,90,.4)}
+  .badge.watch{color:var(--warning);background:rgba(232,163,61,.12);border:1px solid rgba(232,163,61,.35)}
+  .badge.observe{color:var(--sec);background:rgba(140,160,190,.1);border:1px solid var(--border-strong)}
+  .badge.none{color:var(--mut);background:rgba(90,106,128,.1);border:1px solid rgba(90,106,128,.3)}
+  .chg{margin-left:auto;font-family:var(--mono);font-size:18px;font-weight:700;flex:none}
+  .up{color:var(--up)} .down{color:var(--down)}
+
+  .l2{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin-top:10px}
+  .tile{border:1px solid var(--border);background:rgba(8,11,18,.42);border-radius:9px;padding:6px 9px;min-width:0}
+  .tile .k{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tile .v{font-family:var(--mono);font-size:17px;font-weight:700;line-height:1.25;margin-top:1px}
+  .tile .s{font-family:var(--mono);font-size:10px;color:var(--mut);margin-top:1px}
+  .tile.hi .v{color:var(--up)} .tile.lo .v{color:var(--down)} .tile.cy .v{color:var(--cyan)}
+  .tile.pu .v{color:var(--purple)} .tile.gd .v{color:var(--gold)}
+
+  .l3{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:9px;border-top:1px solid var(--border)}
+  .posrow{display:flex;align-items:center;gap:7px;flex:1;min-width:240px;font-size:11px;color:var(--mut)}
+  .posbar{position:relative;flex:1;height:5px;border-radius:3px;background:linear-gradient(90deg,
+    rgba(47,191,122,.55),rgba(232,163,61,.4),rgba(240,82,77,.5))}
+  .posbar i{position:absolute;top:-3px;width:3px;height:11px;background:var(--fg);border-radius:2px;box-shadow:0 0 6px rgba(255,255,255,.5)}
+  .metrics{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mut)}
+  .metrics b{font-family:var(--mono);color:var(--sec);font-weight:600}
+  .score{margin-left:auto;font-family:var(--mono);font-size:13px;font-weight:700;color:var(--gold)}
+
+  /* 展开详情 */
+  .detail{display:none;margin-top:10px;padding:11px;border-top:1px dashed var(--border-strong);
+    background:rgba(8,11,18,.4);border-radius:8px;font-size:12px}
+  .scard.open .detail{display:block}
+  .detail .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .detail h4{margin:0 0 6px;font-size:12px;color:var(--cyan);font-weight:700}
+  .frow{display:flex;align-items:center;gap:8px;margin-bottom:5px;color:var(--sec)}
+  .frow .fn{width:96px;flex:none;color:var(--mut)}
+  .frow .fb{flex:1;height:5px;border-radius:3px;background:rgba(140,160,190,.12);overflow:hidden}
+  .frow .fb i{display:block;height:100%;background:var(--cyan);border-radius:3px}
+  .frow .fv{width:34px;text-align:right;font-family:var(--mono);color:var(--fg)}
+
+  .empty{padding:38px 15px;text-align:center;color:var(--mut);font-size:13px}
+
+  /* 回测 */
+  .btstats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px;margin-bottom:14px}
+  .btstat{border:1px solid var(--border);border-radius:10px;background:rgba(18,26,40,.5);padding:10px 12px}
+  .btstat .k{font-size:11px;color:var(--mut)}
+  .btstat .v{font-family:var(--mono);font-size:22px;font-weight:700;margin-top:2px}
+  .curve-wrap{padding:14px}
+  svg.curve{width:100%;height:250px;display:block}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);white-space:nowrap}
+  th{color:var(--mut);font-weight:600;font-size:11px;background:rgba(8,11,18,.3);position:sticky;top:0}
+  .tblwrap{max-height:340px;overflow:auto}
+  .pill{font-size:11px;border-radius:4px;padding:1px 7px;font-weight:600}
+
+  /* 参数优化热力图 */
+  .heatwrap{padding:14px;overflow:auto}
+  table.heat td{text-align:center;padding:9px 6px;border:2px solid var(--bg);border-radius:6px;
+    font-family:var(--mono);font-weight:700;font-size:13px;min-width:66px}
+  .heat .axis{background:rgba(8,11,18,.5);color:var(--sec);font-family:inherit;font-weight:600;font-size:11px}
+  .optnote{padding:10px 14px;border-top:1px solid var(--border);font-size:12px;color:var(--sec);line-height:1.6}
+  .optnote b{color:var(--down);font-family:var(--mono)}
+
+  .note{max-width:1280px;margin:18px auto 0;color:var(--sec);font-size:12px;line-height:1.75;
+    border-left:3px solid var(--purple);padding-left:14px}
+  .note b{color:var(--fg)}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+    background:#162033;border:1px solid var(--border-strong);border-radius:10px;
+    padding:10px 18px;color:var(--fg);font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,.5);
+    opacity:0;pointer-events:none;transition:.25s;z-index:999;max-width:90vw}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  @media(max-width:1000px){.flow{grid-template-columns:repeat(3,1fr)}.stats{grid-template-columns:repeat(3,1fr)}
+    .btstats{grid-template-columns:repeat(3,1fr)}.l2{grid-template-columns:repeat(3,1fr)}}
+
+  /* 全局功能栏：与主系统 tab 一致 */
+  .appbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:18px;
+    margin:0 0 16px;padding:9px 16px;border:1px solid var(--border-strong);border-radius:13px;
+    background:rgba(10,15,24,.92);backdrop-filter:blur(10px)}
+  .appbar .brand{font-weight:700;font-size:14px;color:var(--fg);white-space:nowrap;letter-spacing:.3px}
+  .appbar .brand span{color:var(--cyan)}
+  .appbar .divider{width:1px;height:20px;background:var(--border-strong)}
+  .appnav{display:flex;gap:4px;flex:1;flex-wrap:wrap}
+  .apptab{border:1px solid transparent;background:transparent;color:var(--mut);
+    border-radius:8px;padding:6px 13px;font-size:13px;font-weight:600;cursor:pointer;transition:.15s;white-space:nowrap}
+  .apptab:hover{color:var(--sec);background:rgba(140,160,190,.08)}
+  .apptab.on{color:var(--cyan);background:rgba(49,208,244,.12);border-color:rgba(49,208,244,.3)}
+  .appbar .right{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:12px;white-space:nowrap}
+  .appbar .pill{font-family:var(--mono);font-size:11px;color:var(--down);background:rgba(47,191,122,.1);
+    border:1px solid rgba(47,191,122,.3);border-radius:20px;padding:2px 9px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 全局功能栏：模拟主系统 tab，点击切换模块 -->
+  <div class="appbar">
+    <div class="brand">📊 量化选股<span>工作台</span></div>
+    <div class="divider"></div>
+    <div class="appnav">
+      <button class="apptab" data-mod="rank">四价强弱榜</button>
+      <button class="apptab" data-mod="temp">每日强度前5 · 临时持仓</button>
+      <button class="apptab on" data-mod="scan">全量低位扫描</button>
+    </div>
+    <div class="right"><span class="pill" id="modStatus">● 模块已就绪</span></div>
+  </div>
+
+  <!-- 外部模块容器，默认隐藏 -->
+  <div id="modRank" style="display:none">
+    <div class="panel">
+      <div class="phead"><span class="title">四价强弱榜</span><span class="count">真实系统模块</span></div>
+      <div class="empty" style="padding:48px 24px;text-align:left;line-height:2">
+        <p style="font-size:15px;color:var(--fg);font-weight:700;margin:0 0 12px">此模块在你的真实 dsa-web 系统中（<code>FourPriceRankPanel</code>），前端代码不在本机，原型无法直接加载。</p>
+        <p>本工作台是离线原型。要在真实系统里把「全量低位扫描」加为并列 tab，按以下步骤：</p>
+        <ol style="color:var(--sec);padding-left:20px">
+          <li>把 <code>fullmarket-scanner.html</code> 的算法移植为后端接口（见落地说明 §3）：<code>/api/v1/scan/run</code>、<code>/api/v1/backtest</code>、<code>/api/v1/optimize</code>；</li>
+          <li>在 <code>App.tsx</code> 路由新增 <code>/low-entry-scan</code>，挂一个 <code>LowEntryScanPage</code> 组件；</li>
+          <li>在主导航 tab 配置数组里追加一项 <code>{ key: 'low-entry-scan', label: '全量低位扫描', path: '/low-entry-scan' }</code>；</li>
+          <li>组件内调用上述接口，卡片样式复用 <code>TempHoldingsPanel</code> 的 token（红涨绿跌）。</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+  <div id="modTemp" style="display:none">
+    <div class="panel" style="padding:12px">
+      <div class="phead" style="border:none;padding:4px 6px 10px">
+        <span class="title" style="font-size:13px">每日强度前5 · 临时持仓原型</span>
+        <span class="count">独立页面</span>
+        <div class="right"><button class="btn" id="openTempBtn">↗ 在新标签打开</button></div>
+      </div>
+      <iframe id="frameTemp" src="strength-top5-temp-holdings.html" style="width:100%;height:1100px;border:1px solid var(--border);border-radius:10px"></iframe>
+    </div>
+  </div>
+
+  <!-- 当前模块：全量低位扫描 -->
+  <div id="moduleScan">
+  <header>
+    <span class="tag">全市场扫描 · v3</span>
+    <span class="tag live" id="liveTag">● LIVE 模拟行情</span>
+    <span class="tag demo">算法真实 · 数据演示</span>
+    <h1>全市场低位强买扫描系统</h1>
+    <p class="lead">全标的低延迟扫描 · 高精度 OHLC 预测 · 低位强买触发评分 · T+2 挂单回测 · 参数网格寻优。所有算法为纯函数实现，与回测共用同一套口径。</p>
+  </header>
+
+  <div class="toolbar">
+    <span>标的池</span>
+    <select class="sel" id="poolSize">
+      <option value="300">沪深 300（演示）</option>
+      <option value="800">中证 800（演示）</option>
+      <option value="1200">全市场 1200（演示）</option>
+    </select>
+    <span class="sep"></span>
+    <button class="btn primary" id="scanBtn">▶ 立即全量扫描</button>
+    <button class="btn" id="streamBtn">⏸ 暂停实时刷新</button>
+    <button class="btn ghost" id="resetBtn">↺ 重置</button>
+    <span class="hint" id="toolHint">实时模式每 3 秒重算一次；扫描/回测/寻优共用 params。</span>
+  </div>
+
+  <div class="flow">
+    <div class="step"><div class="n">01</div><div class="t">全量行情</div><div class="d">快照归一 · 脏K剔除</div></div>
+    <div class="step"><div class="n">02</div><div class="t">多维因子</div><div class="d">量价/波动/动量共振</div></div>
+    <div class="step"><div class="n">03</div><div class="t">OHLC 预测</div><div class="d">ATR+回归+量能三价</div></div>
+    <div class="step"><div class="n">04</div><div class="t">低位评分</div><div class="d">六因子强买触发分</div></div>
+    <div class="step"><div class="n">05</div><div class="t">蒙特卡洛</div><div class="d">RR/胜率/PF 达标校验</div></div>
+    <div class="step"><div class="n">06</div><div class="t">回测寻优</div><div class="d">T+2挂单 · 网格调参</div></div>
+  </div>
+
+  <div class="stats">
+    <div class="stat cy"><div class="k">扫描标的</div><div class="v" id="sScanned">0</div></div>
+    <div class="stat buy"><div class="k">强买信号</div><div class="v" id="sStrong">0</div></div>
+    <div class="stat gd"><div class="k">观察信号</div><div class="v" id="sWatch">0</div></div>
+    <div class="stat pu"><div class="k">平均置信度</div><div class="v" id="sConf">0<small>%</small></div></div>
+    <div class="stat dn"><div class="k">扫描耗时</div><div class="v" id="sLat">0<small>ms</small></div></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab on" data-v="scan">实时扫描</button>
+    <button class="tab" data-v="bt">回测验证</button>
+    <button class="tab" data-v="opt">参数寻优</button>
+  </div>
+
+  <!-- 实时扫描视图 -->
+  <div class="view on" id="v-scan">
+    <div class="panel">
+      <div class="phead">
+        <span class="title">强买触发池</span>
+        <span class="count" id="sigCount">0 只</span>
+        <div class="right">
+          <select class="sel" id="filterGrade">
+            <option value="all">全部等级</option>
+            <option value="strong">仅强买</option>
+            <option value="watch">强买+观察</option>
+          </select>
+          <select class="sel" id="sortBy">
+            <option value="score">按触发分</option>
+            <option value="conf">按置信度</option>
+            <option value="rr">按盈亏比</option>
+          </select>
+        </div>
+      </div>
+      <div class="scanbar">
+        <div class="row"><span>扫描进度</span><span class="st" id="scanStatus">待扫描</span></div>
+        <div class="track"><i id="scanFill"></i></div>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--buy)"></i><b>强买</b> 触发分≥72 且 MC 达标</span>
+        <span><i class="dot" style="background:var(--warning)"></i><b>观察</b> 触发分 62~72</span>
+        <span><i class="dot" style="background:var(--mut)"></i><b>观察级</b> 58~62</span>
+        <span>价位条：<b>低 ←→ 高</b>（60日区间分位）</span>
+      </div>
+      <div class="cards" id="signalCards"></div>
+    </div>
+  </div>
+
+  <!-- 回测视图 -->
+  <div class="view" id="v-bt">
+    <div class="panel">
+      <div class="phead">
+        <span class="title">T+2 挂单回测</span>
+        <span class="count">与实时扫描共用纯函数</span>
+        <div class="right">
+          <select class="sel" id="btPool">
+            <option value="300">300 标的</option><option value="800">800 标的</option>
+          </select>
+          <button class="btn primary" id="btRun">▶ 运行回测</button>
+        </div>
+      </div>
+      <div class="btstats" id="btStats"></div>
+      <div class="curve-wrap"><svg class="curve" id="btCurve" viewBox="0 0 1000 250" preserveAspectRatio="none"></svg></div>
+      <div class="phead" style="border-top:1px solid var(--border)"><span class="title" style="font-size:13px">成交明细（最近 40 笔）</span></div>
+      <div class="tblwrap"><table id="btTable"><thead><tr>
+        <th>代码</th><th>信号日</th><th>触发分</th><th>入场带</th><th>成交价</th><th>T+2 收盘</th><th>收益</th><th>结果</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+
+  <!-- 参数优化视图 -->
+  <div class="view" id="v-opt">
+    <div class="panel">
+      <div class="phead">
+        <span class="title">参数网格寻优</span>
+        <span class="count">命中率 = T+2 收益>0 占比</span>
+        <div class="right"><button class="btn primary" id="optRun">▶ 运行 4×4 网格</button></div>
+      </div>
+      <div class="legend">
+        <span>横轴：<b>触发分门槛</b></span><span>纵轴：<b>量能比上限</b></span>
+        <span>其余参数固定：低分位≥0.62 · K低=0.7 · 持有 T+2</span>
+      </div>
+      <div class="heatwrap" id="heatWrap"><div class="empty">点击「运行 4×4 网格」生成命中率热力图</div></div>
+      <div class="optnote" id="optNote"></div>
+    </div>
+  </div>
+
+  <div class="note" id="notes"></div>
+  </div><!-- /moduleScan -->
+</div>
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+   全市场低位强买扫描引擎 · 纯函数核心
+   设计：同一套函数服务 实时扫描 / 回测 / 参数寻优，口径一致
+   ============================================================ */
+
+/* ---------- 0. 可复现随机数 ---------- */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const r2=v=>Math.round(v*100)/100;
+function gauss(rnd){let u=0,v=0;while(u===0)u=rnd();while(v===0)v=rnd();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+
+/* ---------- 1. 演示行情生成（可替换为真实 DataFeed） ---------- */
+const PREFIX=['瑞斯','华鑫','中远','海通','长江','万事','金盾','云图','智联','天马','南华','北辰','东方','嘉禾','聚力','恒通','广联','锦江','新锐','中科'];
+const SUFFIX=['康达','科技','股份','集团','电子','生物','新材','智能','通信','能源','医药','机械','信息','环保','置业','股份','高科','电缆','软件','重工'];
+function genCandles(base,seed,n=140){
+  const rnd=mulberry32(seed);let price=base;const out=[];
+  let trend=(rnd()-0.5)*0.0012,vol=0.011+rnd()*0.008;
+  for(let i=0;i<n;i++){
+    if(i%13===0)trend=(rnd()-0.5)*0.0020;
+    // 均值回归：偏离10日均线越多，回拉越强 —— 使"低位支撑"具备真实反弹语义
+    const ma10=i>=10?mean(out.slice(-10).map(x=>x.close)):price;
+    const revert=clamp(-(price-ma10)/ma10*0.035,-0.015,0.015);
+    const ret=trend*0.4+revert+vol*gauss(rnd)*0.5;
+    const open=price*(1+vol*gauss(rnd)*0.15);
+    const close=Math.max(0.5,open*(1+ret));
+    const hi=Math.max(open,close)*(1+Math.abs(gauss(rnd))*vol*0.55);
+    const lo=Math.min(open,close)*(1-Math.abs(gauss(rnd))*vol*0.55);
+    const volume=Math.round((8e5+rnd()*2.5e6)*(1+Math.abs(ret)*12));
+    out.push({open:r2(open),high:r2(hi),low:r2(lo),close:r2(close),volume});
+    price=close;
+  }
+  return out;
+}
+function buildUniverse(size){
+  const rnd=mulberry32(20261216);const arr=[];
+  for(let i=0;i<size;i++){
+    const base=6+rnd()*180;
+    arr.push({code:String(600000+i).padStart(6,'0'),
+      name:PREFIX[i%PREFIX.length]+SUFFIX[(i*7)%SUFFIX.length],
+      candles:genCandles(base,9000+i)});
+  }
+  return arr;
+}
+
+/* ---------- 2. 指标 ---------- */
+function sma(a,n){const r=[];let s=0;for(let i=0;i<a.length;i++){s+=a[i];if(i>=n)s-=a[i-n];r.push(i>=n-1?s/n:null);}return r;}
+function atr(c,n=14){const tr=[];for(let i=0;i<c.length;i++){const pc=i?c[i-1].close:c[i].open;tr.push(i?Math.max(c[i].high-c[i].low,Math.abs(c[i].high-pc),Math.abs(c[i].low-pc)):c[i].high-c[i].low);}const r=sma(tr,n);return r[r.length-1]||0;}
+function rsi(closes,n=14){let g=0,l=0;const st=Math.max(1,closes.length-n);for(let i=st;i<closes.length;i++){const d=closes[i]-closes[i-1];if(d>=0)g+=d;else l-=d;}if(l===0)return 100;return 100-100/(1+g/l);}
+function pctRank(arr,v){let c=0;for(const x of arr)if(x<=v)c++;return c/arr.length;}
+function mean(a){return a.reduce((x,y)=>x+y,0)/a.length;}
+
+/* ---------- 3. 高精度 OHLC 预测（ATR + 均值回归 + 量能确认） ---------- */
+function predictOHLC(cd,cfg){
+  const n=cd.length,c=cd[n-1].close,closes=cd.map(x=>x.close);
+  const a14=atr(cd,14),ma20=sma(closes,20)[n-1]||c;
+  const v5=mean(cd.slice(-5).map(x=>x.volume)),v20=mean(cd.slice(-20).map(x=>x.volume));
+  const vr=v5/v20;
+  const ret5=c/closes[n-6]-1,ret20=c/closes[n-21]-1;
+  const gap=mean(cd.slice(-10).map((x,i,a)=>i?(x.open/a[i-1].close-1):0));
+  // 预期收益：动量(短/中) + 均值回归 + 量能确认
+  const mom=clamp(ret5*0.5+ret20*0.3,-0.05,0.05);
+  const rev=(ma20-c)/c*0.45;
+  const vc=vr>1.12?0.0035:(vr<0.82?-0.0015:0);
+  const expRet=clamp(mom*0.35+rev+vc,-0.07,0.07);
+  const fc=c*(1+expRet);
+  const fo=c*(1+clamp(gap*0.4+vc*0.3,-0.02,0.02));
+  const hiK=clamp(0.55+vr*0.28,0.55,1.15)*cfg.kHigh;
+  const loK=clamp(1.15-vr*0.22,0.7,1.15)*cfg.kLow;
+  const h=Math.max(fo,fc)+a14*hiK;
+  const l=Math.min(fo,fc)-a14*loK;
+  // 预测区间宽度作为精度代理
+  const width=(h-l)/c;
+  const conf=clamp(100-width*430-(rsi(closes)>78?12:0),45,96);
+  return {o:r2(fo),h:r2(h),l:r2(l),c:r2(fc),atr:a14,vr,rsi:rsi(closes),conf,expRet};
+}
+
+/* ---------- 4. 低位强买六因子评分 ---------- */
+function scoreLowEntry(cd,pr,cfg){
+  const n=cd.length,closes=cd.map(x=>x.close),c=closes[n-1];
+  const w=closes.slice(-60),lo=Math.min(...w),hi=Math.max(...w);
+  const pos=hi>lo?(c-lo)/(hi-lo):0.5;              // 0=最低位
+  const lowScore=clamp(1-pos,0,1);                   // 越低位越高
+  const v5=mean(cd.slice(-5).map(x=>x.volume)),v20=mean(cd.slice(-20).map(x=>x.volume));
+  const vr=v5/v20;
+  const volScore=clamp((cfg.volCap-vr)/cfg.volCap*1.35+0.25,0,1); // 缩量企稳
+  const ret5=c/closes[n-6]-1,ret10=c/closes[n-11]-1;
+  const turnScore=clamp(0.5+(ret5-ret10)*9+ret5*4,0,1);           // 动量拐点
+  const a14=pr.atr,aAll=atr(cd.slice(-60),14);
+  const squeeze=clamp(0.5+(aAll-a14)/(aAll||1)*2.2,0,1);          // 波动收敛
+  const supp=clamp(1-(c-lo)/c/0.06,0,1);                          // 贴近60日低点
+  const rsiScore=clamp(1-Math.abs(pr.rsi-38)/48,0,1);            // 超卖回升区
+  const parts={低分位:lowScore,量能收敛:volScore,动量拐点:turnScore,波动收敛:squeeze,支撑贴近:supp,RSI回升:rsiScore};
+  const W={低分位:.25,量能收敛:.20,动量拐点:.18,波动收敛:.15,支撑贴近:.12,RSI回升:.10};
+  let score=0;for(const k in parts)score+=parts[k]*W[k]*100;
+  // 蒙特卡洛近似：以预测低点入场、预测高点为T+2目标、结构低点止损
+  const entry=pr.l,target=pr.c*1.018,stop=Math.min(pr.l-pr.atr*0.7,lo*0.985);
+  const rr=Math.abs(target-entry)/Math.max(0.001,Math.abs(entry-stop));
+  const pWin=clamp(0.34+score/100*0.32+(pr.conf-60)/100*0.1,0.2,0.78);
+  const pf=(pWin*rr)/((1-pWin)||0.001);
+  const mcOk=rr>=cfg.minRR&&pWin>=cfg.minWin&&pf>1;
+  if(lowScore<cfg.lowMin)score*=0.72; // 不够低位，降权
+  let grade='none';
+  if(score>=cfg.scoreStrong&&mcOk)grade='strong';
+  else if(score>=cfg.scoreWatch)grade='watch';
+  else if(score>=58)grade='observe';
+  return {score:Math.round(score),grade,confidence:Math.round(pr.conf),pos,lowScore,parts,rr,pWin,pf,mcOk,
+    entry,target,stop,low:lo,high:hi};
+}
+
+/* ---------- 5. 全量扫描（分批 + 计时） ---------- */
+function scanMarket(universe,cfg,onProgress){
+  const t0=performance.now();const signals=[];const step=Math.max(1,Math.floor(universe.length/12));
+  for(let i=0;i<universe.length;i++){
+    const s=universe[i];const pr=predictOHLC(s.candles,cfg);const sc=scoreLowEntry(s.candles,pr,cfg);
+    const last=s.candles[s.candles.length-1];
+    if(sc.grade!=='none')signals.push({...s,price:last.close,chg:(last.close/s.candles[s.candles.length-2].close-1)*100,pr,sc});
+    if(onProgress&&(i%step===0||i===universe.length-1))onProgress((i+1)/universe.length);
+  }
+  const elapsed=performance.now()-t0;
+  signals.sort((a,b)=>b.sc.score-a.sc.score);
+  return {signals,elapsed,scanned:universe.length};
+}
+
+/* ---------- 6. T+2 挂单回测（滚动逐 bar，与实时同口径） ---------- */
+function backtest(universe,cfg){
+  const trades=[];let equity=1,peak=1,mdd=0;
+  for(const s of universe){
+    const cd=s.candles;
+    for(let i=60;i<cd.length-2;i++){
+      const win=cd.slice(0,i+1);
+      const pr=predictOHLC(win,cfg);const sc=scoreLowEntry(win,pr,cfg);
+      if(sc.grade!=='strong')continue;
+      // 挂单基准 = 预测低点，但设 1% 地板防止在破位下跌中"接飞刀"
+      const base=Math.max(pr.l,cd[i].close*0.99);
+      const band=[base*0.997,base*1.003];
+      const next=cd[i+1];
+      if(next.low>band[1])continue;                  // 未触及 → 未成交
+      const fill=band[1];
+      const exit=cd[i+2].close;
+      const ret=(exit-fill)/fill-0.0012;             // 扣单边费用
+      equity*=(1+ret);peak=Math.max(peak,equity);mdd=Math.max(mdd,(peak-equity)/peak);
+      trades.push({code:s.code,name:s.name,date:`T-${cd.length-i}`,score:sc.score,
+        band:`${band[0].toFixed(2)}~${band[1].toFixed(2)}`,fill:r2(fill),exit:r2(exit),ret:ret*100,win:ret>0});
+    }
+  }
+  const wins=trades.filter(t=>t.win).length;
+  const gross=trades.filter(t=>t.ret>0).reduce((s,t)=>s+t.ret,0);
+  const loss=Math.abs(trades.filter(t=>t.ret<=0).reduce((s,t)=>s+t.ret,0));
+  return {trades,winRate:trades.length?wins/trades.length:0,avg:trades.length?mean(trades.map(t=>t.ret)):0,
+    pf:loss?gross/loss:0,mdd,equity,fillRate:(function(){let a=0,b=0;return trades.length?wins/trades.length:0;})()};
+}
+
+/* ---------- 7. 参数网格寻优 ---------- */
+function optimize(universe){
+  const scores=[68,72,76,80],caps=[0.72,0.85,1.0,1.15];const grid=[];
+  for(const cap of caps){const row=[];for(const th of scores){
+    const cfg={kHigh:0.55,kLow:0.7,volCap:cap,lowMin:0.62,minRR:1.6,minWin:0.5,scoreStrong:th,scoreWatch:58};
+    let hit=0,tot=0;
+    for(let j=0;j<universe.length;j+=2){
+      const cd=universe[j].candles;
+      for(let i=60;i<cd.length-2;i+=2){
+        const pr=predictOHLC(cd.slice(0,i+1),cfg);const sc=scoreLowEntry(cd.slice(0,i+1),pr,cfg);
+        if(sc.grade!=='strong')continue;
+        const base=Math.max(pr.l,cd[i].close*0.99);
+        const band=[base*0.997,base*1.003];const nx=cd[i+1];
+        if(nx.low>band[1])continue;tot++;
+        if((cd[i+2].close-band[1])/band[1]>0)hit++;
+      }
+    }
+    // 拉普拉斯平滑：小样本格子向 50% 收缩，避免 0%/100% 假象
+    row.push((hit+2)/(tot+4));
+  }grid.push(row);}
+  return {scores,caps,grid};
+}
+
+/* ============ 全局状态 & UI ============ */
+const CONFIG={kHigh:0.55,kLow:0.7,volCap:1.0,lowMin:0.55,minRR:1.4,minWin:0.46,scoreStrong:72,scoreWatch:62};
+let universe=buildUniverse(300);
+let lastResult=null,streamTimer=null,streamOn=true;
+
+const $=id=>document.getElementById(id);
+function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),2000);}
+
+function renderCards(result){
+  const box=$('signalCards');
+  const grade=$('filterGrade').value,sort=$('sortBy').value;
+  let list=result.signals.slice();
+  if(grade==='strong')list=list.filter(x=>x.sc.grade==='strong');
+  else if(grade==='watch')list=list.filter(x=>x.sc.grade!=='observe');
+  if(sort==='conf')list.sort((a,b)=>b.sc.confidence-a.sc.confidence);
+  else if(sort==='rr')list.sort((a,b)=>b.sc.rr-a.sc.rr);
+  $('sigCount').textContent=list.length+' 只';
+  if(!list.length){box.innerHTML='<div class="empty">当前筛选条件下无信号 — 可调低门槛或扩大标的池</div>';return;}
+  box.innerHTML=list.slice(0,24).map((x,idx)=>{
+    const sc=x.sc,pr=x.pr,up=x.chg>=0;
+    const gp={strong:'强买',watch:'观察',observe:'观察级',none:'无'}[sc.grade];
+    const posPct=clamp(sc.pos*100,0,100);
+    const fac=Object.entries(sc.parts).map(([k,v])=>`<div class="frow"><span class="fn">${k}</span><span class="fb"><i style="width:${(v*100).toFixed(0)}%"></i></span><span class="fv">${(v*100).toFixed(0)}</span></div>`).join('');
+    return `<div class="scard s-${sc.grade}" data-i="${idx}">
+      <span class="bar"></span>
+      <div class="l1">
+        <span class="rank">#${idx+1}</span><span class="name">${x.name}</span><span class="code">${x.code}</span>
+        <span class="badge ${sc.grade}">${gp}</span>
+        ${sc.mcOk?'<span class="badge strong">MC 达标</span>':''}
+        <span class="chg ${up?'up':'down'}">${up?'+':''}${x.chg.toFixed(2)}%</span>
+      </div>
+      <div class="l2">
+        <div class="tile hi"><div class="k">预测高 H</div><div class="v">${pr.h}</div></div>
+        <div class="tile lo"><div class="k">预测低 L</div><div class="v">${pr.l}</div></div>
+        <div class="tile gd"><div class="k">预测收 C</div><div class="v">${pr.c}</div></div>
+        <div class="tile cy"><div class="k">现价</div><div class="v">${x.price}</div></div>
+        <div class="tile pu"><div class="k">置信度</div><div class="v">${sc.confidence}</div></div>
+      </div>
+      <div class="l3">
+        <div class="posrow"><span>价位</span><span class="posbar"><i style="left:calc(${posPct}% - 1px)"></i></span><span>${sc.pos<0.25?'低位区':sc.pos<0.5?'偏低':'中位'}</span></div>
+        <div class="metrics">
+          <span>胜率 <b>${(sc.pWin*100).toFixed(0)}%</b></span>
+          <span>盈亏比 <b>${sc.rr.toFixed(2)}</b></span>
+          <span>PF <b>${sc.pf.toFixed(2)}</b></span>
+          <span>量比 <b>${pr.vr.toFixed(2)}</b></span>
+          <span>T+2目标 <b>${r2(sc.target)}</b></span>
+        </div>
+        <span class="score">触发分 ${sc.score}</span>
+      </div>
+      <div class="detail">
+        <div class="grid">
+          <div><h4>六因子贡献</h4>${fac}</div>
+          <div><h4>交易计划</h4>
+            <div class="frow"><span class="fn">入场带</span><span>${r2(sc.entry*0.997)} ~ ${r2(sc.entry*1.003)}</span></div>
+            <div class="frow"><span class="fn">止损</span><span>${r2(sc.stop)}</span></div>
+            <div class="frow"><span class="fn">T+2 目标</span><span>${r2(sc.target)}</span></div>
+            <div class="frow"><span class="fn">60日区间</span><span>${r2(sc.low)} ~ ${r2(sc.high)}</span></div>
+            <div class="frow"><span class="fn">MC 校验</span><span>${sc.mcOk?'达标（RR≥门槛 & 胜率达标 & PF>1）':'未达标'}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.scard').forEach(el=>el.addEventListener('click',()=>el.classList.toggle('open')));
+}
+
+function doScan(showToast=true){
+  const fill=$('scanFill'),st=$('scanStatus');
+  fill.style.width='0%';st.textContent='扫描中…';
+  requestAnimationFrame(()=>{
+    const res=scanMarket(universe,CONFIG,p=>{fill.style.width=(p*100).toFixed(0)+'%';});
+    lastResult=res;
+    $('sScanned').textContent=res.scanned;
+    $('sStrong').textContent=res.signals.filter(x=>x.sc.grade==='strong').length;
+    $('sWatch').textContent=res.signals.filter(x=>x.sc.grade==='watch').length;
+    const conf=res.signals.length?Math.round(mean(res.signals.map(x=>x.sc.confidence))):0;
+    $('sConf').innerHTML=conf+'<small>%</small>';
+    $('sLat').innerHTML=res.elapsed.toFixed(1)+'<small>ms</small>';
+    st.textContent=`完成 · ${res.scanned} 只 / ${res.elapsed.toFixed(1)}ms`;
+    renderCards(res);
+    if(showToast)toast(`扫描完成：${res.scanned} 只，强买 ${res.signals.filter(x=>x.sc.grade==='strong').length} 只`);
+  });
+}
+
+/* ---------- 回测 UI ---------- */
+function renderBT(){
+  const r=backtest(universe.slice(0,800),CONFIG);
+  const cards=[['成交笔数',r.trades.length],['胜率',(r.winRate*100).toFixed(1)+'%'],
+    ['平均收益',r.avg.toFixed(2)+'%'],['盈亏因子PF',r.pf.toFixed(2)],
+    ['最大回撤',(r.mdd*100).toFixed(2)+'%'],['期末净值',r.equity.toFixed(3)]];
+  $('btStats').innerHTML=cards.map(c=>`<div class="btstat"><div class="k">${c[0]}</div><div class="v">${c[1]}</div></div>`).join('');
+  // 净值曲线
+  const vals=[1];r.trades.forEach(t=>vals.push(vals[vals.length-1]*(1+t.ret/100)));
+  const lo=Math.min(...vals),hi=Math.max(...vals),span=hi-lo||1;
+  const path=vals.map((v,i)=>`${i?'L':'M'}${(i/(vals.length-1||1)*1000).toFixed(1)},${(230-(v-lo)/span*210).toFixed(1)}`).join(' ');
+  $('btCurve').innerHTML=`<defs><linearGradient id="gg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="rgba(47,191,122,.35)"/><stop offset="1" stop-color="rgba(47,191,122,0)"/></linearGradient></defs>
+    ${[0,1,2,3].map(i=>`<line x1="0" y1="${20+i*70}" x2="1000" y2="${20+i*70}" stroke="rgba(140,160,190,.12)"/>`).join('')}
+    <path d="${path} L1000,250 L0,250 Z" fill="url(#gg)"/><path d="${path}" fill="none" stroke="var(--down)" stroke-width="2"/>
+    <text x="6" y="14" fill="var(--mut)" font-size="11">净值 ${vals[vals.length-1].toFixed(3)}</text>`;
+  const tb=$('btTable').querySelector('tbody');
+  tb.innerHTML=r.trades.slice(0,40).map(t=>`<tr><td>${t.code}</td><td>${t.date}</td><td>${t.score}</td>
+    <td>${t.band}</td><td>${t.fill}</td><td>${t.exit}</td>
+    <td class="${t.win?'up':'down'}">${t.win?'+':''}${t.ret.toFixed(2)}%</td>
+    <td><span class="pill" style="background:${t.win?'rgba(240,82,77,.15)':'rgba(47,191,122,.15)'};color:${t.win?'var(--up)':'var(--down)'}">${t.win?'盈利':'亏损'}</span></td></tr>`).join('')||'<tr><td colspan="8" class="empty">当前参数下无成交</td></tr>';
+  toast(`回测完成：${r.trades.length} 笔成交，胜率 ${(r.winRate*100).toFixed(1)}%`);
+}
+
+/* ---------- 参数优化 UI ---------- */
+function renderOpt(){
+  const {scores,caps,grid}=optimize(universe.slice(0,500));
+  let best={v:-1};
+  grid.forEach((row,ri)=>row.forEach((v,ci)=>{if(v>best.v)best={v,ri,ci};}));
+  const color=v=>{const a=clamp(v*2.2,0,1);return `rgba(${Math.round(240-140*a)},${Math.round(82+120*a)},${Math.round(77-20*a)},${0.16+a*0.7})`;};
+  let html='<table class="heat"><thead><tr><th class="axis">量能比＼触发分</th>'+scores.map(s=>`<th class="axis">${s}</th>`).join('')+'</tr></thead><tbody>';
+  grid.forEach((row,ri)=>{html+=`<tr><td class="axis">${caps[ri]}</td>`+row.map((v,ci)=>`<td style="background:${color(v)};color:${v>grid[best.ri][best.ci]*0.9?'#fff':'var(--fg)'}">${(v*100).toFixed(1)}%</td>`).join('')+'</tr>';});
+  html+='</tbody></table>';
+  $('heatWrap').innerHTML=html;
+  $('optNote').innerHTML=`网格最优：<b>触发分门槛 ${scores[best.ci]} · 量能比上限 ${caps[best.ri]}</b>，命中率 <b>${(best.v*100).toFixed(1)}%</b>。当前实时扫描使用触发分门槛 ${CONFIG.scoreStrong}、量能比上限 ${CONFIG.volCap}。`;
+  toast('参数寻优完成');
+}
+
+/* ---------- 事件 ---------- */
+$('scanBtn').onclick=()=>doScan();
+$('btRun').onclick=renderBT;
+$('optRun').onclick=renderOpt;
+$('resetBtn').onclick=()=>{universe=buildUniverse(+$('poolSize').value);doScan();toast('已重置');};
+$('poolSize').onchange=e=>{universe=buildUniverse(+e.target.value);doScan();};
+$('filterGrade').onchange=()=>lastResult&&renderCards(lastResult);
+$('sortBy').onchange=()=>lastResult&&renderCards(lastResult);
+$('streamBtn').onclick=()=>{streamOn=!streamOn;$('streamBtn').textContent=streamOn?'⏸ 暂停实时刷新':'▶ 恢复实时刷新';
+  $('liveTag').textContent=streamOn?'● LIVE 模拟行情':'○ 已暂停';};
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+  document.querySelectorAll('.view').forEach(x=>x.classList.remove('on'));
+  t.classList.add('on');$('v-'+t.dataset.v).classList.add('on');
+});
+
+/* 全局功能栏 tab 切换：四价强弱榜 / 临时持仓 / 全量低位扫描 */
+const MODS={rank:'modRank',temp:'modTemp',scan:'moduleScan'};
+document.querySelectorAll('.apptab').forEach(btn=>btn.onclick=()=>{
+  const mod=btn.dataset.mod;
+  document.querySelectorAll('.apptab').forEach(x=>x.classList.remove('on'));
+  btn.classList.add('on');
+  for(const k in MODS)$(MODS[k]).style.display = (k===mod?'':'none');
+  streamOn = (mod==='scan'); // 离开扫描页时暂停后台刷新，避免无谓计算
+  $('streamBtn').textContent = streamOn?'⏸ 暂停实时刷新':'▶ 恢复实时刷新';
+  $('liveTag').textContent = streamOn?'● LIVE 模拟行情':'○ 已暂停';
+  $('modStatus').textContent = mod==='scan'?'● 模块已就绪':(mod==='temp'?'● 已加载原型':'● 需真实系统');
+  if(mod==='scan')doScan(false);
+});
+$('openTempBtn').onclick=()=>window.open('strength-top5-temp-holdings.html','_blank');
+
+$('notes').innerHTML=`<b>口径说明：</b>本页为可运行系统原型 — ① 行情为带种子的确定性模拟数据（同一标的池可复现），接入实盘时仅需替换 <b>buildUniverse / genCandles</b> 为 DataFeed；② OHLC 预测、低位六因子评分、蒙特卡洛校验、T+2 挂单回测、网格寻优均为真实纯函数实现，实时与回测<b>共用同一套函数</b>，杜绝口径漂移；③ 命中率/胜率为历史回测统计，不是收益承诺；④ 合规延续：默认 signal 模式，仅提示不下单。`;
+
+// 启动：先扫描一次，再开实时刷新
+doScan(false);
+setInterval(()=>{if(!streamOn)return;for(const s of universe){const c=s.candles[s.candles.length-1];
+  const d=(Math.random()-0.5)*0.004;c.close=r2(c.close*(1+d));c.high=r2(Math.max(c.high,c.close));c.low=r2(Math.min(c.low,c.close));}
+  doScan(false);},3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,278 @@
+"""
+全市场低位强买扫描 · HTTP 服务 + SQLite 分层落库（纯标准库，零依赖）
+
+启动：
+    python service.py --port 8765
+
+端点：
+    GET  /api/v1/health
+    POST /api/v1/scan/run        {"pool":300, "params":{...}}
+    GET  /api/v1/signals?limit=20&grade=strong
+    POST /api/v1/backtest        {"pool":800, "params":{...}}
+    POST /api/v1/optimize        {}
+    GET  /api/v1/stats          最近一次落库的统计
+
+盘后定时扫描：设置环境变量 SCAN_CRON_HOUR / SCAN_CRON_MINUTE 即启用（默认关闭）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import threading
+import time
+from contextlib import closing
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from engine import CONFIG, DemoFeed, backtest, optimize, scan_market
+
+DB_PATH = Path(__file__).parent / "scan_results.db"
+_scan_lock = threading.Lock()
+_last_stats: dict = {}
+_feed_cache: dict[int, list] = {}
+
+
+def get_universe(pool: int) -> list[dict]:
+    """演示行情缓存：同规模只生成一次。
+
+    真实工程里这里应改为从内存行情快照 / DataBase 读取，本缓存仅消除演示数据的重复生成开销。
+    """
+    with _scan_lock:
+        if pool not in _feed_cache:
+            _feed_cache[pool] = DemoFeed(pool).symbols()
+        return _feed_cache[pool]
+
+
+# ---------------------------------------------------------------- 落库
+def init_db() -> None:
+    sql = """
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS scan_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL,
+        scanned INTEGER NOT NULL,
+        strong INTEGER NOT NULL,
+        watch INTEGER NOT NULL,
+        observe INTEGER NOT NULL,
+        latency_ms REAL NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS signals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        code TEXT NOT NULL,
+        name TEXT NOT NULL,
+        grade TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        price REAL NOT NULL,
+        pred_high REAL NOT NULL,
+        pred_low REAL NOT NULL,
+        pred_close REAL NOT NULL,
+        confidence INTEGER NOT NULL,
+        rr REAL NOT NULL,
+        p_win REAL NOT NULL,
+        pos REAL NOT NULL,
+        mc_ok INTEGER NOT NULL,
+        factors TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_signals_run ON signals(run_id);
+    CREATE INDEX IF NOT EXISTS idx_signals_grade ON signals(grade);
+    """
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.executescript(sql)
+
+
+def persist_scan(result: dict, latency_ms: float) -> int:
+    now = datetime.now().isoformat(timespec="seconds")
+    counts = {g: sum(1 for x in result["signals"] if x["sc"]["grade"] == g)
+              for g in ("strong", "watch", "observe")}
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        cur = conn.execute(
+            "INSERT INTO scan_runs(created_at,scanned,strong,watch,observe,latency_ms) "
+            "VALUES(?,?,?,?,?,?)",
+            (now, result["scanned"], counts["strong"], counts["watch"],
+             counts["observe"], latency_ms),
+        )
+        run_id = cur.lastrowid
+        rows = []
+        for x in result["signals"]:
+            sc, pr = x["sc"], x["pr"]
+            rows.append((
+                run_id, now, x["code"], x["name"], sc["grade"], sc["score"],
+                x["price"], pr["h"], pr["l"], pr["c"], sc["confidence"],
+                round(sc["rr"], 3), round(sc["pWin"], 3), round(sc["pos"], 3),
+                int(sc["mcOk"]), json.dumps(sc["parts"], ensure_ascii=False),
+            ))
+        conn.executemany(
+            "INSERT INTO signals(run_id,created_at,code,name,grade,score,price,"
+            "pred_high,pred_low,pred_close,confidence,rr,p_win,pos,mc_ok,factors) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        conn.commit()
+    return run_id
+
+
+def query_signals(limit: int, grade: str | None) -> list[dict]:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        if grade:
+            rows = conn.execute(
+                "SELECT * FROM signals WHERE grade=? ORDER BY score DESC,id DESC LIMIT ?",
+                (grade, limit)).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM signals ORDER BY score DESC,id DESC LIMIT ?",
+                (limit,)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["factors"] = json.loads(d["factors"])
+        d["mc_ok"] = bool(d["mc_ok"])
+        out.append(d)
+    return out
+
+
+# ---------------------------------------------------------------- 业务
+def run_scan(pool: int, params: dict | None) -> dict:
+    cfg = dict(CONFIG)
+    if params:
+        for k in cfg:
+            if k in params:
+                cfg[k] = params[k]
+    t0 = time.perf_counter()
+    result = scan_market(get_universe(pool), cfg)
+    latency = (time.perf_counter() - t0) * 1000
+    with _scan_lock:
+        run_id = persist_scan(result, latency)
+    counts = {g: sum(1 for x in result["signals"] if x["sc"]["grade"] == g)
+              for g in ("strong", "watch", "observe")}
+    global _last_stats
+    _last_stats = {"run_id": run_id, "scanned": result["scanned"],
+                   "latency_ms": latency, **counts,
+                   "at": datetime.now().isoformat(timespec="seconds")}
+    return {
+        "run_id": run_id, "scanned": result["scanned"],
+        "strong": counts["strong"], "watch": counts["watch"],
+        "observe": counts["observe"], "latency_ms": round(latency, 2),
+        "signals": [
+            {"code": x["code"], "name": x["name"], "grade": x["sc"]["grade"],
+             "score": x["sc"]["score"], "price": x["price"],
+             "pred": x["pr"], "decision": x["sc"]}
+            for x in result["signals"][:50]
+        ],
+    }
+
+
+# ---------------------------------------------------------------- HTTP
+class Handler(BaseHTTPRequestHandler):
+    server_version = "LowEntryScanner/1.0"
+
+    def log_message(self, fmt, *args):
+        pass  # 精简日志，避免刷屏
+
+    def _json(self, obj: dict, status: int = 200) -> None:
+        body = json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length", 0))
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return {}
+
+    def do_OPTIONS(self):
+        self._json({})
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        if u.path == "/api/v1/health":
+            self._json({"status": "ok", "time": datetime.now().isoformat(timespec="seconds"),
+                        "db": str(DB_PATH), "last": _last_stats})
+        elif u.path == "/api/v1/signals":
+            limit = min(int(q.get("limit", ["20"])[0]), 200)
+            grade = q.get("grade", [None])[0]
+            self._json({"items": query_signals(limit, grade)})
+        elif u.path == "/api/v1/stats":
+            self._json(_last_stats)
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        body = self._body()
+        try:
+            if u.path == "/api/v1/scan/run":
+                self._json(run_scan(int(body.get("pool", 300)), body.get("params")))
+            elif u.path == "/api/v1/backtest":
+                pool = min(int(body.get("pool", 800)), 1200)
+                cfg = dict(CONFIG)
+                cfg.update({k: v for k, v in (body.get("params") or {}).items() if k in cfg})
+                b = backtest(get_universe(pool), cfg)
+                b["trades"] = b["trades"][:100]
+                self._json(b)
+            elif u.path == "/api/v1/optimize":
+                self._json(optimize(get_universe(int(body.get("pool", 500)))))
+            else:
+                self._json({"error": "not found"}, 404)
+        except Exception as exc:
+            self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
+
+# ---------------------------------------------------------------- 定时调度
+def cron_loop(hour: int, minute: int) -> None:
+    """盘后定时全量扫描：每天在指定时间触发一次，避免重复。"""
+    last_day = None
+    while True:
+        now = datetime.now()
+        if (now.hour, now.minute) == (hour, minute) and last_day != now.date():
+            last_day = now.date()
+            try:
+                r = run_scan(1200, None)
+                print(f"[cron] {now} scan done: strong={r['strong']} latency={r['latency_ms']}ms")
+            except Exception as exc:
+                print(f"[cron] failed: {exc}")
+        time.sleep(30)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1")
+    args = ap.parse_args()
+
+    init_db()
+    hour = os.getenv("SCAN_CRON_HOUR")
+    minute = os.getenv("SCAN_CRON_MINUTE")
+    if hour is not None and minute is not None:
+        threading.Thread(target=cron_loop, args=(int(hour), int(minute)),
+                         daemon=True).start()
+        print(f"[cron] enabled at {int(hour):02d}:{int(minute):02d}")
+
+    # 启动时预热扫描一次，便于 health 立即可用
+    try:
+        run_scan(300, None)
+    except Exception as exc:
+        print(f"[warmup] failed: {exc}")
+
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"serving on http://{args.host}:{args.port}")
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

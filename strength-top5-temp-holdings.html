@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>每日强度前5 · 临时待确认持仓（交互原型）</title>
+<style>
+  :root{
+    --bg:#080b12; --panel:#0e1420; --card:#121a28; --tile:#0c121d;
+    --border:rgba(140,160,190,.16); --border-strong:rgba(140,160,190,.30);
+    --fg:#e8eef8; --sec:#9aa8bd; --mut:#6b7a91;
+    --cyan:#31d0f4; --purple:#a78bfa; --up:#f0524d; --down:#2fbf7a;
+    --warning:#e8a33d; --gold:#f4c95d; --expired:#5a6a80;
+    --mono:"SFMono-Regular","Cascadia Code",Consolas,"Roboto Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    font-size:14px;line-height:1.5;padding:22px 16px 70px;
+    background-image:radial-gradient(900px 400px at 12% -10%,rgba(49,208,244,.07),transparent),
+                     radial-gradient(760px 380px at 95% 0%,rgba(167,139,250,.06),transparent)}
+  .wrap{max-width:1160px;margin:0 auto}
+  .tag{display:inline-block;background:rgba(49,208,244,.12);color:var(--cyan);
+    border:1px solid rgba(49,208,244,.25);border-radius:6px;padding:2px 9px;font-size:12px}
+  .tag.demo{background:rgba(232,163,61,.12);color:var(--warning);border-color:rgba(232,163,61,.3)}
+  h1{font-size:20px;margin:10px 0 3px;font-weight:700;letter-spacing:.3px}
+  .lead{color:var(--sec);font-size:13px;margin:0 0 18px}
+
+  /* 顶部工具条 */
+  .toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+    border:1px solid var(--border-strong);border-radius:14px;padding:12px 14px;
+    background:rgba(14,20,32,.72);margin-bottom:14px}
+  .toolbar .trade-date{font-family:var(--mono);font-size:15px;font-weight:700;color:var(--cyan)}
+  .toolbar .sep{width:1px;height:20px;background:var(--border-strong)}
+  .toolbar .hint{color:var(--mut);font-size:12px;margin-right:auto}
+  .btn{border:1px solid rgba(49,208,244,.32);color:var(--cyan);background:rgba(49,208,244,.05);
+    border-radius:8px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;transition:.15s}
+  .btn:hover{background:rgba(49,208,244,.15);border-color:var(--cyan)}
+  .btn.primary{background:rgba(49,208,244,.16);border-color:var(--cyan);box-shadow:0 0 16px rgba(49,208,244,.12)}
+  .btn.warn{border-color:rgba(232,163,61,.4);color:var(--warning);background:rgba(232,163,61,.06)}
+  .btn.warn:hover{background:rgba(232,163,61,.15)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+
+  /* 流程说明 */
+  .flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:14px}
+  .step{border:1px solid var(--border);border-radius:11px;background:rgba(12,18,29,.6);
+    padding:10px 12px;position:relative;overflow:hidden}
+  .step .n{font-family:var(--mono);font-size:12px;color:var(--cyan);font-weight:700}
+  .step .t{font-size:13px;font-weight:600;margin:3px 0 2px}
+  .step .d{font-size:12px;color:var(--mut);line-height:1.45}
+  .step:not(:last-child):after{content:"›";position:absolute;right:-9px;top:50%;transform:translateY(-50%);
+    color:var(--border-strong);font-size:26px;z-index:2;line-height:1}
+
+  /* 统计 */
+  .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}
+  .stat{border:1px solid var(--border);border-radius:11px;background:rgba(18,26,40,.5);padding:11px 14px}
+  .stat .k{font-size:12px;color:var(--mut)}
+  .stat .v{font-family:var(--mono);font-size:26px;font-weight:700;margin-top:2px;line-height:1.1}
+  .stat .v small{font-size:13px;font-weight:500;color:var(--mut);margin-left:3px}
+  .stat.pending .v{color:var(--warning)} .stat.confirmed .v{color:var(--down)}
+  .stat.formal .v{color:var(--cyan)} .stat.expired .v{color:var(--expired)}
+
+  /* 面板 */
+  .panel{border:1px solid var(--border-strong);border-radius:14px;background:rgba(14,20,32,.72);
+    overflow:hidden;margin-bottom:16px}
+  .phead{display:flex;align-items:center;gap:10px;padding:12px 15px;flex-wrap:wrap;
+    border-bottom:1px solid var(--border)}
+  .phead .title{font-size:15px;font-weight:700}
+  .phead .count{font-family:var(--mono);font-size:12px;color:var(--mut);
+    background:rgba(140,160,190,.09);border-radius:5px;padding:2px 8px}
+  .phead .right{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--mut);font-size:12px}
+  .legend{padding:8px 15px;border-bottom:1px solid var(--border);color:var(--mut);font-size:12px;
+    display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+  .legend b{color:var(--sec);font-weight:600}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:middle}
+
+  /* 临时持仓卡 */
+  .cards{padding:11px;display:flex;flex-direction:column;gap:10px}
+  .hcard{position:relative;border:1px solid var(--border-strong);border-radius:13px;
+    background:rgba(18,26,40,.55);padding:12px 15px 12px 19px;transition:border-color .15s,background .15s,opacity .2s}
+  .hcard:hover{border-color:rgba(49,208,244,.4)}
+  .hcard.confirmed{border-color:rgba(47,191,122,.4);background:rgba(47,191,122,.05)}
+  .hcard.expired{opacity:.55}
+  .hcard .bar{position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 4px 4px 0}
+  .hcard.pending .bar{background:var(--warning)}
+  .hcard.confirmed .bar{background:var(--down)}
+  .hcard.expired .bar{background:var(--expired)}
+
+  .l1{display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap}
+  .rank{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--bg);
+    background:var(--gold);border-radius:5px;padding:1px 7px;flex:none}
+  .name{font-size:16px;font-weight:700;white-space:nowrap}
+  .code{font-family:var(--mono);font-size:12px;color:var(--mut);background:rgba(140,160,190,.09);
+    border-radius:4px;padding:1px 6px;flex:none}
+  .periods{font-family:var(--mono);font-size:11px;color:var(--sec);border:1px solid var(--border);
+    border-radius:4px;padding:1px 6px;flex:none}
+  .status{margin-left:auto;flex:none;font-size:12px;font-weight:700;border-radius:6px;padding:3px 10px}
+  .status.pending{color:var(--warning);background:rgba(232,163,61,.12);border:1px solid rgba(232,163,61,.35)}
+  .status.confirmed{color:var(--down);background:rgba(47,191,122,.12);border:1px solid rgba(47,191,122,.35)}
+  .status.expired{color:var(--expired);background:rgba(90,106,128,.12);border:1px solid rgba(90,106,128,.3)}
+
+  .l2{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:11px}
+  .tile{border:1px solid var(--border);background:rgba(8,11,18,.42);border-radius:9px;padding:7px 10px;min-width:0}
+  .tile .k{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tile .v{font-family:var(--mono);font-size:18px;font-weight:700;line-height:1.25;margin-top:1px}
+  .tile .v.up{color:var(--up)} .tile .v.cy{color:var(--cyan)} .tile .v.pu{color:var(--purple)}
+  .tile .s{font-family:var(--mono);font-size:11px;color:var(--mut);margin-top:1px}
+
+  .l3{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:11px;
+    padding-top:11px;border-top:1px solid var(--border)}
+  .field{display:flex;flex-direction:column;gap:4px;min-width:130px;flex:1}
+  .field label{font-size:12px;color:var(--sec)}
+  .field input{width:100%;background:var(--tile);border:1px solid var(--border-strong);border-radius:7px;
+    color:var(--fg);padding:7px 9px;font-family:var(--mono);font-size:14px;outline:none;transition:.15s}
+  .field input:focus{border-color:var(--cyan);box-shadow:0 0 0 2px rgba(49,208,244,.12)}
+  .field input::placeholder{color:var(--mut);opacity:.6}
+  .mini-btn{border:1px solid rgba(49,208,244,.32);color:var(--cyan);background:rgba(49,208,244,.05);
+    border-radius:8px;padding:8px 15px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;transition:.15s;height:36px}
+  .mini-btn:hover{background:rgba(49,208,244,.16)}
+  .mini-btn.ghost{border-color:var(--border-strong);color:var(--mut);background:transparent}
+  .mini-btn.ghost:hover{color:var(--sec);background:rgba(140,160,190,.08)}
+  .mini-btn.red{border-color:rgba(240,82,77,.35);color:var(--up);background:rgba(240,82,77,.06)}
+  .mini-btn.red:hover{background:rgba(240,82,77,.15)}
+
+  .confirmed-line{display:flex;gap:18px;flex-wrap:wrap;margin-top:11px;padding-top:11px;
+    border-top:1px solid var(--border);font-size:13px}
+  .confirmed-line .it{color:var(--mut)} .confirmed-line .it b{font-family:var(--mono);color:var(--down);font-size:15px;margin-left:5px}
+  .expire-note{margin-top:10px;font-size:12px;color:var(--expired);display:flex;align-items:center;gap:6px}
+
+  /* 正式持仓表 */
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:10px 15px;border-bottom:1px solid var(--border)}
+  th{color:var(--mut);font-weight:600;font-size:12px;background:rgba(8,11,18,.3)}
+  td .code{font-size:11px}
+  .mono{font-family:var(--mono)} .up-txt{color:var(--up)} .down-txt{color:var(--down)}
+  .rowbtn{border:1px solid var(--border-strong);color:var(--mut);background:transparent;
+    border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer}
+  .rowbtn:hover{color:var(--up);border-color:rgba(240,82,77,.4)}
+  .empty{padding:24px 15px;text-align:center;color:var(--mut);font-size:13px}
+
+  details.expired-panel summary{cursor:pointer;list-style:none}
+  details.expired-panel summary::-webkit-details-marker{display:none}
+  details.expired-panel .phead .caret{transition:transform .15s;color:var(--mut)}
+  details[open].expired-panel .phead .caret{transform:rotate(90deg)}
+
+  .note{max-width:1160px;margin:18px auto 0;color:var(--sec);font-size:12px;line-height:1.75;
+    border-left:3px solid var(--purple);padding-left:14px}
+  .note b{color:var(--fg)}
+
+  /* toast */
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+    background:#162033;border:1px solid var(--border-strong);border-radius:10px;
+    padding:10px 18px;color:var(--fg);font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,.5);
+    opacity:0;pointer-events:none;transition:.25s;z-index:999;max-width:90vw}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  @media(max-width:860px){.flow,.stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .l2{grid-template-columns:repeat(2,minmax(0,1fr))}.toolbar .hint{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="tag">交互原型 · 2026-12-15</span>
+    <span class="tag demo">演示数据</span>
+    <h1>每日强度前5 · 临时待确认持仓</h1>
+    <p class="lead">每个交易日自动取「综合强度前5（全量百分位均值·高精度）」临时挂入持仓 → 由你确认金额与数量 → 未确认的次日失效、次日重新生成。点击右上角<b>「模拟次日」</b>可演示跨日流转。</p>
+  </header>
+
+  <div class="toolbar">
+    <span>当前交易日</span>
+    <span class="trade-date" id="tradeDate">--</span>
+    <span class="sep"></span>
+    <button class="btn primary" id="nextDayBtn">⏭ 模拟次日</button>
+    <button class="btn warn" id="resetBtn">重置演示</button>
+    <span class="hint" id="autoHint">真实系统由每日盘后定时任务触发；原型用按钮代替日期推进</span>
+  </div>
+
+  <div class="flow">
+    <div class="step"><div class="n">STEP 1</div><div class="t">自动生成</div><div class="d">盘后取高精度综合强度前5，临时挂入持仓（待确认）</div></div>
+    <div class="step"><div class="n">STEP 2</div><div class="t">用户确认</div><div class="d">为每只填写计划金额与股数，确认后转入正式持仓</div></div>
+    <div class="step"><div class="n">STEP 3</div><div class="t">次日失效</div><div class="d">当日未确认的临时持仓，次日自动失效并移出</div></div>
+    <div class="step"><div class="n">STEP 4</div><div class="t">重新生成</div><div class="d">次日重新取当日新的强度前5，循环往复</div></div>
+  </div>
+
+  <div class="stats">
+    <div class="stat pending"><div class="k">今日待确认</div><div class="v" id="stPending">0<small>只</small></div></div>
+    <div class="stat confirmed"><div class="k">今日已确认</div><div class="v" id="stConfirmed">0<small>只</small></div></div>
+    <div class="stat formal"><div class="k">正式持仓累计</div><div class="v" id="stFormal">0<small>只</small></div></div>
+    <div class="stat expired"><div class="k">累计失效</div><div class="v" id="stExpired">0<small>只</small></div></div>
+  </div>
+
+  <section class="panel">
+    <div class="phead">
+      <span class="title">今日临时持仓 · 综合强度前5</span>
+      <span class="count" id="todayCount">0 只</span>
+      <div class="right"><span id="todaySource">数据来源</span></div>
+    </div>
+    <div class="legend">
+      <b><span class="dot" style="background:var(--warning)"></span>待确认</b>
+      <b><span class="dot" style="background:var(--down)"></span>已确认</b>
+      <span>综合分 = 三口径百分位均值（0~100），非收益率；名次按全量样本</span>
+      <span style="margin-left:auto">低→收 涨红跌绿</span>
+    </div>
+    <div class="cards" id="todayCards"></div>
+  </section>
+
+  <section class="panel">
+    <div class="phead">
+      <span class="title">正式持仓（已确认）</span>
+      <span class="count" id="formalCount">0 只</span>
+      <div class="right">仅标记确认，不接入下单 / 账户</div>
+    </div>
+    <div id="formalWrap"></div>
+  </section>
+
+  <details class="panel expired-panel" open>
+    <summary class="phead">
+      <span class="caret">▸</span>
+      <span class="title">已失效 / 已忽略</span>
+      <span class="count" id="expiredCount">0 只</span>
+      <div class="right">未确认次日自动失效，保留记录可追溯</div>
+    </summary>
+    <div id="expiredWrap"></div>
+  </details>
+
+  <div class="note">
+    <b>数据与口径说明：</b>首日（2026-12-15）5 只标的的强度数值来自用户提供的界面截图（英杰电气 300820、东阳光 600673、晓程科技 300139、瑞斯康达 603803、学大教育 000526），截图未标注具体抓取时点，仅用于演示交互；「模拟次日」展示的后续交易日为<b>演示模拟数据，不代表真实行情</b>。综合分为百分位均值（0~100），不是涨幅或收益率。<br>
+    <b>免责声明：</b>以上内容基于公开数据和量化分析，仅供参考，不构成投资建议。市场有风险，投资需谨慎。任何投资决策应结合个人风险承受能力、资金状况和投资目标独立判断，必要时咨询持牌专业机构。过往表现不预示未来收益。
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  var STORE_KEY = "dsa:strength-top5-temp-holdings:v1";
+
+  // 演示数据池：首日为截图真实数据，其余为标注清楚的演示模拟数据
+  var SNAPSHOTS = [
+    {
+      date: "2026-12-15",
+      source: "来源：用户提供截图（数值为截图快照，时点未知）",
+      stocks: [
+        { code:"300820", name:"英杰电气", periods:"3期1标1", lowToClose:8.83, composite:99.8, rank:6,  accuracy:60 },
+        { code:"600673", name:"东阳光",   periods:"3期1标1", lowToClose:9.30, composite:99.4, rank:15, accuracy:69 },
+        { code:"300139", name:"晓程科技", periods:"3期1标1", lowToClose:5.84, composite:99.1, rank:23, accuracy:56 },
+        { code:"603803", name:"瑞斯康达", periods:"3期1标1", lowToClose:5.37, composite:98.5, rank:33, accuracy:69 },
+        { code:"000526", name:"学大教育", periods:"3期2标2", lowToClose:6.04, composite:98.4, rank:39, accuracy:81 }
+      ]
+    },
+    {
+      date: "2026-12-16",
+      source: "演示模拟数据（非真实行情，仅验证交互）",
+      stocks: [
+        { code:"603019", name:"中科曙光", periods:"3期1标1", lowToClose:7.21, composite:99.6, rank:4,  accuracy:72 },
+        { code:"688041", name:"海光信息", periods:"3期1标1", lowToClose:6.55, composite:99.2, rank:11, accuracy:66 },
+        { code:"300308", name:"中际旭创", periods:"3期2标2", lowToClose:8.02, composite:98.9, rank:18, accuracy:75 },
+        { code:"002475", name:"立讯精密", periods:"3期1标1", lowToClose:4.96, composite:98.6, rank:26, accuracy:63 },
+        { code:"603501", name:"韦尔股份", periods:"3期1标2", lowToClose:5.73, composite:98.3, rank:35, accuracy:70 }
+      ]
+    },
+    {
+      date: "2026-12-17",
+      source: "演示模拟数据（非真实行情，仅验证交互）",
+      stocks: [
+        { code:"002371", name:"北方华创", periods:"3期1标1", lowToClose:7.88, composite:99.7, rank:3,  accuracy:78 },
+        { code:"688256", name:"寒武纪",   periods:"3期2标1", lowToClose:9.12, composite:99.3, rank:9,  accuracy:61 },
+        { code:"300502", name:"新易盛",   periods:"3期1标1", lowToClose:6.41, composite:98.8, rank:21, accuracy:69 },
+        { code:"002463", name:"沪电股份", periods:"3期1标1", lowToClose:5.29, composite:98.5, rank:30, accuracy:73 },
+        { code:"688008", name:"澜起科技", periods:"3期2标2", lowToClose:4.87, composite:98.1, rank:41, accuracy:64 }
+      ]
+    }
+  ];
+
+  var state = null;
+
+  // ---- 工具 ----
+  function $(id){ return document.getElementById(id); }
+  function toast(msg){
+    var t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(function(){ t.classList.remove("show"); }, 2400);
+  }
+  function fmtNum(v, d){ return Number(v).toFixed(d); }
+  function nextTradeDate(dateStr){
+    var d = new Date(dateStr + "T00:00:00");
+    do { d.setDate(d.getDate() + 1); } while(d.getDay() === 0 || d.getDay() === 6);
+    var y = d.getFullYear();
+    var m = String(d.getMonth() + 1).padStart(2, "0");
+    var day = String(d.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + day;
+  }
+  function makeItems(dayIndex){
+    var snap = SNAPSHOTS[dayIndex % SNAPSHOTS.length];
+    var date = snap.date;
+    return snap.stocks.map(function(s){
+      return {
+        date: date,
+        code: s.code, name: s.name, periods: s.periods,
+        lowToClose: s.lowToClose, composite: s.composite, rank: s.rank, accuracy: s.accuracy,
+        source: snap.source,
+        status: "pending",   // pending | confirmed | expired | ignored
+        amount: null, quantity: null, confirmedAt: null,
+        expireReason: null
+      };
+    });
+  }
+  function initState(){
+    return {
+      dayIndex: 0,
+      currentDate: SNAPSHOTS[0].date,
+      days: (function(){
+        var o = {};
+        o[SNAPSHOTS[0].date] = makeItems(0);
+        return o;
+      })(),
+      formal: [],
+      advancedCount: 0
+    };
+  }
+  function load(){
+    try{
+      var raw = localStorage.getItem(STORE_KEY);
+      if(!raw) return initState();
+      var parsed = JSON.parse(raw);
+      if(!parsed || !parsed.days || !parsed.currentDate) return initState();
+      return parsed;
+    }catch(e){ return initState(); }
+  }
+  function save(){
+    try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+    catch(e){ toast("本地存储不可用，刷新后状态不会保留"); }
+  }
+
+  // ---- 查询 ----
+  function todayItems(){ return state.days[state.currentDate] || []; }
+  function allItems(){
+    var out = [];
+    Object.keys(state.days).forEach(function(d){ out = out.concat(state.days[d]); });
+    return out;
+  }
+  function findItem(date, code){
+    var arr = state.days[date] || [];
+    for(var i=0;i<arr.length;i++){ if(arr[i].code === code) return arr[i]; }
+    return null;
+  }
+
+  // ---- 渲染 ----
+  function renderStats(){
+    var items = todayItems();
+    var pend = items.filter(function(x){ return x.status === "pending"; }).length;
+    var conf = items.filter(function(x){ return x.status === "confirmed"; }).length;
+    var expired = allItems().filter(function(x){ return x.status === "expired" || x.status === "ignored"; }).length;
+    $("stPending").innerHTML = pend + "<small>只</small>";
+    $("stConfirmed").innerHTML = conf + "<small>只</small>";
+    $("stFormal").innerHTML = state.formal.length + "<small>只</small>";
+    $("stExpired").innerHTML = expired + "<small>只</small>";
+    $("tradeDate").textContent = state.currentDate;
+    $("todayCount").textContent = items.length + " 只";
+    $("todaySource").textContent = items.length ? items[0].source : "";
+  }
+
+  function tile(k, v, cls, s){
+    return '<div class="tile"><div class="k">'+k+'</div><div class="v '+(cls||'')+'">'+v+'</div>'+
+      (s ? '<div class="s">'+s+'</div>' : '') + '</div>';
+  }
+
+  function renderToday(){
+    var items = todayItems();
+    var box = $("todayCards");
+    if(items.length === 0){
+      box.innerHTML = '<div class="empty">当日无临时持仓</div>';
+      return;
+    }
+    var html = items.map(function(it, idx){
+      var stCls = it.status;
+      var statusLabel = it.status === "pending" ? "待确认" : (it.status === "confirmed" ? "已确认" : "已失效");
+      var upCls = it.lowToClose >= 0 ? "up" : "down";
+      var sign = it.lowToClose >= 0 ? "+" : "";
+      var tiles =
+        tile("低 → 收", sign + fmtNum(it.lowToClose,2) + "%", upCls, "次日路径涨幅") +
+        tile("综合强度", fmtNum(it.composite,1), "cy", "0~100 百分位均值") +
+        tile("综合名次", "#" + it.rank, "pu", "全量样本内") +
+        tile("近3期准确率", fmtNum(it.accuracy,0) + "%", "", it.periods);
+
+      var actionArea = "";
+      if(it.status === "pending"){
+        actionArea =
+          '<div class="l3">' +
+            '<div class="field"><label>计划金额（元）</label><input type="number" min="1" step="0.01" ' +
+              'id="amt-'+it.code+'" placeholder="输入投入金额" /></div>' +
+            '<div class="field"><label>计划数量（股）</label><input type="number" min="1" step="100" ' +
+              'id="qty-'+it.code+'" placeholder="输入股数（100 的整数倍）" /></div>' +
+            '<button class="mini-btn" data-act="confirm" data-code="'+it.code+'">✓ 确认入库</button>' +
+            '<button class="mini-btn ghost" data-act="ignore" data-code="'+it.code+'">忽略</button>' +
+          '</div>' +
+          '<div class="expire-note">⏳ 当日未确认，将在次日自动失效</div>';
+      } else if(it.status === "confirmed"){
+        var avg = (it.amount && it.quantity) ? (it.amount / it.quantity) : 0;
+        actionArea =
+          '<div class="confirmed-line">' +
+            '<span class="it">投入金额<b>¥'+fmtNum(it.amount,2)+'</b></span>' +
+            '<span class="it">数量<b>'+it.quantity+' 股</b></span>' +
+            '<span class="it">折合均价<b>¥'+fmtNum(avg,3)+'</b></span>' +
+            '<span class="it">确认于<b>'+(it.confirmedAt||it.date)+'</b></span>' +
+            '<button class="mini-btn ghost" style="margin-left:auto" data-act="undo" data-code="'+it.code+'">撤销确认</button>' +
+          '</div>';
+      } else {
+        actionArea = '<div class="expire-note">— '+(it.expireReason||"已失效")+'</div>';
+      }
+
+      html += '';
+      return '<div class="hcard '+stCls+'">' +
+          '<div class="bar"></div>' +
+          '<div class="l1">' +
+            '<span class="rank">#'+(idx+1)+'</span>' +
+            '<span class="name">'+it.name+'</span>' +
+            '<span class="code">'+it.code+'</span>' +
+            '<span class="periods">'+it.periods+'</span>' +
+            '<span class="status '+stCls+'">'+statusLabel+'</span>' +
+          '</div>' +
+          '<div class="l2">'+tiles+'</div>' +
+          actionArea +
+        '</div>';
+    }).join("");
+    box.innerHTML = html;
+  }
+
+  function renderFormal(){
+    var box = $("formalWrap");
+    $("formalCount").textContent = state.formal.length + " 只";
+    if(state.formal.length === 0){
+      box.innerHTML = '<div class="empty">暂无正式持仓 · 在上方确认临时持仓后转入</div>';
+      return;
+    }
+    var rows = state.formal.map(function(f){
+      var avg = (f.amount && f.quantity) ? (f.amount / f.quantity) : 0;
+      return '<tr>' +
+        '<td><b>'+f.name+'</b> <span class="code mono">'+f.code+'</span></td>' +
+        '<td class="mono">¥'+fmtNum(f.amount,2)+'</td>' +
+        '<td class="mono">'+f.quantity+'</td>' +
+        '<td class="mono">¥'+fmtNum(avg,3)+'</td>' +
+        '<td class="mono">'+f.fromDate+'</td>' +
+        '<td><button class="rowbtn" data-act="remove-formal" data-code="'+f.code+'" data-date="'+f.fromDate+'">移出</button></td>' +
+      '</tr>';
+    }).join("");
+    box.innerHTML = '<table><thead><tr><th>标的</th><th>投入金额</th><th>数量</th><th>折合均价</th><th>来源交易日</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  }
+
+  function renderExpired(){
+    var expired = allItems().filter(function(x){ return x.status === "expired" || x.status === "ignored"; });
+    // 按失效日期倒序展示
+    expired.sort(function(a,b){ return (b.date||"").localeCompare(a.date||""); });
+    $("expiredCount").textContent = expired.length + " 只";
+    var box = $("expiredWrap");
+    if(expired.length === 0){
+      box.innerHTML = '<div class="empty">暂无失效记录</div>';
+      return;
+    }
+    var rows = expired.map(function(x){
+      var reason = x.status === "ignored" ? "用户主动忽略" : (x.expireReason || "当日未确认，次日失效");
+      var stLbl = x.status === "ignored" ? "已忽略" : "已失效";
+      return '<tr style="opacity:.75">' +
+        '<td>'+x.name+' <span class="code mono">'+x.code+'</span></td>' +
+        '<td class="mono">'+x.date+'</td>' +
+        '<td class="mono">#'+x.rank+'</td>' +
+        '<td>'+stLbl+'</td>' +
+        '<td style="color:var(--mut)">'+reason+'</td>' +
+      '</tr>';
+    }).join("");
+    box.innerHTML = '<table><thead><tr><th>标的</th><th>所属交易日</th><th>当日名次</th><th>状态</th><th>原因</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  }
+
+  function renderAll(){
+    renderStats();
+    renderToday();
+    renderFormal();
+    renderExpired();
+  }
+
+  // ---- 操作 ----
+  function confirmItem(code){
+    var it = findItem(state.currentDate, code);
+    if(!it || it.status !== "pending") return;
+    var amtRaw = $("amt-"+code) ? $("amt-"+code).value : "";
+    var qtyRaw = $("qty-"+code) ? $("qty-"+code).value : "";
+    var amt = Number(amtRaw), qty = Number(qtyRaw);
+    if(!isFinite(amt) || amt <= 0){ toast("请输入有效的计划金额（> 0）"); return; }
+    if(!isFinite(qty) || qty <= 0){ toast("请输入有效的计划数量（> 0）"); return; }
+    if(qty % 100 !== 0){ toast("提示：A 股数量通常为 100 的整数倍（已按输入值记录）"); }
+    it.status = "confirmed";
+    it.amount = amt;
+    it.quantity = qty;
+    it.confirmedAt = new Date().toLocaleString("zh-CN", { hour12:false });
+    // 转入正式持仓（同日同代码去重）
+    state.formal = state.formal.filter(function(f){ return !(f.code === code && f.fromDate === it.date); });
+    state.formal.push({
+      code: code, name: it.name, amount: amt, quantity: qty,
+      fromDate: it.date, composite: it.composite, rank: it.rank
+    });
+    save(); renderAll();
+    toast("已确认 " + it.name + "：¥" + fmtNum(amt,2) + " · " + qty + " 股（仅标记，未下单）");
+  }
+
+  function undoConfirm(code){
+    var it = findItem(state.currentDate, code);
+    if(!it || it.status !== "confirmed") return;
+    it.status = "pending"; it.amount = null; it.quantity = null; it.confirmedAt = null;
+    state.formal = state.formal.filter(function(f){ return !(f.code === code && f.fromDate === it.date); });
+    save(); renderAll();
+    toast("已撤销 " + it.name + " 的确认，恢复为待确认");
+  }
+
+  function ignoreItem(code){
+    var it = findItem(state.currentDate, code);
+    if(!it || it.status !== "pending") return;
+    it.status = "ignored";
+    it.expireReason = "用户主动忽略";
+    save(); renderAll();
+    toast("已忽略 " + it.name);
+  }
+
+  function removeFormal(code, date){
+    state.formal = state.formal.filter(function(f){ return !(f.code === code && f.fromDate === date); });
+    var it = findItem(date, code);
+    if(it){ it.status = "ignored"; it.expireReason = "已从正式持仓移出"; it.amount=null; it.quantity=null; }
+    save(); renderAll();
+    toast("已移出正式持仓：" + code);
+  }
+
+  function advanceDay(){
+    // 1) 当日 pending 全部失效
+    var cur = todayItems();
+    var expiredCount = 0;
+    cur.forEach(function(it){
+      if(it.status === "pending"){
+        it.status = "expired";
+        it.expireReason = "当日未确认，次日自动失效";
+        expiredCount++;
+      }
+    });
+    // 2) 推进交易日
+    state.dayIndex += 1;
+    state.currentDate = nextTradeDate(state.currentDate);
+    state.advancedCount += 1;
+    // 3) 生成当日新的强度前5
+    state.days[state.currentDate] = makeItems(state.dayIndex);
+    save(); renderAll();
+    toast("已进入 " + state.currentDate + "：失效 " + expiredCount + " 只未确认，已重新生成今日强度前5");
+  }
+
+  function reset(){
+    state = initState();
+    save(); renderAll();
+    toast("演示已重置");
+  }
+
+  // ---- 事件绑定（委托） ----
+  document.addEventListener("click", function(e){
+    var el = e.target.closest("[data-act]");
+    if(!el) return;
+    var act = el.getAttribute("data-act");
+    var code = el.getAttribute("data-code");
+    if(act === "confirm") confirmItem(code);
+    else if(act === "undo") undoConfirm(code);
+    else if(act === "ignore") ignoreItem(code);
+    else if(act === "remove-formal") removeFormal(code, el.getAttribute("data-date"));
+  });
+  document.addEventListener("keydown", function(e){
+    if(e.key !== "Enter") return;
+    var id = e.target && e.target.id;
+    if(id && (id.indexOf("amt-") === 0 || id.indexOf("qty-") === 0)){
+      e.preventDefault();
+      confirmItem(id.slice(4));
+    }
+  });
+  $("nextDayBtn").addEventListener("click", advanceDay);
+  $("resetBtn").addEventListener("click", reset);
+
+  // ---- 启动 ----
+  state = load();
+  renderAll();
+})();
+</script>
+</body>
+</html>

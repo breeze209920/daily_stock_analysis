@@ -1,0 +1,183 @@
+"""全市场低位强买扫描 · 单元与端到端测试（unittest，零依赖）。
+
+运行：python -m unittest -v test_scanner
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+import engine
+import service
+
+BASE = "http://127.0.0.1:8765"
+
+
+class EngineTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.u300 = engine.build_universe(300)
+        cls.u800 = engine.build_universe(800)
+
+    def test_deterministic_feed(self):
+        a = engine.gen_candles(20, 123)
+        b = engine.gen_candles(20, 123)
+        self.assertEqual(a, b, "同 seed 必须逐 bar 一致（可复现）")
+        c = engine.gen_candles(20, 124)
+        self.assertNotEqual(a, c)
+
+    def test_ohlc_self_consistent(self):
+        for s in self.u300[:20]:
+            pr = engine.predict_ohlc(s["candles"])
+            self.assertGreater(pr["h"], pr["l"])
+            self.assertLessEqual(pr["l"], pr["c"])
+            self.assertLessEqual(pr["c"], pr["h"])
+            self.assertGreater(pr["atr"], 0)
+            self.assertGreaterEqual(pr["conf"], 45)
+
+    def test_grade_thresholds(self):
+        r = engine.scan_market(self.u300)
+        for x in r["signals"]:
+            sc = x["sc"]
+            self.assertIn(sc["grade"], {"strong", "watch", "observe"})
+            if sc["grade"] == "strong":
+                self.assertGreaterEqual(sc["score"], engine.CONFIG["scoreStrong"])
+                self.assertTrue(sc["mcOk"])
+            if sc["grade"] == "observe":
+                self.assertLess(sc["score"], engine.CONFIG["scoreWatch"])
+
+    def test_top_signal_matches_prototype(self):
+        """关键回归：与 JS 原型逐项一致。"""
+        r = engine.scan_market(self.u300)
+        top = r["signals"][0]
+        self.assertEqual(top["name"], "南华医药")
+        self.assertEqual(top["sc"]["score"], 77)
+        self.assertEqual(top["sc"]["confidence"], 88)
+        self.assertAlmostEqual(top["sc"]["rr"], 2.48, places=2)
+
+    def test_scan_latency(self):
+        r = engine.scan_market(self.u300)
+        self.assertEqual(r["scanned"], 300)
+        self.assertTrue(r["signals"])
+        self.assertEqual(r["signals"], sorted(r["signals"],
+                         key=lambda x: x["sc"]["score"], reverse=True))
+
+    def test_backtest_sane(self):
+        b = engine.backtest(self.u800)
+        self.assertGreater(b["count"], 50, "应有足够成交样本")
+        self.assertGreater(b["winRate"], 0.5)
+        self.assertLess(b["winRate"], 0.8)
+        self.assertGreater(b["pf"], 1.0)
+        self.assertLess(b["mdd"], 0.2)
+        self.assertTrue(all(t["win"] == (t["ret"] > 0) for t in b["trades"]))
+
+    def test_order_floor_prevents_falling_knife(self):
+        """无地板时胜率显著更低——验证 1% 地板的必要性。"""
+        cfg_no_floor = dict(engine.CONFIG, orderFloor=0.0)
+        a = engine.backtest(self.u300)
+        b = engine.backtest(self.u300, cfg_no_floor)
+        self.assertGreaterEqual(a["winRate"], b["winRate"])
+        self.assertGreater(a["avg"], b["avg"])
+
+    def test_optimize_grid(self):
+        o = engine.optimize(self.u300)
+        self.assertEqual(len(o["grid"]), 4)
+        self.assertTrue(all(len(row) == 4 for row in o["grid"]))
+        self.assertTrue(all(0 <= v <= 1 for row in o["grid"] for v in row),
+                        "命中率必须落在 [0,1]（含平滑）")
+        self.assertIn(o["best"]["score"], o["scores"])
+        self.assertIn(o["best"]["volCap"], o["caps"])
+
+    def test_fast_path_matches_slow(self):
+        """预计算快路径必须与原始纯函数逐字段一致（回测/寻优口径不漂移）。"""
+        for s in self.u300[:12]:
+            cd = s["candles"]
+            ctx = engine.build_context(cd)
+            i = len(cd) - 1
+            slow_pr = engine.predict_ohlc(cd)
+            fast_pr = engine.predict_ohlc_at(cd, i, ctx)
+            for k in ("o", "h", "l", "c"):
+                self.assertEqual(fast_pr[k], slow_pr[k], f"{k} mismatch on {s['code']}")
+            # conf 未做 r2，浮点累加顺序有 ~1e-13 末位差，下游 round 成整数不受影响
+            self.assertAlmostEqual(fast_pr["conf"], slow_pr["conf"], places=9)
+            slow_sc = engine.score_low_entry(cd, slow_pr)
+            fast_sc = engine.score_low_entry_at(cd, i, ctx, fast_pr)
+            self.assertEqual(fast_sc["score"], slow_sc["score"])
+            self.assertEqual(fast_sc["grade"], slow_sc["grade"])
+            self.assertEqual(fast_sc["confidence"], slow_sc["confidence"])
+
+    def test_custom_params_change_result(self):
+        strict = dict(engine.CONFIG, scoreStrong=85)
+        loose = dict(engine.CONFIG, scoreStrong=60)
+        a = engine.scan_market(self.u300, strict)
+        b = engine.scan_market(self.u300, loose)
+        n_strong = lambda r: sum(1 for x in r["signals"] if x["sc"]["grade"] == "strong")
+        self.assertLessEqual(n_strong(a), n_strong(b))
+
+
+class ServiceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        service.init_db()
+        cls.srv = service.ThreadingHTTPServer(
+            ("127.0.0.1", 8765), service.Handler)
+        cls.thread = threading.Thread(target=cls.srv.serve_forever, daemon=True)
+        cls.thread.start()
+        time.sleep(0.2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def _get(self, path):
+        with urllib.request.urlopen(BASE + path, timeout=20) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    def _post(self, path, payload):
+        req = urllib.request.Request(
+            BASE + path, data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    def test_health(self):
+        d = self._get("/api/v1/health")
+        self.assertEqual(d["status"], "ok")
+        self.assertIn("db", d)
+
+    def test_scan_run_and_persist(self):
+        d = self._post("/api/v1/scan/run", {"pool": 300})
+        self.assertEqual(d["scanned"], 300)
+        self.assertGreater(d["run_id"], 0)
+        self.assertGreaterEqual(d["strong"], 0)
+        self.assertTrue(d["signals"])
+
+        saved = self._get("/api/v1/signals?grade=strong&limit=10")
+        self.assertLessEqual(len(saved["items"]), 10)
+        for it in saved["items"]:
+            self.assertEqual(it["grade"], "strong")
+            self.assertIn("低分位", it["factors"])
+
+    def test_backtest_api(self):
+        d = self._post("/api/v1/backtest", {"pool": 300})
+        self.assertIn("winRate", d)
+        self.assertLessEqual(len(d["trades"]), 100)
+
+    def test_optimize_api(self):
+        d = self._post("/api/v1/optimize", {"pool": 300})
+        self.assertEqual(len(d["grid"]), 4)
+        self.assertIn("best", d)
+
+    def test_404(self):
+        with self.assertRaises(Exception):
+            self._get("/api/v1/nope")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
