@@ -5,89 +5,102 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>短线量化工作台 · 统一入口</title>
 <style>
+
   :root{
     --bg:#080b12; --panel:#0e1420; --card:#121a28; --tile:#0c121d;
     --border:rgba(140,160,190,.16); --border-strong:rgba(140,160,190,.30);
     --fg:#e8eef8; --sec:#9aa8bd; --mut:#6b7a91;
-    --cyan:#31d0f4; --purple:#a78bfa; --danger:#f0524d; --success:#2fbf7a; --warning:#e8a33d;
+    --cyan:#31d0f4; --purple:#a78bfa; --up:#f0524d; --down:#2fbf7a;
+    --danger:#f0524d; --success:#2fbf7a; --warning:#e8a33d; --gold:#f4c95d;
+    --expired:#5a6a80; --buy:#ff6b5a;
     --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    --r-xs:5px; --r-sm:7px; --r-md:10px; --r-lg:13px; --r-xl:15px;
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--fg);
-    font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-    font-size:14px;line-height:1.5}
-  .appbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:16px;
-    padding:10px 20px;background:rgba(8,11,18,.92);backdrop-filter:blur(8px);
-    border-bottom:1px solid var(--border);flex-wrap:wrap}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px;line-height:1.5;background-image:radial-gradient(900px 400px at 10% -10%,rgba(49,208,244,.07),transparent),radial-gradient(760px 380px at 95% 0%,rgba(167,139,250,.06),transparent);}
+  .appbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:14px;padding:9px 18px;background:rgba(8,11,18,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);flex-wrap:wrap}
   .appbar .brand{font-weight:700;font-size:15px;white-space:nowrap;letter-spacing:.3px}
-  .appbar .brand span{color:var(--cyan)}
+  .appbar .brand span,.appbar .brand b{color:var(--cyan)}
   .appbar .divider{width:1px;height:20px;background:var(--border-strong)}
-  .apptab{border:1px solid transparent;background:transparent;color:var(--mut);
-    padding:6px 12px;border-radius:8px;cursor:pointer;font-size:13px;transition:.15s}
+  .apptab{border:1px solid transparent;background:transparent;color:var(--mut);padding:6px 12px;border-radius:var(--r-sm);cursor:pointer;font-size:13px;font-weight:600;transition:.15s;white-space:nowrap}
   .apptab:hover{color:var(--sec);background:rgba(140,160,190,.08)}
   .apptab.on{color:var(--cyan);background:rgba(49,208,244,.12);border-color:rgba(49,208,244,.3)}
   .appbar .right{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--mut)}
-  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mut);margin-right:5px}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mut);margin-right:5px;vertical-align:middle}
   .dot.ok{background:var(--success);box-shadow:0 0 8px rgba(47,191,122,.6)}
-  .wrap{max-width:1280px;margin:0 auto;padding:22px 20px 60px}
-  .view{display:none} .view.on{display:block}
-  .hero{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
-  .hero h1{margin:0;font-size:22px;letter-spacing:.5px}
+  .wrap{max-width:1280px;margin:0 auto;padding:18px 20px 48px}
+  .view{display:none}.view.on{display:block}
+  .hero{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:16px;flex-wrap:wrap}
+  .hero h1{font-size:20px;margin:0;letter-spacing:.3px}
   .hero p{margin:6px 0 0;color:var(--mut);font-size:13px}
-  .badge{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11px;font-family:var(--mono);
-    background:rgba(49,208,244,.1);color:var(--cyan);border:1px solid rgba(49,208,244,.25)}
+  .badge{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11px;font-family:var(--mono);background:rgba(49,208,244,.1);color:var(--cyan);border:1px solid rgba(49,208,244,.25)}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
-  .mcard{background:linear-gradient(160deg,var(--card),var(--panel));border:1px solid var(--border);
-    border-radius:14px;padding:18px;cursor:pointer;transition:.18s}
+  .mcard{background:linear-gradient(160deg,var(--card),var(--panel));border:1px solid var(--border);border-radius:var(--r-lg);padding:16px;cursor:pointer;transition:.18s}
   .mcard:hover{border-color:rgba(49,208,244,.45);transform:translateY(-2px)}
   .mcard .ic{font-size:22px;margin-bottom:10px}
   .mcard h3{margin:0 0 6px;font-size:15px}
-  .mcard .desc{color:var(--mut);font-size:12px;line-height:1.6;min-height:56px}
-  .mcard .foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;
-    padding-top:10px;border-top:1px solid var(--border);font-size:11px;color:var(--mut)}
-  .mcard .go{color:var(--cyan)}
-  .pill{padding:2px 7px;border-radius:6px;font-family:var(--mono);font-size:10px}
+  .mcard .desc{color:var(--mut);font-size:12px;line-height:1.6;min-height:54px}
+  .mcard .foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:11px;color:var(--mut)}
+  .mcard .go{color:var(--cyan);font-weight:600}
+  .pill{padding:2px 7px;border-radius:var(--r-xs);font-family:var(--mono);font-size:10px}
   .pill.run{background:rgba(47,191,122,.12);color:var(--success)}
   .pill.api{background:rgba(167,139,250,.12);color:var(--purple)}
-  .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px;margin-bottom:16px}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--r-lg);padding:16px;margin-bottom:var(--sp-4)}
   .phead{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
-  .phead .title{font-size:14px;font-weight:600}
+  .phead .title{font-size:15px;font-weight:700}
   .phead .count{font-size:12px;color:var(--mut)}
   .phead .right{margin-left:auto;display:flex;gap:8px}
-  .btn{border:1px solid var(--border-strong);background:rgba(140,160,190,.08);color:var(--sec);
-    padding:7px 12px;border-radius:8px;cursor:pointer;font-size:12px}
+  .btn{border:1px solid var(--border-strong);background:rgba(140,160,190,.08);color:var(--sec);padding:7px 13px;border-radius:var(--r-sm);cursor:pointer;font-size:12px;font-weight:600;transition:.15s}
   .btn:hover{color:var(--fg);border-color:var(--cyan)}
   .btn.primary{background:rgba(49,208,244,.14);color:var(--cyan);border-color:rgba(49,208,244,.35)}
   .field{display:flex;flex-direction:column;gap:5px}
   .field label{font-size:11px;color:var(--mut)}
-  .field input{background:var(--tile);border:1px solid var(--border);border-radius:7px;
-    color:var(--fg);padding:7px 9px;font-family:var(--mono);font-size:13px;width:100%}
+  .field input{background:var(--tile);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--fg);padding:7px 9px;font-family:var(--mono);font-size:13px;width:100%}
   .formrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;margin-bottom:16px}
   table{width:100%;border-collapse:collapse;font-size:12px}
-  th,td{text-align:right;padding:9px 8px;border-bottom:1px solid var(--border)}
+  th,td{text-align:right;padding:9px 10px;border-bottom:1px solid var(--border)}
   th:first-child,td:first-child{text-align:left}
-  th{color:var(--mut);font-weight:500;font-size:11px}
+  th{color:var(--mut);font-weight:600;font-size:11px}
   .mono{font-family:var(--mono)}
-  .up{color:var(--danger)} .down{color:var(--success)}
-  .grade{font-size:10px;padding:2px 6px;border-radius:5px;font-weight:600}
+  .up{color:var(--up)}.down{color:var(--down)}
+  .grade{font-size:10px;padding:2px 6px;border-radius:var(--r-xs);font-weight:600}
   .grade.strong{background:rgba(240,82,77,.15);color:var(--danger)}
   .grade.watch{background:rgba(232,163,61,.15);color:var(--warning)}
-  .statline{display:flex;gap:22px;flex-wrap:wrap;margin:6px 0 18px}
+  .statline{display:flex;gap:20px;flex-wrap:wrap;margin:6px 0 18px}
   .stat{min-width:96px}
   .stat .k{color:var(--mut);font-size:11px}
-  .stat .v{font-size:20px;font-family:var(--mono);font-weight:600;margin-top:2px}
-  iframe{width:100%;height:calc(100vh - 120px);min-height:640px;border:1px solid var(--border);
-    border-radius:12px;background:var(--bg)}
-  .note{color:var(--mut);font-size:12px;line-height:1.7;padding:14px;background:var(--tile);
-    border:1px solid var(--border);border-radius:10px;margin-top:16px}
-  .empty{color:var(--mut);text-align:center;padding:30px;font-size:13px}
-  .err{background:rgba(240,82,77,.1);border:1px solid rgba(240,82,77,.3);color:#ff9a96;
-    padding:12px;border-radius:8px;font-size:12px;margin-bottom:14px}
-  #toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%) translateY(20px);
-    background:rgba(14,20,32,.96);border:1px solid var(--border-strong);color:var(--fg);
-    padding:10px 18px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:99}
+  .stat .v{font-size:22px;font-family:var(--mono);font-weight:700;margin-top:2px}
+  iframe{width:100%;height:calc(100vh - 120px);min-height:640px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--bg)}
+  .note{color:var(--mut);font-size:12px;line-height:1.7;padding:12px;background:var(--tile);border:1px solid var(--border);border-radius:var(--r-md);margin-top:16px}
+  .empty{color:var(--mut);text-align:center;padding:28px;font-size:13px}
+  .err{background:rgba(240,82,77,.1);border:1px solid rgba(240,82,77,.3);color:#ff9a96;padding:12px;border-radius:var(--r-sm);font-size:12px;margin-bottom:14px}
+  #toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%) translateY(20px);background:rgba(14,20,32,.96);border:1px solid var(--border-strong);color:var(--fg);padding:10px 18px;border-radius:var(--r-md);font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:99}
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   @media(max-width:720px){.appbar{gap:8px}.appbar .right{margin-left:0;width:100%}}
+
+/* UI-POLISH-V2 */
+  /* ===== UI-POLISH-V2 · 深层视觉精修（仅样式，不动功能） ===== */
+  /* 1) 键盘焦点可见：统一描边，提升可访问性与一致性 */
+  :where(button,input,select,summary,a,[tabindex],.mcard,.scard,.hcard,.eval-item,.name,.apptab,.tab,.vt):focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+  /* 2) 暗色细滚动条：消除亮色滚动条在深色主题下的突兀 */
+  *{scrollbar-width:thin;scrollbar-color:rgba(140,160,190,.35) transparent}
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:rgba(140,160,190,.28);border-radius:9px;border:2px solid transparent;background-clip:padding-box}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(140,160,190,.5);background-clip:padding-box}
+  /* 3) 文本选中色跟随主题 */
+  ::selection{background:rgba(49,208,244,.3);color:var(--fg)}
+  /* 4) 数字等宽：实时刷新时宽度不跳动 */
+  .mono,.v,.chg,.score,.fv,.rank,.stat .v,.btstat .v,.tile .v{font-variant-numeric:tabular-nums}
+  /* 5) 表单控件继承字体 + 去掉移动端点击蓝色高亮 */
+  input,button,select,textarea{font-family:inherit;-webkit-tap-highlight-color:transparent}
+  /* 6) 尊重"减少动画"系统偏好 */
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+  /* 组合决策 10 列表格：窄屏收紧字号/内边距，超窄屏面板可横滚兜底 */
+  #pfTable{font-variant-numeric:tabular-nums}
+  @media(max-width:760px){#pfTable{font-size:11px}#pfTable th,#pfTable td{padding:6px 5px}#v-portfolio .panel{overflow-x:auto}}
 </style>
 </head>
 <body>

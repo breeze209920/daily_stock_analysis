@@ -22,9 +22,10 @@ export function Button({
       disabled={disabled}
       onClick={onClick}
       className={
-        variant === 'ghost'
-          ? 'rounded-lg border border-border-strong text-secondary px-3 py-1.5 text-sm'
-          : 'rounded-lg bg-primary text-bg text-sm font-semibold px-3 py-1.5 disabled:opacity-50'
+        (variant === 'ghost'
+          ? 'rounded-lg border border-border-strong text-secondary'
+          : 'rounded-lg bg-primary text-bg font-semibold disabled:opacity-50') +
+        ' ' + (size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm')
       }
     >
       {children}
