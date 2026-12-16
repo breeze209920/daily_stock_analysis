@@ -30,6 +30,7 @@
   .phead .title{font-size:15px;font-weight:700;cursor:pointer;user-select:none}
   .phead .count{font-family:var(--mono);font-size:12px;color:var(--mut);background:rgba(140,160,190,.09);border-radius:var(--r-xs);padding:2px 8px}
   .phead .right{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--mut);font-size:12px}
+  .phead .right .vsep{width:1px;height:16px;background:var(--border-strong);margin:0 2px}
   .iconbtn{border:1px solid var(--border-strong);background:rgba(140,160,190,.06);color:var(--sec);width:26px;height:26px;border-radius:var(--r-sm);cursor:pointer;font-size:13px;line-height:1;transition:.15s}
   .iconbtn:hover{color:var(--cyan);border-color:rgba(49,208,244,.4)}
   .eval-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 15px;border-bottom:1px solid var(--border);background:rgba(12,18,29,.55)}
@@ -192,6 +193,9 @@
       <span class="title" id="holdToggle">▾ 我的持仓</span>
       <span class="count" id="holdCount">2 只</span>
       <div class="right">
+        <button class="btn" id="addBtn">＋新增持仓</button>
+        <button class="btn ghost" id="fundBtn">资金管理</button>
+        <span class="vsep"></span>
         <button class="iconbtn" id="helpBtn" title="说明">?</button>
         <button class="iconbtn" id="refreshBtn" title="刷新">⟳</button>
       </div>
@@ -335,11 +339,7 @@
         '<span><span class="k">总资金</span> <span class="v">'+money(state.totalFund)+'</span></span>'+
         '<span><span class="k">可用现金</span> <span class="v '+dirCls(state.cash)+'">'+money(state.cash)+'</span></span>'+
         '<span><span class="k">已实现</span> <span class="v '+dirCls(state.realized)+'">'+wan(state.realized)+'</span></span>'+
-      '</div>'+
-      '<div class="acts"><button class="btn" id="addBtn">＋新增持仓</button>'+
-      '<button class="btn ghost" id="fundBtn">资金管理</button></div>';
-    $("addBtn").onclick=openAdd;
-    $("fundBtn").onclick=openFund;
+      '</div>';
   }
 
   function pctPos(h,v){ return Math.max(2,Math.min(98,(v-h.low)/(h.high-h.low)*100)); }
@@ -521,6 +521,8 @@
   $("evalBtn").onclick=function(){ state.updated=new Date().toTimeString().slice(0,5); renderEval(); toast("评估已刷新（演示）"); };
   $("refreshBtn").onclick=function(){ state.updated=new Date().toTimeString().slice(0,5); renderAll(); toast("持仓数据已刷新（演示）"); };
   $("helpBtn").onclick=function(){ toast("红涨绿跌；点股票名进个股详情；三按钮可改账本"); };
+  $("addBtn").onclick=openAdd;
+  $("fundBtn").onclick=openFund;
   var collapsed=false;
   $("holdToggle").onclick=function(){
     collapsed=!collapsed;

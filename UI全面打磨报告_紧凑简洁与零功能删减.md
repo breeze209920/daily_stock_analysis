@@ -132,3 +132,18 @@ ui_audit.py check        4 页非样式哈希与基线完全一致 / ALL PASS
 regression_check.py --with-ts   TS 0 error · scanner 32/32 · 交互 8/8 · 标签/语法全 PASS
 Edge headless 截图        4 页宽屏 + 1 页窄屏目检：无重叠、数字对齐、响应式正常
 ```
+
+---
+
+## 七、操作按钮归位：消除顶部留白 + 底部独占行（用户截图指示）
+
+**问题**（用户标注截图）：`holdings-entry-bridge.html` 的「我的持仓」面板，标题栏右侧只有 `? ⟳` 两个图标、中间一大片空白；而「＋新增持仓 / 资金管理」两个操作按钮被 `margin-left:auto` 推到 summary 行末端，在宽屏下挤成几乎独占的一行，左侧全空——顶部有空位、底部却多占一行，空间浪费。
+
+**统一优化**（全系统排查后仅此页存在该模式，其余三页工具栏按钮本就在标题栏同一行）：
+- 把两个操作按钮上移到标题栏 `.phead .right`，与 `? ⟳` 同组，中间加 `.vsep` 分隔线；顶部空白被利用。
+- summary 区只保留统计项一行，省掉按钮独占行；垂直空间更紧凑。
+- 事件绑定（`addBtn`/`fundBtn` → `openAdd`/`openFund`）从 `renderSummary()` 移到初始化区，随静态按钮只绑定一次。
+
+**零删减证明（结构级调整）**：本次移动了按钮 DOM 位置，非样式哈希预期变化（`ff7d236a…` → `3f8c2da5…`）；但用改动前备份基线逐项对比，**功能入口清单完全一致**（id / onclick / data-act / 按钮文本全保留）。重新保存基线后 `ui_audit.py check` 恢复 ALL PASS。
+
+**验证**：`regression_check.py --with-ts` ALL PASS（TS 0 error / scanner 32 / 交互 8/8 / 标签语法全 PASS）；Edge 同宽截图确认顶部空白填满、summary 单行、无重叠。
