@@ -42,7 +42,13 @@ def clamp(v: float, lo: float, hi: float) -> float:
 
 
 def r2(v: float) -> float:
-    return round(v + 1e-12, 2)
+    """与前端 JS `Math.round(v*100)/100` 逐位等价（含负值与 .5 边界）。
+
+    旧实现 `round(v+1e-12,2)` 是银行家舍入，遇到 1.005/0.565 等边界会与
+    JS 原型相差 1 分钱。演示数据碰巧不触发，但接入真实行情必然漂移。
+    使用 floor(v*100+0.5) 精确复刻 Math.round 的「向 +∞ 取半」语义。
+    """
+    return math.floor(v * 100 + 0.5) / 100
 
 
 def mean(xs: Iterable[float]) -> float:

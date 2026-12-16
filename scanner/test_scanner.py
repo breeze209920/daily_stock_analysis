@@ -119,6 +119,35 @@ class EngineTest(unittest.TestCase):
         n_strong = lambda r: sum(1 for x in r["signals"] if x["sc"]["grade"] == "strong")
         self.assertLessEqual(n_strong(a), n_strong(b))
 
+    def test_r2_matches_js_math_round(self):
+        """r2 必须与 JS Math.round(v*100)/100 逐位一致（含 .5 边界与负值）。"""
+        # 期望值来自 node: Math.round(v*100)/100
+        for v, want in [(2.675, 2.68), (1.005, 1.00), (0.145, 0.14),
+                        (0.565, 0.56), (1.015, 1.01), (-1.005, -1.00),
+                        (-0.565, -0.56), (15.145, 15.15)]:
+            self.assertEqual(engine.r2(v), want, f"r2({v})")
+
+
+class ValidatorTest(unittest.TestCase):
+    def test_clamp_pool(self):
+        self.assertEqual(service.clamp_pool(-5), service.MIN_POOL)
+        self.assertEqual(service.clamp_pool(0), service.MIN_POOL)
+        self.assertEqual(service.clamp_pool(999999), service.MAX_POOL)
+        self.assertEqual(service.clamp_pool(300), 300)
+
+    def test_safe_limit(self):
+        self.assertEqual(service.safe_limit("-1"), 1)
+        self.assertEqual(service.safe_limit("abc"), 20)
+        self.assertEqual(service.safe_limit("999"), service.MAX_LIMIT)
+        self.assertEqual(service.safe_limit(10), 10)
+
+    def test_sanitize_params(self):
+        cfg = service.sanitize_params({"scoreStrong": 80, "volCap": "bad", "bogus": 1})
+        self.assertEqual(cfg["scoreStrong"], 80.0)
+        self.assertNotIn("volCap_bad", cfg)
+        self.assertEqual(cfg["volCap"], engine.CONFIG["volCap"])
+        self.assertNotIn("bogus", cfg)
+
 
 class ServiceTest(unittest.TestCase):
     @classmethod
@@ -177,6 +206,18 @@ class ServiceTest(unittest.TestCase):
     def test_404(self):
         with self.assertRaises(Exception):
             self._get("/api/v1/nope")
+
+    def test_invalid_limit_does_not_crash(self):
+        """非法 limit 必须回退默认值而非抛 ValueError 掐断连接（曾致 HTTP 000）。"""
+        d = self._get("/api/v1/signals?limit=abc")
+        self.assertLessEqual(len(d["items"]), service.MAX_LIMIT)
+        d2 = self._get("/api/v1/signals?limit=-1")
+        self.assertLessEqual(len(d2["items"]), service.MAX_LIMIT)
+
+    def test_negative_pool_does_not_write_empty_run(self):
+        d = self._post("/api/v1/scan/run", {"pool": -5})
+        self.assertEqual(d["scanned"], service.MIN_POOL)
+        self.assertTrue(d["signals"])
 
 
 if __name__ == "__main__":

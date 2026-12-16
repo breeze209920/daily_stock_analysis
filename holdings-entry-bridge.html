@@ -330,7 +330,11 @@
     var mv=0, cost=0, dayPnl=0;
     state.holdings.forEach(function(h){
       mv+=h.price*h.qty; cost+=h.cost*h.qty;
-      dayPnl+=(h.price/(1+h.todayPct/100))*(-h.todayPct/100)*h.qty;
+      // 今日盈亏 = (现价 - 昨收) × 数量；昨收 = 现价/(1+涨跌幅/100)。
+      // 注意：不可用 prevClose * (-pct) —— 那会把下跌算成盈利（符号反转）。
+      var denom=1+h.todayPct/100;
+      var prev=denom>0?h.price/denom:h.price;
+      dayPnl+=(h.price-prev)*h.qty;
     });
     var floatPnl=mv-cost;
     var floatPct=cost?floatPnl/cost*100:0;

@@ -89,4 +89,21 @@ t('所有账本变动后，入口角标始终与持仓只数同步', () => {
   assert.ok(new RegExp('>' + api.state.holdings.length + '</span>').test(STORE.evalGrid._html));
 });
 
+t('今日盈亏符号正确：全线下跌时汇总必须为负（禁止反转）', () => {
+  // 重置为两只明确下跌的持仓（todayPct 均为负），排除前面用例的账本变动干扰
+  api.state.holdings = [
+    { rank: '01', code: 'T1', name: '跌A', cost: 15.214, price: 15.14, qty: 600, todayPct: -4.90, low: 14.86, high: 15.23, held: false },
+    { rank: '02', code: 'T2', name: '跌B', cost: 56.34, price: 56.35, qty: 100, todayPct: -2.41, low: 56.00, high: 57.18, held: false },
+  ];
+  const t = api.calcTotals();
+  assert.ok(t.dayPnl < 0, `全线下跌 dayPnl 应为负，实际 ${t.dayPnl}`);
+  assert.ok(t.todayPct < 0, `全线下跌 todayPct 应为负，实际 ${t.todayPct}`);
+  // 交叉验证：与 TS holdingsMath.ts 的公式 (price - prevClose)*qty 一致
+  let expect = 0;
+  api.state.holdings.forEach((h) => {
+    expect += (h.price - h.price / (1 + h.todayPct / 100)) * h.qty;
+  });
+  assert.ok(Math.abs(t.dayPnl - expect) < 0.01, '原型 dayPnl 口径应与 TS 模块一致');
+});
+
 console.log(`\n持仓交互测试：${passed}/${passed} PASS`);

@@ -33,11 +33,19 @@ interface HoldingsBridgeState {
 
 const EMPTY_FUND: FundSummary = { totalFund: 0, cash: 0, realized: 0 };
 
-function applySnapshot(d: HoldingsListResponse) {
-  return { holdings: d.items ?? [], fund: d.fund ?? EMPTY_FUND };
+/** 单调递增的请求序号：只让「最后一次发起」的请求写回，避免慢 refresh 覆盖新 trade 结果。 */
+let reqSeq = 0;
+
+/** 整表替换时保留本地「持有不动」标记——后端账本不存这个纯 UI 字段，refresh 不应冲掉它。 */
+function applySnapshot(d: HoldingsListResponse, prev: RealHolding[]) {
+  const heldCodes = new Set(prev.filter((h) => h.held).map((h) => h.code));
+  const items = (d.items ?? []).map((h) =>
+    heldCodes.has(h.code) ? { ...h, held: true } : h,
+  );
+  return { holdings: items, fund: d.fund ?? EMPTY_FUND };
 }
 
-export const useHoldingsBridge = create<HoldingsBridgeState>((set) => ({
+export const useHoldingsBridge = create<HoldingsBridgeState>((set, get) => ({
   holdings: [],
   fund: EMPTY_FUND,
   panelOpen: false,
@@ -55,22 +63,28 @@ export const useHoldingsBridge = create<HoldingsBridgeState>((set) => ({
     })),
 
   refresh: async () => {
+    const seq = ++reqSeq;
     set({ loading: true, error: null });
     try {
       const d = await listHoldings();
-      set({ ...applySnapshot(d), loading: false });
+      if (seq !== reqSeq) return; // 已有更新的请求发起，丢弃本次过期结果
+      set({ ...applySnapshot(d, get().holdings), loading: false });
     } catch {
+      if (seq !== reqSeq) return;
       set({ loading: false, error: '持仓加载失败，请重试' });
     }
   },
 
   trade: async (req) => {
+    const seq = ++reqSeq;
     set({ loading: true, error: null });
     try {
       const d = await submitTrade(req);
-      set({ ...applySnapshot(d), loading: false });
+      if (seq !== reqSeq) return false; // 被新请求取代，不改变账本
+      set({ ...applySnapshot(d, get().holdings), loading: false });
       return true;
     } catch {
+      if (seq !== reqSeq) return false;
       set({ loading: false, error: '交易提交失败，请重试' });
       return false;
     }

@@ -37,11 +37,40 @@ _last_stats: dict = {}
 _feed_cache: dict[int, list] = {}
 
 
+MIN_POOL, MAX_POOL = 1, 1200
+MAX_LIMIT = 200
+
+
+def sanitize_params(params: dict | None, base: dict | None = None) -> dict:
+    """只接受数值型且键名合法的参数，避免字符串/None 混入导致比较时 TypeError。"""
+    out = dict(CONFIG if base is None else base)
+    if isinstance(params, dict):
+        for k, v in params.items():
+            if k in out and isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[k] = float(v)
+    return out
+
+
+def clamp_pool(pool: int) -> int:
+    """钳制池大小到 [1,1200]：负数会污染一次空扫描落库，超大值会拖垮演示服务。"""
+    return max(MIN_POOL, min(MAX_POOL, pool))
+
+
+def safe_limit(raw: object, default: int = 20) -> int:
+    """安全解析 limit：非法值回退默认值，SQLite 的 LIMIT -1 表示无上限必须拦住。"""
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(MAX_LIMIT, n))
+
+
 def get_universe(pool: int) -> list[dict]:
     """演示行情缓存：同规模只生成一次。
 
     真实工程里这里应改为从内存行情快照 / DataBase 读取，本缓存仅消除演示数据的重复生成开销。
     """
+    pool = clamp_pool(pool)
     with _scan_lock:
         if pool not in _feed_cache:
             _feed_cache[pool] = DemoFeed(pool).symbols()
@@ -143,11 +172,8 @@ def query_signals(limit: int, grade: str | None) -> list[dict]:
 
 # ---------------------------------------------------------------- 业务
 def run_scan(pool: int, params: dict | None) -> dict:
-    cfg = dict(CONFIG)
-    if params:
-        for k in cfg:
-            if k in params:
-                cfg[k] = params[k]
+    pool = clamp_pool(pool)
+    cfg = sanitize_params(params)
     t0 = time.perf_counter()
     result = scan_market(get_universe(pool), cfg)
     latency = (time.perf_counter() - t0) * 1000
@@ -204,33 +230,35 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
-        if u.path == "/api/v1/health":
-            self._json({"status": "ok", "time": datetime.now().isoformat(timespec="seconds"),
-                        "db": str(DB_PATH), "last": _last_stats})
-        elif u.path == "/api/v1/signals":
-            limit = min(int(q.get("limit", ["20"])[0]), 200)
-            grade = q.get("grade", [None])[0]
-            self._json({"items": query_signals(limit, grade)})
-        elif u.path == "/api/v1/stats":
-            self._json(_last_stats)
-        else:
-            self._json({"error": "not found"}, 404)
+        try:
+            if u.path == "/api/v1/health":
+                self._json({"status": "ok", "time": datetime.now().isoformat(timespec="seconds"),
+                            "db": str(DB_PATH), "last": _last_stats})
+            elif u.path == "/api/v1/signals":
+                limit = safe_limit(q.get("limit", ["20"])[0])
+                grade = q.get("grade", [None])[0]
+                self._json({"items": query_signals(limit, grade)})
+            elif u.path == "/api/v1/stats":
+                self._json(_last_stats)
+            else:
+                self._json({"error": "not found"}, 404)
+        except Exception as exc:
+            self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
     def do_POST(self):
         u = urlparse(self.path)
         body = self._body()
         try:
             if u.path == "/api/v1/scan/run":
-                self._json(run_scan(int(body.get("pool", 300)), body.get("params")))
+                self._json(run_scan(clamp_pool(int(body.get("pool", 300))), body.get("params")))
             elif u.path == "/api/v1/backtest":
-                pool = min(int(body.get("pool", 800)), 1200)
-                cfg = dict(CONFIG)
-                cfg.update({k: v for k, v in (body.get("params") or {}).items() if k in cfg})
+                pool = clamp_pool(int(body.get("pool", 800)))
+                cfg = sanitize_params(body.get("params"))
                 b = backtest(get_universe(pool), cfg)
                 b["trades"] = b["trades"][:100]
                 self._json(b)
             elif u.path == "/api/v1/optimize":
-                self._json(optimize(get_universe(int(body.get("pool", 500)))))
+                self._json(optimize(get_universe(clamp_pool(int(body.get("pool", 500))))))
             else:
                 self._json({"error": "not found"}, 404)
         except Exception as exc:

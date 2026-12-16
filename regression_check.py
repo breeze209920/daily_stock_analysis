@@ -41,13 +41,13 @@ if "--with-ts" in sys.argv:
 
 # 2) Python unittest
 code, out = run([sys.executable, "-m", "unittest", "-q", "test_scanner"], PY)
-check("scanner 单元测试 (15项)", code == 0, out.splitlines()[-1] if out else "")
+check("scanner 单元测试 (21项)", code == 0, out.splitlines()[-1] if out else "")
 
 # 2.5) 持仓打通交互测试（模拟 DOM）
 interaction = os.path.join(ROOT, "tests", "holdings_bridge_interaction.test.js")
 if os.path.exists(interaction):
     code, out = run(["node", interaction], ROOT)
-    check("持仓打通交互测试 (7项)", code == 0, out.splitlines()[-1] if out else "")
+    check("持仓打通交互测试 (8项)", code == 0, out.splitlines()[-1] if out else "")
 
 # 3) 三个原型：JS 语法 + 标签配对 + script 可被 new Function 解析
 for h in HTMLS:

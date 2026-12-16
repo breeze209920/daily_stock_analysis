@@ -39,8 +39,10 @@ export function calcTotals(holdings: RealHolding[]): {
   holdings.forEach((h) => {
     mv += h.price * h.qty;
     cost += h.cost * h.qty;
-    // 今日盈亏 = 现价相对昨收的变动 × 数量
-    const prevClose = h.price / (1 + h.todayPct / 100);
+    // 今日盈亏 = (现价 - 昨收) × 数量；昨收 = 现价/(1+涨跌幅/100)。
+    // 边界：todayPct === -100 时分母为 0，退化为「昨收≈现价」，避免 Infinity 污染汇总。
+    const denom = 1 + h.todayPct / 100;
+    const prevClose = denom > 0 ? h.price / denom : h.price;
     dayPnl += (h.price - prevClose) * h.qty;
   });
   const floatPnl = mv - cost;
