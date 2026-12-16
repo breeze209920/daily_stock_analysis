@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 import unittest
@@ -49,7 +50,9 @@ class EngineTest(unittest.TestCase):
                 self.assertGreaterEqual(sc["score"], engine.CONFIG["scoreStrong"])
                 self.assertTrue(sc["mcOk"])
             if sc["grade"] == "observe":
-                self.assertLess(sc["score"], engine.CONFIG["scoreWatch"])
+                # grade 用未舍入 score 判定，display score 用 rint（Math.round）。
+                # 故 raw∈[61.5,62) 的样本 grade=observe 但 display=62，允许取等号。
+                self.assertLessEqual(sc["score"], engine.CONFIG["scoreWatch"])
 
     def test_top_signal_matches_prototype(self):
         """关键回归：与 JS 原型逐项一致。"""
@@ -127,6 +130,32 @@ class EngineTest(unittest.TestCase):
                         (-0.565, -0.56), (15.145, 15.15)]:
             self.assertEqual(engine.r2(v), want, f"r2({v})")
 
+    def test_rint_matches_js_math_round(self):
+        """rint 必须与 JS Math.round(v) 逐位一致（银行家舍入会在 .5 边界差 1）。"""
+        for v, want in [(60.5, 61), (61.5, 62), (62.5, 63), (71.5, 72),
+                        (-1.5, -1), (0.5, 1), (59.4, 59)]:
+            self.assertEqual(engine.rint(v), want, f"rint({v})")
+
+    def test_rsi_flat_series_is_neutral(self):
+        """全平盘 RSI 应为中性 50，单边上涨才 100（与 JS 原型 g>0?100:50 对齐）。"""
+        self.assertEqual(engine.rsi([10.0] * 30), 50.0)
+        self.assertEqual(engine.rsi([float(i) for i in range(1, 31)]), 100.0)
+
+    def test_grade_uses_unrounded_score(self):
+        """分级必须用未舍入 score：raw∈[61.5,62) 判 observe 而非误升 watch。"""
+        # 构造：让所有因子恰使分数落在 61.9（display 会四舍五入成 62）。
+        # 直接取演示数据中已知的边界样本 600011 做断言。
+        s = next(x for x in self.u300 if x["code"] == "600011")
+        pr = engine.predict_ohlc(s["candles"])
+        sc = engine.score_low_entry(s["candles"], pr)
+        raw = sum(sc["parts"][k] * w * 100 for k, w in engine.FACTOR_WEIGHTS.items())
+        if sc["lowScore"] < engine.CONFIG["lowMin"]:
+            raw *= 0.72
+        self.assertGreaterEqual(raw, engine.CONFIG["scoreWatch"] - 0.5)
+        # 关键：raw < 门槛 → 必须是 observe，即使 display score 已四舍五入到门槛值。
+        self.assertLess(raw, engine.CONFIG["scoreWatch"])
+        self.assertEqual(sc["grade"], "observe")
+
 
 class ValidatorTest(unittest.TestCase):
     def test_clamp_pool(self):
@@ -147,6 +176,21 @@ class ValidatorTest(unittest.TestCase):
         self.assertNotIn("volCap_bad", cfg)
         self.assertEqual(cfg["volCap"], engine.CONFIG["volCap"])
         self.assertNotIn("bogus", cfg)
+
+    def test_sanitize_params_rejects_nonfinite(self):
+        """NaN/Infinity 参数必须被丢弃，否则污染整批 score 与落库。"""
+        cfg = service.sanitize_params({"fee": float("nan"), "kHigh": float("inf"),
+                                       "minRR": -float("inf"), "volCap": 0.9})
+        self.assertTrue(math.isfinite(cfg["fee"]))
+        self.assertTrue(math.isfinite(cfg["kHigh"]))
+        self.assertTrue(math.isfinite(cfg["minRR"]))
+        self.assertEqual(cfg["volCap"], 0.9)
+
+    def test_safe_pool(self):
+        self.assertEqual(service.safe_pool("abc", 300), 300)
+        self.assertEqual(service.safe_pool("20", 300), 20)
+        self.assertEqual(service.safe_pool(-5, 300), service.MIN_POOL)
+        self.assertEqual(service.safe_pool(999999, 300), service.MAX_POOL)
 
 
 class ServiceTest(unittest.TestCase):
@@ -218,6 +262,30 @@ class ServiceTest(unittest.TestCase):
         d = self._post("/api/v1/scan/run", {"pool": -5})
         self.assertEqual(d["scanned"], service.MIN_POOL)
         self.assertTrue(d["signals"])
+
+    def test_bad_content_length_does_not_drop_connection(self):
+        """非法 Content-Length 不得掐断连接（曾致 RemoteDisconnected/HTTP 000）。"""
+        import http.client
+        host, port = "127.0.0.1", 8765
+        c = http.client.HTTPConnection(host, port, timeout=10)
+        c.request("POST", "/api/v1/scan/run", body=b"{}",
+                  headers={"Content-Type": "application/json", "Content-Length": "abc"})
+        r = c.getresponse()
+        body = json.loads(r.read().decode("utf-8"))
+        c.close()
+        self.assertEqual(r.status, 200)
+        self.assertEqual(body["scanned"], 300)
+
+    def test_nan_param_does_not_poison(self):
+        """NaN/Infinity 参数须被忽略，不能用字符串 'NaN' 走 json 传入导致比较异常。"""
+        req = urllib.request.Request(
+            BASE + "/api/v1/scan/run",
+            data=b'{"pool":20,"params":{"fee":NaN,"kHigh":1e999}}',
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        self.assertEqual(r.status, 200)
+        self.assertEqual(d["scanned"], 20)
 
 
 if __name__ == "__main__":

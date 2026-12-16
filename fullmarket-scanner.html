@@ -405,7 +405,7 @@ function buildUniverse(size){
 /* ---------- 2. 指标 ---------- */
 function sma(a,n){const r=[];let s=0;for(let i=0;i<a.length;i++){s+=a[i];if(i>=n)s-=a[i-n];r.push(i>=n-1?s/n:null);}return r;}
 function atr(c,n=14){const tr=[];for(let i=0;i<c.length;i++){const pc=i?c[i-1].close:c[i].open;tr.push(i?Math.max(c[i].high-c[i].low,Math.abs(c[i].high-pc),Math.abs(c[i].low-pc)):c[i].high-c[i].low);}const r=sma(tr,n);return r[r.length-1]||0;}
-function rsi(closes,n=14){let g=0,l=0;const st=Math.max(1,closes.length-n);for(let i=st;i<closes.length;i++){const d=closes[i]-closes[i-1];if(d>=0)g+=d;else l-=d;}if(l===0)return 100;return 100-100/(1+g/l);}
+function rsi(closes,n=14){let g=0,l=0;const st=Math.max(1,closes.length-n);for(let i=st;i<closes.length;i++){const d=closes[i]-closes[i-1];if(d>=0)g+=d;else l-=d;}if(l===0)return g>0?100:50;return 100-100/(1+g/l);}
 function pctRank(arr,v){let c=0;for(const x of arr)if(x<=v)c++;return c/arr.length;}
 function mean(a){return a.reduce((x,y)=>x+y,0)/a.length;}
 

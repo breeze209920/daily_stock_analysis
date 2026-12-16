@@ -41,6 +41,11 @@ def clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
+def rint(v: float) -> int:
+    """与 JS `Math.round(v)` 逐位等价（向 +∞ 取半，非银行家舍入）。"""
+    return int(math.floor(v + 0.5))
+
+
 def r2(v: float) -> float:
     """与前端 JS `Math.round(v*100)/100` 逐位等价（含负值与 .5 边界）。
 
@@ -57,6 +62,8 @@ def mean(xs: Iterable[float]) -> float:
 
 
 def sma(xs: list[float], n: int) -> list[float | None]:
+    if n <= 0:
+        return [None] * len(xs)  # 防御：窗口非正时不可用，避免 running/n 除零
     out: list[float | None] = []
     running = 0.0
     for i, x in enumerate(xs):
@@ -90,7 +97,9 @@ def rsi(closes: list[float], n: int = 14) -> float:
         else:
             losses -= d
     if losses == 0:
-        return 100.0
+        # 边界：全平盘（gains==0 且 losses==0）无方向信息，应中性 50，
+        # 而单边上涨才是超买 100。停牌/一字板在真实行情中会触发前者。
+        return 100.0 if gains > 0 else 50.0
     return 100.0 - 100.0 / (1.0 + gains / losses)
 
 
@@ -255,18 +264,20 @@ def score_low_entry(cd: list[dict], pr: dict, cfg: dict = CONFIG) -> dict:
     if low_score < cfg["lowMin"]:
         score *= 0.72
 
-    s = round(score)
-    if s >= cfg["scoreStrong"] and mc_ok:
+    # 分级必须用「未舍入」的 score 判定，与 JS 原型 `if(score>=th)` 逐位一致。
+    # 旧实现 `s=round(score)` 后再判定，会让 61.85 这类值跨过 62 门槛误升档。
+    if score >= cfg["scoreStrong"] and mc_ok:
         grade = "strong"
-    elif s >= cfg["scoreWatch"]:
+    elif score >= cfg["scoreWatch"]:
         grade = "watch"
-    elif s >= 58:
+    elif score >= 58:
         grade = "observe"
     else:
         grade = "none"
+    s = rint(score)
 
     return {
-        "score": s, "grade": grade, "confidence": round(pr["conf"]),
+        "score": s, "grade": grade, "confidence": rint(pr["conf"]),
         "pos": pos, "lowScore": low_score,
         "parts": {k: round(v, 4) for k, v in parts.items()},
         "rr": rr, "pWin": p_win, "pf": pf, "mcOk": mc_ok,
@@ -393,18 +404,19 @@ def score_low_entry_at(cd: list[dict], i: int, ctx: dict, pr: dict,
     if low_score < cfg["lowMin"]:
         score *= 0.72
 
-    s = round(score)
-    if s >= cfg["scoreStrong"] and mc_ok:
+    # 与 score_low_entry 同口径：用未舍入 score 分级（见上方说明）。
+    if score >= cfg["scoreStrong"] and mc_ok:
         grade = "strong"
-    elif s >= cfg["scoreWatch"]:
+    elif score >= cfg["scoreWatch"]:
         grade = "watch"
-    elif s >= 58:
+    elif score >= 58:
         grade = "observe"
     else:
         grade = "none"
+    s = rint(score)
 
     return {
-        "score": s, "grade": grade, "confidence": round(pr["conf"]),
+        "score": s, "grade": grade, "confidence": rint(pr["conf"]),
         "pos": pos, "lowScore": low_score,
         "parts": {k: round(v, 4) for k, v in parts.items()},
         "rr": rr, "pWin": p_win, "pf": pf, "mcOk": mc_ok,

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -46,7 +47,9 @@ def sanitize_params(params: dict | None, base: dict | None = None) -> dict:
     out = dict(CONFIG if base is None else base)
     if isinstance(params, dict):
         for k, v in params.items():
-            if k in out and isinstance(v, (int, float)) and not isinstance(v, bool):
+            # 只接受有限数值：NaN/Infinity 会污染比较与 score，导致整批信号失真或落库异常。
+            if (k in out and isinstance(v, (int, float)) and not isinstance(v, bool)
+                    and math.isfinite(v)):
                 out[k] = float(v)
     return out
 
@@ -63,6 +66,14 @@ def safe_limit(raw: object, default: int = 20) -> int:
     except (TypeError, ValueError):
         return default
     return max(1, min(MAX_LIMIT, n))
+
+
+def safe_pool(raw: object, default: int) -> int:
+    """安全解析 pool：非法字符串/float .nan 回退默认值，再钳制到合法区间。"""
+    try:
+        return clamp_pool(int(raw))
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def get_universe(pool: int) -> list[dict]:
@@ -215,14 +226,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    MAX_BODY = 1_048_576  # 1MB：参数体远小于此，防止超大 Content-Length 拖垮服务
+
     def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length", 0))
-        if not n:
+        # Content-Length 可能是非法字符串或超大值，必须在 try 内安全解析。
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            return {}
+        if n <= 0 or n > self.MAX_BODY:
             return {}
         try:
-            return json.loads(self.rfile.read(n).decode("utf-8"))
+            data = json.loads(self.rfile.read(n).decode("utf-8"))
         except Exception:
             return {}
+        return data if isinstance(data, dict) else {}
 
     def do_OPTIONS(self):
         self._json({})
@@ -250,15 +268,15 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         try:
             if u.path == "/api/v1/scan/run":
-                self._json(run_scan(clamp_pool(int(body.get("pool", 300))), body.get("params")))
+                self._json(run_scan(safe_pool(body.get("pool", 300), 300), body.get("params")))
             elif u.path == "/api/v1/backtest":
-                pool = clamp_pool(int(body.get("pool", 800)))
+                pool = safe_pool(body.get("pool", 800), 800)
                 cfg = sanitize_params(body.get("params"))
                 b = backtest(get_universe(pool), cfg)
                 b["trades"] = b["trades"][:100]
                 self._json(b)
             elif u.path == "/api/v1/optimize":
-                self._json(optimize(get_universe(clamp_pool(int(body.get("pool", 500))))))
+                self._json(optimize(get_universe(safe_pool(body.get("pool", 500), 500))))
             else:
                 self._json({"error": "not found"}, 404)
         except Exception as exc:

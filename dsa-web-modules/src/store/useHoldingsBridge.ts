@@ -80,11 +80,14 @@ export const useHoldingsBridge = create<HoldingsBridgeState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const d = await submitTrade(req);
-      if (seq !== reqSeq) return false; // 被新请求取代，不改变账本
+      // 被新请求取代：这笔交易后端已成交，返回 true 避免误报「失败」；
+      // 不写回本次快照，由序号更新的请求负责刷新账本。
+      if (seq !== reqSeq) return true;
       set({ ...applySnapshot(d, get().holdings), loading: false });
       return true;
     } catch {
-      if (seq !== reqSeq) return false;
+      // 被取代的错误同样不误报：是否已成交以序号更新的请求结果为准。
+      if (seq !== reqSeq) return true;
       set({ loading: false, error: '交易提交失败，请重试' });
       return false;
     }
