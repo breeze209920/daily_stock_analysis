@@ -22,8 +22,9 @@
       台账缺失/空榜时返回可解释的空结果与 error_code，绝不伪造候选。
 
 交易日口径
-    “今日”取 A 股有效交易日（``get_effective_trading_date``），非交易日沿用最近交易日，
-    保证周末/节假日不会误触发生效与失效；失效判定按 ``trade_date < 今日``。
+    “今日”取 A 股「自然交易日」（``_effective_trade_date``）：交易日 0 点起即为今日，
+    次日一刷新即失效昨日 pending 并生成新 TOP5（不等收盘）；非交易日沿用最近交易日，
+    保证周末/节假日不误触发；失效判定按 ``trade_date < 今日``。
 """
 from __future__ import annotations
 
@@ -135,21 +136,25 @@ class UserDailyCandidate(UserDataBase):
 
 
 def _effective_trade_date() -> str:
-    """当前 A 股有效交易日（YYYY-MM-DD）；日历不可用时回落本地日期（跳过周末）。
+    """当前 A 股「自然交易日」（YYYY-MM-DD）——交易日 0 点起即为今日。
 
-    ``get_effective_trading_date`` 返回 ``datetime.date``：盘中/非交易日给出上一
-    完整交易日，盘后给出当日——与强度榜台账「完整交易日」口径一致。
+    口径（用户 2026-12-16 需求）：
+        - 交易日当天（含凌晨/开盘/盘中）均返回当日：次日一刷新即失效昨日未确认
+          候选并生成当日新 TOP5，无需等到收盘；
+        - 非交易日（周末/节假日）沿用最近一个交易日，避免节假日误触发失效；
+        - 与全局 ``get_effective_trading_date``（盘后=当日、盘中=上一完整交易日）刻意
+          不同：本模块是「每日任务归属日」语义，与台账 target_date 无关。
+
+    实现：``cal.date_to_session(当日, direction="previous")`` —— 当日是交易日时
+    返回当日，否则返回之前最近一个交易日。日历不可用时回落本地日期（仅跳周末）。
     """
     try:
-        from src.core.trading_calendar import get_effective_trading_date
+        import exchange_calendars as xcals
 
-        result = get_effective_trading_date("cn", datetime.now())
-        if isinstance(result, date):
-            return result.isoformat()
-        # 兼容未来改成结构化返回的情形
-        value = getattr(result, "effective_date", None) or getattr(result, "date", None)
-        if value is not None:
-            return str(value)[:10]
+        cal = xcals.get_calendar("XSHG")  # 上交所 ≈ A 股交易日
+        session = cal.date_to_session(date.today(), direction="previous")
+        traded = getattr(session, "date", None)
+        return (traded() if callable(traded) else traded).isoformat()[:10]
     except Exception as exc:  # noqa: BLE001 - 日历不可用不阻断功能
         logger.debug("[temp-holdings] 交易日历不可用，回落本地日期: %s", exc)
     from datetime import timedelta

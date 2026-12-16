@@ -263,3 +263,28 @@ def test_invalid_amount_rejected(service):
         svc.confirm(1, "300820", 0, 1000)
     with pytest.raises(ValueError):
         svc.confirm(1, "300820", 1000, -5)
+
+
+def test_effective_trade_date_natural_calendar(monkeypatch):
+    """自然交易日口径：交易日 0 点起即当日；周末沿用最近交易日（不等收盘）。"""
+    import datetime as _dt
+
+    class _FrozenDate(_dt.date):
+        _frozen = _dt.date.today()
+
+        @classmethod
+        def today(cls):
+            return cls._frozen
+
+    monkeypatch.setattr(th, "date", _FrozenDate)
+    cases = [
+        (_dt.date(2026, 12, 16), "2026-12-16"),  # 交易日当天
+        (_dt.date(2026, 12, 17), "2026-12-17"),  # 次日交易日凌晨即算当日
+        (_dt.date(2026, 12, 19), "2026-12-18"),  # 周六 -> 周五
+        (_dt.date(2026, 12, 20), "2026-12-18"),  # 周日 -> 周五
+        (_dt.date(2026, 12, 21), "2026-12-21"),  # 周一交易日当天
+    ]
+    for frozen, expected in cases:
+        _FrozenDate._frozen = frozen
+        assert th._effective_trade_date() == expected, (frozen, expected)
+
