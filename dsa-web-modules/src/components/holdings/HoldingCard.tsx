@@ -62,8 +62,8 @@ export default function HoldingCard({
           {h.name}
         </button>
         <span className="code font-mono text-xs text-muted bg-muted/10 rounded px-1.5 py-0.5">{h.code}</span>
-        <span className="font-mono text-[11px] text-muted border border-border rounded px-1.5 py-0.5">止 --</span>
-        <span className="font-mono text-[11px] text-secondary border border-border rounded px-1.5 py-0.5">盈 --</span>
+        <span className="font-mono text-[11px] text-danger border border-border rounded px-1.5 py-0.5">止 {h.stop ?? '--'}</span>
+        <span className="font-mono text-[11px] text-success border border-border rounded px-1.5 py-0.5">盈 {h.target ?? '--'}</span>
 
         <div className="ml-auto flex flex-wrap gap-1.5">
           <button type="button" className="op op-sell" onClick={() => setTrade('close')}>平仓</button>
@@ -80,7 +80,7 @@ export default function HoldingCard({
       </div>
 
       {/* 第二行：成本/现价 · 数量 · 今日 · 浮盈总盈亏 */}
-      <div className="grid grid-cols-4 gap-2 mt-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
         <Tile label="成本 / 现价" cls="text-primary">
           {h.cost.toFixed(2)}<span className="text-muted text-xs"> / </span>{h.price.toFixed(2)}
         </Tile>

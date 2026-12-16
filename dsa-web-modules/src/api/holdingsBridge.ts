@@ -44,3 +44,17 @@ export async function submitTrade(req: TradeRequest): Promise<HoldingsListRespon
   );
   return unwrap(r);
 }
+
+/** 手工新增持仓。estAmount = 买入价 × 数量，避免「成本变 0.56」的单价/金额口径错误。 */
+export async function addHolding(payload: {
+  name: string;
+  code: string;
+  estAmount: number;
+  quantity: number;
+}): Promise<HoldingsListResponse> {
+  const r = await apiClient.post<ApiEnvelope<HoldingsListResponse>>(
+    `${BASE}/add`,
+    payload,
+  );
+  return unwrap(r);
+}

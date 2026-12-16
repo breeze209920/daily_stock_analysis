@@ -53,7 +53,7 @@
   .eval-item:hover{border-color:rgba(49,208,244,.4);background:rgba(49,208,244,.05)}
   .eval-item .ico{font-size:22px;line-height:1;filter:grayscale(.2)}
   .eval-item .lbl{font-size:12px;color:var(--sec);white-space:nowrap}
-  .eval-item .badge{position:absolute;top:-6px;left:50%;transform:translateX(-50%) translateX(16px);
+  .eval-item .badge{position:absolute;top:-6px;right:6px;
     background:var(--up);color:#fff;font-family:var(--mono);font-size:10px;font-weight:700;
     border-radius:9px;padding:1px 6px;min-width:20px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.4)}
   .eval-item.holdings-entry{border-color:rgba(244,201,93,.45);background:rgba(244,201,93,.06)}
@@ -64,8 +64,6 @@
   .eval-item.holdings-entry.linked:after{content:"✓ 已打通";position:absolute;bottom:-7px;left:50%;
     transform:translateX(-50%);background:var(--gold);color:#1a1405;font-size:9px;font-weight:700;
     border-radius:8px;padding:1px 6px;white-space:nowrap}
-  .eval-item .plus{position:absolute;top:-6px;right:8px;background:var(--up);color:#fff;
-    width:16px;height:16px;border-radius:50%;font-size:12px;line-height:16px;text-align:center}
   .value-tabs{display:flex;gap:6px;padding:0 15px 13px;flex-wrap:wrap}
   .vt{border:1px solid var(--border);background:transparent;color:var(--mut);
     border-radius:16px;padding:4px 13px;font-size:12px;cursor:pointer}
@@ -302,7 +300,7 @@
     EVAL_ITEMS.forEach(function(it){
       var cls="eval-item"+(it.entry?" holdings-entry":"")+(it.entry&&state.linked?" linked":"");
       var badge="";
-      if(it.entry){ badge='<span class="badge">'+state.holdings.length+'</span><span class="plus">+</span>'; }
+      if(it.entry){ badge='<span class="badge">'+state.holdings.length+'</span>'; }
       else if(it.badge){ badge='<span class="badge">'+it.badge+'</span>'; }
       html+='<div class="'+cls+'" data-key="'+it.key+'">'+badge+
             '<div class="ico">'+it.ico+'</div><div class="lbl">'+it.lbl+'</div></div>';

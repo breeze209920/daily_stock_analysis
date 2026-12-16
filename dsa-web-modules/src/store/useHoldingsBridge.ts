@@ -33,11 +33,11 @@ interface HoldingsBridgeState {
 
 const EMPTY_FUND: FundSummary = { totalFund: 0, cash: 0, realized: 0 };
 
-function applySnapshot(s: HoldingsBridgeState, d: HoldingsListResponse) {
+function applySnapshot(d: HoldingsListResponse) {
   return { holdings: d.items ?? [], fund: d.fund ?? EMPTY_FUND };
 }
 
-export const useHoldingsBridge = create<HoldingsBridgeState>((set, get) => ({
+export const useHoldingsBridge = create<HoldingsBridgeState>((set) => ({
   holdings: [],
   fund: EMPTY_FUND,
   panelOpen: false,
@@ -58,8 +58,8 @@ export const useHoldingsBridge = create<HoldingsBridgeState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const d = await listHoldings();
-      set((s) => ({ ...applySnapshot(s, d), loading: false }));
-    } catch (e) {
+      set({ ...applySnapshot(d), loading: false });
+    } catch {
       set({ loading: false, error: '持仓加载失败，请重试' });
     }
   },
@@ -68,9 +68,9 @@ export const useHoldingsBridge = create<HoldingsBridgeState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const d = await submitTrade(req);
-      set((s) => ({ ...applySnapshot(s, d), loading: false }));
+      set({ ...applySnapshot(d), loading: false });
       return true;
-    } catch (e) {
+    } catch {
       set({ loading: false, error: '交易提交失败，请重试' });
       return false;
     }

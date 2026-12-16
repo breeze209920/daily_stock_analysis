@@ -83,6 +83,27 @@ export function Modal({
   );
 }
 
-export function Badge({ children }: { children: React.ReactNode }) {
-  return <span className="rounded bg-muted/15 text-secondary text-xs px-2 py-0.5">{children}</span>;
+/** 通用表单字段（交易弹窗与新增持仓共用，消除重复实现） */
+export function Field({
+  label, value, onChange, placeholder, type = 'text',
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  type?: string;
+}) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-xs text-secondary">{label}</span>
+      <input
+        className="w-full rounded-lg border border-border-strong bg-tile text-fg px-3 py-2 text-sm outline-none focus:border-primary"
+        type={type}
+        step="any"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
+  );
 }

@@ -82,3 +82,19 @@ export interface TradeRequest {
   realTradeId?: number | null;
   lockedCode?: string | null;
 }
+
+/** 交易弹窗统一 props 契约（两个账本弹窗共用，避免各自定义） */
+export interface TradeDialogProps {
+  code: string;
+  title: string;
+  mode: TradeKind;
+  price: number;
+  qty: number;
+  cost: number;
+  onCancel: () => void;
+  onConfirm: (payload: {
+    price: number;
+    qty: number;
+    buyBackPrice?: number;
+  }) => void | Promise<void>;
+}

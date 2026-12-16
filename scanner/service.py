@@ -87,10 +87,15 @@ def init_db() -> None:
         conn.executescript(sql)
 
 
+def grade_counts(result: dict) -> dict[str, int]:
+    """统一统计各档信号数（persist_scan 与 run_scan 共用，避免重复实现）。"""
+    return {g: sum(1 for x in result["signals"] if x["sc"]["grade"] == g)
+            for g in ("strong", "watch", "observe")}
+
+
 def persist_scan(result: dict, latency_ms: float) -> int:
     now = datetime.now().isoformat(timespec="seconds")
-    counts = {g: sum(1 for x in result["signals"] if x["sc"]["grade"] == g)
-              for g in ("strong", "watch", "observe")}
+    counts = grade_counts(result)
     with closing(sqlite3.connect(DB_PATH)) as conn:
         cur = conn.execute(
             "INSERT INTO scan_runs(created_at,scanned,strong,watch,observe,latency_ms) "
@@ -148,8 +153,7 @@ def run_scan(pool: int, params: dict | None) -> dict:
     latency = (time.perf_counter() - t0) * 1000
     with _scan_lock:
         run_id = persist_scan(result, latency)
-    counts = {g: sum(1 for x in result["signals"] if x["sc"]["grade"] == g)
-              for g in ("strong", "watch", "observe")}
+    counts = grade_counts(result)
     global _last_stats
     _last_stats = {"run_id": run_id, "scanned": result["scanned"],
                    "latency_ms": latency, **counts,

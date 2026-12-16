@@ -171,6 +171,8 @@
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   @media(max-width:1000px){.flow{grid-template-columns:repeat(3,1fr)}.stats{grid-template-columns:repeat(3,1fr)}
     .btstats{grid-template-columns:repeat(3,1fr)}.l2{grid-template-columns:repeat(3,1fr)}}
+  @media(max-width:620px){.flow,.stats,.btstats,.l2{grid-template-columns:repeat(2,1fr)}
+    .appbar{gap:8px;flex-wrap:wrap}.apptab{padding:5px 9px;font-size:12px}.wrap{padding-left:8px;padding-right:8px}}
 
   /* 全局功能栏：与主系统 tab 一致 */
   .appbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:18px;

@@ -12,19 +12,25 @@ import { PageHeader, SectionCard } from '../components/common';
 import EvalToolGrid from '../components/eval/EvalToolGrid';
 import MyHoldingsPanel from '../components/holdings/MyHoldingsPanel';
 import { useHoldingsBridge } from '../store/useHoldingsBridge';
+import { resolveSelectStock } from '../utils/navigation';
 
 interface Props {
-  /** 与四价强弱榜 / 临时持仓一致的个股详情入口 */
-  onSelectStock: (code: string, name: string) => void;
-  /** 非持仓评估入口的跳转 */
+  /** 与四价强弱榜 / 临时持仓一致的个股详情入口；不传则用站内默认跳转 */
+  onSelectStock?: (code: string, name: string) => void;
+  /** 非持仓评估入口的跳转；不传则走默认提示，杜绝死点击 */
   onOtherEntry?: (key: string, label: string) => void;
 }
 
 export default function HoldingsBridgePage({
   onSelectStock,
-  onOtherEntry,
+  onOtherEntry = (_key, label) => {
+    if (typeof window !== 'undefined' && typeof (window as any).__toast === 'function') {
+      (window as any).__toast(`${label}：需接入真实评估模块`);
+    }
+  },
 }: Props): React.ReactElement {
   const refresh = useHoldingsBridge((s) => s.refresh);
+  const selectStock = resolveSelectStock(onSelectStock);
 
   return (
     <div className="flex flex-col gap-4">
@@ -50,7 +56,7 @@ export default function HoldingsBridgePage({
         </div>
       </SectionCard>
 
-      <MyHoldingsPanel onSelectStock={onSelectStock} />
+      <MyHoldingsPanel onSelectStock={selectStock} />
     </div>
   );
 }

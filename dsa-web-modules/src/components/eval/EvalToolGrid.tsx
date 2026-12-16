@@ -60,7 +60,7 @@ export default function EvalToolGrid({ onOtherEntry }: Props): React.ReactElemen
   };
 
   return (
-    <div className="grid grid-cols-5 gap-2">
+    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
       {TOOLS.map((tool) => {
         const isHoldings = !!tool.entry;
         const linked = isHoldings && panelOpen;
@@ -73,9 +73,13 @@ export default function EvalToolGrid({ onOtherEntry }: Props): React.ReactElemen
               isHoldings && 'border-warning/45 bg-warning/5',
               linked && 'border-warning bg-warning/10 ring-1 ring-warning/30',
             )}
-            onClick={() => (isHoldings ? onHoldings() : onOtherEntry?.(tool.key, tool.label))}
+            onClick={() => {
+              if (isHoldings) onHoldings();
+              else if (onOtherEntry) onOtherEntry(tool.key, tool.label);
+            }}
+            title={isHoldings ? '点击查看并管理我的持仓' : (onOtherEntry ? `进入${tool.label}` : `${tool.label}（需接入真实评估模块）`)}
           >
-            <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 translate-x-4 rounded-full bg-danger text-white font-mono text-[10px] font-bold px-1.5 min-w-5 text-center">
+            <span className="absolute -top-1.5 right-1.5 rounded-full bg-danger text-white font-mono text-[10px] font-bold px-1.5 min-w-5 text-center">
               {isHoldings ? holdingsCount : tool.badge}
             </span>
             <span className={cn('text-secondary', isHoldings && 'text-warning')}>{tool.icon}</span>

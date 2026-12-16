@@ -12,12 +12,14 @@
 |---|---|---|
 | `types/holdings.ts` | `src/types/holdings.ts` | 新增 |
 | `utils/holdingsMath.ts` | `src/utils/holdingsMath.ts` | 新增（纯函数，可单测） |
+| `utils/navigation.ts` | `src/utils/navigation.ts` | 新增（个股详情跳转统一入口，防死点击） |
 | `utils/cn.ts` | `src/utils/cn.ts` | **桩**：工程已有则删除本文件 |
 | `api/holdingsBridge.ts` | `src/api/holdingsBridge.ts` | 新增 |
 | `api/index.ts` | `src/api/index.ts` | **桩**：工程已有 apiClient 则删除 |
 | `store/useHoldingsBridge.ts` | `src/store/useHoldingsBridge.ts` | 新增（唯一数据源） |
 | `components/common.tsx` | `src/components/common*` | **桩**：工程已有则删除并改用既有导入 |
 | `components/holdings/HoldingsTradeDialog.tsx` | 同名路径 | 新增（账本分流宿主） |
+| `components/holdings/TradeDialogBase.tsx` | 同名路径 | 新增（两账本弹窗的通用底座，消除重复） |
 | `components/holdings/HoldingCard.tsx` | 同名路径 | 新增/替换 |
 | `components/holdings/MyHoldingsPanel.tsx` | 同名路径 | 新增/替换 |
 | `components/holdings/AddHoldingDialog.tsx` | 同名路径 | 新增 |
@@ -28,6 +30,8 @@
 | `pages/HoldingsBridgePage.tsx` | 同名路径 | 新增/改造（智能评估页） |
 
 **桩文件**（`utils/cn.ts`、`api/index.ts`、`components/common.tsx`）只为让本模块独立自洽；接进真实工程后删除它们，import 路径不用改（工程里都有同名模块）。
+
+路由挂载与跳转链路见 `ROUTING.md`；本模块的整体核查整改见工作区根目录 `系统核查整改与验证报告.md`。
 
 ## 2. 打通机制
 

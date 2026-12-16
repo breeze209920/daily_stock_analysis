@@ -7,8 +7,8 @@
  */
 import type React from 'react';
 import { useState } from 'react';
-import { Button, Modal } from '../common';
-import apiClient from '../../api/index';
+import { Button, Field, Modal } from '../common';
+import { addHolding } from '../../api/holdingsBridge';
 import { isCostAbnormal } from '../../utils/holdingsMath';
 import { useHoldingsBridge } from '../../store/useHoldingsBridge';
 
@@ -37,7 +37,7 @@ export default function AddHoldingDialog({ onClose }: Props): React.ReactElement
     setBusy(true);
     try {
       // 后端按 estAmount = 买入价 × 数量 入账，成本 = amount / qty = 买入价
-      await apiClient.post('/api/v1/holdings/add', {
+      await addHolding({
         name: name.trim(),
         code: code.trim(),
         estAmount: amount,
@@ -66,25 +66,5 @@ export default function AddHoldingDialog({ onClose }: Props): React.ReactElement
         </div>
       </div>
     </Modal>
-  );
-}
-
-function Field({
-  label, value, onChange, placeholder, type = 'text',
-}: {
-  label: string; value: string; onChange: (v: string) => void; placeholder?: string; type?: string;
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-xs text-secondary">{label}</span>
-      <input
-        className="w-full rounded-lg border border-border-strong bg-tile text-fg px-3 py-2 text-sm outline-none focus:border-primary"
-        type={type}
-        step="any"
-        value={value}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </label>
   );
 }
