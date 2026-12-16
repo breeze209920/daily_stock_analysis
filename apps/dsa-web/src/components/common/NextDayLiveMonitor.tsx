@@ -601,12 +601,12 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 // 只做位置陈述，不给行动暗示：买/卖判断统一由下方「决策辅助」基于
                 // 方向概率 + 盈利空间 + 盈亏比给出，避免仅凭吸筹位置触发追涨式参考。
                 const verdict = dynClose == null
-                  ? '暂无动态收盘，待盘中预测'
+                  ? '待盘中收盘'
                   : inZone
-                    ? '动态收盘落在吸筹区间内（位置参考，非买入信号）'
+                    ? '收盘在吸筹区内·仅位置参考'
                     : above
-                      ? '动态收盘已上破吸筹区间（不追高，仅位置参考）'
-                      : '动态收盘在吸筹区间下方（结构偏弱参考）';
+                      ? '已上破吸筹区·不追高·仅参考'
+                      : '收盘在吸筹区下方·结构偏弱';
                 return (
                   <div
                     data-testid="next-day-live-accum-context"

@@ -12,6 +12,7 @@
 
 import json
 import logging
+import os
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -812,6 +813,29 @@ def _coerce_market_review_payload(
     }
 
 
+def _infer_report_session() -> str:
+    """按北京时间推断复盘时点；盘中按开盘前口径（不用半日数据自称盘后）。
+
+    与 ``MarketReviewService`` 的窗口保持一致：收盘后 15:05 起算 post_close。
+    """
+    from src.services.pre_market_service import CN_TZ, _normalize_window
+
+    now = datetime.now(CN_TZ)
+    start = _normalize_window(os.getenv("MARKET_REVIEW_POST_START_TIME", ""), "15:05")
+    return (
+        "post_close"
+        if (now.hour, now.minute) >= (start.hour, start.minute)
+        else "pre_open"
+    )
+
+
+def _report_collected_at() -> str:
+    """北京时间采集时刻（ISO 秒级）。"""
+    from src.services.pre_market_service import CN_TZ
+
+    return datetime.now(CN_TZ).isoformat(timespec="seconds")
+
+
 def _build_combined_market_review_payload(
     *,
     review_report: str,
@@ -819,9 +843,18 @@ def _build_combined_market_review_payload(
     region: str,
     language: str,
     root_title: str,
+    review_session: Optional[str] = None,
+    collected_at: Optional[str] = None,
 ) -> Dict[str, Any]:
     normalized_language = normalize_report_language(language)
     title = root_title.lstrip("#").strip()
+    session = review_session or _infer_report_session()
+    collected = collected_at or _report_collected_at()
+    session_meta = {
+        "review_session": session,
+        "review_session_label": "收盘后复盘" if session == "post_close" else "开盘前研判",
+        "collected_at": collected,
+    }
     if len(payloads) == 1:
         payload = dict(next(iter(payloads.values())))
         payload["version"] = payload.get("version") or 1
@@ -830,6 +863,7 @@ def _build_combined_market_review_payload(
         payload["language"] = payload.get("language") or normalized_language
         payload["root_title"] = title
         payload["markdown_report"] = review_report
+        payload.update(session_meta)
         return payload
     return {
         "version": 1,
@@ -840,6 +874,7 @@ def _build_combined_market_review_payload(
         "root_title": title,
         "markets": payloads,
         "markdown_report": review_report,
+        **session_meta,
     }
 
 

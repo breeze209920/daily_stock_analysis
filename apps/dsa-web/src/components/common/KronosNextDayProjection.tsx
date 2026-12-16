@@ -515,7 +515,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           {/* 开/收 与 高低 始终同排：左侧判读区加宽，右侧高低收紧，
               避免窄屏（<640px）时高低被挤到第二行。 */}
           <div className="mt-1.5 grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-1.5 sm:gap-2">
-            <div className="rounded-lg border border-primary/30 bg-card/70 px-2 py-2 ring-1 ring-inset ring-primary/10 sm:px-3">
+            <div className="rounded-lg border border-primary/30 bg-card/70 px-2 py-1.5 ring-1 ring-inset ring-primary/10 sm:px-3">
               <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 {/* 开盘（左） */}
                 <div className="min-w-0">
@@ -589,9 +589,9 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             {/* ── ② 区间层：次日最高/最低（上/下）+ 盘中区间条与收盘落点 ── */}
             <div
               data-testid="kronos-fixed-range"
-              className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 sm:px-3 sm:py-2"
+              className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 sm:px-3"
             >
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
                 <span className="shrink-0 text-microToken font-bold tracking-wider text-muted-text">{uiText('auto.components.266')}</span>
                 <span
                   data-testid="kronos-fixed-immutable"
@@ -617,14 +617,14 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 </span>
               </div>
               {rangeSpan > 0 ? (
-                <div className="relative mt-2 h-1.5 rounded-full bg-gradient-to-r from-success/35 via-border/50 to-danger/35">
+                <div className="relative mt-1.5 h-1.5 rounded-full bg-gradient-to-r from-success/35 via-border/50 to-danger/35">
                   <span
                     className="absolute top-1/2 h-3.5 w-[3px] -translate-y-1/2 rounded-full bg-foreground shadow-sm"
                     style={{ left: `calc(${(closePos * 100).toFixed(1)}% - 1.5px)` }}
                   />
                 </div>
               ) : null}
-              <div className="mt-2 flex items-baseline justify-between gap-1.5">
+              <div className="mt-1.5 flex items-baseline justify-between gap-1.5">
                 <span className="shrink-0 text-caption font-bold tracking-wider text-muted-text">{uiText('auto.components.269')}</span>
                 <span
                   data-tone={lowTone}
@@ -789,7 +789,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
 
       {/* ── 预测详情（点击「预测详情」展开） ── */}
       {showDetails && detailItems.length > 0 ? (
-        <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5 border-t border-border/30 pt-2.5">
+        <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5 border-t border-border/30 pt-2">
           {detailItems.map((item) => (
             <div
               key={item.label}

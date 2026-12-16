@@ -157,7 +157,7 @@ export const RelatedBoardsSection: React.FC<RelatedBoardsSectionProps> = ({
   return (
     <Card variant="bordered" padding="sm" className="home-panel-card min-w-0 max-w-full text-left">
       <section aria-label={text.relatedBoards} className="min-w-0 max-w-full">
-        <div className="mb-3 flex min-w-0 items-baseline gap-2">
+        <div className="mb-2 flex min-w-0 items-baseline gap-2">
           <span className="label-uppercase">{text.boardLinkage}</span>
           <h3 className="mt-0.5 text-base font-semibold text-foreground">{text.relatedBoards}</h3>
         </div>

@@ -153,9 +153,9 @@ const DimensionRow: React.FC<{
   const tone = scoreTone(score);
   const dotTone = tone === 'default' ? 'neutral' : tone;
   return (
-    <div className="flex flex-col gap-2 border-b border-border/35 py-2.5 last:border-b-0 sm:flex-row sm:items-center">
+    <div className="flex flex-col gap-1 border-b border-border/35 py-1.5 last:border-b-0 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-muted/35 text-muted-text">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-muted/35 text-muted-text">
           <Icon className="h-3.5 w-3.5" aria-hidden="true" />
         </span>
         <div className="min-w-0">
@@ -232,8 +232,8 @@ export const ComprehensiveAnalysisPanel: React.FC<ComprehensiveAnalysisPanelProp
           </div>
         </summary>
 
-        <div className="home-divider border-t px-4 pb-4 pt-3">
-          <div className="grid gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]">
+        <div className="home-divider border-t px-4 pb-3 pt-2.5">
+          <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]">
             <div>
               {dimensions.map((dimension) => (
                 <DimensionRow
@@ -259,10 +259,10 @@ export const ComprehensiveAnalysisPanel: React.FC<ComprehensiveAnalysisPanelProp
                   {text.baseline}: {recommendation.label}
                 </span>
               </div>
-              <p className="mt-2 text-caption leading-5 text-foreground/85">
+              <p className="mt-1.5 text-caption leading-[1.35rem] text-foreground/85">
                 {recommendation.thesis}
               </p>
-              <dl className="mt-3 space-y-2 text-caption">
+              <dl className="mt-2.5 space-y-1.5 text-caption">
                 <div className="flex gap-2">
                   <dt className="w-16 shrink-0 text-muted-text">{text.position}</dt>
                   <dd className="text-foreground">{recommendation.position}</dd>
@@ -284,7 +284,7 @@ export const ComprehensiveAnalysisPanel: React.FC<ComprehensiveAnalysisPanelProp
               </dl>
 
               {riskWarnings.length > 0 ? (
-                <div className="mt-3 border-t border-border/35 pt-3">
+                <div className="mt-2.5 border-t border-border/35 pt-2.5">
                   <div className="flex items-center gap-1.5 text-caption font-semibold text-warning">
                     <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                     {recommendation.hardVetoes?.length ? text.veto : text.limitations}

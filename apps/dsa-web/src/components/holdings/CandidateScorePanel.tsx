@@ -99,10 +99,18 @@ export function CandidateScorePanel() {
 
   return (
     <section className="mt-2 rounded-xl border border-border/50 bg-card/30">
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-x-2 px-3 py-2 text-left transition-colors hover:bg-card/50"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }
+        }}
+        className="flex w-full cursor-pointer items-center gap-x-2 px-3 py-2 text-left transition-colors hover:bg-card/50"
       >
         <Filter className="h-3.5 w-3.5 text-primary" />
         <span className="text-caption font-semibold text-foreground">多维强弱评分 · 动态标的池</span>
@@ -122,7 +130,7 @@ export function CandidateScorePanel() {
           <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} /> 刷新
         </button>
         <ChevronDown className={cn('h-3.5 w-3.5 text-muted-text transition-transform', open && 'rotate-180')} />
-      </button>
+      </div>
 
       {open ? (
         <div className="border-t border-border/40 px-3 py-2">

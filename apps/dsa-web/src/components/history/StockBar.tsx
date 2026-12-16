@@ -7,6 +7,7 @@ import { StockBarItemComponent } from './StockBarItem';
 import type { StockBarItem as StockBarItemType } from '../../types/analysis';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { useRealtimeQuotesBatch, useStockBarTechnicalData } from '../../hooks';
+import { useHoldingsOverview } from '../../hooks/useHoldingsOverview';
 import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
 import { notification } from '../common';
 import { calcCES } from '../../utils/compositeSignal';
@@ -283,6 +284,20 @@ export const StockBar: React.FC<StockBarProps> = ({
     () => buildStockCodeIndex(Array.from(lockedDetails.values()).map((s) => [s.code, s] as [string, LockedStock])),
     [lockedDetails],
   );
+
+  /**
+   * 「持仓」tab 与右侧「我的持仓 / 四价强弱榜」对齐（2026-12-16）：
+   * 两边必须读同一份持仓快照。旧实现只看 lockedStocks（标记买入），
+   * 通过「新增持仓」记入 portfolio 账户的真实持仓在个股栏恒为空。
+   *
+   * 这里接入四个盯盘面板共用的 useHoldingsOverview：
+   * - byCode = portfolio 真实持仓 ∪ lockedStocks ∪ 模拟持仓（同源 SWR 快照）；
+   * - 用于「持仓」tab 的展示与止损口径（total 徽标 + 卡片列表 + 止损预警）；
+   *   止损成本优先取快照 avgCost、lockedStocks 兜底；
+   *   卡片「标记买入」徽标语义仍走 lockedByCode，不变。
+   */
+  const holdingsOverview = useHoldingsOverview();
+  const holdingByCode = holdingsOverview.byCode;
   const [ledgerTarget, setLedgerTarget] = useState<LockedStock | null>(null);
   const [lockModalTarget, setLockModalTarget] = useState<{ code: string; name: string } | null>(null);
   // 今日风控预警日志写入全局 store（stores/alertLogStore），展示已迁至主页页眉
@@ -1450,10 +1465,13 @@ export const StockBar: React.FC<StockBarProps> = ({
       const t0 = resolveT0Opportunity({ quote, prediction }).active;
 
       // 3. 触及止损：与卡面「止损位」同源（同一阈值 + 同一参考价口径）
+      // 成本口径与「我的持仓」一致：优先统一快照持仓成本，lockedStocks 兜底。
+      const held = lookupStockCode(holdingByCode, code);
       const locked = lookupStockCode(lockedByCode, code);
-      const stop = !!locked && locked.buy_price > 0
+      const cost = held?.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
+      const stop = cost > 0
         && resolveStopLoss({
-          buyPrice: locked.buy_price,
+          buyPrice: cost,
           quote,
           prediction,
           stopLossPct: alertPrefs.stopLossPct,
@@ -1462,7 +1480,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       map.set(item.id, { buy, t0, stop });
     });
     return map;
-  }, [items, quotesByCode, predictionsByCode, isMarketReview, lockedByCode, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
+  }, [items, quotesByCode, predictionsByCode, isMarketReview, holdingByCode, lockedByCode, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
 
   const summarizeWatchSignals = useCallback((groupItems: StockBarItemType[]) => {
     const buyItems: StockBarItemType[] = [];
@@ -1663,41 +1681,46 @@ export const StockBar: React.FC<StockBarProps> = ({
   );
 
   // ── 持仓特别关注：总览（只数 / 浮动盈亏合计） ──────────────────────
+  // 口径与「我的持仓」一致：portfolio 真实持仓 ∪ lockedStocks ∪ 模拟，
+  // 不再只读 lockedStocks，避免「新增持仓」记入 portfolio 的票在个股栏消失。
   const holdingItems = useMemo(() => {
     const list: { code: string; name: string; buyPrice: number; volume: number; profitPct: number; pnlValue: number }[] = [];
-    lockedDetails.forEach((s, code) => {
-      const q = lookupStockCode(quotesByCode, code);
-      if (!q || q.price == null || q.price <= 0 || !s.buy_price) return;
-      const profitPct = ((q.price - s.buy_price) / s.buy_price) * 100;
+    holdingByCode.forEach((h, code) => {
+      if (!(h.avgCost > 0) || !(h.quantity > 0)) return;
+      const price = h.price > 0 ? h.price : (lookupStockCode(quotesByCode, code)?.price ?? 0);
+      if (!(price > 0)) return;
+      const profitPct = ((price - h.avgCost) / h.avgCost) * 100;
       list.push({
         code,
-        name: s.name || code,
-        buyPrice: s.buy_price,
-        volume: s.volume || 0,
+        name: h.name || code,
+        buyPrice: h.avgCost,
+        volume: h.quantity,
         profitPct,
-        pnlValue: (q.price - s.buy_price) * (s.volume || 0),
+        pnlValue: (price - h.avgCost) * h.quantity,
       });
     });
     // 持仓视角：按浮盈亏降序排列（仅作展示顺序，不代表价值评级）
     return list.sort((a, b) => b.profitPct - a.profitPct);
-  }, [lockedDetails, quotesByCode]);
+  }, [holdingByCode, quotesByCode]);
 
   const totalPnlValue = holdingItems.reduce((sum, h) => sum + h.pnlValue, 0);
   const totalCost = holdingItems.reduce((sum, h) => sum + h.buyPrice * h.volume, 0);
   const totalPnlPct = totalCost > 0 ? (totalPnlValue / totalCost) * 100 : 0;
 
-  // ── 持仓选项卡：个股栏中已标记持仓的股票（按浮盈亏降序，持仓视角） ──
+  // ── 持仓选项卡：个股栏中属于持仓的股票（按浮盈亏降序，持仓视角） ──
+  // 与「我的持仓」同一份快照：标记买入、新增持仓（portfolio）、模拟持仓都能出现在 tab 里。
   const holdingBarItems = useMemo(() => {
     const profitOf = (code: string) => {
-      const s = lookupStockCode(lockedByCode, code);
-      const q = lookupStockCode(quotesByCode, code);
-      if (!s || !s.buy_price || !q || q.price == null || q.price <= 0) return -Infinity;
-      return ((q.price - s.buy_price) / s.buy_price) * 100;
+      const h = lookupStockCode(holdingByCode, code);
+      if (!h || !(h.avgCost > 0)) return -Infinity;
+      const price = h.price > 0 ? h.price : (lookupStockCode(quotesByCode, code)?.price ?? 0);
+      if (!(price > 0)) return -Infinity;
+      return ((price - h.avgCost) / h.avgCost) * 100;
     };
     return sortedItems
-      .filter((item) => !!lookupStockCode(lockedByCode, item.stockCode))
+      .filter((item) => !!lookupStockCode(holdingByCode, item.stockCode))
       .sort((a, b) => profitOf(b.stockCode) - profitOf(a.stockCode));
-  }, [sortedItems, lockedByCode, quotesByCode]);
+  }, [sortedItems, holdingByCode, quotesByCode]);
 
   const categoryFilteredHoldingBarItems = useMemo(() => {
     if (selectedCategory === 'all') return holdingBarItems;
@@ -1730,7 +1753,10 @@ export const StockBar: React.FC<StockBarProps> = ({
     all: categoryFilteredItems.filter(item => !isMarketReview(item.stockCode)).length,
     today: todayRecommendStocks.length,
       custom_screen: customScreenStocks.length,
-    holdings: categoryFilteredHoldingBarItems.length,
+    // 与底部「持仓盯盘 X 只」、右侧「我的持仓」完全同源：用统一快照派生的
+    // holdingItems，而非受个股栏 sortedItems 载体限制的 categoryFilteredHoldingBarItems。
+    // 否则通过「新增持仓」记入 portfolio、但尚未加入个股栏的真实持仓会让角标恒为 0。
+    holdings: holdingItems.length,
     people: youziBarItems.length,
     high: tierSegments.groups.high.length,
     medium: tierSegments.groups.medium.length,
@@ -2355,22 +2381,26 @@ export const StockBar: React.FC<StockBarProps> = ({
                         <div className="mt-2 space-y-1">
                           <div className="text-microToken font-bold text-danger mb-1">{uiText('auto.components.1497')}</div>
                           {categoryFilteredHoldingBarItems.filter((item) => {
+                            const held = lookupStockCode(holdingByCode, item.stockCode);
                             const locked = lookupStockCode(lockedByCode, item.stockCode);
-                            if (!locked?.buy_price) return false;
+                            const cost = held?.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
+                            if (!(cost > 0)) return false;
                             return resolveStopLoss({
-                              buyPrice: locked.buy_price,
+                              buyPrice: cost,
                               quote: lookupStockCode(quotesByCode, item.stockCode),
                               prediction: lookupStockCode(predictionsByCode, item.stockCode) ?? null,
                               stopLossPct: alertPrefs.stopLossPct,
                             }).triggered;
                           }).map((item) => {
-                            const locked = lookupStockCode(lockedByCode, item.stockCode)!;
+                            const held = lookupStockCode(holdingByCode, item.stockCode);
+                            const locked = lookupStockCode(lockedByCode, item.stockCode);
+                            const cost = held?.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
                             const q = lookupStockCode(quotesByCode, item.stockCode);
-                            const pnl = q?.price != null && q.price > 0
-                              ? ((q.price - locked.buy_price) / locked.buy_price) * 100
+                            const pnl = q?.price != null && q.price > 0 && cost > 0
+                              ? ((q.price - cost) / cost) * 100
                               : null;
                             const stop = resolveStopLoss({
-                              buyPrice: locked.buy_price,
+                              buyPrice: cost,
                               quote: q,
                               prediction: lookupStockCode(predictionsByCode, item.stockCode) ?? null,
                               stopLossPct: alertPrefs.stopLossPct,

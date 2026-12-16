@@ -308,18 +308,18 @@ export function buildFourPriceDecision(
         ? '中'
         : '低';
   const actionReason = action === 'buy'
-    ? '现价接近四价预测低位，且模型收盘方向向上，适合分批低吸。'
+    ? '近预测低位+收盘向上·分批低吸'
     : action === 'add'
-      ? '现价处于预测开盘附近，四价结构未破坏，可回踩加仓。'
+      ? '近预测开盘+结构完好·回踩加仓'
       : action === 'hold'
-        ? '四价方向偏多且现价仍在预测收盘之下，持仓观察、不追高。'
+        ? '偏多+价在预测收盘下·持有勿追'
         : action === 'reduce'
-          ? '现价接近或高于模型反抽区，四价收盘方向偏弱，优先减仓。'
+          ? '近/高于反抽区+收盘偏弱·减仓'
           : action === 'sell'
-            ? '四价收盘低于锚定价且价格弱于预测开盘，按纪律卖出。'
+            ? '收盘低于锚定+弱于预测开盘·卖出'
             : action === 'avoid'
-              ? '现价跌破预测低位，弱势结构延续，暂不参与。'
-              : '现价接近预测上沿或方向不强，等待四价结构进一步确认。';
+              ? '跌破预测低位·弱势·暂不参与'
+              : '近上沿/方向不强·待确认';
   const stop = parsePrice(input.strategy?.stopLoss) ?? low;
   const target = high;
   const position = action === 'buy' || action === 'add'

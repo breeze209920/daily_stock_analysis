@@ -1,17 +1,34 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HoldingsOverview, HoldingView } from '../../../hooks/useHoldingsOverview';
 import type { PortfolioAccountSnapshot } from '../../../types/portfolio';
 
-const { lockModalProps } = vi.hoisted(() => ({ lockModalProps: { current: null as Record<string, unknown> | null } }));
+// 捕获真实持仓记账弹窗的 props：验证「新增持仓」走 portfolio 记账的 new 模式，
+// 而不是锁股标记买入（后者会产生 pendingImport 卡片、没有平仓/做T）。
+const { tradeDialogProps, lockedTradeDialogProps } = vi.hoisted(() => ({
+  tradeDialogProps: { current: null as Record<string, unknown> | null },
+  lockedTradeDialogProps: { current: null as Record<string, unknown> | null },
+}));
 
-// 用轻量 stub 替换懒加载的真实弹窗，验证「新增持仓」路口与「标记已买入」同一个弹窗/同一组 props
-vi.mock('../../lockedStocks/StockLockActionModal', () => ({
-  StockLockActionModal: (props: Record<string, unknown>) => {
-    lockModalProps.current = props;
-    return <div data-testid="lock-modal-stub">手动录入锁定弹窗</div>;
+vi.mock('../RealHoldingTradeDialog', () => ({
+  RealHoldingTradeDialog: (props: Record<string, unknown>) => {
+    tradeDialogProps.current = props;
+    return props.open ? <div data-testid="trade-dialog-stub">portfolio 记账弹窗</div> : null;
   },
 }));
+
+vi.mock('../LockedHoldingTradeDialog', () => ({
+  LockedHoldingTradeDialog: (props: Record<string, unknown>) => {
+    lockedTradeDialogProps.current = props;
+    return props.open ? <div data-testid="locked-trade-dialog-stub">盯盘记账弹窗</div> : null;
+  },
+}));
+
+vi.mock('../StopLossTakeProfitDialog', () => ({
+  StopLossTakeProfitDialog: () => null,
+}));
+vi.mock('../HoldingAlertBanner', () => ({ HoldingAlertBanner: () => null }));
+vi.mock('../HoldingForecastHelp', () => ({ HoldingForecastHelpButton: () => null }));
 
 const realHolding: HoldingView = {
   source: 'real',
@@ -58,7 +75,7 @@ const realAccount: PortfolioAccountSnapshot = {
   positions: [],
 };
 
-function makeOverview(): HoldingsOverview {
+function makeOverview(overrides: Partial<HoldingsOverview> = {}): HoldingsOverview {
   return {
     accountId: 7,
     account: null,
@@ -78,28 +95,103 @@ function makeOverview(): HoldingsOverview {
     triggers: [],
     unreadAlertCount: 0,
     markAlertsRead: vi.fn(),
+    ...overrides,
   };
 }
 
 import { HoldingsSummaryBar } from '../HoldingsSummaryBar';
 
-describe('HoldingsSummaryBar 新增持仓入口一致性', () => {
+describe('HoldingsSummaryBar 新增持仓入口', () => {
   beforeEach(() => {
-    lockModalProps.current = null;
+    tradeDialogProps.current = null;
+    lockedTradeDialogProps.current = null;
     vi.clearAllMocks();
   });
 
-  it('「新增持仓」打开标记已买入同款弹窗的手动录入模式，而非 portfolio 记账弹窗', async () => {
+  it('账户就绪时「新增持仓」走 portfolio 记账弹窗的 new 模式（新增卡片才有平仓/做T）', async () => {
     render(<HoldingsSummaryBar overview={makeOverview()} defaultOpen />);
 
     fireEvent.click(screen.getByRole('button', { name: '新增持仓' }));
 
-    expect(await screen.findByTestId('lock-modal-stub')).toBeInTheDocument();
-    expect(lockModalProps.current).toMatchObject({
-      visible: true,
-      stockCode: '',
-      stockName: '',
-      allowManualEntry: true,
+    await waitFor(() => expect(screen.getByTestId('trade-dialog-stub')).toBeInTheDocument());
+    expect(tradeDialogProps.current).toMatchObject({
+      open: true,
+      accountId: 99,
+      mode: 'new',
+      holding: null,
     });
+  });
+
+  it('账户未就绪时不显示「新增持仓」，引导创建账户', () => {
+    render(
+      <HoldingsSummaryBar
+        overview={makeOverview({
+          realAccountReady: false,
+        })}
+        defaultOpen
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '新增持仓' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '创建账户' })).toBeInTheDocument();
+  });
+
+  it('portfolioBacked 的持仓卡片显示平仓/做T/增仓', () => {
+    render(<HoldingsSummaryBar overview={makeOverview()} defaultOpen />);
+    const actions = screen.getByTestId('holding-row-actions-688112');
+    expect(actions.textContent).toContain('平仓');
+    expect(actions.textContent).toContain('做T');
+    expect(actions.textContent).toContain('增仓');
+  });
+
+  it('pendingImport（仅盯盘标记买入）卡片同样有平仓/做T/增仓，点击走盯盘账本弹窗', async () => {
+    const pending: HoldingView = {
+      ...realHolding,
+      code: '002696',
+      symbol: '002696',
+      name: '百洋股份',
+      portfolioBacked: false,
+      portfolioSymbol: null,
+      portfolioMarket: null,
+      pendingImport: true,
+      lockedStockId: 7,
+    };
+    render(
+      <HoldingsSummaryBar
+        overview={makeOverview({
+          realHoldings: [pending],
+          byCode: new Map([[pending.code, pending]]),
+        })}
+        defaultOpen
+      />,
+    );
+    const actions = screen.getByTestId('holding-row-actions-002696');
+    expect(actions.textContent).toContain('平仓');
+    expect(actions.textContent).toContain('做T');
+    expect(actions.textContent).toContain('增仓');
+
+    const closeBtn = Array.from(actions.querySelectorAll('button')).find((b) => b.textContent === '平仓')!;
+    fireEvent.click(closeBtn);
+    await waitFor(() => expect(screen.getByTestId('locked-trade-dialog-stub')).toBeInTheDocument());
+    expect(lockedTradeDialogProps.current).toMatchObject({
+      open: true,
+      mode: 'close',
+      holding: expect.objectContaining({ code: '002696', pendingImport: true }),
+    });
+  });
+
+  it('浮盈磁贴同框显示总盈亏金额 = (现价−成本)×数量', () => {
+    render(<HoldingsSummaryBar overview={makeOverview()} defaultOpen />);
+    // fixture: avgCost=55.22, price=57.5, quantity=100 → (57.5-55.22)*100 = +228.00
+    const pnl = screen.getByTestId('holding-pnl-amount-688112');
+    expect(pnl.textContent).toBe('+228.00');
+  });
+
+  it('总盈亏金额为负时用负号且归绿（A股跌绿）', () => {
+    const loss: HoldingView = { ...realHolding, avgCost: 60, price: 55, pnlPct: -8.33 };
+    render(<HoldingsSummaryBar overview={makeOverview({ realHoldings: [loss], byCode: new Map([[loss.code, loss]]) })} defaultOpen />);
+    // (55-60)*100 = -500.00
+    const pnl = screen.getByTestId('holding-pnl-amount-688112');
+    expect(pnl.textContent).toBe('-500.00');
+    expect(pnl.className).toContain('text-holding-down');
   });
 });

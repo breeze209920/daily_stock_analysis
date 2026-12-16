@@ -43,6 +43,8 @@ class RunMarketReviewRequest(BaseModel):
     force: bool = False
     # 指定时点生成研判，如 "2026-09-26 09:19"；今日时点即时生成不落库，历史时点回放落库记录
     as_of: Optional[str] = None
+    # 复盘时点：pre_open=开盘前研判 / post_close=收盘后复盘（可覆盖同日盘前记录）
+    session: Optional[str] = None
 
 
 @router.get("/latest")
@@ -245,6 +247,7 @@ async def run_market_review(
             record_date=req.record_date,
             force=req.force,
             as_of=req.as_of,
+            session=req.session,
         )
         return {"success": True, "data": result}
     except MarketReviewAsOfError as exc:

@@ -379,4 +379,37 @@ describe('MarketReviewReportView', () => {
 
     expect(onOpenRunFlow).toHaveBeenCalledWith(7);
   });
+
+  it('展示收盘后复盘时点徽标与采集时间', () => {
+    const payload: MarketReviewPayload = {
+      ...combinedMarketReviewPayload,
+      reviewSession: 'post_close',
+      reviewSessionLabel: '收盘后复盘',
+      collectedAt: '2026-12-16T15:30:00+08:00',
+    };
+
+    render(
+      <MarketReviewReportView
+        payload={payload}
+        content="# 大盘复盘"
+        reportLanguage="zh"
+      />,
+    );
+
+    const badge = screen.getByTestId('market-review-session-badge');
+    expect(badge).toHaveTextContent('收盘后复盘');
+    expect(badge.getAttribute('title') || '').toContain('采集时间');
+  });
+
+  it('无时点字段时不渲染时点徽标', () => {
+    render(
+      <MarketReviewReportView
+        payload={combinedMarketReviewPayload}
+        content="# 大盘复盘"
+        reportLanguage="zh"
+      />,
+    );
+
+    expect(screen.queryByTestId('market-review-session-badge')).not.toBeInTheDocument();
+  });
 });

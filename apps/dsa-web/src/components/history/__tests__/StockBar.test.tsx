@@ -54,6 +54,8 @@ vi.mock('../../../api/jiayiScore', () => ({
 
 let mockQuotes: Map<string, unknown> = new Map();
 let mockLockedStocks: unknown[] = [];
+/** 只记在 portfolio 账户、未走「标记买入」的真实持仓（复现个股栏持仓空白的场景） */
+let mockPortfolioHoldings: Array<{ code: string; name: string; avgCost: number; quantity: number; price: number }> = [];
 const { technicalDataRef } = vi.hoisted(() => ({
   technicalDataRef: {
     value: {
@@ -78,6 +80,32 @@ vi.mock('../../../api/lockedStocks', () => ({
     getLockedStocks: vi.fn().mockImplementation(() =>
       Promise.resolve({ success: true, data: mockLockedStocks }),
     ),
+  },
+}));
+
+// 统一持仓快照：与右侧「我的持仓」同源。byCode 合并 lockedStocks（标记买入）
+// 与 mockPortfolioHoldings（新增持仓记入 portfolio 账户），供持仓 tab 对齐用例使用。
+vi.mock('../../../hooks/useHoldingsOverview', () => ({
+  useHoldingsOverview: () => {
+    const norm = (raw: string) => String(raw || '').toUpperCase().replace(/^(SH|SZ|BJ)(?=\d)/, '');
+    const byCode = new Map<string, unknown>();
+    for (const s of mockLockedStocks as Array<Record<string, unknown>>) {
+      const code = norm(String(s.code ?? ''));
+      const q = mockQuotes.get(code) as { price?: number } | undefined;
+      byCode.set(code, {
+        code,
+        name: s.name || code,
+        avgCost: Number(s.buy_price) || 0,
+        quantity: Number(s.volume) || 0,
+        price: Number(q?.price) || Number(s.buy_price) || 0,
+        source: 'real',
+      });
+    }
+    for (const h of mockPortfolioHoldings) {
+      const code = norm(h.code);
+      byCode.set(code, { ...h, code, source: 'real' });
+    }
+    return { byCode, holdingCount: byCode.size };
   },
 }));
 
@@ -126,6 +154,7 @@ describe('StockBar LC 排序', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    mockPortfolioHoldings = [];
     getStocksMock.mockResolvedValue({ items: {}, missing: [], meta: null });
     vi.mocked(screeningApi.getLatestTask).mockReset();
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
@@ -208,6 +237,7 @@ describe('StockBar 预LC 排序边界与脏数据', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    mockPortfolioHoldings = [];
     getEngineSignalsMock.mockReset();
     getEngineSignalsMock.mockResolvedValue({ items: [], cached: false });
     vi.mocked(screeningApi.getLatestTask).mockReset();
@@ -299,6 +329,7 @@ describe('StockBar 排序方式与切换稳定性', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    mockPortfolioHoldings = [];
     getStocksMock.mockResolvedValue({
       items: {
         '600519': { prediction: { low: 10, close: 12 } },
@@ -399,6 +430,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    mockPortfolioHoldings = [];
     technicalDataRef.value = {
       strategyByCode: new Map(),
       chipByCode: new Map(),
@@ -959,6 +991,63 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     expect(await screen.findByText(/另有 1 只持仓未加入个股栏/)).toBeInTheDocument();
   });
 
+  it('持仓 tab 与「我的持仓」同源：仅记入 portfolio（无标记买入）的票也出现在持仓 tab', async () => {
+    // 复现截图场景：青岛食品/英杰电气只通过「新增持仓」记入 portfolio 账户，
+    // lockedStocks 无记录 → 旧实现个股栏持仓 tab 恒显示「暂无持仓个股」。
+    mockLockedStocks = [];
+    mockPortfolioHoldings = [
+      { code: '600519', name: '贵州茅台', avgCost: 100, quantity: 600, price: 150 },
+    ];
+    mockQuotes = new Map([
+      ['600519', {
+        stockCode: '600519', price: 150, prevClose: 149, changePct: 0.67, volumeRatio: 1.2,
+        isTrading: false, marketPhase: 'postmarket', tradeDate: '2026-08-05',
+      }],
+    ]);
+    renderBar();
+    await screen.findByText(/值得入手 \(1\)/);
+    // 切到「持仓」：不应再是空态文案
+    fireEvent.click(within(screen.getByTestId('stock-bar-tabs')).getByRole('tab', { name: /持仓/ }));
+    expect(await screen.findByText(/💼 持仓盯盘/)).toBeInTheDocument();
+    expect(screen.queryByText(/暂无持仓个股/)).not.toBeInTheDocument();
+    // 持仓总览里出现这只 portfolio 持仓（名称或代码）
+    expect(screen.getAllByText(/贵州茅台/).length).toBeGreaterThan(0);
+    // 卡片列表也出现（该票已在个股栏 items 里）
+    expect(screen.getByRole('button', { name: /^贵州茅台 600519 历史记录$/ })).toBeInTheDocument();
+  });
+
+  it('「持仓」按钮角标与底部持仓盯盘只数一致：未加入个股栏的 portfolio 持仓也计入', async () => {
+    // 复现截图：青岛食品/英杰电气只记在 portfolio、不在个股栏列表里。
+    // 旧角标取 categoryFilteredHoldingBarItems（受 sortedItems 载体限制）=0 → 角标消失；
+    // 新角标取 holdingItems（统一快照）→ 与底部「持仓盯盘 2 只」对齐。
+    mockLockedStocks = [];
+    mockPortfolioHoldings = [
+      { code: '002847', name: '盐津铺子', avgCost: 100, quantity: 300, price: 95 },
+      { code: '300820', name: '英杰电气', avgCost: 50, quantity: 200, price: 52 },
+    ];
+    mockQuotes = new Map([
+      ['002847', { stockCode: '002847', price: 95, prevClose: 96, changePct: -1.04, volumeRatio: 1.1, isTrading: false, marketPhase: 'postmarket', tradeDate: '2026-08-05' }],
+      ['300820', { stockCode: '300820', price: 52, prevClose: 51, changePct: 1.96, volumeRatio: 1.2, isTrading: false, marketPhase: 'postmarket', tradeDate: '2026-08-05' }],
+    ]);
+    renderBar();
+    await screen.findByText(/值得入手 \(1\)/);
+    const holdingsTab = within(screen.getByTestId('stock-bar-tabs')).getByRole('tab', { name: /持仓/ });
+    // 数量角标是图标容器内唯一的 text-white 圆形 div（条件渲染 count > 0）
+    const badge = holdingsTab.querySelector('.text-white');
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toBe('2');
+  });
+
+  it('持仓 tab 空态仍准确：两边都没有持仓时才提示暂无持仓个股', async () => {
+    mockLockedStocks = [];
+    mockPortfolioHoldings = [];
+    mockQuotes = new Map();
+    renderBar();
+    await screen.findByText(/值得入手 \(1\)/);
+    fireEvent.click(within(screen.getByTestId('stock-bar-tabs')).getByRole('tab', { name: /持仓/ }));
+    expect(await screen.findByText(/暂无持仓个股/)).toBeInTheDocument();
+  });
+
   it('选项卡使用 tablist/tab 语义并标注当前选中项', async () => {
     renderBar();
     await screen.findByText(/值得入手 \(1\)/);
@@ -1255,6 +1344,7 @@ describe('StockBar 引擎评分排序', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    mockPortfolioHoldings = [];
     vi.mocked(screeningApi.getLatestTask).mockReset();
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
     getEngineSignalsMock.mockReset();
@@ -1323,6 +1413,7 @@ describe('StockBar 预警浮窗直达个股控制台', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    mockPortfolioHoldings = [];
     vi.mocked(screeningApi.getLatestTask).mockReset();
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
     mockedGetAssessments.mockReset();
@@ -1422,6 +1513,7 @@ describe('StockBar 当前查看箭头与自动定位', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    mockPortfolioHoldings = [];
     vi.mocked(screeningApi.getLatestTask).mockReset();
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
     getEngineSignalsMock.mockReset();

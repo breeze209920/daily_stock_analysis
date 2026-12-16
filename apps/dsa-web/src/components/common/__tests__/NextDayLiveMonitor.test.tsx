@@ -160,7 +160,7 @@ describe('NextDayLiveMonitor', () => {
     // 区间位置条
     expect(screen.getByTestId('next-day-live-range-bar')).toHaveTextContent('59%');
     // 口径提示：实时值不是重新预测
-    expect(screen.getByText(/实时值＝当前交易日实际走势/)).toBeInTheDocument();
+    expect(screen.getByText(/实时值.*实际走势/)).toBeInTheDocument();
     expect(screen.queryByTestId('next-day-live-warning-broke_predicted_low')).not.toBeInTheDocument();
   });
 
@@ -637,8 +637,8 @@ describe('NextDayLiveMonitor', () => {
     expect(fixedRefs).toHaveTextContent('低 7.30');
     expect(fixedRefs).toHaveTextContent('收 7.55');
     // 口径脚注：动态预测怎么来的、与固定预测的区别，都写在卡上
-    expect(block).toHaveTextContent('剩余时段波动空间');
-    expect(block).toHaveTextContent('固定预测当天不再变，只作对照');
+    expect(block).toHaveTextContent('剩余空间');
+    expect(block).toHaveTextContent('固定值当天不变·仅对照');
   });
 
   it('大波动日把振幅标成盘中已实现振幅外推，而不是误写成固定区间量级', async () => {
@@ -726,7 +726,7 @@ describe('NextDayLiveMonitor', () => {
     expect(line).toHaveTextContent('7.40–7.55');
     expect(line).toHaveTextContent('强度 中');
     // 用例里动态收盘为 7.48，落在区间内
-    expect(line).toHaveTextContent('落在吸筹区间内');
+    expect(line).toHaveTextContent('收盘在吸筹区内');
   });
 
   it('动态收盘上破吸筹区间时提示不追高，不传上下文时整行不渲染', async () => {
@@ -742,7 +742,7 @@ describe('NextDayLiveMonitor', () => {
       />,
     );
     const line = await screen.findByTestId('next-day-live-accum-context');
-    expect(line).toHaveTextContent('已上破吸筹区间');
+    expect(line).toHaveTextContent('已上破吸筹区');
     expect(line).toHaveTextContent('不追高');
   });
 

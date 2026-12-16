@@ -192,55 +192,98 @@ const MarketForceContextDetails: React.FC<{
 
   // tone 只对「方向性指标」（净流入 / 净买 / 变动金额）套用涨红跌绿；
   // 持仓占比、融资余额这类非方向性数值保持中性，避免「2.60% 持仓占比」被误读成上涨。
+  // 来源可信度一眼可辨：个股直连标「个」，行业代理标「行」。
+  // detail 不再重复「行业代理」四字（8 列里重复 7 次纯属浪费），改放真正的业务信息；
+  // 完整字段收进 fullTip，悬停即可看全——卡片精简、信息不减。
+  const tip = (
+    label: string,
+    value: string,
+    direct: boolean,
+    ...extra: Array<string | null | undefined>
+  ): string => [
+    `${label} ${value}`,
+    ...extra.filter(Boolean),
+    `来源：${sourceLabel(direct)}${direct || !industry?.name ? '' : `（${industry.name}）`}`,
+  ].filter(Boolean).join('\n');
+
   const rows: Array<{
     key: string;
     label: string;
     value: string;
     detail: string;
+    fullTip: string;
     raw: number | null;
     tone?: 'direction' | 'neutral';
+    source: 'direct' | 'proxy' | 'none';
   }> = snapshot ? [
-    { key: 'main', label: '主力资金', value: fmtYi(main.value), detail: `${sourceLabel(main.direct)} · ${main.value == null ? '未覆盖' : '净流入'}`, raw: main.value },
     {
-      key: 'hot',
-      label: '游资热钱',
-      value: fmtYi(hot.value),
-      detail: `${sourceLabel(hot.direct)} · ${stock?.hotMoneyOnList ? '龙虎上榜' : '未上榜'}`,
-      raw: hot.value,
+      key: 'main', label: '主力资金', value: fmtYi(main.value),
+      detail: main.direct && stock?.mainNetInflowRatioPct != null
+        ? `占成交 ${fmtPct(stock.mainNetInflowRatioPct)}`
+        : main.value == null ? '未覆盖' : '净流入',
+      fullTip: tip('主力资金', fmtYi(main.value), main.direct,
+        stock?.mainNetInflowRatioPct != null ? `净占比 ${fmtPct(stock.mainNetInflowRatioPct)}` : null),
+      raw: main.value, source: main.direct ? 'direct' : main.value == null ? 'none' : 'proxy',
     },
-    { key: 'institution', label: '机构席位', value: fmtYi(institution.value), detail: `${sourceLabel(institution.direct)} · 席位合计`, raw: institution.value },
     {
-      key: 'holding',
-      label: '公募/私募',
+      key: 'hot', label: '游资热钱', value: fmtYi(hot.value),
+      detail: stock?.hotMoneyOnList ? '龙虎上榜' : '未上榜',
+      fullTip: tip('游资热钱', fmtYi(hot.value), hot.direct,
+        stock?.hotMoneyBuyYi != null ? `买入 ${fmtYi(stock.hotMoneyBuyYi)}` : null,
+        stock?.hotMoneyReason || null),
+      raw: hot.value, source: hot.direct ? 'direct' : hot.value == null ? 'none' : 'proxy',
+    },
+    {
+      key: 'institution', label: '机构席位', value: fmtYi(institution.value),
+      detail: stock?.institutionBuyCount != null || stock?.institutionSellCount != null
+        ? `买 ${stock?.institutionBuyCount ?? '--'} / 卖 ${stock?.institutionSellCount ?? '--'} 席`
+        : '席位合计',
+      fullTip: tip('机构席位', fmtYi(institution.value), institution.direct,
+        stock?.institutionBuyCount != null ? `买入 ${stock.institutionBuyCount} 席` : null,
+        stock?.institutionSellCount != null ? `卖出 ${stock.institutionSellCount} 席` : null),
+      raw: institution.value, source: institution.direct ? 'direct' : institution.value == null ? 'none' : 'proxy',
+    },
+    {
+      key: 'holding', label: '公募/私募',
       value: holding.value == null ? '--' : `${holding.value.toFixed(2)}%`,
-      detail: `${sourceLabel(holding.direct)} · 覆盖 ${holdingCoverage ?? '--'}`,
-      raw: holding.value,
-      tone: 'neutral',
-    },
-    { key: 'foreign', label: '外资/北向', value: '--', detail: '个股北向明细待接入', raw: null },
-    {
-      key: 'executive',
-      label: '高管/股东',
-      value: fmtYi(executive.value),
-      detail: `${sourceLabel(executive.direct)} · ${stock?.executiveEventCount ?? 0} 条变动`,
-      raw: executive.value,
+      detail: `覆盖 ${holdingCoverage ?? '--'}`,
+      fullTip: tip('公募/私募持仓', holding.value == null ? '--' : `${holding.value.toFixed(2)}%`, holding.direct,
+        holdingCoverage != null ? `覆盖 ${holdingCoverage} 家机构` : null),
+      raw: holding.value, tone: 'neutral', source: holding.direct ? 'direct' : holding.value == null ? 'none' : 'proxy',
     },
     {
-      key: 'margin',
-      label: '融资盘',
+      key: 'foreign', label: '外资/北向', value: '--', detail: '明细待接入',
+      fullTip: tip('外资/北向', '--', false, '个股北向持股明细待数据源接入'),
+      raw: null, source: 'none',
+    },
+    {
+      key: 'executive', label: '高管/股东', value: fmtYi(executive.value),
+      detail: `${stock?.executiveEventCount ?? 0} 条变动`,
+      fullTip: tip('高管/股东增减持', fmtYi(executive.value), executive.direct,
+        stock?.executiveAddAmountYi != null ? `增持 ${fmtYi(stock.executiveAddAmountYi)}` : null,
+        stock?.executiveReduceAmountYi != null ? `减持 ${fmtYi(stock.executiveReduceAmountYi)}` : null,
+        `${stock?.executiveEventCount ?? 0} 条变动`),
+      raw: executive.value, source: executive.direct ? 'direct' : executive.value == null ? 'none' : 'proxy',
+    },
+    {
+      key: 'margin', label: '融资盘',
       value: margin.value == null ? '--' : `${margin.value.toFixed(2)} 亿`,
-      detail: `净买 ${fmtYi(stock?.marginNetBuyYi)} · ${sourceLabel(margin.direct)}`,
-      raw: margin.value,
-      tone: 'neutral',
+      detail: `净买 ${fmtYi(stock?.marginNetBuyYi)}`,
+      fullTip: tip('融资余额', margin.value == null ? '--' : `${margin.value.toFixed(2)} 亿`, margin.direct,
+        `净买 ${fmtYi(stock?.marginNetBuyYi)}`,
+        stock?.marginBuyYi != null ? `买入 ${fmtYi(stock.marginBuyYi)}` : null,
+        stock?.marginRepayYi != null ? `偿还 ${fmtYi(stock.marginRepayYi)}` : null),
+      raw: margin.value, tone: 'neutral', source: margin.direct ? 'direct' : margin.value == null ? 'none' : 'proxy',
     },
     {
-      key: 'block',
-      label: '大宗交易',
-      value: fmtYi(block.value),
-      detail: `${sourceLabel(block.direct)} · ${
-        stock?.blockTradePremiumPct == null ? '无折溢率' : `折溢 ${fmtPct(stock.blockTradePremiumPct)}`
-      }`,
-      raw: block.value,
+      key: 'block', label: '大宗交易', value: fmtYi(block.value),
+      detail: stock?.blockTradePremiumPct == null
+        ? (stock?.blockTradeCount != null ? `${stock.blockTradeCount} 笔 · 无折溢` : '无折溢率')
+        : `折溢 ${fmtPct(stock.blockTradePremiumPct)}`,
+      fullTip: tip('大宗交易', fmtYi(block.value), block.direct,
+        stock?.blockTradeCount != null ? `${stock.blockTradeCount} 笔` : null,
+        stock?.blockTradePremiumPct == null ? '无折溢率' : `折溢价 ${fmtPct(stock.blockTradePremiumPct)}`),
+      raw: block.value, source: block.direct ? 'direct' : block.value == null ? 'none' : 'proxy',
     },
   ] : [];
 
@@ -320,22 +363,30 @@ const MarketForceContextDetails: React.FC<{
         <>
           <div className="grid grid-cols-2 divide-x divide-y divide-border/30 sm:grid-cols-4 xl:grid-cols-8">
             {rows.map((row) => (
-              <div key={row.key} className="min-w-0 bg-background/20 px-2 py-1.5">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="truncate text-microToken text-muted-text">{row.label}</span>
-                  <span
-                    className={`font-mono text-labelToken font-bold tabular-nums ${
-                      row.tone === 'neutral' ? 'text-foreground' : toneClass(row.raw)
-                    }`}
-                  >{row.value}</span>
+              <div key={row.key} title={row.fullTip} className="min-w-0 bg-background/20 px-1.5 py-1.5">
+                <div className="flex items-center gap-1">
+                  <span className="truncate text-microToken font-medium text-muted-text" title={row.label}>{row.label}</span>
+                  {row.source !== 'none' ? (
+                    <span
+                      title={row.source === 'direct' ? '个股直连数据' : '行业代理数据（申万一级）'}
+                      className={`inline-flex h-3.5 shrink-0 items-center rounded-sm px-0.5 text-[9px] font-bold leading-none ${
+                        row.source === 'direct' ? 'bg-primary/20 text-primary' : 'bg-hover/60 text-muted-text'
+                      }`}
+                    >{row.source === 'direct' ? '个' : '行'}</span>
+                  ) : null}
                 </div>
-                <div className="mt-0.5 truncate text-microToken text-muted-text">{row.detail}</div>
+                <div
+                  className={`mt-0.5 font-mono text-labelToken font-bold leading-tight tabular-nums ${
+                    row.tone === 'neutral' ? 'text-foreground' : toneClass(row.raw)
+                  }`}
+                >{row.value}</div>
+                <div className="mt-0.5 truncate text-microToken text-muted-text" title={row.detail}>{row.detail}</div>
               </div>
             ))}
           </div>
           <div
             data-testid="market-force-context-meta"
-            className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/35 px-2.5 py-1 text-microToken leading-4"
+            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/35 px-2.5 py-1 text-microToken leading-4"
           >
             <span className="shrink-0 font-semibold text-foreground">{uiText('auto.components.870')}</span>
             <span className="shrink-0">{relativeStrength != null && relativeStrength < 0 ? uiText('auto.components.871') : uiText('auto.components.872')}</span>

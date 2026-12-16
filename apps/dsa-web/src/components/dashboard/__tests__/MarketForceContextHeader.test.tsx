@@ -113,8 +113,8 @@ describe('MarketForceContextHeader', () => {
     expect(panel).toHaveTextContent('相对强弱');
     const meta = screen.getByTestId('market-force-context-meta');
     expect(meta).toHaveTextContent('连动');
-    expect(meta).toHaveTextContent('行业代理项来自所属申万一级行业');
-    expect(meta).toHaveTextContent('个股直连项优先');
+    expect(meta).toHaveTextContent('个股直连');
+    expect(meta).toHaveTextContent('行业代理');
   });
 
   it('上涨时股价、涨跌幅和波线使用红色', async () => {

@@ -1,5 +1,5 @@
 import { formatLocalToday } from '../../utils/format';
-import { Suspense, lazy, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { HoldingsOverview, HoldingsSummary, HoldingView } from '../../hooks/useHoldingsOverview';
 import { cn } from '../../utils/cn';
@@ -9,8 +9,10 @@ import { HoldingAlertBanner } from './HoldingAlertBanner';
 import { alertRowClass, fmtCompactMoney, fmtPct, fmtPrice, fmtQty, pctToneClass } from './formatters';
 import { uiText } from '../../i18n/translate';
 import { portfolioApi } from '../../api/portfolio';
+import { lockedStocksApi } from '../../api/lockedStocks';
 import { toApiErrorMessage } from '../../api/error';
 import { RealHoldingTradeDialog, type RealTradeMode } from './RealHoldingTradeDialog';
+import { LockedHoldingTradeDialog, type LockedTradeMode } from './LockedHoldingTradeDialog';
 import { RealHoldingCashDialog } from './RealHoldingCashDialog';
 import { HoldingOhlcStrip } from './HoldingOhlcStrip';
 import { HoldingForecastHelpButton } from './HoldingForecastHelp';
@@ -20,13 +22,6 @@ import {
   type HoldingAction,
   type HoldingDecision,
 } from '../../utils/holdingDecision';
-
-/** 与个股「标记已买入」共用同一个弹窗：持仓模块「新增持仓」走手动录入模式 */
-const StockLockActionModal = lazy(() =>
-  import('../lockedStocks/StockLockActionModal').then((module) => ({
-    default: module.StockLockActionModal,
-  })),
-);
 
 /** 与四价榜同一套涨红跌绿语义，但用个股卡的柔和色阶（加仓红、减/清绿、持有灰、回避琥珀） */
 const DECISION_TONE_CLASS: Record<'danger' | 'success' | 'warning' | 'muted', string> = {
@@ -158,31 +153,31 @@ function GroupMetrics({ summary }: { summary: HoldingsSummary }) {
   );
 }
 
-/** 真实持仓行的快捷动作：portfolio 背书 → 平仓/做T/增仓；未导入 → 导入 */
+/**
+ * 真实持仓行的快捷动作：无论 portfolio 背书还是盯盘标记买入，一律具备 平仓/做T/增仓，
+ * 只是落账本不同——避免「只增不减、卡片消不掉」。
+ * - portfolio 背书 → RealHoldingTradeDialog（portfolio 账本）
+ * - pendingImport（盯盘标记买入）→ LockedHoldingTradeDialog（lockedStocks 账本，平仓后退出 active 消卡）
+ */
 function RealHoldingRowActions({
   holding,
   onTrade,
-  onImport,
-  importBusy,
+  onLockedTrade,
 }: {
   holding: HoldingView;
   onTrade: (mode: RealTradeMode, holding: HoldingView) => void;
-  onImport: (holding: HoldingView) => void;
-  importBusy: boolean;
+  onLockedTrade: (mode: LockedTradeMode, holding: HoldingView) => void;
 }) {
-  if (holding.pendingImport) {
-    return (
-      <Button variant="outline" size="xsm" onClick={() => onImport(holding)} isLoading={importBusy} title="把这条标记买入导入为 portfolio 持仓">
-        导入
-      </Button>
-    );
-  }
-  if (!holding.portfolioBacked) return null;
+  if (!holding.portfolioBacked && !holding.lockedStockId) return null;
+  const trade = (mode: 'close' | 't0' | 'add') => {
+    if (holding.pendingImport || !holding.portfolioBacked) onLockedTrade(mode, holding);
+    else onTrade(mode, holding);
+  };
   return (
     <div className="flex flex-wrap items-center gap-1">
-      <Button variant="outline" size="xsm" onClick={() => onTrade('close', holding)}>平仓</Button>
-      <Button variant="outline" size="xsm" onClick={() => onTrade('t0', holding)}>做T</Button>
-      <Button variant="outline" size="xsm" onClick={() => onTrade('add', holding)}>增仓</Button>
+      <Button variant="outline" size="xsm" onClick={() => trade('close')} title={holding.pendingImport ? '清仓并退出盯盘，卡片随之消除' : 'portfolio 平仓'}>平仓</Button>
+      <Button variant="outline" size="xsm" onClick={() => trade('t0')} title="先卖后买同数量，锁定差价">做T</Button>
+      <Button variant="outline" size="xsm" onClick={() => trade('add')} title="加仓">增仓</Button>
     </div>
   );
 }
@@ -301,8 +296,7 @@ export function HoldingsSummaryBar({
   } = overview;
 
   const [tradeState, setTradeState] = useState<{ mode: RealTradeMode; holding: HoldingView | null } | null>(null);
-  /** 「新增持仓」与个股「标记已买入」统一路口：手动录入模式锁定弹窗 */
-  const [lockModalOpen, setLockModalOpen] = useState(false);
+  const [lockedTradeState, setLockedTradeState] = useState<{ mode: LockedTradeMode; holding: HoldingView } | null>(null);
   const [cashOpen, setCashOpen] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
@@ -340,6 +334,12 @@ export function HoldingsSummaryBar({
   const openTrade = (mode: RealTradeMode, holding: HoldingView | null) => {
     setActionError(null);
     setTradeState({ mode, holding });
+  };
+
+  /** 盯盘（标记买入）账本交易：平仓/做T/增仓，成功后刷新使退出 active 的卡片消失 */
+  const openLockedTrade = (mode: LockedTradeMode, holding: HoldingView) => {
+    setActionError(null);
+    setLockedTradeState({ mode, holding });
   };
 
   const createRealAccount = async () => {
@@ -382,6 +382,38 @@ export function HoldingsSummaryBar({
     }
   };
 
+  /** 真实账户操作组：上移到标题栏右侧，消除汇总区独占行（入口/回调完全不变） */
+  const renderRealAccountActions = () => {
+    if (realAccount == null) return null;
+    return realAccountReady ? (
+      <>
+        <Button variant="outline" size="xsm" onClick={() => openTrade('new', null)}>
+          新增持仓
+        </Button>
+        <Button variant="outline" size="xsm" onClick={() => setCashOpen(true)}>
+          资金管理
+        </Button>
+        {pendingImportCount > 0 ? (
+          <Button
+            variant="outline"
+            size="xsm"
+            onClick={() => {
+              const first = realHoldings.find((h) => h.pendingImport);
+              if (first) void importHolding(first);
+            }}
+            isLoading={importBusy}
+          >
+            导入标记买入（{pendingImportCount}）
+          </Button>
+        ) : null}
+      </>
+    ) : (
+      <Button variant="primary" size="xsm" onClick={() => void createRealAccount()} isLoading={createBusy}>
+        创建账户
+      </Button>
+    );
+  };
+
   return (
     <section className={cn('rounded-xl border border-border/70 bg-card/70', className)}>
       <HoldingAlertBanner overview={overview} />
@@ -408,7 +440,9 @@ export function HoldingsSummaryBar({
             {uiText('auto.components.541')} {totalAlertCount} {uiText('auto.components.2709')}
           </span>
         ) : null}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5">
+          {/* 真实账户操作组上移至此，利用标题栏右侧空白，消除汇总区独占行 */}
+          {renderRealAccountActions()}
           {extra}
           {/* 「?」帮助：四价预测条 / 紫色标尺的口径说明，供新用户与回看时自查 */}
           <HoldingForecastHelpButton />
@@ -460,38 +494,7 @@ export function HoldingsSummaryBar({
                 </>
               ) : null}
             </div>
-            {group.key === 'real' ? (
-              <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-border/30 pt-1.5">
-                {/* 「新增持仓」与个股「标记已买入」同一路口：lockedStocks.lockStock，不依赖 portfolio 账户 */}
-                <Button variant="outline" size="xsm" onClick={() => setLockModalOpen(true)}>
-                  新增持仓
-                </Button>
-                {!realAccountReady ? (
-                  <Button variant="primary" size="xsm" onClick={() => void createRealAccount()} isLoading={createBusy}>
-                    创建账户
-                  </Button>
-                ) : (
-                  <>
-                    <Button variant="outline" size="xsm" onClick={() => setCashOpen(true)}>
-                      资金管理
-                    </Button>
-                    {pendingImportCount > 0 ? (
-                      <Button
-                        variant="outline"
-                        size="xsm"
-                        onClick={() => {
-                          const first = realHoldings.find((h) => h.pendingImport);
-                          if (first) void importHolding(first);
-                        }}
-                        isLoading={importBusy}
-                      >
-                        导入标记买入（{pendingImportCount}）
-                      </Button>
-                    ) : null}
-                  </>
-                )}
-              </div>
-            ) : null}
+            {/* 真实账户操作组已上移至标题栏右侧，此处不再重复渲染，避免独占行浪费空间 */}
           </div>
 
           {open ? (
@@ -503,6 +506,8 @@ export function HoldingsSummaryBar({
                   ? 'bg-danger'
                   : holding.alertState === 'near' ? 'bg-warning' : ACTION_BAR_CLASS[tone];
                 const hasOhlc = !!ohlcByCode?.has(holding.code);
+                // 总盈亏金额 = (现价 − 成本) × 数量；现金口径的正负号与浮盈%保持一致（红赚绿亏）
+                const pnlAmount = (holding.price - holding.avgCost) * holding.quantity;
                 return (
                   <li
                     key={`${holding.source}-${holding.code}-${holding.lockedStockId ?? 'sim'}`}
@@ -555,8 +560,7 @@ export function HoldingsSummaryBar({
                             <RealHoldingRowActions
                               holding={holding}
                               onTrade={openTrade}
-                              onImport={(h) => void importHolding(h)}
-                              importBusy={importBusy}
+                              onLockedTrade={openLockedTrade}
                             />
                           ) : null}
                         </div>
@@ -597,7 +601,25 @@ export function HoldingsSummaryBar({
                         }
                       />
                       <MetricTile label="今日" value={fmtPct(holding.dayChangePct)} tone={holdingPctTone(holding.dayChangePct)} emphasize />
-                      <MetricTile label="浮盈" value={fmtPct(holding.pnlPct)} tone={holdingPctTone(holding.pnlPct)} emphasize />
+                      <MetricTile
+                        label={
+                          <>
+                            浮盈 <span className="text-muted-text/70">· 总盈亏(元)</span>
+                          </>
+                        }
+                        value={
+                          <>
+                            <span>{fmtPct(holding.pnlPct)}</span>
+                            <span className={cn('shrink-0 text-smToken font-semibold', holdingPctTone(holding.pnlPct))}
+                              data-testid={`holding-pnl-amount-${holding.code}`}
+                              data-tooltip="按 (现价 − 成本) × 数量 计算，随实时价变动；未含手续费/税费">
+                              {pnlAmount > 0 ? '+' : ''}{fmtCompactMoney(pnlAmount)}
+                            </span>
+                          </>
+                        }
+                        tone={holdingPctTone(holding.pnlPct)}
+                        emphasize
+                      />
                     </div>
 
                     {/* ③ 洞察层：预测条带（左）与持仓判断（右）合成一张卡，各自带分区标题 */}
@@ -644,27 +666,26 @@ export function HoldingsSummaryBar({
         <div className="border-t border-danger/30 bg-danger/5 px-3 py-2 text-labelToken text-danger">{actionError}</div>
       ) : null}
 
-      {/* 「新增持仓」与个股「标记已买入」同一路口：手动录入模式，走 lockedStocks.lockStock */}
-      {lockModalOpen ? (
-        <Suspense fallback={null}>
-          <StockLockActionModal
-            visible
-            stockCode=""
-            stockName=""
-            currentPrice={null}
-            allowManualEntry
-            onClose={() => setLockModalOpen(false)}
-            onChanged={() => void refresh()}
-          />
-        </Suspense>
-      ) : null}
-
       <RealHoldingTradeDialog
         open={tradeState != null}
         accountId={realAccountId}
         holding={tradeState?.holding ?? null}
         mode={tradeState?.mode ?? 'add'}
         onClose={() => setTradeState(null)}
+        onDone={() => {
+          // portfolio 平仓成功后，若该持仓同时有盯盘记录，联动清掉它，避免降级成 pendingImport 继续占位
+          const closed = tradeState;
+          if (closed?.mode === 'close' && closed.holding?.lockedStockId) {
+            void lockedStocksApi.unlockStock(closed.holding.lockedStockId).catch(() => undefined);
+          }
+          void refresh();
+        }}
+      />
+      <LockedHoldingTradeDialog
+        open={lockedTradeState != null}
+        holding={lockedTradeState?.holding ?? null}
+        mode={lockedTradeState?.mode ?? 'close'}
+        onClose={() => setLockedTradeState(null)}
         onDone={() => void refresh()}
       />
       <RealHoldingCashDialog

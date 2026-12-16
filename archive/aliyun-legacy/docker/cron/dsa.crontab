@@ -10,9 +10,11 @@
 50 18 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python scripts/calibrate_limit_up_promotion.py >> /var/log/limit_up_promotion_calibration.log 2>&1
 40 15 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.limit_up_prob_ledger ingest >> /var/log/limit_up_prob_ledger.log 2>&1
 10 16 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.limit_up_prob_ledger fit >> /var/log/limit_up_factor_fit.log 2>&1
-# 大盘复盘（开盘前综合研判）：已移出 API 进程，改由 cron 独立进程执行
-# 每 20 分钟探一次；脚本内 should_run_now() 负责交易日 / 08:05-09:30 窗口 / 当日去重
-*/20 8-11 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.market_review_service >> /var/log/market_review_cron.log 2>&1
+# 大盘复盘（综合研判）：已移出 API 进程，改由 cron 独立进程执行
+# 开盘前：每 20 分钟探一次；should_run_now() 负责交易日 / 08:05-09:30 窗口 / 同时点去重
+*/20 8-11 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.market_review_service --session pre_open >> /var/log/market_review_cron.log 2>&1
+# 收盘后：15:05-16:30 用完整收盘数据升级覆盖同日盘前记录（同优先级幂等去重）
+*/20 15-16 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 .venv/bin/python -m src.services.market_review_service --session post_close >> /var/log/market_review_post.log 2>&1
 0 19 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 /root/daily_stock_analysis/.venv/bin/python scripts/daily_forecast_review.py --days 30 >> /var/log/dsa_forecast_review.log 2>&1
 32 9 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 /root/daily_stock_analysis/.venv/bin/python scripts/audit_next_day_live.py --watch --minutes 116 --interval 60 >> /var/log/dsa_live_monitor.log 2>&1
 2 13 * * 1-5 cd /root/daily_stock_analysis && nice -n 19 ionice -c3 /root/daily_stock_analysis/.venv/bin/python scripts/audit_next_day_live.py --watch --minutes 116 --interval 60 >> /var/log/dsa_live_monitor.log 2>&1

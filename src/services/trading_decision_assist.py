@@ -50,8 +50,8 @@ LONG_MIN_HORIZON = 5
 LONG_MAX_HORIZON = 20
 
 DISCLAIMER = (
-    "本结果为历史行情与技术因子的统计参考，非投资建议，不预测也不会保证收益；"
-    "方向信号为弱信号，样本外因子优势可能反转。据此操作风险自负。"
+    "统计参考·非投资建议·不预测不保收益；"
+    "方向为弱信号·样本外优势或反转·风险自负"
 )
 
 
@@ -310,8 +310,8 @@ def build_decision_assist(
             base_price = requested_price
         else:
             price_note = (
-                f"传入最新价 {requested_price:.2f} 偏离锚定前收 {anchor_price:.2f} 超过 "
-                f"{MAX_LATEST_PRICE_DRIFT:.0%}，已回落到前收作为空间基准"
+                f"最新价 {requested_price:.2f} 偏离前收 {anchor_price:.2f} 超 "
+                f"{MAX_LATEST_PRICE_DRIFT:.0%}·回落前收为基准"
             )
 
     # 盈利空间：以目标日情景区间相对现价的偏离表示（参考，不是承诺）。
@@ -333,9 +333,9 @@ def build_decision_assist(
     # 可行性：诚实优先。方向 abstain / 反向校准 / 非 actionable 时一律降级。
     reasons: List[str] = []
     if abstain:
-        reasons.append("方向信号置信度低于阈值（样本外因子优势普遍反转），按纪律观望")
+        reasons.append("置信度低·样本外优势反转·观望")
     if (direction.get("calibration") or {}).get("reversal_risk"):
-        reasons.append("高分区看涨外推经两段实证系统性失效，不给追涨倾向")
+        reasons.append("高分区看涨外推失效·勿追涨")
     for text in ((direction.get("calibration") or {}).get("reasons") or []):
         if text not in reasons:
             reasons.append(text)
@@ -344,13 +344,13 @@ def build_decision_assist(
 
     if not actionable:
         feasibility = "insufficient"
-        feasibility_cn = "数据不足以支持明确决策"
+        feasibility_cn = "数据不足·无法明确决策"
     elif rr_ratio is not None and rr_ratio >= MIN_REWARD_RISK_RATIO and up_probability >= 0.5:
         feasibility = "watch"
-        feasibility_cn = "统计上略占优，可列入观察（非买入指令）"
+        feasibility_cn = "略占优·可观察(非买入)"
     else:
         feasibility = "neutral"
-        feasibility_cn = "方向优势弱或盈亏比不足，维持中性"
+        feasibility_cn = "方向弱/盈亏比不足·中性"
 
     # P09：目标日按最后一根 K 线顺延交易日的估算，而非历史首根日期。
     last_bar_date = normalized[-1].get("date") if normalized else None

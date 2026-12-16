@@ -54,6 +54,13 @@ import { fmtPct, fmtPrice, pctToneClass } from './formatters';
 
 const TODAY_KEY = 'temp-holdings:today';
 
+/** 成本异常判定（不依赖实时行情）：成本价低于 1 元，或低于给定现价的一半，视为填错口径 */
+function isCostAbnormal(amount: number | null | undefined, quantity: number | null | undefined, price?: number | null): boolean {
+  if (!amount || !quantity) return false;
+  const avg = amount / quantity;
+  return avg < 1 || (price != null && price > 0 && avg < price * 0.5);
+}
+
 function fmtNum(value: number | null | undefined, digits = 2): string {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '--';
 }
@@ -200,6 +207,8 @@ function CandidateCard({
   onConfirm,
   onUndo,
   onIgnore,
+  onRebook,
+  onSelectStock,
 }: {
   item: TempCandidate;
   busy: boolean;
@@ -209,10 +218,21 @@ function CandidateCard({
   onConfirm: (code: string, amount: number, quantity: number) => void;
   onUndo: (code: string) => void;
   onIgnore: (code: string) => void;
+  onRebook: (code: string, price: number, quantity: number) => void;
+  onSelectStock?: (code: string, name?: string) => void;
 }) {
-  const [amount, setAmount] = useState('');
+  // 输入口径：买入价（单价，元/股）× 股数 = 计划金额。历史上这里填的是「总金额」，
+  // 用户参考现价填了单价导致 56.34/100=0.56 的均价 BUG，故改为显式「买入价」口径。
+  const [price, setPrice] = useState('');
   const [quantity, setQuantity] = useState('');
+  const p = Number(price);
+  const q = Number(quantity);
+  const priceValid = Number.isFinite(p) && p > 0;
+  const qtyValid = Number.isFinite(q) && q > 0;
+  const estAmount = priceValid && qtyValid ? p * q : null;
   const confirmed = item.status === 'confirmed';
+  const avgCost = item.amount && item.quantity ? item.amount / item.quantity : null;
+  const costAbnormal = isCostAbnormal(item.amount, item.quantity, quote?.price);
   const up = (item.expectedPct ?? item.lowToClosePct ?? 0) >= 0;
 
   // 实时价到达预测低点 L → 买入信号（去重 + 首次触发时间 + 可停止闪烁）
@@ -271,8 +291,17 @@ function CandidateCard({
       {/* ① 身份行：名次 / 名称 / 代码 / 档位 / 状态 */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-caption font-bold text-primary">#{item.rank}</span>
-        <span className="text-label font-semibold text-foreground">{item.name}</span>
-        <span className="font-mono text-caption text-muted-text">{item.code}</span>
+        <button
+          type="button"
+          onClick={() => onSelectStock?.(item.code, item.name)}
+          data-testid={`stock-link-${item.code}`}
+          className="group inline-flex items-baseline gap-1.5 rounded text-label font-semibold text-foreground transition-colors hover:text-primary"
+          data-tooltip="打开个股中控台浏览"
+        >
+          {item.name}
+          <span className="font-mono text-caption text-muted-text group-hover:text-primary">{item.code}</span>
+          <span className="text-caption text-muted-text group-hover:text-primary">→</span>
+        </button>
         {item.engineTier ? (
           <span className="rounded border border-border/50 px-1.5 py-0.5 font-mono text-caption text-muted-text">{TIER_LABEL[item.engineTier] ?? item.engineTier}</span>
         ) : null}
@@ -377,7 +406,27 @@ function CandidateCard({
         <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/40 pt-1.5 text-caption">
           <Metric label="投入" value={money(item.amount)} tone="text-emerald-400" />
           <Metric label="数量" value={`${item.quantity ?? '--'}`} suffix="股" tone="text-emerald-400" />
-          <Metric label="均价" value={item.amount && item.quantity ? fmtNum(item.amount / item.quantity, 3) : '--'} />
+          <Metric label="成本价" value={avgCost != null ? fmtNum(avgCost, 3) : '--'}
+            tone={costAbnormal ? 'text-amber-400' : undefined}
+            tooltip={costAbnormal ? '成本价远低于现价，疑似把买入价误填成总金额；请撤销后按买入价重新确认' : undefined} />
+          {item.realLinkStatus === 'linked' ? (
+            <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-400" data-tooltip="已按均价登记到真实持仓（portfolio）账户，撤销时同步删除">
+              真实持仓 ✓
+            </span>
+          ) : item.realLinkStatus === 'failed' ? (
+            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-semibold text-amber-400" data-tooltip="真实持仓登记失败，本次仅作标记；可撤销后重新确认">
+              真实持仓未登记
+            </span>
+          ) : null}
+          {costAbnormal && item.amount != null && item.quantity != null ? (
+            <button type="button" disabled={busy}
+              onClick={() => onRebook(item.code, item.amount as number, item.quantity as number)}
+              data-testid={`rebook-${item.code}`}
+              className="rounded border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 disabled:opacity-50"
+              data-tooltip={`成本价 ${fmtNum(avgCost, 3)} 远低于现价，疑似把买入价误当总金额登记；点击将按买入价 ${fmtNum(item.amount, 2)} × ${item.quantity} 股 重建账本`}>
+              ⚠ 修正成本
+            </button>
+          ) : null}
           <button type="button" disabled={busy} onClick={() => onUndo(item.code)}
             className="ml-auto flex items-center gap-1 rounded border border-border/50 px-2 py-0.5 text-muted-text transition-colors hover:text-foreground disabled:opacity-50">
             <RotateCcw className="h-3 w-3" /> 撤销
@@ -386,8 +435,8 @@ function CandidateCard({
       ) : (
         <div className="mt-1.5 flex flex-wrap items-end gap-2 border-t border-border/40 pt-1.5">
           <label className="flex flex-col gap-0.5">
-            <span className="text-caption text-muted-text">计划金额（元）</span>
-            <input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="输入金额"
+            <span className="text-caption text-muted-text">买入价（元/股）</span>
+            <input type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="如 56.34"
               className="w-24 rounded border border-border/60 bg-background/60 px-2 py-1 font-mono tabular-nums text-caption text-foreground outline-none focus:border-primary" />
           </label>
           <label className="flex flex-col gap-0.5">
@@ -395,13 +444,18 @@ function CandidateCard({
             <input type="number" min="0" step="100" value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="100 的倍数"
               className="w-24 rounded border border-border/60 bg-background/60 px-2 py-1 font-mono tabular-nums text-caption text-foreground outline-none focus:border-primary" />
           </label>
-          <button type="button" disabled={busy}
+          {estAmount != null ? (
+            <span className="flex flex-col gap-0.5">
+              <span className="text-caption text-muted-text">预计投入</span>
+              <b className="font-mono tabular-nums text-caption text-emerald-400">{money(estAmount)}</b>
+            </span>
+          ) : null}
+          <button type="button" disabled={busy || estAmount == null}
             onClick={() => {
-              const a = Number(amount);
-              const q = Number(quantity);
-              if (!Number.isFinite(a) || a <= 0 || !Number.isFinite(q) || q <= 0) return;
-              onConfirm(item.code, a, q);
+              if (estAmount == null) return;
+              onConfirm(item.code, estAmount, q);
             }}
+            data-testid={`confirm-${item.code}`}
             className="flex items-center gap-1 rounded border border-primary/50 bg-primary/10 px-3 py-1.5 text-caption font-semibold text-primary transition-colors hover:bg-primary/20 disabled:opacity-50">
             <Check className="h-3 w-3" /> 确认
           </button>
@@ -415,7 +469,11 @@ function CandidateCard({
   );
 }
 
-export function TempHoldingsPanel() {
+export function TempHoldingsPanel({
+  onSelectStock,
+}: {
+  onSelectStock?: (code: string, name?: string) => void;
+} = {}) {
   const { data, error, isLoading, isValidating, mutate } = useSWR<TodayCandidates>(
     TODAY_KEY,
     () => tempHoldingsApi.today(),
@@ -459,6 +517,16 @@ export function TempHoldingsPanel() {
     doAction(code, () => tempHoldingsApi.confirm(code, amount, quantity));
   const onUndo = (code: string) => doAction(code, () => tempHoldingsApi.undo(code));
   const onIgnore = (code: string) => doAction(code, () => tempHoldingsApi.ignore(code));
+  // 存量错误数据修正：旧口径把「买入价」当成「总金额」登记，成本被算成 买入价/股数。
+  // 这里 amount 参数实际是用户当初填的买入价，按 买入价×股数 重建正确的账本记录。
+  const onRebook = (code: string, priceValue: number, quantity: number) => {
+    if (!Number.isFinite(priceValue) || priceValue <= 0 || !Number.isFinite(quantity) || quantity <= 0) return;
+    const correctAmount = priceValue * quantity;
+    doAction(code, async () => {
+      await tempHoldingsApi.undo(code);
+      await tempHoldingsApi.confirm(code, correctAmount, quantity);
+    });
+  };
 
   const listForTab =
     tab === 'confirmed' ? confirmedList.data ?? []
@@ -526,6 +594,8 @@ export function TempHoldingsPanel() {
                     onConfirm={onConfirm}
                     onUndo={onUndo}
                     onIgnore={onIgnore}
+                    onRebook={onRebook}
+                    onSelectStock={onSelectStock}
                   />
                 ))}
               </div>
@@ -543,13 +613,27 @@ export function TempHoldingsPanel() {
                 {listForTab.map((item) => (
                   <div key={`${item.tradeDate}-${item.code}-${item.id}`}
                     className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border/50 bg-card/50 px-3 py-1.5 text-caption">
-                    <span className="font-semibold text-foreground">{item.name}</span>
-                    <span className="font-mono text-muted-text">{item.code}</span>
+                    <button type="button" onClick={() => onSelectStock?.(item.code, item.name)}
+                      className="inline-flex items-baseline gap-1.5 font-semibold text-foreground transition-colors hover:text-primary"
+                      data-tooltip="打开个股中控台浏览">
+                      {item.name} <span className="font-mono text-muted-text">{item.code}</span>
+                      <span className="text-muted-text">→</span>
+                    </button>
                     <span className="font-mono tabular-nums text-muted-text">{item.tradeDate}</span>
                     {tab === 'confirmed' ? (
                       <>
                         <span className="text-muted-text">投入 <b className="font-mono tabular-nums text-emerald-400">{money(item.amount)}</b></span>
                         <span className="text-muted-text">数量 <b className="font-mono tabular-nums text-emerald-400">{item.quantity} 股</b></span>
+                        <span className="text-muted-text">成本价 <b className="font-mono tabular-nums">{item.amount && item.quantity ? fmtNum(item.amount / item.quantity, 3) : '--'}</b></span>
+                        {isCostAbnormal(item.amount, item.quantity, realtime.quotes.get(item.code)?.price) && item.amount != null && item.quantity != null ? (
+                          <button type="button" disabled={busyCode === item.code}
+                            onClick={() => onRebook(item.code, item.amount as number, item.quantity as number)}
+                            data-testid={`rebook-${item.code}`}
+                            className="rounded border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 disabled:opacity-50"
+                            data-tooltip={`成本价异常，按买入价 ${fmtNum(item.amount, 2)} × ${item.quantity} 股 重建账本`}>
+                            ⚠ 修正成本
+                          </button>
+                        ) : null}
                       </>
                     ) : (
                       <span className="text-muted-text">{item.note || '已失效'}</span>
@@ -566,7 +650,7 @@ export function TempHoldingsPanel() {
       <div className="border-t border-border/40 px-3 py-2 text-caption leading-relaxed text-muted-text">
         HLC 为强度榜台账预测值；T+2 为两段迭代情景区间、吸筹为日线资金行为推导，均非收益承诺；
         「可关注/中性」仅为数据支撑结论，不构成买入指令。卡片闪烁仅表示实时价触及/接近预测低点 L（容差 0.3%）的数据信号，非买入指令；
-        非交易时段现价为最近行情快照。确认仅作标记，不接入下单与资金账户。数据仅供参考，不构成投资建议。
+        非交易时段现价为最近行情快照。确认按「买入价×股数」登记真实持仓账本记录（成本价=买入价，portfolio 手工记账，非券商下单），撤销时同步删除该笔；联动失败仅作标记。数据仅供参考，不构成投资建议。
       </div>
     </section>
   );

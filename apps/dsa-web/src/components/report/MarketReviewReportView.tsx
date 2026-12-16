@@ -462,6 +462,9 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
   const hasStructuredContent = Boolean(marketReviewPayload?.sections?.length || marketReviewPayload?.markets);
   const isLoading = Boolean(recordId && !providedContent && !hasStructuredContent && loadedMarkdown?.recordId !== recordId && !error);
   const displayTitle = marketReviewPayload?.rootTitle || marketReviewPayload?.title || meta?.stockName || 'Market Review';
+  const reviewSessionLabel = marketReviewPayload?.reviewSessionLabel
+    || (marketReviewPayload?.reviewSession === 'post_close' ? '收盘后复盘' : '开盘前研判');
+  const reviewCollectedAt = marketReviewPayload?.collectedAt;
   const structuredContent = useMemo(
     () => stripTopHeading(content, displayTitle),
     [content, displayTitle],
@@ -624,8 +627,21 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
             <h2 className="text-lg font-bold leading-tight text-foreground sm:text-xl">
               {displayTitle}
             </h2>
-            {meta?.stockCode || meta?.createdAt ? (
+            {meta?.stockCode || meta?.createdAt || marketReviewPayload?.reviewSession ? (
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-text">
+                {marketReviewPayload?.reviewSession ? (
+                  <span
+                    data-testid="market-review-session-badge"
+                    className={`inline-flex items-center rounded px-1.5 py-0.5 font-semibold ${
+                      marketReviewPayload.reviewSession === 'post_close'
+                        ? 'bg-success/10 text-success'
+                        : 'bg-secondary/10 text-secondary-text'
+                    }`}
+                    title={reviewCollectedAt ? `采集时间: ${formatLocalDateTime(reviewCollectedAt)}` : undefined}
+                  >
+                    {reviewSessionLabel}
+                  </span>
+                ) : null}
                 {meta?.stockCode ? <span className="font-mono">{meta.stockCode}</span> : null}
                 {meta?.createdAt ? <span>{formatLocalDateTime(meta.createdAt)}</span> : null}
               </div>

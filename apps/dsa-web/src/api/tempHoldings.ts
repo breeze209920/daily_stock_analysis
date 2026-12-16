@@ -49,6 +49,11 @@ export interface TempCandidate {
   quantity: number | null;
   confirmedAt: string | null;
   note: string;
+  /** 真实持仓联动：对应 portfolio trade event id（撤销时精确删除） */
+  realTradeId: number | null;
+  realAccountId: number | null;
+  /** none=未联动 / linked=已登记真实持仓 / failed=联动失败仅标记 */
+  realLinkStatus: 'none' | 'linked' | 'failed';
 }
 
 export interface TodayCandidates {
@@ -91,6 +96,14 @@ export const tempHoldingsApi = {
     const response = await apiClient.post<unknown>(`${BASE}/${encodeURIComponent(code)}/confirm`, {
       amount,
       quantity,
+    });
+    return unwrap<{ item: TempCandidate }>(response).item;
+  },
+
+  /** 按代码取候选详情（个股中控详情页用） */
+  getByCode: async (code: string): Promise<TempCandidate> => {
+    const response = await apiClient.get<unknown>(`${BASE}/candidate/${encodeURIComponent(code)}`, {
+      silent: true,
     });
     return unwrap<{ item: TempCandidate }>(response).item;
   },

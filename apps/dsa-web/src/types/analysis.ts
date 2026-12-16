@@ -601,6 +601,12 @@ export interface MarketReviewPayload {
   sections?: MarketReviewPayloadSection[];
   markets?: Record<string, MarketReviewPayload>;
   markdownReport?: string;
+  /** 复盘时点：pre_open=开盘前研判 / post_close=收盘后复盘 */
+  reviewSession?: 'pre_open' | 'post_close' | string;
+  /** 时点展示文案（后端本地化） */
+  reviewSessionLabel?: string;
+  /** 数据采集时刻（ISO 8601，北京时间） */
+  collectedAt?: string;
 }
 
 export type AnalysisContextPackBlockStatus =

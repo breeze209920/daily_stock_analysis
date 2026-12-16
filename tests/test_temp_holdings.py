@@ -69,6 +69,28 @@ FAKE_GAINERS = [
 ]
 
 
+class FakePortfolioService:
+    """内存版真实持仓记账器：记录 buy trade 与删除，供联动测试断言，不碰主库。"""
+
+    def __init__(self, *, fail_record=False):
+        self.trades = {}
+        self._seq = 1000
+        self.fail_record = fail_record
+
+    def list_accounts(self, include_inactive=False):
+        return [{"id": 7, "name": "测试账户", "is_active": True}]
+
+    def record_trade(self, **kwargs):
+        if self.fail_record:
+            raise RuntimeError("主库不可用")
+        self._seq += 1
+        self.trades[self._seq] = dict(kwargs)
+        return {"id": self._seq}
+
+    def delete_trade_event(self, trade_id):
+        return self.trades.pop(int(trade_id), None) is not None
+
+
 @pytest.fixture
 def service(monkeypatch):
     fake_db = FakeUserDB()
@@ -84,7 +106,10 @@ def service(monkeypatch):
         return {"target_date": "2026-12-16", "gainers": FAKE_GAINERS}
 
     monkeypatch.setattr(rank_mod, "rank", fake_rank)
-    return PlatformUserTempHoldingsService(database=fake_db), monkeypatch
+    fake_portfolio = FakePortfolioService()
+    return PlatformUserTempHoldingsService(
+        database=fake_db, portfolio_service=fake_portfolio
+    ), monkeypatch
 
 
 def test_generate_then_idempotent(service):
@@ -140,6 +165,70 @@ def test_confirm_undo_ignore(service):
     # 忽略
     ignored = svc.ignore(1, "600673")
     assert ignored["status"] == STATUS_IGNORED
+
+
+def test_confirm_links_real_holding_at_avg_price(service):
+    """确认按计划均价（金额/股数）写入真实持仓，并落关联字段。"""
+    svc, _ = service
+    svc.ensure_today(1)
+    item = svc.confirm(1, "300820", 10000.0, 800)  # 均价 12.50
+    assert item["realLinkStatus"] == "linked"
+    assert item["realTradeId"] is not None
+    assert item["realAccountId"] == 7
+    fake_pf = svc._get_portfolio_service()
+    trade = fake_pf.trades[item["realTradeId"]]
+    assert trade["symbol"] == "300820"
+    assert trade["side"] == "buy"
+    assert trade["quantity"] == 800
+    assert abs(trade["price"] - 12.5) < 1e-9
+    assert trade["account_id"] == 7
+
+
+def test_undo_removes_real_holding(service):
+    """撤销恢复 pending，并删除对应那笔真实持仓；二次撤销不重复删。"""
+    svc, _ = service
+    svc.ensure_today(1)
+    item = svc.confirm(1, "300139", 5000.0, 500)
+    trade_id = item["realTradeId"]
+    fake_pf = svc._get_portfolio_service()
+    assert trade_id in fake_pf.trades
+    undone = svc.undo_confirm(1, "300139")
+    assert undone["status"] == STATUS_PENDING
+    assert undone["realTradeId"] is None and undone["realLinkStatus"] == "none"
+    assert trade_id not in fake_pf.trades
+    # 二次撤销返回 None，不误删其它 trade
+    assert svc.undo_confirm(1, "300139") is None
+
+
+def test_confirm_degrades_when_portfolio_fails(monkeypatch):
+    """真实持仓登记失败时降级为仅标记，不阻断确认。"""
+    fake_db = FakeUserDB()
+    monkeypatch.setattr(th, "_effective_trade_date", lambda: "2026-12-15")
+    monkeypatch.setattr(PlatformUserTempHoldingsService, "_publish", lambda self, uid: None)
+    import src.services.ledger_four_price_rank as rank_mod
+
+    monkeypatch.setattr(
+        rank_mod, "rank",
+        lambda *, limit, basis, accuracy: {"target_date": "2026-12-16", "gainers": FAKE_GAINERS},
+    )
+    svc = PlatformUserTempHoldingsService(
+        database=fake_db, portfolio_service=FakePortfolioService(fail_record=True)
+    )
+    svc.ensure_today(1)
+    item = svc.confirm(1, "300820", 10000.0, 1000)
+    assert item["status"] == STATUS_CONFIRMED
+    assert item["realLinkStatus"] == "failed"
+    assert item["realTradeId"] is None
+    assert "失败" in item["note"]
+
+
+def test_get_by_code(service):
+    """中控详情页按代码定位候选。"""
+    svc, _ = service
+    svc.ensure_today(1)
+    found = svc.get_by_code(1, "300820")
+    assert found is not None and found["code"] == "300820"
+    assert svc.get_by_code(1, "999999") is None
 
 
 def test_cross_day_expire_and_regenerate(service):

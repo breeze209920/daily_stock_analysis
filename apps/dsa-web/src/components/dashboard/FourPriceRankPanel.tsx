@@ -1111,8 +1111,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       {/* 数据层：多维强弱评分与动态标的池（阶段一） */}
       <CandidateScorePanel />
 
-      {/* 每日强度前5临时持仓：待用户确认金额/数量，未确认次日失效重生成 */}
-      <TempHoldingsPanel />
+      {/* 每日强度前5临时持仓：待用户确认金额/数量，未确认次日失效重生成；个股入口与真实持仓一致走中控台浏览 */}
+      <TempHoldingsPanel onSelectStock={onSelectStock} />
 
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-caption text-muted-text">
         <Tooltip content={uiText('auto.components.656')}>

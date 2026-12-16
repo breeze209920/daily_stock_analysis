@@ -5,9 +5,10 @@
     GET    ""              当日候选（自动跨日失效 + 按需生成当日强度前5，幂等）
     GET    "/confirmed"    已确认持仓（跨日保留，仅标记不下单）
     GET    "/history"      失效/忽略历史
-    POST   "/{code}/confirm"  确认（body: amount, quantity）
-    POST   "/{code}/undo"     撤销确认
+    POST   "/{code}/confirm"  确认（body: amount, quantity），按计划均价联动写入真实持仓
+    POST   "/{code}/undo"     撤销确认，并同步删除对应真实持仓
     POST   "/{code}/ignore"   忽略
+    GET    "/candidate/{code}"  按代码取候选详情（供个股中控详情页）
 """
 from __future__ import annotations
 
@@ -25,6 +26,15 @@ router = APIRouter()
 class ConfirmRequest(BaseModel):
     amount: float = Field(..., gt=0, description="计划金额（元）")
     quantity: float = Field(..., gt=0, description="计划股数")
+
+
+@router.get("/candidate/{code}", summary="按代码取候选详情（个股中控详情页）")
+async def get_candidate(code: str, actor=Depends(require_platform_user)) -> Dict[str, Any]:
+    service = PlatformUserTempHoldingsService()
+    item = service.get_by_code(int(actor.id), code)
+    if item is None:
+        raise HTTPException(status_code=404, detail={"error": "candidate_not_found"})
+    return {"success": True, "item": item}
 
 
 @router.get("", summary="当日强度前5临时持仓（自动失效+生成）")

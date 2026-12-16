@@ -449,6 +449,69 @@ def _is_after_window(now: datetime, end: str) -> bool:
     return (now.hour, now.minute) > (hh, mm)
 
 
+# 复盘时点（session）：同一交易日可先盘前预判、再盘后用完整收盘数据升级覆盖。
+# 优先级数值越大越"新"，用于判定是否允许覆盖当天已有记录（避免改 record_date 唯一约束）。
+REVIEW_SESSION_PRE_OPEN = "pre_open"
+REVIEW_SESSION_POST_CLOSE = "post_close"
+_REVIEW_SESSION_RANK = {REVIEW_SESSION_PRE_OPEN: 1, REVIEW_SESSION_POST_CLOSE: 2}
+
+
+def _session_rank(value: Any) -> int:
+    """时点优先级；未知/缺失值按盘前(1)处理，保证旧记录可被盘后升级覆盖。"""
+    return _REVIEW_SESSION_RANK.get(str(value or "").strip().lower(), 1)
+
+
+def _review_session_windows() -> Dict[str, Tuple[dtime, dtime]]:
+    """从配置读取盘前/盘后两个窗口，均支持 HH:MM 覆盖与跨午夜。"""
+    return {
+        REVIEW_SESSION_PRE_OPEN: (
+            _normalize_window(os.getenv("MARKET_REVIEW_START_TIME", ""), "08:05"),
+            _normalize_window(os.getenv("MARKET_REVIEW_END_TIME", ""), "09:30"),
+        ),
+        REVIEW_SESSION_POST_CLOSE: (
+            _normalize_window(os.getenv("MARKET_REVIEW_POST_START_TIME", ""), "15:05"),
+            _normalize_window(os.getenv("MARKET_REVIEW_POST_END_TIME", ""), "16:30"),
+        ),
+    }
+
+
+def _review_session_for(now: datetime) -> Tuple[Optional[str], str]:
+    """判定当前时刻所属复盘时点。
+
+    返回 ``(session, reason)``：
+    - 落在盘前/盘后窗口内 → 对应 session + ``in_window``；
+    - 已过盘后窗口结束 → ``post_close`` + ``catchup``（盘后补跑，用完整收盘数据）；
+    - 盘前窗口之前 → ``(None, "before_window")``（当日数据未就绪，不跑）；
+    - 盘前结束到盘后开始之间（盘中） → ``(None, "intraday")``，避免用半日数据覆盖盘前结论。
+    """
+    windows = _review_session_windows()
+    for session, (start, end) in windows.items():
+        if _is_in_window(now, start, end):
+            return session, "in_window"
+    pre_end = windows[REVIEW_SESSION_PRE_OPEN][1]
+    post_start, post_end = windows[REVIEW_SESSION_POST_CLOSE]
+    current = now.time()
+    if current <= pre_end:
+        return None, "before_window"
+    if current < post_start:
+        return None, "intraday"
+    if current > post_end and _market_review_catchup_enabled():
+        return REVIEW_SESSION_POST_CLOSE, "catchup"
+    return None, "outside_window"
+
+
+def _session_of_record(row: Optional[MarketReviewAnalysis]) -> Optional[str]:
+    """从落库记录 payload 解析 review_session（兼容旧记录：缺失按盘前）。"""
+    if row is None:
+        return None
+    try:
+        payload = json.loads(getattr(row, "payload", "{}") or "{}")
+    except (TypeError, ValueError):
+        payload = {}
+    value = str(payload.get("review_session") or "").strip().lower()
+    return value if value in _REVIEW_SESSION_RANK else REVIEW_SESSION_PRE_OPEN
+
+
 class MarketReviewService:
     """开盘前综合研判服务：市场研判 + MARKET REVIEW + 大盘复盘 + 个股分析预测。"""
 
@@ -1360,8 +1423,12 @@ class MarketReviewService:
         record_date: Optional[date] = None,
         force: bool = False,
         as_of: Optional[str] = None,
+        session: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """执行一次开盘前综合研判并持久化（同一交易日仅一次；force 允许覆盖）。
+        """执行一次综合研判并持久化。
+
+        同一交易日默认先盘前(pre_open)预判、收盘后(post_close)自动升级覆盖一次；
+        高优先级 session 可覆盖低优先级记录（不改 record_date 唯一约束），force 允许任意覆盖。
 
         ``as_of`` 支持按**指定时点**生成研判（如 ``2026-09-26 09:19``），口径如实区分：
         - 今日时点：使用当前可得数据即时生成，标记 ``precision=live|eod``，**不落库**
@@ -1408,12 +1475,20 @@ class MarketReviewService:
         else:
             target_date = record_date or today_cn()
 
+        # 复盘时点：显式指定优先；否则按当前时刻推断（盘中默认按盘前口径，不误升级）。
+        resolved_session = str(session or "").strip().lower()
+        if resolved_session not in _REVIEW_SESSION_RANK:
+            inferred, _ = _review_session_for(_cn_now())
+            resolved_session = inferred or REVIEW_SESSION_PRE_OPEN
+
         if not force and as_of_meta is None:
             existing = self._get_by_date(target_date)
             if existing is not None:
-                result = existing.to_dict()
-                result["cached"] = True
-                return result
+                # 仅当新时点严格更新（盘后覆盖盘前）时才继续，否则返回缓存。
+                if _session_rank(resolved_session) <= _session_rank(_session_of_record(existing)):
+                    result = existing.to_dict()
+                    result["cached"] = True
+                    return result
 
         collected_at = _cn_now().isoformat(timespec="seconds")
 
@@ -1482,6 +1557,10 @@ class MarketReviewService:
                 degraded_reason=degraded_reason,
             ),
             "collected_at": collected_at,
+            "review_session": resolved_session,
+            "review_session_label": (
+                "收盘后复盘" if resolved_session == REVIEW_SESSION_POST_CLOSE else "开盘前研判"
+            ),
         }
         if as_of_meta is not None:
             payload["as_of"] = as_of_meta
@@ -1660,6 +1739,11 @@ class MarketReviewService:
         }
 
     def should_run_now(self, now: Optional[datetime] = None) -> Tuple[bool, str]:
+        """交易日双时点判定：盘前 08:05-09:30 一次，盘后 15:05-16:30（或补跑）再升级覆盖一次。
+
+        同一交易日盘前记录可被盘后复盘升级覆盖（session 优先级 pre_open < post_close）；
+        同优先级已存在则跳过，保证 cron 高频探测下每个时点只跑一次。
+        """
         from src.core.trading_calendar import is_market_open
 
         now = now or _cn_now()
@@ -1671,20 +1755,24 @@ class MarketReviewService:
                 return False, "not_trading_day"
         except Exception as exc:  # noqa: BLE001 - 交易日历异常时 fail-open 继续
             logger.warning("[MarketReview] 交易日判断失败，按交易日处理: %s", exc)
-        start = _normalize_window(os.getenv("MARKET_REVIEW_START_TIME", ""), "08:05")
-        end = _normalize_window(os.getenv("MARKET_REVIEW_END_TIME", ""), "09:30")
-        # 先判「当天是否已复盘」：已复盘一律跳过（窗口内外都一样）
-        if self._get_by_date(today) is not None:
+
+        target_session, timing = _review_session_for(now)
+        if target_session is None:
+            # before_window：当日数据未就绪；intraday：半日数据不可靠，均不跑。
+            return False, timing
+
+        existing = self._get_by_date(today)
+        existing_rank = _session_rank(_session_of_record(existing)) if existing is not None else 0
+        target_rank = _session_rank(target_session)
+        if existing_rank >= target_rank:
             return False, "already_done"
-        if _is_in_window(now, start, end):
-            return True, "ready"
-        # 补跑（2026-10-09 新增）：交易日当天已过窗口结束、且当天还没有复盘记录时补一次。
-        # 场景：服务在 09:30 之后才启动/当天首次使用 —— 整天都不在 08:05-09:30 窗口内，
-        # 原逻辑只会永远返回 outside_window，导致当天大盘复盘整天缺失。
-        # 窗口「之前」（如 07:00）仍不补跑：那时当日数据尚未就绪，跑出来是空复盘。
-        if _market_review_catchup_enabled() and _is_after_window(now, end):
-            return True, "catchup"
-        return False, "outside_window"
+        reason = "ready_post_close" if target_session == REVIEW_SESSION_POST_CLOSE else "ready"
+        if timing == "catchup":
+            reason = "catchup_post_close"
+        # 已有盘前记录、当前要跑盘后 → 升级覆盖（session_upgrade），不是简单补缺失。
+        if existing is not None and target_rank > existing_rank:
+            reason = "session_upgrade" if timing != "catchup" else "catchup_post_close"
+        return True, reason
 
     def start_background_scheduler(self, interval_seconds: int = 60) -> threading.Thread:
         """启动背景守护线程：窗口内每分钟检查一次，同一交易日只执行一次。"""
@@ -1733,9 +1821,10 @@ if __name__ == "__main__":
     ``analysis_history``。两者不可互换。
 
     用法：
-      python -m src.services.market_review_service            # 按窗口判定后执行
-      python -m src.services.market_review_service --force    # 忽略窗口/已复盘，强制重算
-      python -m src.services.market_review_service --check    # 只打印判定结果，不执行
+      python -m src.services.market_review_service              # 按窗口判定后执行
+      python -m src.services.market_review_service --session post_close  # 指定盘后时点
+      python -m src.services.market_review_service --force      # 忽略窗口/已复盘，强制重算
+      python -m src.services.market_review_service --check      # 只打印判定结果，不执行
     """
     import sys
 
@@ -1749,9 +1838,26 @@ if __name__ == "__main__":
     argv = sys.argv[1:]
     service = MarketReviewService()
 
+    requested_session: Optional[str] = None
+    if "--session" in argv:
+        idx = argv.index("--session")
+        if idx + 1 < len(argv):
+            requested_session = argv[idx + 1].strip().lower()
+
     if "--check" in argv:
         should_run, reason = service.should_run_now()
-        print(json.dumps({"should_run": should_run, "reason": reason}, ensure_ascii=False))
+        target, timing = _review_session_for(_cn_now())
+        print(
+            json.dumps(
+                {
+                    "should_run": should_run,
+                    "reason": reason,
+                    "session": requested_session or target,
+                    "timing": timing,
+                },
+                ensure_ascii=False,
+            )
+        )
         raise SystemExit(0)
 
     if "--force" not in argv:
@@ -1770,7 +1876,7 @@ if __name__ == "__main__":
 
     started = time.time()
     try:
-        result = service.run_analysis(force="--force" in argv)
+        result = service.run_analysis(force="--force" in argv, session=requested_session)
     finally:
         release_market_review_lock(lock_token)
     print(
@@ -1778,6 +1884,8 @@ if __name__ == "__main__":
             {
                 "cached": bool(result.get("cached")),
                 "record_date": str(result.get("record_date") or ""),
+                "review_session": (result.get("report") or {}).get("review_session")
+                or result.get("review_session"),
                 "elapsed_seconds": round(time.time() - started, 1),
             },
             ensure_ascii=False,

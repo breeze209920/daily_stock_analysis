@@ -120,7 +120,8 @@ python scripts/check_pool_ledgers.py --refresh-snapshot   # 把当前线上文�
 
 | 任务 | 入口 | 说明 |
 | --- | --- | --- |
-| 大盘复盘（开盘前综合研判） | `python -m src.services.market_review_service` | 交易日 08:05-09:30 窗口；脚本内 `should_run_now()` 负责交易日判断、窗口判断与当日去重，`--check` 只打印判定 |
+| 大盘复盘（开盘前综合研判） | `python -m src.services.market_review_service --session pre_open` | 交易日 08:05-09:30 窗口；脚本内 `should_run_now()` 负责交易日判断、窗口判断与同时点去重，`--check` 打印判定/session/timing |
+| 大盘复盘（收盘后升级覆盖） | `python -m src.services.market_review_service --session post_close` | 交易日 15:05-16:30 窗口（或窗口后补跑）；用完整收盘数据升级覆盖同日盘前记录，同优先级幂等去重 |
 | jiayi 综合评分快照 | `refresh_composite_snapshot(force=True)` | 工作日 15:10 / 15:35 / 16:35 / 19:35（**无盘中重算**：收盘前不产出下一交易日预测） |
 | 全市场四价 | `python -m src.services.quant.next_day_four_price_all` | 工作日 23:30（`dsa-fourprice-build.timer`，80% 配额，约 05:00 收尾） |
 | 全市场台账留存 | `python -m src.services.kronos.next_day_ledger market` | 工作日 21:30（`dsa-ledger-market.timer`，5397 只逐只跑，40% 配额约 80 分钟） |

@@ -80,7 +80,7 @@ describe('KronosNextDayProjection 高波动提示', () => {
     render(<KronosNextDayProjection summary={baseSummary} />);
 
     const range = screen.getByTestId('kronos-fixed-range');
-    expect(within(range).getByTestId('kronos-fixed-immutable')).toHaveTextContent('固定预测生成后不变');
+    expect(within(range).getByTestId('kronos-fixed-immutable')).toHaveTextContent('固定值·不刷新');
   });
 
   it('固定预测涨跌幅只使用目标日预测开盘作为基准', () => {

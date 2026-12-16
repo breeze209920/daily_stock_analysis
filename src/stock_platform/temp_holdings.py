@@ -122,6 +122,12 @@ class UserDailyCandidate(UserDataBase):
     confirmed_at = Column(DateTime)
     #: 失效/忽略原因
     note = Column(String(128), default="")
+    #: 确认后联动写入的真实持仓 trade event id（撤销时精确删除；无联动则 None）
+    real_trade_id = Column(Integer)
+    #: 联动写入的真实持仓账户 id
+    real_account_id = Column(Integer)
+    #: 真实持仓联动状态: none / linked / failed
+    real_link_status = Column(String(16), default="none")
     created_at = Column(DateTime, default=utcnow_naive, nullable=False)
     updated_at = Column(
         DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False, index=True
@@ -180,6 +186,10 @@ def _ensure_decision_columns(engine) -> None:
             "range_high": "FLOAT",
             "low_to_close_adj_pct": "FLOAT",
             "engine_tier": "VARCHAR(24)",
+            # 真实持仓联动字段（确认后写入 portfolio，撤销时精确删除）
+            "real_trade_id": "INTEGER",
+            "real_account_id": "INTEGER",
+            "real_link_status": "VARCHAR(16)",
         }
         missing = [(name, ddl) for name, ddl in wanted.items() if name not in existing]
         if not missing:
@@ -237,6 +247,10 @@ def _serialize(row: UserDailyCandidate) -> Dict[str, Any]:
         "quantity": row.quantity,
         "confirmedAt": row.confirmed_at.isoformat(timespec="seconds") if row.confirmed_at else None,
         "note": row.note or "",
+        # 真实持仓联动：linked=已登记真实持仓 / failed=联动失败仅标记 / none=无
+        "realTradeId": row.real_trade_id,
+        "realAccountId": row.real_account_id,
+        "realLinkStatus": row.real_link_status or "none",
     }
 
 
@@ -267,8 +281,75 @@ class PlatformUserTempHoldingsService:
 
     domain = "temp_holdings"
 
-    def __init__(self, database: Optional[PlatformUserDatabaseManager] = None):
+    def __init__(
+        self,
+        database: Optional[PlatformUserDatabaseManager] = None,
+        portfolio_service: Optional[Any] = None,
+    ):
         self.db = database or PlatformUserDatabaseManager.get_instance()
+        # 真实持仓记账器：默认延迟创建 PortfolioService（主库），测试可注入假实现。
+        # 不用在 import 期实例化，避免与主库初始化的循环依赖。
+        self._portfolio_service = portfolio_service
+
+    def _get_portfolio_service(self):
+        if self._portfolio_service is None:
+            from src.services.portfolio_service import PortfolioService
+
+            self._portfolio_service = PortfolioService()
+        return self._portfolio_service
+
+    # ── 真实持仓联动（跨库：per-user 候选库 ↔ 主库 portfolio）────────────────
+    def _link_real_holding(
+        self, code: str, name: str, trade_date: str, amount: float, quantity: float
+    ) -> Tuple[Optional[int], Optional[int], str]:
+        """确认后按计划均价写入真实持仓，返回 (trade_id, account_id, status)。
+
+        均价 = amount / quantity。账户取第一个 active 的 portfolio 账户。
+        任何异常都降级为 failed（仅标记候选、不阻断确认），由 note 记录原因。
+        """
+        if quantity <= 0 or amount <= 0:
+            return None, None, "failed"
+        try:
+            svc = self._get_portfolio_service()
+            accounts = svc.list_accounts(include_inactive=False) or []
+            if not accounts:
+                return None, None, "failed"
+            account_id = int(accounts[0]["id"])
+            price = float(amount) / float(quantity)
+            if price <= 0:
+                return None, None, "failed"
+            from datetime import date as _date
+
+            try:
+                trade_day = _date.fromisoformat(trade_date)
+            except (ValueError, TypeError):
+                trade_day = _date.today()
+            result = svc.record_trade(
+                account_id=account_id,
+                symbol=code,
+                trade_date=trade_day,
+                side="buy",
+                quantity=float(quantity),
+                price=price,
+                market="cn",
+                note=f"强度前5选股确认 · {name or code}（临时持仓联动）",
+            )
+            trade_id = int(result.get("id")) if result and result.get("id") else None
+            return trade_id, account_id, ("linked" if trade_id else "failed")
+        except Exception as exc:  # noqa: BLE001 - 真实持仓登记失败不阻断候选确认
+            logger.warning("[temp-holdings] 真实持仓联动失败(code=%s): %s", code, exc)
+            return None, None, "failed"
+
+    def _unlink_real_holding(self, trade_id: Optional[int]) -> bool:
+        """撤销确认时删除对应那笔真实持仓；无 trade_id 或删除失败返回 False。"""
+        if not trade_id:
+            return False
+        try:
+            svc = self._get_portfolio_service()
+            return bool(svc.delete_trade_event(int(trade_id)))
+        except Exception as exc:  # noqa: BLE001 - 删除失败不阻断候选撤销
+            logger.warning("[temp-holdings] 真实持仓撤销失败(trade_id=%s): %s", trade_id, exc)
+            return False
 
     # ── 同步 ────────────────────────────────────────────────────────────────
     def _publish(self, user_id: int) -> None:
@@ -433,7 +514,14 @@ class PlatformUserTempHoldingsService:
     def confirm(
         self, user_id: int, code: str, amount: float, quantity: float
     ) -> Optional[Dict[str, Any]]:
-        """确认一只当日候选（仅标记，不下单）。金额/数量必须为正。"""
+        """确认一只当日候选，并按计划均价联动写入真实持仓。
+
+        金额/股数必须为正。跨库（候选 per-user 库 ↔ 主库 portfolio）无法同事务，
+        采用补偿式顺序：先校验 pending 并取回标的名 → 写真实持仓拿 trade_id →
+        进 immediate 事务标记 confirmed 并落关联字段；若期间状态被并发改变，
+        回删刚写的真实持仓，避免重复登记。真实持仓写入失败时降级为「仅标记」，
+        real_link_status=failed，不阻断用户确认。
+        """
         uid = int(user_id)
         today = _effective_trade_date()
         norm_code = str(code or "").strip().upper()
@@ -441,6 +529,26 @@ class PlatformUserTempHoldingsService:
         quantity = float(quantity)
         if amount <= 0 or quantity <= 0:
             raise ValueError("金额与数量必须大于 0")
+
+        # 1) 预校验：是否仍为待确认（不在写事务内，避免跨库长锁）
+        with self.db.session(uid) as probe:
+            pre = probe.scalar(
+                select(UserDailyCandidate).where(
+                    UserDailyCandidate.trade_date == today,
+                    UserDailyCandidate.code == norm_code,
+                )
+            )
+            if pre is None or pre.status != STATUS_PENDING:
+                return None
+            pre_name = pre.name or norm_code
+
+        # 2) 跨库写真实持仓（失败降级，不阻断）
+        trade_id, account_id, link_status = self._link_real_holding(
+            norm_code, pre_name, today, amount, quantity
+        )
+
+        # 3) immediate 事务标记候选；二次检查防并发重复登记
+        orphan_trade_id: Optional[int] = None
         with self.db.transaction(uid, immediate=True) as session:
             row = session.scalar(
                 select(UserDailyCandidate).where(
@@ -449,21 +557,39 @@ class PlatformUserTempHoldingsService:
                 )
             )
             if row is None or row.status != STATUS_PENDING:
-                return None
-            row.status = STATUS_CONFIRMED
-            row.amount = amount
-            row.quantity = quantity
-            row.confirmed_at = datetime.now()
-            row.note = "仅标记确认，未下单"
-            payload = _serialize(row)
+                orphan_trade_id = trade_id  # 已被并发处理，回删刚写的真实持仓
+            else:
+                row.status = STATUS_CONFIRMED
+                row.amount = amount
+                row.quantity = quantity
+                row.confirmed_at = datetime.now()
+                row.real_trade_id = trade_id
+                row.real_account_id = account_id
+                row.real_link_status = link_status
+                if link_status == "linked":
+                    row.note = "已确认，并登记真实持仓"
+                elif link_status == "failed":
+                    row.note = "已确认；真实持仓登记失败，仅标记"
+                else:
+                    row.note = "已确认（未联动真实持仓）"
+                payload = _serialize(row)
+
+        if orphan_trade_id:
+            self._unlink_real_holding(orphan_trade_id)
+            return None
         self._publish(uid)
         return payload
 
     def undo_confirm(self, user_id: int, code: str) -> Optional[Dict[str, Any]]:
-        """撤销确认，恢复为待确认（清空金额/数量）。"""
+        """撤销确认：恢复 pending，并同步删除对应那笔真实持仓。
+
+        先删真实持仓再清候选关联，避免「候选已恢复但真实持仓残留」。
+        删除失败时仍恢复候选，但以 note 标注需人工处理，不留静默坏账。
+        """
         uid = int(user_id)
         today = _effective_trade_date()
         norm_code = str(code or "").strip().upper()
+
         with self.db.transaction(uid, immediate=True) as session:
             row = session.scalar(
                 select(UserDailyCandidate).where(
@@ -473,11 +599,20 @@ class PlatformUserTempHoldingsService:
             )
             if row is None or row.status != STATUS_CONFIRMED:
                 return None
+            linked_trade_id = row.real_trade_id
+            # 先删真实持仓（跨库），拿到结果后再定候选 note
+            unlinked = self._unlink_real_holding(linked_trade_id) if linked_trade_id else True
             row.status = STATUS_PENDING
             row.amount = None
             row.quantity = None
             row.confirmed_at = None
-            row.note = ""
+            row.real_trade_id = None
+            row.real_account_id = None
+            row.real_link_status = "none"
+            if linked_trade_id and not unlinked:
+                row.note = f"已撤销；真实持仓 #{linked_trade_id} 删除失败，请手动核对"
+            else:
+                row.note = ""
             payload = _serialize(row)
         self._publish(uid)
         return payload
@@ -503,6 +638,18 @@ class PlatformUserTempHoldingsService:
         return payload
 
     # ── 查询 ────────────────────────────────────────────────────────────────
+    def get_by_code(self, user_id: int, code: str) -> Optional[Dict[str, Any]]:
+        """按代码取该用户最近一条候选（任意状态），供个股中控详情页直接用 code 定位。"""
+        norm_code = str(code or "").strip().upper()
+        with self.db.session(int(user_id)) as session:
+            row = session.scalar(
+                select(UserDailyCandidate)
+                .where(UserDailyCandidate.code == norm_code)
+                .order_by(UserDailyCandidate.trade_date.desc(), UserDailyCandidate.id.desc())
+                .limit(1)
+            )
+            return _serialize(row) if row else None
+
     def confirmed_holdings(self, user_id: int, *, limit: int = 100) -> List[Dict[str, Any]]:
         """所有已确认（跨日保留）的候选，按确认时间倒序。"""
         with self.db.session(int(user_id)) as session:
