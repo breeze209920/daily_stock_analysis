@@ -2,6 +2,7 @@ import axios, { type AxiosRequestConfig } from 'axios';
 import { API_BASE_URL } from '../utils/constants';
 import { getDeviceMachineCode } from '../utils/deviceIdentity';
 import { attachParsedApiError } from './error';
+import { installEnvelopeUnwrapInterceptor, envelopeInterceptorEnabled } from './envelopeInterceptor';
 import { useGlobalAlertStore } from '../stores/globalAlertStore';
 import { uiText } from '../i18n/translate';
 import { createStaticAdapter } from './staticAdapter';
@@ -323,5 +324,12 @@ apiClient.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+// 全量响应包迁移（opt-in）：后端开启统一包络后，前端需安装解包拦截器把
+// {success,message,data} 透明还原为裸数据，使裸消费点零改动对齐。
+// 默认不安装（VITE_RESPONSE_ENVELOPE 未设置），行为与现状完全一致。
+if (envelopeInterceptorEnabled(import.meta.env as unknown as Record<string, string | undefined>)) {
+  installEnvelopeUnwrapInterceptor(apiClient);
+}
 
 export default apiClient;

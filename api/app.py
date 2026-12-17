@@ -289,6 +289,7 @@ def _warn_if_open_cors_without_auth() -> None:
 from api.middlewares.auth import add_auth_middleware
 from api.middlewares.error_handler import add_error_handlers
 from api.middlewares.request_context import add_request_context_middleware
+from api.middlewares.response_envelope import add_response_envelope_middleware
 from api.middlewares.user_data_scope import add_platform_user_data_scope_middleware
 from api.v1 import api_v1_router
 from api.v1.schemas.common import HealthResponse
@@ -1243,6 +1244,11 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             await self.gzip(scope, receive, send)
 
     app.add_middleware(SSECompatibleGZipMiddleware, minimum_size=500)
+
+    # 统一响应包络（opt-in）：默认关闭，零行为变化。开启时对 /api/v1/ 的 2xx
+    # JSON 响应统一包 {success,message,data}；需在 GZip 之后注册使其位于压缩
+    # 外层之前，拿到未压缩 body。前端配套双模解包拦截器可透明还原。
+    add_response_envelope_middleware(app)
 
     add_auth_middleware(app)
     add_platform_user_data_scope_middleware(app)
