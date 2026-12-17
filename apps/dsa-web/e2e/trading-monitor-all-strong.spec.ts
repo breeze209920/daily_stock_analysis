@@ -64,7 +64,11 @@ test.describe('交易监控 全量强信号开关', () => {
 
     // 默认关注池
     await expect(page.getByTestId('tm-scope-focus')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('关注池已聚焦')).toBeVisible({ timeout: 20_000 });
+    // 非交易时段 focused 快照为空，面板显示「非交易时段」；交易时段显示「关注池已聚焦」。
+    // 两者都表示处于关注池模式（全量模式不会出现这两种提示）。
+    await expect(
+      page.getByText('关注池已聚焦').or(page.getByText('非交易时段').first()),
+    ).toBeVisible({ timeout: 20_000 });
 
     // 切全量：等待强信号接口返回并渲染（全市场扫描约 2-3s）
     const strongResp = page.waitForResponse(
@@ -98,7 +102,11 @@ test.describe('交易监控 全量强信号开关', () => {
 
     // 切回关注池
     await page.getByTestId('tm-scope-focus').click();
-    await expect(page.getByText('关注池已聚焦')).toBeVisible({ timeout: 20_000 });
+    // 非交易时段 focused 快照为空，面板显示「非交易时段」；交易时段显示「关注池已聚焦」。
+    // 两者都表示处于关注池模式（全量模式不会出现这两种提示）。
+    await expect(
+      page.getByText('关注池已聚焦').or(page.getByText('非交易时段').first()),
+    ).toBeVisible({ timeout: 20_000 });
 
     // console / hydration 错误过滤设计内噪音
     const realErrors = errors.filter(
