@@ -35,15 +35,13 @@ _LAZY_EXPORTS = {
 
 
 def __getattr__(name: str):
-    module_path = _LAZY_EXPORTS.get(name)
-    if module_path is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    import importlib
+    # 惰性导入仓库内工具，避免包初始化阶段产生副作用（见 lazy_module_proxy 说明）。
+    from src.utils.lazy_module_proxy import resolve_lazy_export
 
-    value = getattr(importlib.import_module(module_path), name)
-    globals()[name] = value
-    return value
+    return resolve_lazy_export(_LAZY_EXPORTS, globals(), __name__, name)
 
 
 def __dir__():
-    return sorted(set(globals()) | set(_LAZY_EXPORTS))
+    from src.utils.lazy_module_proxy import lazy_dir
+
+    return lazy_dir(_LAZY_EXPORTS, globals())
