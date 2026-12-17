@@ -101,3 +101,35 @@
   1. **VACUUM 独占锁**：会阻塞业务读写（后端 8011 正在运行），需停机窗口；D 盘仅 1.8G 可用，VACUUM 临时空间需指向 F 盘或先腾挪。
   2. **写生产库不可逆**：虽有在线备份可回滚，仍需明确执行授权与时机。
 - 红线遵守：全过程未改 stock_daily 业务行、未改生产权重、未 import save_weights、未加 API 路由；所有写操作需 `--apply`，默认 dry-run；写前必备份。
+
+---
+
+## 十、生产执行结果（2026-12-17 22:07–22:34，用户确认 A：停机窗口执行）
+
+### 10.1 执行窗口与停机确认
+- 用户确认 **A**（指定停机窗口执行生产瘦身）。执行前只读预检全通过：`integrity_check=ok`、WAL 模式、核心表行数齐全、待裁剪 12538 行（analysis 7109 + pool 5429，与隔离演练一致）；D 盘仅 3.2G、F 盘 415G。
+- 停机对象确认为本项目 `server.py`：本会话 8011（父子 49260→52724）+ 另一 WorkBuddy 会话（`2026-12-15-21-46-28`）以 `API_PORT=8000` 启动的同一份后端（父子 33136→41916，写同一生产库）。两者均停止、8000/8011 端口释放后才开始写库。
+- WAL checkpoint(TRUNCATE) 干净（4.8M 合并入主库、WAL 归零）后，用 SQLite online backup API 生成回滚点 `F:/dsa-db-backup/stock_analysis_prod_pre_20261217-220748-614.db`（3201.8MB）。脚本 `slim --apply` 首次写入前又自动生成 `stock_analysis_preslim_20261217-220937-164.db`。
+
+### 10.2 执行步骤与结果
+1. **全量 slim --apply**：16 周全部达标（analysis 56.9~59.3%、pool 44.7~48.4%），12538 行全部写回、`errors=[]`。周文件仅轻量审计清单，未占爆磁盘。
+2. **残留补跑**：核验发现 3 行在停机前最后写入中产生（analysis 10371/10372、pool id=3），未纳入首轮扫描。补跑 slim 处理 analysis 2 行；pool id=3 因 state 断点主键复用边界被跳过，按同一裁剪契约（`slim_pool_payload` + `verify_no_core_loss`）单独裁剪（82703→42590 字节）。
+3. **执行中发现后端被另一会话拉起**：8000 后端在 22:08 被重新拉起并持续写库，导致行数回升、残留复现（analysis +1、pool +1）。二次停机后按原契约清理（analysis 10376、pool id=1，共 2 行），确认零残留。
+4. **VACUUM 物理回收**：WAL 模式下 VACUUM 结果先写入 WAL（2.43G），checkpoint 后主库物理收缩。`freelist_count` 211204→2（最终 32 页），`page_count` 819648→589105。临时目录尝试指 F 盘未生效（SQLite 3.53 已限制 `temp_store_directory`），但 C 盘 TEMP 有 69G 空间，VACUUM 落 C 盘、D 盘零占用，安全完成。
+5. **服务恢复**：两后端均恢复监听（8000 PID 40456、8011 PID 44700），已验证可用。
+
+### 10.3 最终核验（停机态、零写入下测得）
+| 项目 | 结果 |
+|---|---|
+| `integrity_check` | ok |
+| 残留 `historical_data`（未标记 slim） | analysis_history **0** / pool_analysis **0** |
+| 核心字段校验 | 抽样 100+100 行零丢失；契约 `verify_no_core_loss` 全通过 |
+| `stock_daily` 行数 | 5891435（核心日线，未改业务行） |
+| `analysis_history` / `pool_analysis` | 7220 / 5429（行数不变，仅裁大字段） |
+| `decision_signals` / `outcomes` | 10075 / 10069 |
+| **物理体积** | **3201.8MB → 2301.2MB，节省 900.6MB（28.1%）** |
+
+### 10.4 说明与红线
+- 最终行数比只读预检略增（stock_daily +16、analysis +4 等）系后端停机前最后写入的正常业务数据，已随收尾一并裁剪，非数据丢失。
+- 全程未改 `stock_daily` 业务行、未改生产权重、未 import `save_weights`、未加 API 路由；所有写操作走 `--apply` 或同一裁剪契约，写前均有在线备份可回滚。
+- 回滚方式：`python scripts/weekly_db_slim.py rollback --backup <上述任一份 preslim 备份>`（在线 backup API，先保全当前库再覆盖）。备份目录 `F:/dsa-db-backup/` 保留多份回滚点。
