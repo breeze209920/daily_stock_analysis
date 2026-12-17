@@ -418,9 +418,11 @@ describe('资金管理（模拟盘）集成 · 持仓与自动/人工对齐', ()
 
     renderHarness();
 
-    // 首次加载只做「已见」登记，不写日志
+    // 首次加载只做「已见」登记，不写日志。
+    // 页眉预警浮窗的常驻开关在无日志时也会渲染 ticker 容器，故按「日志条目」判据，
+    // 而非容器存在性——这样漂移前（无日志即不渲染）与漂移后（开关常驻）均成立。
     expect(await screen.findByText('宏昌科技')).toBeInTheDocument();
-    expect(screen.queryByTestId('header-alert-ticker')).not.toBeInTheDocument();
+    expect(screen.queryByText(/自动卖出成交 100 股 @ 51\.63/)).not.toBeInTheDocument();
 
     // 二次拉取出现一笔新的人工成交 → 触发写入
     listOrdersMock.mockResolvedValue([

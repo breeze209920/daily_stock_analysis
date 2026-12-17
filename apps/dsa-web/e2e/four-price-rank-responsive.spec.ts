@@ -151,6 +151,18 @@ async function mockApi(page: Page) {
     if (path === '/api/v1/auth/status') {
       return route.fulfill({ json: { authEnabled: false, loggedIn: false, passwordSet: false } });
     }
+    // 基础配置状态：显式标记完成，避免首页弹出「基础配置未完成」阻断/遮挡面板。
+    // 字段名用后端 snake_case（前端 toCamelCase 后为 isComplete）。
+    if (path === '/api/v1/system/config/setup/status') {
+      return route.fulfill({
+        json: {
+          is_complete: true,
+          ready_for_smoke: true,
+          required_missing_keys: [],
+          checks: [],
+        },
+      });
+    }
     if (path === '/api/v1/platform/auth/status') {
       return route.fulfill({
         json: {
@@ -266,7 +278,9 @@ test.describe('四价强弱榜 · 最近3期摘要响应式', () => {
     await mockApi(page);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/');
-    await expect(page.getByTestId('four-price-rank-panel')).toBeVisible({ timeout: 30_000 });
+    // dev server 冷启动首次编译 FourPriceRankPanel 的重依赖 chunk 实测约 38s，
+    // 30s 会假失败；放宽到 60s（test 级超时已设 120s），稳定后仍走正常可见性断言。
+    await expect(page.getByTestId('four-price-rank-panel')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('four-price-rank-gainers')).toBeVisible();
 
     // 先采集所有档位：断言放到采集之后，便于用同断点基准做对比

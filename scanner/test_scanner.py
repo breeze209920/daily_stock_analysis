@@ -10,8 +10,8 @@ import math
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
-from pathlib import Path
 
 import engine
 import service
@@ -145,7 +145,9 @@ class EngineTest(unittest.TestCase):
         loose = dict(engine.CONFIG, scoreStrong=60)
         a = engine.scan_market(self.u300, strict)
         b = engine.scan_market(self.u300, loose)
-        n_strong = lambda r: sum(1 for x in r["signals"] if x["sc"]["grade"] == "strong")
+        def n_strong(result):
+            return sum(1 for x in result["signals"] if x["sc"]["grade"] == "strong")
+
         self.assertLessEqual(n_strong(a), n_strong(b))
 
     def test_r2_matches_js_math_round(self):
@@ -305,8 +307,9 @@ class ServiceTest(unittest.TestCase):
         self.assertIn("best", d)
 
     def test_404(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._get("/api/v1/nope")
+        self.assertEqual(ctx.exception.code, 404)
 
     def test_invalid_limit_does_not_crash(self):
         """非法 limit 必须回退默认值而非抛 ValueError 掐断连接（曾致 HTTP 000）。"""

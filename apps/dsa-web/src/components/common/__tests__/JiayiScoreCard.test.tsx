@@ -113,7 +113,7 @@ describe('JiayiScoreCard', () => {
     expect(screen.queryByText('预测面')).not.toBeInTheDocument();
     // 收敛为紧凑状态条；四价仍照常渲染
     expect(screen.getByText('未评分')).toBeInTheDocument();
-    expect(screen.getByText('未入选评分池，仅保留全量四价参考')).toBeInTheDocument();
+    expect(screen.getByText('未评分·仅留全量四价')).toBeInTheDocument();
     expect(screen.getByText('6.90')).toBeInTheDocument();
     expect(screen.queryByText('/ 100 综合分')).not.toBeInTheDocument();
   });

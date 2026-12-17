@@ -13,8 +13,7 @@
 from __future__ import annotations
 
 import math
-import random
-from typing import Any, Callable, Iterable
+from typing import Callable, Iterable
 
 # ---------------------------------------------------------------- 参数
 CONFIG: dict[str, float] = {
@@ -214,10 +213,10 @@ def predict_ohlc(cd: list[dict], cfg: dict = CONFIG) -> dict:
     hi_k = clamp(0.55 + vr * 0.28, 0.55, 1.15) * cfg["kHigh"]
     lo_k = clamp(1.15 - vr * 0.22, 0.7, 1.15) * cfg["kLow"]
     h = max(fo, fc) + a14 * hi_k
-    l = min(fo, fc) - a14 * lo_k
-    width = (h - l) / c
+    low = min(fo, fc) - a14 * lo_k
+    width = (h - low) / c
     conf = clamp(100 - width * 430 - (12 if rsi(closes) > 78 else 0), 45, 96)
-    return {"o": r2(fo), "h": r2(h), "l": r2(l), "c": r2(fc),
+    return {"o": r2(fo), "h": r2(h), "l": r2(low), "c": r2(fc),
             "atr": a14, "vr": vr, "rsi": rsi(closes), "conf": conf,
             "expRet": exp_ret}
 
@@ -358,9 +357,9 @@ def predict_ohlc_at(cd: list[dict], i: int, ctx: dict, cfg: dict = CONFIG) -> di
     hi_k = clamp(0.55 + vr * 0.28, 0.55, 1.15) * cfg["kHigh"]
     lo_k = clamp(1.15 - vr * 0.22, 0.7, 1.15) * cfg["kLow"]
     h = max(fo, fc) + a14 * hi_k
-    l = min(fo, fc) - a14 * lo_k
-    conf = clamp(100 - ((h - l) / c) * 430 - (12 if rsi_v > 78 else 0), 45, 96)
-    return {"o": r2(fo), "h": r2(h), "l": r2(l), "c": r2(fc),
+    low = min(fo, fc) - a14 * lo_k
+    conf = clamp(100 - ((h - low) / c) * 430 - (12 if rsi_v > 78 else 0), 45, 96)
+    return {"o": r2(fo), "h": r2(h), "l": r2(low), "c": r2(fc),
             "atr": a14, "vr": vr, "rsi": rsi_v, "conf": conf, "expRet": exp_ret}
 
 

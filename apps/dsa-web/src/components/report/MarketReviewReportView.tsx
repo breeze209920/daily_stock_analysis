@@ -630,17 +630,20 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
             {meta?.stockCode || meta?.createdAt || marketReviewPayload?.reviewSession ? (
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-text">
                 {marketReviewPayload?.reviewSession ? (
-                  <span
-                    data-testid="market-review-session-badge"
-                    className={`inline-flex items-center rounded px-1.5 py-0.5 font-semibold ${
-                      marketReviewPayload.reviewSession === 'post_close'
-                        ? 'bg-success/10 text-success'
-                        : 'bg-secondary/10 text-secondary-text'
-                    }`}
-                    title={reviewCollectedAt ? `采集时间: ${formatLocalDateTime(reviewCollectedAt)}` : undefined}
+                  <Tooltip
+                    content={reviewCollectedAt ? `采集时间: ${formatLocalDateTime(reviewCollectedAt)}` : ''}
                   >
-                    {reviewSessionLabel}
-                  </span>
+                    <span
+                      data-testid="market-review-session-badge"
+                      className={`inline-flex items-center rounded px-1.5 py-0.5 font-semibold ${
+                        marketReviewPayload.reviewSession === 'post_close'
+                          ? 'bg-success/10 text-success'
+                          : 'bg-secondary/10 text-secondary-text'
+                      }`}
+                    >
+                      {reviewSessionLabel}
+                    </span>
+                  </Tooltip>
                 ) : null}
                 {meta?.stockCode ? <span className="font-mono">{meta.stockCode}</span> : null}
                 {meta?.createdAt ? <span>{formatLocalDateTime(meta.createdAt)}</span> : null}

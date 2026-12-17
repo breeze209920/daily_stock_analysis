@@ -38,7 +38,6 @@ vi.mock('../../../hooks/useLowEntrySignal', () => ({
   useLowEntrySignal: () => ({ signal: null, flashing: false, firstHitAt: null, acknowledge: vi.fn() }),
 }));
 
-const apiModule = vi.hoisted(() => ({ api: null as unknown }));
 vi.mock('../../../api/tempHoldings', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../../../api/tempHoldings')>();
   return {

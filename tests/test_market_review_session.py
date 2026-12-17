@@ -9,19 +9,13 @@
 """
 
 import json
-import os
-import sys
 from datetime import datetime
 from unittest.mock import MagicMock
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-
-import pytest
-
 from src.services.market_review_service import (
-    MarketReviewService,
     REVIEW_SESSION_POST_CLOSE,
     REVIEW_SESSION_PRE_OPEN,
+    MarketReviewService,
     _review_session_for,
     _review_session_windows,
     _session_of_record,

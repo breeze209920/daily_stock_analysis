@@ -26,7 +26,7 @@ describe('KronosSecondDayProjection', () => {
     expect(panel).toHaveTextContent('锚定 2026-10-21 收盘');
     expect(panel).toHaveTextContent('非目标日当天预测');
     expect(panel).toHaveTextContent('不是在 2026-10-23 当天生成的当时预测');
-    expect(panel).toHaveTextContent('涨跌幅基准：本日预测开盘');
+    expect(panel).toHaveTextContent('基准=本日预测开盘(0%)');
     expect(panel).toHaveTextContent('0.00%');
     expect(panel).toHaveTextContent('-1.43%');
     expect(panel).toHaveTextContent('+8.99%');
