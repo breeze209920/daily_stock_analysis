@@ -77,6 +77,8 @@ from api.v1.endpoints import (
     trading_monitor,
     trend_eval,
     ui_text,
+    unified_monitor,
+    unified_watchlist,
     usage,
     value_assessment,
     watchlist,
@@ -406,6 +408,19 @@ router.include_router(
     watchlist.router,
     prefix="/watchlist",
     tags=["Watchlist"],
+)
+
+# 统一门面：旧 watchlist/monitor 路由保留，新入口按 scope/domain 收敛。
+router.include_router(
+    unified_watchlist.router,
+    prefix="/watchlists",
+    tags=["Unified Watchlist"],
+)
+
+router.include_router(
+    unified_monitor.router,
+    prefix="/monitor",
+    tags=["Unified Monitor"],
 )
 
 router.include_router(

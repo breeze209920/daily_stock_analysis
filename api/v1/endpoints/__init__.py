@@ -58,6 +58,8 @@ __all__ = [
     "system_version",
     "tracked_prediction",
     "trend_eval",
+    "unified_monitor",
+    "unified_watchlist",
     "ui_text",
     "usage",
     "value_assessment",
