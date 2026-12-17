@@ -796,7 +796,14 @@ async def save_quant_config(payload: Dict[str, Any]):
 _CUSTOM_SCREEN_LOCK = threading.Lock()
 
 
-@router.post("/custom_screen")
+@router.post("/custom-screen", summary="触发自定义筛选（kebab 标准路径）")
+@router.post(
+    "/custom_screen",
+    deprecated=True,
+    include_in_schema=True,
+    operation_id="trigger_custom_screen_legacy",
+    summary="触发自定义筛选（旧路径，已弃用）",
+)
 async def trigger_custom_screen(req: CustomScreenRequest = None):
     import os
     import subprocess
@@ -821,7 +828,14 @@ async def trigger_custom_screen(req: CustomScreenRequest = None):
     threading.Thread(target=_run_screen, daemon=True, name="custom-screen").start()
     return {"status": "started", "message": "筛选已在后台执行，稍后通过 GET /custom_screen 获取结果"}
 
-@router.get("/custom_screen")
+@router.get("/custom-screen", summary="获取自定义筛选结果（kebab 标准路径）")
+@router.get(
+    "/custom_screen",
+    deprecated=True,
+    include_in_schema=True,
+    operation_id="get_custom_screen_legacy",
+    summary="获取自定义筛选结果（旧路径，已弃用）",
+)
 
 async def get_custom_screen():
     import json

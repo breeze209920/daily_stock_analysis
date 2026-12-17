@@ -1321,14 +1321,16 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         response_model=HealthResponse,
         tags=["Health"],
         summary="健康检查",
-        description="用于负载均衡器或监控系统检查服务状态"
+        description="用于负载均衡器或监控系统检查服务状态（主探针）"
     )
     @app.get(
         "/api/health",
         response_model=HealthResponse,
         tags=["Health"],
-        summary="健康检查",
-        description="用于负载均衡器或监控系统检查服务状态"
+        summary="健康检查（兼容入口，已弃用）",
+        description="兼容旧客户端；请使用 /health 或 /api/v1/health",
+        deprecated=True,
+        include_in_schema=True,
     )
     async def health_check() -> HealthResponse:
         """健康检查接口"""

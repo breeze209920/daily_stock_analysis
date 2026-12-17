@@ -21,7 +21,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.get("/health", response_model=HealthResponse)
+@router.get(
+    "/health",
+    response_model=HealthResponse,
+    tags=["Health"],
+    summary="健康检查（API v1 标准入口）",
+    description="进程存活探针，与 /health 等价；仅为 API v1 命名空间下的标准入口。",
+)
 async def health_check() -> HealthResponse:
     """
     健康检查接口

@@ -34,7 +34,14 @@ def mark_read(notification_id: int):
     except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
         raise _internal_error("Mark read failed", exc)
 
-@router.post("/notifications/read_all", summary="Mark all web notifications as read")
+@router.post("/notifications/read-all", summary="Mark all web notifications as read")
+@router.post(
+    "/notifications/read_all",
+    deprecated=True,
+    include_in_schema=True,
+    operation_id="mark_all_read_legacy",
+    summary="Mark all web notifications as read (deprecated path)",
+)
 def mark_all_read():
     db = DatabaseManager.get_instance()
     try:
