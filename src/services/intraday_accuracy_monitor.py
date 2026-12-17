@@ -22,6 +22,8 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from src.utils.numbers import finite_float as _num
+
 PRICE_KEYS = ("open", "high", "low", "close", "last")
 
 
@@ -52,16 +54,6 @@ class ValidationStandards:
 
 
 STANDARDS = ValidationStandards()
-
-
-def _num(value: Any) -> Optional[float]:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        out = float(value)
-    except (TypeError, ValueError):
-        return None
-    return out if math.isfinite(out) else None
 
 
 def _pos(value: Any) -> Optional[float]:

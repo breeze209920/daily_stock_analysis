@@ -21,7 +21,6 @@
 
 from __future__ import annotations
 
-import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from src.services.intraday_realtime_factors import (
     build_technical_context,
     compute_intraday_factors,
 )
+from src.utils.numbers import finite_float as _num
 
 MLScoreFn = Callable[[Mapping[str, Any], Mapping[str, Any]], Optional[float]]
 
@@ -86,16 +86,6 @@ def engine_for(code: str) -> IntradayFactorEngine:
 def reset_engines() -> None:
     with _engine_lock:
         _engines.clear()
-
-
-def _num(value: Any) -> Optional[float]:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        out = float(value)
-    except (TypeError, ValueError):
-        return None
-    return out if math.isfinite(out) else None
 
 
 def _pos(value: Any) -> Optional[float]:

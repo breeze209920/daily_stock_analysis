@@ -29,12 +29,12 @@
 
 from __future__ import annotations
 
-import math
 import time
 from collections import deque
 from typing import Any, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from src.services.ohlc_factors import compute_technical_factors
+from src.utils.numbers import finite_float as _num
 
 SCHEMA_VERSION = 2
 
@@ -48,16 +48,6 @@ MIN_TICKS_FOR_MICRO = 3
 EXTENT_SCALE_BOUNDS = (0.70, 1.60)
 CLOSE_DRIFT_BOUNDS = (-0.80, 0.80)      # 单位：%
 CONFIDENCE_DELTA_BOUNDS = (-0.25, 0.20)
-
-
-def _num(value: Any) -> Optional[float]:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        out = float(value)
-    except (TypeError, ValueError):
-        return None
-    return out if math.isfinite(out) else None
 
 
 def _pos(value: Any) -> Optional[float]:

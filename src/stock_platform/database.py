@@ -1,22 +1,18 @@
-"""Database manager for the multi-user identity and per-user data isolation schema."""
+"""Database manager for the multi-user identity and per-user data isolation schema.
+
+引擎/PRAGMA/单例/事务等同构逻辑已收敛到 :class:`SqliteDatabaseBase`；
+本模块只保留平台库特有的 URL 解析与 metadata 配置。
+"""
 
 from __future__ import annotations
 
-import logging
 import os
-import threading
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
 
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import MetaData
 
+from src.db.sqlite_database_base import SqliteDatabaseBase
 from src.stock_platform.models import StockPlatformBase
-from src.utils.sqlite_retry import begin_immediate_with_retry
-
-logger = logging.getLogger(__name__)
 
 
 def _database_url() -> str:
@@ -35,107 +31,19 @@ def _database_url() -> str:
     return f"sqlite:///{database_path.resolve()}"
 
 
-class StockPlatformDatabase:
+class StockPlatformDatabase(SqliteDatabaseBase):
     """Own the platform engine without mixing its state into analysis tables."""
 
-    _instance: Optional["StockPlatformDatabase"] = None
-    _instance_lock = threading.Lock()
+    _database_url = staticmethod(_database_url)
+    _busy_timeout_env = "STOCK_PLATFORM_SQLITE_BUSY_TIMEOUT_MS"
+    _metadata: MetaData = StockPlatformBase.metadata
+    _transaction_label = "stock_platform"
+    _already_init_message = (
+        "StockPlatformDatabase is already initialized with a different URL. "
+        "Call reset_instance() before changing databases."
+    )
+    _not_init_message = "StockPlatformDatabase is not initialized"
+    _log_label = "Stock platform database"
 
-    def __new__(cls, *, db_url: Optional[str] = None) -> "StockPlatformDatabase":
-        if cls._instance is None:
-            with cls._instance_lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-        return cls._instance
-
-    def __init__(self, *, db_url: Optional[str] = None) -> None:
-        resolved = (db_url or _database_url()).strip()
-        if getattr(self, "_initialized", False) and self._db_url == resolved:
-            return
-        if getattr(self, "_initialized", False):
-            raise RuntimeError(
-                "StockPlatformDatabase is already initialized with a different URL. "
-                "Call reset_instance() before changing databases."
-            )
-
-        self._db_url = resolved
-        self._engine = self._create_engine(resolved)
-        self._session_factory = sessionmaker(
-            bind=self._engine,
-            autocommit=False,
-            autoflush=False,
-            expire_on_commit=False,
-        )
-        self._install_sqlite_pragmas()
-        StockPlatformBase.metadata.create_all(self._engine)
-        self._initialized = True
-        logger.info("Stock platform database initialized: %s", resolved)
-
-    @staticmethod
-    def _create_engine(db_url: str) -> Engine:
-        kwargs: dict[str, object] = {"pool_pre_ping": True, "future": True}
-        if db_url.startswith("sqlite:"):
-            busy_timeout = int(os.getenv("STOCK_PLATFORM_SQLITE_BUSY_TIMEOUT_MS", "15000"))
-            kwargs["connect_args"] = {"timeout": max(busy_timeout, 1000) / 1000.0}
-        return create_engine(db_url, **kwargs)
-
-    def _install_sqlite_pragmas(self) -> None:
-        if self._engine.url.get_backend_name() != "sqlite":
-            return
-
-        @event.listens_for(self._engine, "connect")
-        def _configure_sqlite(dbapi_connection, _connection_record) -> None:
-            cursor = dbapi_connection.cursor()
-            try:
-                busy_timeout = int(os.getenv("STOCK_PLATFORM_SQLITE_BUSY_TIMEOUT_MS", "15000"))
-                cursor.execute(f"PRAGMA busy_timeout={max(busy_timeout, 1000)}")
-                cursor.execute("PRAGMA foreign_keys=ON")
-                cursor.execute("PRAGMA journal_mode=WAL")
-                cursor.execute("PRAGMA synchronous=NORMAL")
-            finally:
-                cursor.close()
-
-    @property
-    def engine(self) -> Engine:
-        return self._engine
-
-    @property
-    def is_sqlite(self) -> bool:
-        return self._engine.url.get_backend_name() == "sqlite"
-
-    @classmethod
-    def get_instance(cls) -> "StockPlatformDatabase":
-        return cls()
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        with cls._instance_lock:
-            if cls._instance is not None:
-                engine = getattr(cls._instance, "_engine", None)
-                if engine is not None:
-                    engine.dispose()
-                if hasattr(cls._instance, "_initialized"):
-                    cls._instance._initialized = False
-                cls._instance = None
-
-    def session(self) -> Session:
-        if not getattr(self, "_initialized", False):
-            raise RuntimeError("StockPlatformDatabase is not initialized")
-        return self._session_factory()
-
-    @contextmanager
-    def transaction(self, *, immediate: bool = False) -> Iterator[Session]:
-        # 写路径先拿写锁，且锁冲突时退避重试：与分析主库（同一 SQLite 文件）
-        # 的批量写入相撞时，不再直接抛 database is locked。
-        if immediate and self.is_sqlite:
-            session = begin_immediate_with_retry(self.session, label="stock_platform")
-        else:
-            session = self.session()
-        try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+    # 独立单例：与 SimTradingDatabase 互不共享
+    _instance = None

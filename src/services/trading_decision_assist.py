@@ -28,6 +28,8 @@ from datetime import date as _date
 from datetime import timedelta as _timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from src.utils.numbers import finite_float as _num
+
 SCHEMA_VERSION = 1
 
 # 最新价相对「锚定前收」的合理偏离上限：A 股单日涨跌停多为 10%（创业板/科创板 20%，
@@ -53,16 +55,6 @@ DISCLAIMER = (
     "统计参考·非投资建议·不预测不保收益；"
     "方向为弱信号·样本外优势或反转·风险自负"
 )
-
-
-def _num(value: Any) -> Optional[float]:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if math.isfinite(parsed) else None
 
 
 def _pct(value: Optional[float], base: Optional[float]) -> Optional[float]:

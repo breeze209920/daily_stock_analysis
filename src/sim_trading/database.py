@@ -5,25 +5,21 @@
     该管理器的 ``create_all`` 只建 ``sp_`` 表，且带交易进程必须用非 SQLite 的限制；
     本模块需要自己的 ``sim_`` 表集合与更宽松的运行约束，因此自带引擎。
     两者指向同一个 ``Config.database_path`` 文件，SQLite WAL 下并发读写安全。
+
+引擎/PRAGMA/单例/事务等同构逻辑已收敛到 :class:`SqliteDatabaseBase`；
+本模块保留模拟盘特有的 URL 解析、补列清单与路径定位。
 """
 
 from __future__ import annotations
 
-import logging
 import os
-import threading
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Optional
 
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import MetaData
 
+from src.db.sqlite_database_base import SqliteDatabaseBase
 from src.sim_trading.models import SimBase
-from src.utils.sqlite_retry import begin_immediate_with_retry
-
-logger = logging.getLogger(__name__)
 
 
 def _database_url() -> str:
@@ -45,41 +41,21 @@ def _database_url() -> str:
     return f"sqlite:///{database_path.resolve()}"
 
 
-class SimTradingDatabase:
+class SimTradingDatabase(SqliteDatabaseBase):
     """Own the simulation-trading engine without touching analysis tables."""
 
-    _instance: Optional["SimTradingDatabase"] = None
-    _instance_lock = threading.Lock()
+    _database_url = staticmethod(_database_url)
+    _busy_timeout_env = "SIM_TRADING_SQLITE_BUSY_TIMEOUT_MS"
+    _metadata: MetaData = SimBase.metadata
+    _transaction_label = "sim_trading"
+    _already_init_message = (
+        "SimTradingDatabase is already initialized with a different URL."
+    )
+    _not_init_message = "SimTradingDatabase is not initialized"
+    _log_label = "Sim trading database"
 
-    def __new__(cls, *, db_url: Optional[str] = None) -> "SimTradingDatabase":
-        if cls._instance is None:
-            with cls._instance_lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-        return cls._instance
-
-    def __init__(self, *, db_url: Optional[str] = None) -> None:
-        resolved = (db_url or _database_url()).strip()
-        if getattr(self, "_initialized", False) and self._db_url == resolved:
-            return
-        if getattr(self, "_initialized", False):
-            raise RuntimeError(
-                "SimTradingDatabase is already initialized with a different URL."
-            )
-
-        self._db_url = resolved
-        self._engine = self._create_engine(resolved)
-        self._session_factory = sessionmaker(
-            bind=self._engine,
-            autocommit=False,
-            autoflush=False,
-            expire_on_commit=False,
-        )
-        self._install_sqlite_pragmas()
-        SimBase.metadata.create_all(self._engine)
-        self._apply_column_upgrades()
-        self._initialized = True
-        logger.info("Sim trading database initialized: %s", resolved)
+    # 独立单例：与 StockPlatformDatabase 互不共享
+    _instance = None
 
     # 补列清单：``create_all`` 只建新表、不会给已存在的表加列，存量库靠这里补齐。
     COLUMN_UPGRADES: tuple[tuple[str, str, str], ...] = (
@@ -90,98 +66,6 @@ class SimTradingDatabase:
         ("sim_orders", "effective_date", "VARCHAR(10) NOT NULL DEFAULT ''"),
         ("sim_orders", "reference_source", "VARCHAR(16) NOT NULL DEFAULT ''"),
     )
-
-    def _apply_column_upgrades(self) -> None:
-        """幂等补列（已存在则跳过）；失败只告警，不阻断服务启动。"""
-        try:
-            with self._engine.begin() as connection:
-                for table, column, ddl in self.COLUMN_UPGRADES:
-                    if column in self._existing_columns(connection, table):
-                        continue
-                    connection.exec_driver_sql(
-                        f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
-                    )
-                    logger.info("Sim trading schema upgrade applied: %s.%s", table, column)
-        except Exception as exc:  # noqa: BLE001 - 补列失败时保留旧库可用性
-            logger.warning("Sim trading column upgrade skipped: %s", exc)
-
-    def _existing_columns(self, connection, table: str) -> set[str]:
-        if self.is_sqlite:
-            rows = connection.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
-            return {str(row[1]) for row in rows}
-        rows = connection.exec_driver_sql(
-            "SELECT column_name FROM information_schema.columns "
-            f"WHERE table_name = '{table}'"
-        ).fetchall()
-        return {str(row[0]) for row in rows}
-
-    @staticmethod
-    def _create_engine(db_url: str) -> Engine:
-        kwargs: dict[str, object] = {"pool_pre_ping": True, "future": True}
-        if db_url.startswith("sqlite:"):
-            busy_timeout = int(os.getenv("SIM_TRADING_SQLITE_BUSY_TIMEOUT_MS", "15000"))
-            kwargs["connect_args"] = {"timeout": max(busy_timeout, 1000) / 1000.0}
-        return create_engine(db_url, **kwargs)
-
-    def _install_sqlite_pragmas(self) -> None:
-        if self._engine.url.get_backend_name() != "sqlite":
-            return
-
-        @event.listens_for(self._engine, "connect")
-        def _configure_sqlite(dbapi_connection, _connection_record) -> None:
-            cursor = dbapi_connection.cursor()
-            try:
-                busy_timeout = int(os.getenv("SIM_TRADING_SQLITE_BUSY_TIMEOUT_MS", "15000"))
-                cursor.execute(f"PRAGMA busy_timeout={max(busy_timeout, 1000)}")
-                cursor.execute("PRAGMA foreign_keys=ON")
-                cursor.execute("PRAGMA journal_mode=WAL")
-                cursor.execute("PRAGMA synchronous=NORMAL")
-            finally:
-                cursor.close()
-
-    @property
-    def engine(self) -> Engine:
-        return self._engine
-
-    @property
-    def is_sqlite(self) -> bool:
-        return self._engine.url.get_backend_name() == "sqlite"
-
-    @classmethod
-    def get_instance(cls) -> "SimTradingDatabase":
-        return cls()
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        with cls._instance_lock:
-            if cls._instance is not None:
-                engine = getattr(cls._instance, "_engine", None)
-                if engine is not None:
-                    engine.dispose()
-                if hasattr(cls._instance, "_initialized"):
-                    cls._instance._initialized = False
-                cls._instance = None
-
-    def session(self) -> Session:
-        if not getattr(self, "_initialized", False):
-            raise RuntimeError("SimTradingDatabase is not initialized")
-        return self._session_factory()
-
-    @contextmanager
-    def transaction(self, *, immediate: bool = False) -> Iterator[Session]:
-        # 与分析主库共用一个 SQLite 文件：写路径同样要先拿写锁并支持锁冲突退避重试。
-        if immediate and self.is_sqlite:
-            session = begin_immediate_with_retry(self.session, label="sim_trading")
-        else:
-            session = self.session()
-        try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
 
 
 def get_sim_database() -> SimTradingDatabase:

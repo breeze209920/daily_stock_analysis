@@ -36,6 +36,22 @@ def loose_float(value: Any) -> Optional[float]:
     return number if number == number else None  # NaN guard, 保留 Inf
 
 
+def finite_float(value: Any) -> Optional[float]:
+    """严格浮点清洗：``None`` / ``bool`` / 非法值 / NaN / Inf 一律返回 ``None``。
+
+    与 :func:`optional_float` 的唯一差别是显式排除 ``bool``（``float(True)`` 会是
+    ``1.0``，但业务上布尔值不应被当作数值）。语义逐字对齐历史各服务模块中
+    名叫 ``_num`` 的私有副本，供其归拢后作为统一实现使用，保证零行为偏差。
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
 def pct_change(current: Optional[float], base: Optional[float]) -> Optional[float]:
     """``current`` 相对 ``base`` 的百分比变动；任一缺失或 ``base`` 为 0 时返回 ``None``。"""
     if current is None or not base:

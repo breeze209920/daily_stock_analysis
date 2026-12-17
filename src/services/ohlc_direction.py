@@ -29,8 +29,9 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any, Dict, List, Mapping, Optional
+
+from src.utils.numbers import finite_float as _num
 
 SCHEMA_VERSION = 1
 
@@ -49,16 +50,6 @@ PROBABILITY_CAP = 0.62
 PROBABILITY_FLOOR = 0.38
 # 置信度低于此值标记 abstain（默认不触发，保留给更保守的上层策略）
 ABSTAIN_CONFIDENCE_FLOOR = 0.40
-
-
-def _num(value: Any) -> Optional[float]:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if math.isfinite(parsed) else None
 
 
 def _clamp(value: float, low: float, high: float) -> float:
