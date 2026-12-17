@@ -84,6 +84,15 @@ class TradingMonitorService:
         self._session_active = False
         self._last_snapshot: Optional[MarketSnapshot] = None
         self._latest: Dict[str, Any] = self._empty_state()
+        # 全市场强信号独立缓存：与 focused 后台线程的 _latest 完全隔离，
+        # 只服务只读按需接口，不写 journal、不推送、不改变告警去重状态。
+        self._all_strong_cache: Optional[Dict[str, Any]] = None
+        self._all_strong_cache_at: float = 0.0
+        # 全市场专用回退快照（P-11）：与 run_once 写入的 _last_snapshot 彻底分离。
+        # run_once 在 focused 模式下只抓关注池并写 _last_snapshot；若全市场接口失败时
+        # 沿用它，就会用关注池行情冒充全市场结果，而 universe 仍按全市场统计。
+        # 该字段只由 all_market_strong_signals 的全市场抓取写入，杜绝口径串味。
+        self._last_all_market_snapshot: Optional[MarketSnapshot] = None
 
     # ── 对外读取 ────────────────────────────────────────────────────────
     def _empty_state(self) -> Dict[str, Any]:
@@ -165,6 +174,145 @@ class TradingMonitorService:
 
     def journal_alerts(self, limit: int = 50) -> List[Dict[str, Any]]:
         return journal.tail(self.config.alert_log_path, limit)
+
+    # ── 全市场强信号（只读按需接口，独立于 focused 后台线程） ─────────────
+    def all_market_strong_signals(
+        self,
+        *,
+        top_n: Optional[int] = None,
+        refresh: bool = False,
+    ) -> Dict[str, Any]:
+        """扫描全市场当日预测 ∩ 实时行情，仅返回 ``strong_signal`` 强交易信号。
+
+        设计要点：
+        - 后台线程在 focused 模式下只评测关注池，本接口是并行的只读通路，
+          **不写 journal、不推送、不改 _latest / 告警去重状态**，避免污染现有语义；
+        - 全市场取数较贵，按 ``all_strong_cache_s`` 做短 TTL 缓存，供前端秒级轮询复用；
+          ``refresh=true`` 可强制跳过缓存立即重扫；
+        - ``top_n`` 在返回侧截断（5/10/全部），缓存始终保存完整排序结果，
+          切换数量开关不会再触发全市场重扫。
+        """
+        now_ts = self.now_provider()
+        with self._lock:
+            cached = self._all_strong_cache
+            cache_age = (
+                now_ts - self._all_strong_cache_at if self._all_strong_cache_at else None
+            )
+            cache_valid = (
+                cached is not None
+                and not refresh
+                and cache_age is not None
+                and cache_age <= self.config.all_strong_cache_s
+            )
+        if cache_valid and cached is not None:
+            return self._truncate_strong(cached, top_n, cache_hit=True)
+
+        target_date, all_predictions, stale, generated_at = self.predictions_loader()
+        base: Dict[str, Any] = {
+            "enabled": self.config.enabled,
+            "target_date": target_date,
+            "prediction_stale": stale,
+            "predictions_generated_at": generated_at,
+            "scope": "all",
+            "universe_total": len(all_predictions),
+            "data_age_ms": None,
+            "snapshot_at": None,
+            "last_run_at": _iso(now_ts),
+            "interval_ms": self.config.interval_ms,
+            "cache_ttl_s": self.config.all_strong_cache_s,
+            "fallback_scope": None,
+            "error": None,
+        }
+        if not all_predictions:
+            base.update({
+                "universe": 0,
+                "quoted": 0,
+                "evaluated": 0,
+                "strong_total": 0,
+                "signals": [],
+                "error": "prediction_unavailable",
+            })
+            return base
+
+        snapshot = self.provider.fetch(all_predictions.keys())
+        age_ms = snapshot.age_ms(now_ts)
+        # 取数失败时沿用上一份**全市场**有效快照，避免误判为「强信号归零」。
+        # 关键：必须读专用的 _last_all_market_snapshot，绝不读 run_once 写入的
+        # _last_snapshot（后者在 focused 模式只含关注池行情，会让「全量」口径串味）。
+        if (
+            not snapshot.quotes
+            and self._last_all_market_snapshot is not None
+            and self._last_all_market_snapshot.quotes
+        ):
+            snapshot = self._last_all_market_snapshot
+            age_ms = snapshot.age_ms(now_ts)
+            error = "snapshot_refresh_failed_using_last"
+            fallback_scope = "all_market_last"
+        else:
+            error = snapshot.error
+            fallback_scope = None
+            if snapshot.quotes:
+                self._last_all_market_snapshot = snapshot
+
+        results: List[Dict[str, Any]] = []
+        for code, prediction in all_predictions.items():
+            quote = snapshot.quotes.get(code)
+            if not quote:
+                continue
+            item = evaluate(prediction, quote, self.config, snapshot_at=snapshot.fetched_at)
+            if item is None or item.get("level") != LEVEL_STRONG_SIGNAL:
+                continue
+            item["data_age_ms"] = int(age_ms) if age_ms is not None else None
+            item["watch_source"] = ""
+            results.append(item)
+
+        # 强信号排序：LC 低→收幅度优先，匹配度次之（与 snapshot 主榜一致）。
+        results.sort(
+            key=lambda item: (
+                float(item.get("lc_actual_low_to_close_pct") or 0.0),
+                float(item.get("match_score") or 0.0),
+            ),
+            reverse=True,
+        )
+        data = dict(base)
+        data.update({
+            "universe": len(all_predictions),
+            "quoted": len(snapshot.quotes),
+            "evaluated": len(snapshot.quotes),
+            "strong_total": len(results),
+            "signals": results,
+            "data_age_ms": int(age_ms) if age_ms is not None else None,
+            "snapshot_at": _iso(snapshot.fetched_at),
+            "error": error,
+            "fallback_scope": fallback_scope,
+            "cache_hit": False,
+        })
+        with self._lock:
+            self._all_strong_cache = data
+            self._all_strong_cache_at = self.now_provider()
+        return self._truncate_strong(data, top_n, cache_hit=False)
+
+    @staticmethod
+    def _truncate_strong(
+        data: Dict[str, Any],
+        top_n: Optional[int],
+        *,
+        cache_hit: bool,
+    ) -> Dict[str, Any]:
+        """在返回侧截断强信号数量；缓存始终保存完整结果。"""
+        payload = dict(data)
+        signals = list(data.get("signals") or [])
+        if top_n is not None:
+            try:
+                n = max(1, int(top_n))
+            except (TypeError, ValueError):
+                n = None
+            if n is not None:
+                signals = signals[:n]
+        payload["signals"] = signals
+        payload["shown"] = len(signals)
+        payload["cache_hit"] = cache_hit
+        return payload
 
     # ── 主循环 ──────────────────────────────────────────────────────────
     def run_once(self) -> Dict[str, Any]:

@@ -45,6 +45,19 @@ def get_snapshot() -> dict:
     return {"success": True, "data": get_service().latest()}
 
 
+@router.get("/strong-signals", summary="全市场所有个股 · 强交易信号（只读按需扫描）")
+def get_strong_signals(
+    top_n: int | None = Query(default=None, ge=1, le=500, description="只返回前 N 只；不传=全部"),
+    refresh: bool = Query(default=False, description="true=跳过短 TTL 缓存立即重扫全市场"),
+) -> dict:
+    """独立于 focused 后台线程的只读通路：扫全市场当日预测 ∩ 实时行情，
+    仅返回 strong_signal，按 LC 低→收排序。不写留痕、不发通知。"""
+    return {
+        "success": True,
+        "data": get_service().all_market_strong_signals(top_n=top_n, refresh=refresh),
+    }
+
+
 @router.get("/alerts", summary="交易监控提醒记录")
 def get_alerts(
     limit: int = Query(default=50, ge=1, le=500),

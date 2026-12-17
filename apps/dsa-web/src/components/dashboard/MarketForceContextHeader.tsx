@@ -268,7 +268,13 @@ const MarketForceContextDetails: React.FC<{
     {
       key: 'margin', label: '融资盘',
       value: margin.value == null ? '--' : `${margin.value.toFixed(2)} 亿`,
-      detail: `净买 ${fmtYi(stock?.marginNetBuyYi)}`,
+      detail: stock?.marginNetBuyYi != null
+        ? `净买 ${fmtYi(stock.marginNetBuyYi)}`
+        : stock?.marginBuyYi != null
+          ? `买入 ${fmtYi(stock.marginBuyYi)}`
+          : stock?.marginRepayYi != null
+            ? `偿还 ${fmtYi(stock.marginRepayYi)}`
+            : '明细待接入',
       fullTip: tip('融资余额', margin.value == null ? '--' : `${margin.value.toFixed(2)} 亿`, margin.direct,
         `净买 ${fmtYi(stock?.marginNetBuyYi)}`,
         stock?.marginBuyYi != null ? `买入 ${fmtYi(stock.marginBuyYi)}` : null,

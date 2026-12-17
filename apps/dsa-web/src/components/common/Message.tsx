@@ -206,6 +206,21 @@ function destroyNotice(id: React.Key) {
   removeNotice(id);
 }
 
+/** 按分组键移除聚合卡片（如关闭 LH 预警浮窗开关时立即清掉现存卡片）。 */
+function destroyGroup(groupKey: string) {
+  const matched = notices.filter((notice) => notice.groupKey === groupKey);
+  if (matched.length === 0) return;
+  matched.forEach((notice) => {
+    const timer = dismissTimers.get(notice.id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      dismissTimers.delete(notice.id);
+    }
+  });
+  notices = notices.filter((notice) => notice.groupKey !== groupKey);
+  renderNotices();
+}
+
 /** 登记/刷新某张卡片的自动消失计时器 */
 function scheduleDismiss(notice: Notice, durationOverride?: number) {
   if (typeof window === 'undefined') return;
@@ -289,16 +304,18 @@ export const AppMessage = {
   error: (args: string | NoticeConfig) => pushNotice('error', args),
   info: (args: string | NoticeConfig) => pushNotice('info', args),
   warning: (args: string | NoticeConfig) => pushNotice('warning', args),
-  destroy: (key?: React.Key) => {
-    if (key === undefined) {
-      notices = [];
-      dismissTimers.forEach((timer) => window.clearTimeout(timer));
-      dismissTimers.clear();
-      renderNotices();
-      return;
-    }
-    removeNotice(key);
-  },
+    destroy: (key?: React.Key) => {
+      if (key === undefined) {
+        notices = [];
+        dismissTimers.forEach((timer) => window.clearTimeout(timer));
+        dismissTimers.clear();
+        renderNotices();
+        return;
+      }
+      removeNotice(key);
+    },
+    /** 按 groupKey 移除整组聚合浮窗（如 'lh'），用于开关关闭时即时清除。 */
+    destroyGroup,
 };
 
 export const notification = AppMessage;

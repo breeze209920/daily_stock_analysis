@@ -1,10 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import useSWR from 'swr';
-import { Activity, AlertTriangle, Info, Radar, Zap } from 'lucide-react';
+import { Activity, AlertTriangle, Info, Radar, RefreshCw, Zap } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { MONITOR_CALIBER_TIP } from '../../utils/monitorCaliber';
 import {
+  getAllStrongSignals,
   getTradingMonitorSnapshot,
+  type AllStrongSignalsSnapshot,
   type TradingMonitorLevel,
   type TradingMonitorSignal,
   type TradingMonitorSnapshot,
@@ -63,6 +65,18 @@ const fmtAge = (ms?: number | null) => {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   return `${(ms / 1000).toFixed(1)}s`;
 };
+
+type ScopeMode = 'focus' | 'all';
+/** 全量过载时可选的强信号展示上限；0=全部。 */
+type StrongLimit = 0 | 5 | 10;
+const STRONG_LIMIT_OPTIONS: StrongLimit[] = [5, 10, 0];
+const STRONG_LIMIT_LABEL: Record<StrongLimit, string> = {
+  0: '全部',
+  5: 'TOP5',
+  10: 'TOP10',
+};
+/** 命中强信号超过该数量才显示限流开关，避免少量结果时的无效噪音。 */
+const STRONG_LIMIT_THRESHOLD = 10;
 
 interface TradingMonitorPanelProps {
   onSelectStock?: (code: string, name?: string) => void;
@@ -139,6 +153,11 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
   refreshInterval = 1000,
   className,
 }) => {
+  // 默认关注池；全量所有个股为显式切换后的只读视图，两者互不覆盖。
+  const [scope, setScope] = useState<ScopeMode>('focus');
+  const [strongLimit, setStrongLimit] = useState<StrongLimit>(10);
+  const [allRefreshKey, setAllRefreshKey] = useState(0);
+
   const { data, error, isLoading } = useSWR<TradingMonitorSnapshot>(
     'trading-monitor/snapshot',
     getTradingMonitorSnapshot,
@@ -150,7 +169,46 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
     },
   );
 
+  // 全市场强信号：仅 all 模式挂载轮询，强制刷新走独立 key（后端带短 TTL 缓存）。
+  const {
+    data: allData,
+    error: allError,
+    isLoading: allLoading,
+  } = useSWR<AllStrongSignalsSnapshot>(
+    scope === 'all' ? `trading-monitor/all-strong:${allRefreshKey}` : null,
+    () => getAllStrongSignals(undefined, allRefreshKey > 0),
+    {
+      refreshInterval: scope === 'all' ? refreshInterval : 0,
+      revalidateOnFocus: false,
+      shouldRetryOnError: false,
+      dedupingInterval: 400,
+    },
+  );
+
+  // 全量视图的强信号：数量开关只在展示侧截断，缓存命中时不再重扫全市场。
+  const allSignals = useMemo(() => {
+    const rows = allData?.signals ?? [];
+    return strongLimit === 0 ? rows : rows.slice(0, strongLimit);
+  }, [allData?.signals, strongLimit]);
+
+  const isAll = scope === 'all';
+  const viewError = isAll ? allError : error;
+  const viewLoading = isAll ? allLoading : isLoading;
+
+  // 顶部概览：关注池用 counts，全量视图强信号只保留强信号维度。
   const summary = useMemo(() => {
+    if (isAll) {
+      const total = allData?.strongTotal ?? 0;
+      return [
+        { key: 'strong_signal', label: '强信号', value: total, tone: 'text-danger' },
+        {
+          key: 'shown',
+          label: strongLimit === 0 ? '全部展示' : `展示 TOP${strongLimit}`,
+          value: allSignals.length,
+          tone: 'text-foreground',
+        },
+      ];
+    }
     const counts = data?.counts ?? {};
     return [
       { key: 'deviation_warn', label: '普通偏差', value: counts.deviationWarn ?? 0, tone: 'text-amber-500' },
@@ -159,7 +217,31 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
       { key: 'entry', label: '入场', value: counts.entry ?? 0, tone: 'text-success' },
       { key: 'exit', label: '抛售', value: counts.exit ?? 0, tone: 'text-danger' },
     ];
-  }, [data?.counts]);
+  }, [isAll, allData?.strongTotal, strongLimit, allSignals.length, data?.counts]);
+
+  // 概览卡：两种模式字段不同，统一成数组后用同一套紧凑布局渲染。
+  const statsCards = useMemo(() => {
+    if (isAll) {
+      return [
+        { label: '全市场 / 有报价', value: `${allData?.universe ?? 0} / ${allData?.quoted ?? 0}` },
+        { label: '已评测', value: String(allData?.evaluated ?? 0) },
+        { label: '强信号', value: String(allData?.strongTotal ?? 0) },
+        { label: '数据年龄', value: fmtAge(allData?.dataAgeMs) },
+      ];
+    }
+    return [
+      {
+        label: data?.watchUniverse?.mode === 'focused' ? '关注池 / 有报价' : '全市场 / 有报价',
+        value: `${data?.universe ?? 0} / ${data?.quoted ?? 0}`,
+      },
+      { label: '已评测', value: String(data?.evaluated ?? 0) },
+      { label: '平均匹配度', value: fmtPct(data?.stats?.avgMatch, 0) },
+      { label: 'LC 中位（低→收）', value: fmtPct(data?.stats?.medianLcPct) },
+    ];
+  }, [isAll, allData, data]);
+
+  const viewEnabled = isAll ? (allData?.enabled ?? data?.enabled) : data?.enabled;
+  const rows = isAll ? allSignals : data?.signals ?? [];
 
   return (
     <section
@@ -170,25 +252,75 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
       data-testid="trading-monitor-panel"
     >
       <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Radar className="h-4 w-4 text-primary" />
           <h3 className="text-sm font-semibold text-foreground">交易监控 · LC × OHLC</h3>
           <span
             className={cn(
               'rounded border px-1.5 py-0.5 text-caption',
-              data?.enabled
+              viewEnabled
                 ? 'border-primary/40 bg-primary/10 text-primary'
                 : 'border-border/50 bg-background/60 text-muted-foreground',
             )}
           >
-            {data?.enabled ? (data.sessionActive ? '运行中' : '非交易时段') : '未启用'}
+            {viewEnabled ? (isAll ? '全量扫描' : data?.sessionActive ? '运行中' : '非交易时段') : '未启用'}
           </span>
+          <div
+            className="flex items-center rounded-md border border-border/50 bg-background/50 p-0.5"
+            role="group"
+            aria-label="交易监控范围"
+            data-testid="tm-scope-switch"
+          >
+            <button
+              type="button"
+              onClick={() => setScope('focus')}
+              aria-pressed={!isAll}
+              className={cn(
+                'rounded px-2 py-0.5 text-caption transition-colors',
+                !isAll
+                  ? 'bg-primary/15 text-primary'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+              data-testid="tm-scope-focus"
+            >
+              关注池
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('all')}
+              aria-pressed={isAll}
+              className={cn(
+                'rounded px-2 py-0.5 text-caption transition-colors',
+                isAll
+                  ? 'bg-danger/15 text-danger'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+              data-testid="tm-scope-all"
+            >
+              全量所有个股
+            </button>
+          </div>
+          {isAll ? (
+            <button
+              type="button"
+              onClick={() => setAllRefreshKey((key) => key + 1)}
+              title="强制重扫全市场（跳过短 TTL 缓存）"
+              className="inline-flex items-center gap-1 rounded border border-border/50 px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground"
+              data-testid="tm-all-refresh"
+            >
+              <RefreshCw className="h-3 w-3" />
+              重扫
+            </button>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-          <span>目标日 {data?.targetDate || '—'}</span>
-          {data?.predictionStale ? <span className="text-amber-500">预测非当日</span> : null}
-          <span>数据年龄 {fmtAge(data?.dataAgeMs)}</span>
-          <span>轮询 {data?.intervalMs ?? refreshInterval}ms</span>
+          <span>目标日 {(isAll ? allData?.targetDate : data?.targetDate) || '—'}</span>
+          {(isAll ? allData?.predictionStale : data?.predictionStale) ? (
+            <span className="text-amber-500">预测非当日</span>
+          ) : null}
+          <span>数据年龄 {fmtAge(isAll ? allData?.dataAgeMs : data?.dataAgeMs)}</span>
+          <span>轮询 {(isAll ? allData?.intervalMs : data?.intervalMs) ?? refreshInterval}ms</span>
+          {isAll && allData?.cacheHit ? <span className="text-muted-foreground">缓存命中</span> : null}
           <span
             className="cursor-help underline decoration-dotted underline-offset-2"
             data-tooltip={`${MONITOR_CALIBER_TIP.lc} ${MONITOR_CALIBER_TIP.touch} ${MONITOR_CALIBER_TIP.align}`}
@@ -198,13 +330,13 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         </div>
       </header>
 
-      {data?.error ? (
+      {(isAll ? allData?.error : data?.error) ? (
         <div className="mb-2 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-labelToken text-amber-500">
-          {data.error}
+          {(isAll ? allData?.error : data?.error) || '数据异常'}
         </div>
       ) : null}
 
-      {!data?.enabled ? (
+      {!viewEnabled ? (
         <div className="flex items-center gap-2 rounded-lg border border-border/40 bg-background/40 px-3 py-3 text-xs text-muted-foreground">
           <Info className="h-4 w-4 shrink-0" />
           <span>
@@ -214,7 +346,7 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         </div>
       ) : null}
 
-      {data?.watchUniverse?.mode === 'focused' ? (
+      {!isAll && data?.watchUniverse?.mode === 'focused' ? (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 px-2 py-1.5 text-caption">
           <span className="font-semibold text-primary">关注池已聚焦</span>
           <span className="text-muted-foreground">持仓 {data.watchUniverse.counts?.holding ?? 0}</span>
@@ -231,31 +363,29 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         </div>
       ) : null}
 
+      {isAll ? (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-danger/30 bg-danger/5 px-2 py-1.5 text-caption">
+          <span className="font-semibold text-danger">全量已扫描</span>
+          <span className="text-muted-foreground">
+            全市场 {allData?.universeTotal ?? allData?.universe ?? 0} 只 · 命中强信号{' '}
+            <span className="font-mono text-danger">{allData?.strongTotal ?? 0}</span> 只
+          </span>
+          {allData?.snapshotAt ? (
+            <span className="text-muted-foreground">· 快照 {allData.snapshotAt}</span>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="mb-2 grid grid-cols-2 gap-2 text-labelToken sm:grid-cols-4">
-        <div className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5">
-          <div className="text-muted-foreground">
-            {data?.watchUniverse?.mode === 'focused' ? '关注池 / 有报价' : '全市场 / 有报价'}
+        {statsCards.map((card) => (
+          <div
+            key={card.label}
+            className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5"
+          >
+            <div className="text-muted-foreground">{card.label}</div>
+            <div className="font-mono text-sm text-foreground">{card.value}</div>
           </div>
-          <div className="font-mono text-sm text-foreground">
-            {data?.universe ?? 0} / {data?.quoted ?? 0}
-          </div>
-        </div>
-        <div className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5">
-          <div className="text-muted-foreground">已评测</div>
-          <div className="font-mono text-sm text-foreground">{data?.evaluated ?? 0}</div>
-        </div>
-        <div className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5">
-          <div className="text-muted-foreground">平均匹配度</div>
-          <div className="font-mono text-sm text-foreground">
-            {fmtPct(data?.stats?.avgMatch, 0)}
-          </div>
-        </div>
-        <div className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5">
-          <div className="text-muted-foreground">LC 中位（低→收）</div>
-          <div className="font-mono text-sm text-foreground">
-            {fmtPct(data?.stats?.medianLcPct)}
-          </div>
-        </div>
+        ))}
       </div>
 
       <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -270,32 +400,70 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         ))}
       </div>
 
-      {isLoading && !data ? (
+      {isAll && (allData?.strongTotal ?? 0) > STRONG_LIMIT_THRESHOLD ? (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 text-caption">
+          <span className="text-muted-foreground">命中较多，限制展示</span>
+          <div
+            className="flex items-center rounded-md border border-border/50 bg-background/50 p-0.5"
+            role="group"
+            aria-label="强信号展示数量"
+            data-testid="tm-strong-limit-switch"
+          >
+            {STRONG_LIMIT_OPTIONS.map((option) => (
+              <button
+                key={option}
+                type="button"
+                onClick={() => setStrongLimit(option)}
+                aria-pressed={strongLimit === option}
+                className={cn(
+                  'rounded px-1.5 py-0.5 transition-colors',
+                  strongLimit === option
+                    ? 'bg-primary/15 text-primary'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+                data-testid={`tm-strong-limit-${option}`}
+              >
+                {STRONG_LIMIT_LABEL[option]}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {viewLoading && !(isAll ? allData : data) ? (
         <div className="py-6 text-center text-xs text-muted-foreground">加载中…</div>
-      ) : error ? (
+      ) : viewError ? (
         <div className="flex items-center gap-2 py-4 text-xs text-danger">
           <AlertTriangle className="h-4 w-4" />
-          交易监控数据加载失败
+          {isAll ? '全市场强信号加载失败，请点「重扫」重试' : '交易监控数据加载失败'}
         </div>
-      ) : data?.signals?.length ? (
+      ) : rows.length ? (
         <div className="space-y-1.5">
-          {data.signals.map((item) => (
+          {rows.map((item) => (
             <SignalRow key={item.stockCode} item={item} onSelectStock={onSelectStock} />
           ))}
         </div>
       ) : (
         <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
           <Activity className="h-4 w-4" />
-          {data?.enabled ? '当前没有达到阈值的标的' : '启用后展示 LC 与预测偏差信号'}
+          {isAll
+            ? allLoading
+              ? '正在扫描全市场强交易信号…'
+              : '全市场当前无强交易信号'
+            : viewEnabled
+              ? '当前没有达到阈值的标的'
+              : '启用后展示 LC 与预测偏差信号'}
         </div>
       )}
 
       <footer className="mt-2 flex items-center justify-between gap-2 text-caption text-muted-foreground">
         <span className="flex items-center gap-1">
           <Zap className="h-3 w-3" />
-          提醒已写入本地 JSONL，强信号走现有通知渠道
+          {isAll
+            ? '全量强信号为只读快照，不写留痕、不触发通知'
+            : '提醒已写入本地 JSONL，强信号走现有通知渠道'}
         </span>
-        <span>更新 {data?.lastRunAt || '—'}</span>
+        <span>更新 {(isAll ? allData?.lastRunAt : data?.lastRunAt) || '—'}</span>
       </footer>
     </section>
   );

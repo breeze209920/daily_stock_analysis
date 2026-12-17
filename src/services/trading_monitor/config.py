@@ -72,6 +72,10 @@ class MonitorConfig:
     watch_codes: str = ""
     #: 关注池缓存 TTL（秒）：持仓/选股都是慢变量，秒级评测不必每轮都读库。
     universe_cache_s: float = 30.0
+    #: 全市场强信号按需扫描的缓存 TTL（秒）。前端「全量所有个股 · 强交易信号」
+    #: 走独立只读接口，不在 focused 后台线程里扫全市场（避免 1s 轮询打爆行情接口、
+    #: 污染告警留痕）。扫描一次全市场较贵，短 TTL 缓存供前端 1s 轮询复用。
+    all_strong_cache_s: float = 15.0
 
 
 def load_config() -> MonitorConfig:
@@ -104,4 +108,5 @@ def load_config() -> MonitorConfig:
         picks_limit=env_int(f"{_ENV_PREFIX}PICKS_LIMIT", 30, 1, 50),
         watch_codes=(os.getenv(f"{_ENV_PREFIX}WATCH_CODES", "") or "").strip(),
         universe_cache_s=env_float(f"{_ENV_PREFIX}UNIVERSE_CACHE_S", 30.0, 0.0, 3600.0),
+        all_strong_cache_s=env_float(f"{_ENV_PREFIX}ALL_STRONG_CACHE_S", 15.0, 0.0, 3600.0),
     )

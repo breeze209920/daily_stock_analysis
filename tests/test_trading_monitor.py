@@ -121,6 +121,26 @@ class _FakeProvider:
         return MarketSnapshot(quotes=dict(self.quotes), fetched_at=1000.0, elapsed_ms=12.0)
 
 
+class _ToggleProvider:
+    """可切换「全市场失败」的 provider，用于验证回退快照隔离（P-11）。"""
+
+    def __init__(self, full_quotes):
+        self.full_quotes = full_quotes
+        self.empty = False
+        self.calls = 0
+
+    def fetch(self, codes):
+        self.calls += 1
+        if self.empty:
+            return MarketSnapshot(quotes={}, fetched_at=1000.0, error="snapshot_empty")
+        wanted = set(codes)
+        return MarketSnapshot(
+            quotes={c: q for c, q in self.full_quotes.items() if c in wanted},
+            fetched_at=1000.0,
+            elapsed_ms=12.0,
+        )
+
+
 class ServiceTest(unittest.TestCase):
     def _service(self, tmp: str, *, now=1000.0):
         config = _config(alert_log_path=Path(tmp) / "alerts.jsonl")
@@ -176,6 +196,134 @@ class ServiceTest(unittest.TestCase):
             service, _, _ = self._service(tmp)
             service.run_once()
             json.dumps(service.latest(), ensure_ascii=False)
+
+    def test_all_market_strong_signals_filters_sorts_and_caches(self):
+        """全市场强信号：只留 strong、按 LC 降序、top_n 截断、TTL 缓存命中。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = {"now": 1000.0}
+            config = _config(
+                alert_log_path=Path(tmp) / "alerts.jsonl",
+                all_strong_cache_s=15.0,
+            )
+            # 三只票：强信号 A(9%) / 强信号 B(7%) / 普通 C(1%)。
+            predictions = {
+                "600519": dict(PREDICTION),
+                "000001": dict(PREDICTION, stock_code="000001", stock_name="平安银行"),
+                "300750": dict(PREDICTION, stock_code="300750", stock_name="宁德时代"),
+            }
+            quotes = {
+                "600519": {"name": "贵州茅台", "open": 10.0, "high": 11.0, "low": 9.8, "price": 10.7},
+                "000001": {"name": "平安银行", "open": 10.0, "high": 10.75, "low": 9.8, "price": 10.5},
+                "300750": {"name": "宁德时代", "open": 10.0, "high": 10.2, "low": 9.9, "price": 10.0},
+            }
+            provider = _FakeProvider(quotes)
+            service = TradingMonitorService(
+                config=config,
+                provider=provider,
+                now_provider=lambda: clock["now"],
+                predictions_loader=lambda: ("2026-12-10", predictions, False, "gen"),
+                notifier=_FakeNotifier(),
+            )
+
+            result = service.all_market_strong_signals()
+            self.assertEqual(result["scope"], "all")
+            self.assertEqual(result["strong_total"], 2)
+            self.assertEqual(len(result["signals"]), 2)
+            self.assertEqual(result["signals"][0]["stock_code"], "600519")  # LC 更高在前
+            self.assertEqual(result["signals"][1]["stock_code"], "000001")
+            self.assertTrue(all(s["level"] == LEVEL_STRONG_SIGNAL for s in result["signals"]))
+            self.assertEqual(provider.calls, 1)
+            self.assertFalse(result["cache_hit"])
+
+            # 切换 TOP5/TOP10 数量：走缓存截断，不重扫全市场。
+            top1 = service.all_market_strong_signals(top_n=1)
+            self.assertEqual(len(top1["signals"]), 1)
+            self.assertEqual(top1["shown"], 1)
+            self.assertEqual(top1["strong_total"], 2)
+            self.assertTrue(top1["cache_hit"])
+            self.assertEqual(provider.calls, 1)
+
+            # 强制刷新：跳过缓存重扫。
+            clock["now"] = 1002.0
+            service.all_market_strong_signals(refresh=True)
+            self.assertEqual(provider.calls, 2)
+
+    def test_all_market_strong_signals_no_side_effects(self):
+        """全市场强信号只读：不写 journal、不推送、snapshot 级别不被覆盖。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            service, _, config = self._service(tmp)
+            service.all_market_strong_signals()
+            self.assertEqual(len(journal.tail(config.alert_log_path, 10)), 0)
+            self.assertEqual(service.notifier.sent, 0)
+            self.assertEqual(service.latest()["evaluated"], 0)  # _latest 未被动过
+
+    def test_all_market_fallback_never_uses_focused_snapshot(self):
+        """P-11 回归：全市场取数失败只回退到上一份全市场快照，绝不降级为关注池行情。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = {"now": 1000.0}
+            config = _config(
+                alert_log_path=Path(tmp) / "alerts.jsonl",
+                all_strong_cache_s=15.0,
+            )
+            # 全市场两只；focused 后台只抓其中一只（关注池子集）。
+            predictions = {
+                "600519": dict(PREDICTION),
+                "000001": dict(PREDICTION, stock_code="000001", stock_name="平安银行"),
+            }
+            strong_quotes = {
+                "600519": {"name": "贵州茅台", "open": 10.0, "high": 10.9, "low": 9.8, "price": 10.65},
+                "000001": {"name": "平安银行", "open": 10.0, "high": 10.9, "low": 9.8, "price": 10.65},
+            }
+            provider = _ToggleProvider(strong_quotes)
+            service = TradingMonitorService(
+                config=config,
+                provider=provider,
+                now_provider=lambda: clock["now"],
+                predictions_loader=lambda: ("2026-12-10", predictions, False, "gen"),
+                notifier=_FakeNotifier(),
+            )
+            # 1) 首次成功：写入全市场专用缓存，2 只都被引用。
+            first = service.all_market_strong_signals()
+            self.assertEqual(first["quoted"], 2)
+            self.assertEqual(first["strong_total"], 2)
+            self.assertIsNone(first["fallback_scope"])
+            self.assertIsNone(first["error"])
+
+            # 2) 模拟 focused run_once 把「仅 1 只关注池」快照写入共享 _last_snapshot。
+            focus_snapshot = MarketSnapshot(
+                quotes={"600519": strong_quotes["600519"]},
+                fetched_at=1000.0,
+                elapsed_ms=5.0,
+            )
+            service._last_snapshot = focus_snapshot
+
+            # 3) 全市场取数失败 + 强制刷新：必须回退到全市场快照（2 只），
+            #    而非 focused 的 1 只，且明确标注 fallback_scope。
+            provider.empty = True
+            clock["now"] = 1004.0
+            degraded = service.all_market_strong_signals(refresh=True)
+            self.assertEqual(degraded["error"], "snapshot_refresh_failed_using_last")
+            self.assertEqual(degraded["fallback_scope"], "all_market_last")
+            self.assertEqual(degraded["quoted"], 2)  # 不是 1（关注池子集）
+            self.assertEqual(degraded["strong_total"], 2)
+            # 口径仍按全市场统计，与实际引用的全市场快照一致，不再串味。
+            self.assertEqual(degraded["universe"], 2)
+            self.assertEqual(degraded["scope"], "all")
+
+            # 4) 全市场从未成功过时，focused 快照不得被当作回退来源。
+            fresh = TradingMonitorService(
+                config=config,
+                provider=provider,
+                now_provider=lambda: clock["now"],
+                predictions_loader=lambda: ("2026-12-10", predictions, False, "gen"),
+                notifier=_FakeNotifier(),
+            )
+            fresh._last_snapshot = focus_snapshot
+            no_fallback = fresh.all_market_strong_signals()
+            self.assertEqual(no_fallback["quoted"], 0)
+            self.assertEqual(no_fallback["strong_total"], 0)
+            self.assertIsNone(no_fallback["fallback_scope"])
+            self.assertIn(no_fallback["error"], ("snapshot_empty", None))
 
 
 class SessionTest(unittest.TestCase):

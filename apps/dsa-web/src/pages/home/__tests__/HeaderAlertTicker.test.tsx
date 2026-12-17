@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAlertLogStore, type AlertLogItem } from '../../../stores/alertLogStore';
+import { LH_ALERT_POPUP_KEY } from '../../../utils/persistedFlag';
 import { HeaderAlertTicker } from '../HeaderAlertTicker';
 
 const log = (extra: Partial<AlertLogItem> = {}): AlertLogItem => ({
@@ -17,16 +18,19 @@ const log = (extra: Partial<AlertLogItem> = {}): AlertLogItem => ({
 describe('页眉今日风控预警滚动条', () => {
   beforeEach(() => {
     useAlertLogStore.setState({ logs: [] });
+    window.localStorage.removeItem(LH_ALERT_POPUP_KEY);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('无预警日志时不占位', () => {
-    const { container } = render(<HeaderAlertTicker />);
-    expect(screen.queryByTestId('header-alert-ticker')).not.toBeInTheDocument();
-    expect(container).toBeEmptyDOMElement();
+  it('无预警日志时仅保留常驻的浮窗开关，不渲染滚动字幕', () => {
+    render(<HeaderAlertTicker />);
+    const ticker = screen.getByTestId('header-alert-ticker');
+    expect(within(ticker).getByText('预警浮窗')).toBeInTheDocument();
+    expect(screen.getByTestId('lh-popup-toggle')).toBeInTheDocument();
+    expect(ticker.querySelector('.alert-log-ticker__track')).toBeNull();
   });
 
   it('有日志时显示滚动条、精简标签、条目与清空按钮', () => {
@@ -68,14 +72,37 @@ describe('页眉今日风控预警滚动条', () => {
     expect(onSelectLog).toHaveBeenCalledWith(expect.objectContaining({ code: '600506', name: '统一股份' }));
   });
 
-  it('清空按钮清空全局日志', () => {
+  it('清空按钮清空全局日志，开关仍常驻', () => {
     useAlertLogStore.setState({ logs: [log()] });
 
     render(<HeaderAlertTicker />);
     fireEvent.click(screen.getByText('清空'));
 
     expect(useAlertLogStore.getState().logs).toEqual([]);
-    expect(screen.queryByTestId('header-alert-ticker')).not.toBeInTheDocument();
+    expect(screen.queryByText('清空')).not.toBeInTheDocument();
+    expect(screen.getByTestId('lh-popup-toggle')).toBeInTheDocument();
+  });
+
+  it('预警浮窗开关默认弹出，可切换为不显示并写入 localStorage 记忆', () => {
+    render(<HeaderAlertTicker />);
+    const toggle = screen.getByTestId('lh-popup-toggle');
+
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveTextContent('弹窗');
+    expect(window.localStorage.getItem(LH_ALERT_POPUP_KEY)).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveTextContent('不显示');
+    expect(window.localStorage.getItem(LH_ALERT_POPUP_KEY)).toBe('false');
+  });
+
+  it('预警浮窗开关从 localStorage 恢复关闭状态', () => {
+    window.localStorage.setItem(LH_ALERT_POPUP_KEY, 'false');
+    render(<HeaderAlertTicker />);
+    const toggle = screen.getByTestId('lh-popup-toggle');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveTextContent('不显示');
   });
 
   it('未提供回调时条目不渲染为可点击按钮', () => {

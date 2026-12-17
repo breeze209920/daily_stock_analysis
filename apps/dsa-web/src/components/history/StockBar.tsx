@@ -37,6 +37,7 @@ import { buildPredictionQuote, isUsablePrediction } from '../../utils/prediction
 import { lowToClosePct } from '../../utils/predictionOhlc';
 import { resolveStopLoss, resolveT0Opportunity } from '../../utils/stockBarSignals';
 import { loadAlertPrefs } from '../../utils/alertPrefs';
+import { readLhAlertPopupEnabled } from '../../utils/persistedFlag';
 import { newsLinkApi, type NewsLinkStock } from '../../api/newsLink';
 import { NewsSignalList } from './NewsSignalList';
 import { screeningApi, type ScreeningTaskStatus } from '../../api/screening';
@@ -1040,6 +1041,9 @@ export const StockBar: React.FC<StockBarProps> = ({
       const logMessage = `现价 ${price.toFixed(2)} ${levelLabel}${sideLabel} ${target.toFixed(2)}（差 ${distancePct.toFixed(2)}%），${sideHint}`;
 
       addAlertLog(code, name, level === 'near' ? 'lh_near' : 'lh_imminent', logMessage);
+
+      // 「预测四价 LH 预警」浮窗开关：关闭时仅不弹浮窗，预警日志照常写入 store（页眉预警条仍展示）
+      if (!readLhAlertPopupEnabled()) return;
 
       const notify = level === 'near' ? notification.warning : notification.error;
       notify({

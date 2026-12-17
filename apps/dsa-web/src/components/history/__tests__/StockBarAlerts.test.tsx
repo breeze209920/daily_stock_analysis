@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notification } from '../../common/Message';
 import { useAlertLogStore } from '../../../stores/alertLogStore';
+import { LH_ALERT_POPUP_KEY } from '../../../utils/persistedFlag';
 import { StockBar } from '../StockBar';
 import type { StockBarItem as StockBarItemType } from '../../../types/analysis';
 
@@ -127,6 +128,7 @@ describe('StockBar 实时风控预警', () => {
     vi.clearAllMocks();
     // 「今日风控预警日志」已提升为全局 zustand store，跨用例共享，需显式重置
     useAlertLogStore.setState({ logs: [] });
+    window.localStorage.removeItem(LH_ALERT_POPUP_KEY);
     quotesRef.value = new Map();
     predictionItemsRef.value = {};
     getStocksMock.mockImplementation(async () => ({
@@ -434,5 +436,26 @@ describe('StockBar 实时风控预警', () => {
 
     rerender(<StockBar items={[baseItem('600036', '招商银行')]} isLoading={false} onItemClick={vi.fn()} />);
     await waitFor(() => expect(countLhWarnings()).toBe(1));
+  });
+
+  it('关闭浮窗开关后 LH 预警仍写入日志但不弹浮窗', async () => {
+    window.localStorage.setItem(LH_ALERT_POPUP_KEY, 'false');
+    noLockedStocks();
+    setPrediction('600030', PREDICTION());
+    quotesRef.value = new Map([['600030', { price: 10.95, changePct: 0 }]]);
+    renderBar([baseItem('600030', '中信证券')]);
+
+    // 日志仍写入：页眉预警条照常展示
+    await waitFor(() => {
+      expect(useAlertLogStore.getState().logs.some((log) => log.type === 'lh_near')).toBe(true);
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    // 浮窗不弹
+    expect(notification.warning).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('LH'),
+    }));
+    expect(notification.error).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('LH'),
+    }));
   });
 });

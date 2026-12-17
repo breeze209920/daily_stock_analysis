@@ -189,6 +189,29 @@ describe('MarketForceContextHeader', () => {
     await waitFor(() => expect(getValuationMock).toHaveBeenCalledWith('002238'));
   });
 
+  it('融资盘净买为空时降级显示买入额而非 --', async () => {
+    getStocksMock.mockResolvedValue({
+      '688655': {
+        ...STOCK_METRICS,
+        marginNetBuyYi: null,
+        marginBuyYi: 0.23,
+        marginRepayYi: null,
+      },
+    });
+    renderHeader(
+      <MarketForceContextHeader
+        stockCode="688655"
+        stockName="迅捷兴"
+        currentPrice={44.46}
+        changePct={-0.54}
+      />,
+    );
+    const panel = await screen.findByTestId('market-force-context-panel');
+    await waitFor(() => expect(panel).toHaveTextContent('融资盘'));
+    expect(panel).toHaveTextContent('买入 +0.23 亿');
+    expect(panel).not.toHaveTextContent('净买 --');
+  });
+
   it('无当前标的时不渲染页眉入口', () => {
     const { container } = render(<MarketForceContextHeader stockCode={null} />);
     expect(container).toBeEmptyDOMElement();

@@ -113,7 +113,42 @@ export interface WatchUniverseSnapshot {
   };
 }
 
+/** 全市场所有个股 · 强交易信号（只读按需扫描，独立于关注池后台评测）。 */
+export interface AllStrongSignalsSnapshot {
+  enabled: boolean;
+  scope: 'all';
+  targetDate: string;
+  predictionStale: boolean;
+  predictionsGeneratedAt?: string;
+  universeTotal: number;
+  universe: number;
+  quoted: number;
+  evaluated: number;
+  strongTotal: number;
+  shown: number;
+  signals: TradingMonitorSignal[];
+  dataAgeMs?: number | null;
+  snapshotAt?: string | null;
+  lastRunAt?: string | null;
+  intervalMs: number;
+  cacheTtlS: number;
+  cacheHit?: boolean;
+  error?: string | null;
+}
+
 const BASE = '/api/v1/trading-monitor';
+
+/** 全市场强交易信号：topN 不传=全部；refresh=true 跳过短 TTL 缓存。 */
+export const getAllStrongSignals = async (
+  topN?: number,
+  refresh = false,
+): Promise<AllStrongSignalsSnapshot> => {
+  const { data } = await apiClient.get(`${BASE}/strong-signals`, {
+    params: { ...(topN ? { top_n: topN } : {}), refresh },
+    silent: true,
+  });
+  return toCamelCase<AllStrongSignalsSnapshot>(data?.data ?? data);
+};
 
 export const getTradingMonitorSnapshot = async (): Promise<TradingMonitorSnapshot> => {
   const { data } = await apiClient.get(`${BASE}/snapshot`, { silent: true });
