@@ -152,4 +152,30 @@ describe('TradingMonitorPanel - 关注池 / 全量所有个股', () => {
       expect(getAllStrongMock.mock.calls.some((args) => args[1] === true)).toBe(true),
     );
   });
+
+  it('强制重扫是一次性的：不应让后续轮询长期绕过 TTL 缓存', async () => {
+    // 用较短真实轮询间隔驱动多轮请求，验证只有「重扫那一轮」带 refresh=true，
+    // 同一 key 的后续轮询都恢复 refresh=false（走后端 15s TTL 缓存）。
+    // 旧实现用 `allRefreshKey > 0` 判定，点一次后所有后续轮询都会 refresh=true。
+    renderPanel(<TradingMonitorPanel refreshInterval={120} />);
+    await waitFor(() => expect(screen.getByText('星徽股份')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('tm-scope-all'));
+    await waitFor(() => expect(screen.getByText('慧为智能')).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId('tm-all-refresh'));
+    await waitFor(
+      () => expect(getAllStrongMock.mock.calls.some((args) => args[1] === true)).toBe(true),
+      { timeout: 2000 },
+    );
+
+    const firstForceIdx = getAllStrongMock.mock.calls.findIndex((args) => args[1] === true);
+    // 等待重扫之后至少再发生 2 次轮询
+    await waitFor(
+      () => expect(getAllStrongMock.mock.calls.length).toBeGreaterThan(firstForceIdx + 2),
+      { timeout: 3000 },
+    );
+    const afterForce = getAllStrongMock.mock.calls.slice(firstForceIdx + 1);
+    expect(afterForce.length).toBeGreaterThanOrEqual(2);
+    expect(afterForce.every((args) => args[1] === false)).toBe(true);
+  });
 });

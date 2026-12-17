@@ -133,6 +133,8 @@ export interface AllStrongSignalsSnapshot {
   intervalMs: number;
   cacheTtlS: number;
   cacheHit?: boolean;
+  /** 降级来源标识：all_market_last=沿用上一份全市场快照；null=正常。P-11 快照隔离。 */
+  fallbackScope?: 'all_market_last' | null;
   error?: string | null;
 }
 

@@ -197,6 +197,14 @@ class ServiceTest(unittest.TestCase):
             service.run_once()
             json.dumps(service.latest(), ensure_ascii=False)
 
+    def test_snapshot_age_ms_respects_explicit_zero(self):
+        """age_ms：显式 now=0.0 必须按 0.0 计算，不能被 falsy 判断替换成 time.time()。"""
+        snap = MarketSnapshot(fetched_at=-1.0)  # 快照于 epoch 前 1 秒
+        # now=0.0 → 年龄应为 1000ms；旧实现 `now or time.time()` 会算成数十年的毫秒数。
+        self.assertAlmostEqual(snap.age_ms(0.0), 1000.0, places=3)
+        # None 才回退到 time.time()
+        self.assertGreaterEqual(snap.age_ms(None), 1000.0)
+
     def test_all_market_strong_signals_filters_sorts_and_caches(self):
         """全市场强信号：只留 strong、按 LC 降序、top_n 截断、TTL 缓存命中。"""
         with tempfile.TemporaryDirectory() as tmp:
@@ -246,6 +254,50 @@ class ServiceTest(unittest.TestCase):
             # 强制刷新：跳过缓存重扫。
             clock["now"] = 1002.0
             service.all_market_strong_signals(refresh=True)
+            self.assertEqual(provider.calls, 2)
+
+    def test_stale_cache_invalidated_when_predictions_unavailable(self):
+        """强制重扫发现预测不可用时必须作废旧缓存，避免下一轮继续展示陈旧强信号。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = {"now": 1000.0}
+            predictions = {"600519": dict(PREDICTION)}
+            quotes = {
+                "600519": {"name": "贵州茅台", "open": 10.0, "high": 10.9, "low": 9.8, "price": 10.65},
+            }
+            provider = _FakeProvider(quotes)
+            loader_state = {"data": predictions}
+
+            def loader():
+                return ("2026-12-10", loader_state["data"], False, "gen")
+
+            service = TradingMonitorService(
+                config=_config(alert_log_path=Path(tmp) / "alerts.jsonl", all_strong_cache_s=15.0),
+                provider=provider,
+                now_provider=lambda: clock["now"],
+                predictions_loader=loader,
+                notifier=_FakeNotifier(),
+            )
+
+            # 1) 首次成功写入缓存（1 个强信号）。
+            first = service.all_market_strong_signals()
+            self.assertEqual(first["strong_total"], 1)
+            self.assertFalse(first["cache_hit"])
+            self.assertEqual(provider.calls, 1)
+
+            # 2) 预测源变空 + 强制重扫：本次返回 prediction_unavailable，并作废缓存。
+            loader_state["data"] = {}
+            clock["now"] = 1002.0
+            forced = service.all_market_strong_signals(refresh=True)
+            self.assertEqual(forced["error"], "prediction_unavailable")
+            self.assertEqual(forced["strong_total"], 0)
+
+            # 3) 下一轮普通轮询（仍在原 TTL 内）不得命中已作废的缓存；
+            #    预测恢复后应重新真实扫描，而不是返回旧强信号。
+            loader_state["data"] = predictions
+            clock["now"] = 1003.0  # < 1002 + 15，原缓存若未清除本应命中
+            again = service.all_market_strong_signals()
+            self.assertFalse(again["cache_hit"], "旧缓存必须在预测不可用时被作废")
+            self.assertEqual(again["strong_total"], 1)
             self.assertEqual(provider.calls, 2)
 
     def test_all_market_strong_signals_no_side_effects(self):

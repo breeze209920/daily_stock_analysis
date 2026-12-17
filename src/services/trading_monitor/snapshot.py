@@ -38,7 +38,10 @@ class MarketSnapshot:
     def age_ms(self, now: Optional[float] = None) -> Optional[float]:
         if not self.fetched_at:
             return None
-        return max(0.0, ((now or time.time()) - self.fetched_at) * 1000.0)
+        # 不能用 `now or time.time()`：显式传入的 now=0.0 会被误判为缺失并替换成
+        # 当前时间，算出的年龄完全错误。只有 None 才代表「调用方未给时间」。
+        base = time.time() if now is None else now
+        return max(0.0, (base - self.fetched_at) * 1000.0)
 
 
 class TencentSnapshotProvider:

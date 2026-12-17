@@ -224,6 +224,12 @@ class TradingMonitorService:
             "error": None,
         }
         if not all_predictions:
+            # 预测源已不可用：必须作废旧缓存。否则用户点「重扫」后虽然本次返回
+            # prediction_unavailable，但下一次普通轮询仍在 TTL 内命中旧缓存，
+            # 继续展示基于陈旧/失效预测的强信号，与「预测不可用」状态自相矛盾。
+            with self._lock:
+                self._all_strong_cache = None
+                self._all_strong_cache_at = 0.0
             base.update({
                 "universe": 0,
                 "quoted": 0,

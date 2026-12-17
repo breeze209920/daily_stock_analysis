@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Activity, AlertTriangle, Info, Radar, RefreshCw, Zap } from 'lucide-react';
 import { cn } from '../../utils/cn';
@@ -157,6 +157,12 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
   const [scope, setScope] = useState<ScopeMode>('focus');
   const [strongLimit, setStrongLimit] = useState<StrongLimit>(10);
   const [allRefreshKey, setAllRefreshKey] = useState(0);
+  // 强制重扫是一次性动作：只让「新 key 的那一轮」跳过 TTL 缓存。
+  // 不能用 `allRefreshKey > 0` 长期判定 refresh——那会让后续每秒轮询都带
+  // refresh=true，绕过 15s 缓存反复全市场重扫，可能打爆行情接口/触发限流。
+  // 用「已刷新过的 key」做比较而非消费式标志：幂等，React StrictMode 下
+  // fetcher 被重复调用也不会把 refresh 标志提前消耗掉。
+  const lastRefreshedKeyRef = useRef(0);
 
   const { data, error, isLoading } = useSWR<TradingMonitorSnapshot>(
     'trading-monitor/snapshot',
@@ -176,7 +182,13 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
     isLoading: allLoading,
   } = useSWR<AllStrongSignalsSnapshot>(
     scope === 'all' ? `trading-monitor/all-strong:${allRefreshKey}` : null,
-    () => getAllStrongSignals(undefined, allRefreshKey > 0),
+    () => {
+      // 只有 allRefreshKey 比「上次已刷新的 key」更新时才强制跳过缓存；
+      // 同一 key 的后续轮询（含 StrictMode 重复调用）一律 refresh=false，走 TTL 缓存。
+      const force = allRefreshKey > lastRefreshedKeyRef.current;
+      if (force) lastRefreshedKeyRef.current = allRefreshKey;
+      return getAllStrongSignals(undefined, force);
+    },
     {
       refreshInterval: scope === 'all' ? refreshInterval : 0,
       revalidateOnFocus: false,
@@ -304,7 +316,7 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
             <button
               type="button"
               onClick={() => setAllRefreshKey((key) => key + 1)}
-              title="强制重扫全市场（跳过短 TTL 缓存）"
+              title="强制重扫全市场（跳过短 TTL 缓存，仅本次）"
               className="inline-flex items-center gap-1 rounded border border-border/50 px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground"
               data-testid="tm-all-refresh"
             >
