@@ -31,6 +31,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.utils.dates import as_date as _as_date
 from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)
@@ -231,20 +232,6 @@ def load_listing_dates(con) -> Dict[str, date]:
         if parsed is not None:
             out[str(row[0])] = parsed
     return out
-
-
-def _as_date(value: Any) -> Optional[date]:
-    """把名录/仓库返回的日期值统一转换为 date。"""
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    try:
-        return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
-    except (TypeError, ValueError):
-        return None
 
 
 def _rebuild_market_calendar(con) -> int:

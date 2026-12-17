@@ -229,16 +229,6 @@ def _run_market_review_background(
 
 
 
-def _coalesce_text(*values: Any) -> Optional[str]:
-    for value in values:
-        if value is None:
-            continue
-        text = str(value).strip()
-        if text:
-            return text
-    return None
-
-
 def _invalid_analysis_input_error() -> HTTPException:
     return api_error(400, "validation_error", "请输入有效的股票代码或股票名称")
 
