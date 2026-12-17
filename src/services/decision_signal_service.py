@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple, get_args
 
 from data_provider.base import canonical_stock_code, normalize_stock_code
 from src.core.trading_calendar import MarketPhase
+from src.quant_lab.strength import DIMENSIONS as DIMENSION_NAMES
 from src.report_language import normalize_report_language
 from src.repositories.decision_signal_repo import DecisionSignalRepository
 from src.repositories.portfolio_repo import PortfolioRepository
@@ -31,6 +32,7 @@ from src.storage import (
     utc_naive_now,
 )
 from src.utils.data_processing import parse_json_field
+from src.utils.numbers import finite_float
 from src.utils.sanitize import sanitize_decision_signal_payload, sanitize_decision_signal_text
 
 SOURCE_TYPES = frozenset({"analysis", "agent", "alert", "market_review", "manual"})
@@ -702,6 +704,8 @@ class DecisionSignalService:
             "catalyst_summary": self._optional_signal_text(payload.get("catalyst_summary")),
             "evidence_json": self._json_dumps(payload.get("evidence")),
             "data_quality_summary_json": self._json_dumps(payload.get("data_quality_summary")),
+            # S4 数据前置：仅当上游透传完整四维强度快照时落库（可空，默认 NULL 向后兼容）。
+            "dimensions_json": self._normalize_dimensions_snapshot(payload.get("dimensions")),
             "status": self._normalize_optional_enum(payload.get("status"), SIGNAL_STATUSES, "status") or "active",
             "expires_at": expires_at,
             "metadata_json": self._json_dumps(payload.get("metadata")),
@@ -720,6 +724,31 @@ class DecisionSignalService:
             fields=fields,
         )
         return fields, {"horizon_defaulted": horizon_defaulted}
+
+    @staticmethod
+    def _normalize_dimensions_snapshot(value: Any) -> Optional[str]:
+        """规范化四维强度快照为 JSON；不完整/非法返回 None（不落库、向后兼容）。
+
+        兼容两种上游形态：直接 ``{trend:.., momentum:.., volume:.., volatility:..}``，
+        或 :func:`predictor.forecast_next` 的 ``{"available": True, "dimensions": {...}}``。
+        """
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (TypeError, ValueError):
+                return None
+        if not isinstance(value, dict):
+            return None
+        if value.get("available") is False:
+            return None
+        dims = value.get("dimensions") if isinstance(value.get("dimensions"), dict) else value
+        snapshot: Dict[str, float] = {}
+        for name in DIMENSION_NAMES:
+            number = finite_float(dims.get(name))
+            if number is None or not 0.0 <= number <= 100.0:
+                return None
+            snapshot[name] = number
+        return json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
 
     @staticmethod
     def _payload_has_value(payload: Dict[str, Any], field_name: str) -> bool:
@@ -1192,4 +1221,9 @@ class DecisionSignalService:
             "created_at": row.created_at.isoformat() if row.created_at else None,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
             "metadata": self._json_loads(row.metadata_json, signal_id=row.id, field_name="metadata_json"),
+            "dimensions": self._json_loads(
+                getattr(row, "dimensions_json", None),
+                signal_id=row.id,
+                field_name="dimensions_json",
+            ),
         }

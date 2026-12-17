@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
@@ -54,6 +55,24 @@ def _coerce_dimensions(raw: Any) -> Optional[dict]:
             return None  # 只要有维度缺失/非法就不视为完整四维快照
         out[dim] = value
     return out or None
+
+
+def signal_dimensions_resolver(outcome: Any, signal: Any) -> Optional[dict]:
+    """从决策信号的真实四维分快照字段读回维度分（S4 数据前置的读侧）。
+
+    供 :class:`OutcomeLearningService` 作为 ``scores_resolver`` 注入，让 S2 能消费
+    predictor 在信号落库时透传的真实 ``{trend,momentum,volume,volatility}``。
+    兼容 ORM 的 ``dimensions_json``（JSON 字符串）与字典的 ``dimensions``；
+    字段缺失/损坏时返回 None，由上层按 composite_proxy 弱证据诚实降级。
+    这是纯字段解析（零 I/O），不违反本模块"纯函数"红线。
+    """
+    raw = _get(signal, "dimensions_json") or _get(signal, "dimensions")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+    return _coerce_dimensions(raw)
 
 
 def _composite_proxy(signal: Any) -> Optional[dict]:
@@ -201,4 +220,5 @@ __all__ = [
     "build_samples_by_horizon",
     "dimension_scores_for",
     "propose_shadow",
+    "signal_dimensions_resolver",
 ]

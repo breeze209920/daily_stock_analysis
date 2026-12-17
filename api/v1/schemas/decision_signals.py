@@ -54,6 +54,10 @@ class DecisionSignalCreateRequest(BaseModel):
     catalyst_summary: Optional[Any] = None
     evidence: Optional[Any] = None
     data_quality_summary: Optional[Any] = None
+    dimensions: Optional[Dict[str, Any]] = Field(
+        None,
+        description="四维强度分快照 {trend,momentum,volume,volatility}；不完整/非法将被忽略（可空、向后兼容）",
+    )
     plan_quality: Optional[DecisionSignalPlanQuality] = None
     status: Optional[DecisionSignalStatus] = None
     expires_at: Optional[datetime] = None
@@ -237,6 +241,7 @@ class DecisionSignalItem(BaseModel):
     catalyst_summary: Optional[str] = None
     evidence: Optional[Any] = None
     data_quality_summary: Optional[Any] = None
+    dimensions: Optional[Dict[str, Any]] = None
     plan_quality: str
     status: str
     expires_at: Optional[str] = None

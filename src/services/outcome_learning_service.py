@@ -75,6 +75,13 @@ class OutcomeLearningService:
         learning_rate: float = DEFAULT_LEARNING_RATE,
     ) -> None:
         self.ledger_path = Path(ledger_path) if ledger_path else _default_ledger_path()
+        # S4 数据前置：缺省时注入"从信号真实四维分快照读回"的 resolver。
+        # 调用方显式传 scores_resolver（含 None 之外的自定义实现）时以其为准；
+        # 无快照的旧信号仍由 dimension_scores_for 降级到 composite_proxy。
+        if scores_resolver is None:
+            from src.quant_lab.outcome_learning import signal_dimensions_resolver
+
+            scores_resolver = signal_dimensions_resolver
         self.scores_resolver = scores_resolver
         self.learning_rate = learning_rate
         if outcome_repo is None or signal_repo is None:

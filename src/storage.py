@@ -1207,6 +1207,10 @@ class DecisionSignalRecord(Base):
     created_at = Column(DateTime, default=utc_naive_now, index=True)
     updated_at = Column(DateTime, default=utc_naive_now, onupdate=utc_naive_now, index=True)
     metadata_json = Column(Text)
+    # 四维强度分快照（S4 数据前置）：上游如 predictor.forecast_next 产出真实
+    # {trend/momentum/volume/volatility} 时可透传落库；可空 + 无默认值——存量信号
+    # 与未透传的上游保持 NULL（向后兼容），供 S2 验证→学习桥接作为真实证据读回。
+    dimensions_json = Column(Text)
 
     __table_args__ = (
         Index('ix_decision_signal_stock_status_time', 'stock_code', 'status', 'created_at'),
@@ -2181,6 +2185,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_intelligence_items_unique_index()
             self._ensure_tracked_prediction_columns()
             self._ensure_decision_signal_prediction_id()
+            self._ensure_decision_signal_dimensions()
             self._ensure_locked_stock_buy_fee()
             self._ensure_locked_stock_extra_columns()
             self._ensure_intraday_execution_signal_columns()
@@ -2498,6 +2503,38 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 )
         except OperationalError as exc:  # noqa: BLE001 - 索引缺失不影响写入，仅影响查询性能
             logger.warning("[Decision signals] prediction_id index creation skipped: %s", exc)
+
+    def _ensure_decision_signal_dimensions(self) -> None:
+        """为既有 SQLite 库幂等补加 ``decision_signals.dimensions_json`` 列（S4 数据前置）。
+
+        与 prediction_id 同范式：``create_all()`` 不给已存在的表补列，存量库缺列时
+        新信号写入会失败，故启动期显式补列。可空、无默认值——存量/未透传信号保持
+        NULL，完全向后兼容；无索引（仅随信号主键读取，不参与过滤）。
+        """
+        if not self._is_sqlite_engine:
+            return
+        table = DecisionSignalRecord.__tablename__
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(table)
+            }
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕
+            logger.warning(
+                "[Decision signals] failed to inspect columns; skip dimensions_json backfill: %s", exc
+            )
+            return
+
+        if "dimensions_json" not in existing:
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN dimensions_json TEXT"
+                    )
+                logger.info("[Decision signals] added dimensions_json column")
+            except OperationalError as exc:
+                if not self._is_sqlite_duplicate_column_error(exc, "dimensions_json"):
+                    raise
 
     def _ensure_locked_stock_buy_fee(self) -> None:
         """为既有 SQLite 库幂等补加 locked_stocks.buy_fee 列。"""
