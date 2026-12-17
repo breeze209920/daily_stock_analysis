@@ -9,6 +9,12 @@
 - 门面使用惰性 ``__getattr__``，不会在导入时拉起重型 LLM/DB 依赖。
 
 迁移策略：冻结新增引用 → 新模块统一走门面 → 按文件分批替换存量 import。
+
+当前门面已覆盖 ``agent_core`` 全部对外符号（含 protocols / adapters / factories /
+legacy_llm / report_generator），新代码可 100% 通过本门面访问，无需再直接引用
+``src.agent_core.*``。存量调用方暂保持旧路径（功能等价、零加载时序风险），
+后续可在独立专项中按文件分批收敛；``assert_no_new_agent_core_import`` 守卫用于
+阻止新增直接引用。
 """
 from __future__ import annotations
 
@@ -40,6 +46,41 @@ _EXPORTS: Dict[str, Tuple[str, bool]] = {
     "AnalysisResult": ("src.agent_core.protocols", False),
     "ToolRequest": ("src.agent_core.protocols", False),
     "ToolResponse": ("src.agent_core.protocols", False),
+    # protocols（存量引用补齐，令门面成为完整单一入口）
+    "StrategyType": ("src.agent_core.protocols", False),
+    "StrategyAlert": ("src.agent_core.protocols", False),
+    "StrategySubscription": ("src.agent_core.protocols", False),
+    "MarketSnapshot": ("src.agent_core.protocols", False),
+    "AnalysisConflict": ("src.agent_core.protocols", False),
+    "ConfidenceScore": ("src.agent_core.protocols", False),
+    "MCPToolCall": ("src.agent_core.protocols", False),
+    "ReasoningStep": ("src.agent_core.protocols", False),
+    "RoundSummary": ("src.agent_core.protocols", False),
+    "StockAnalysisState": ("src.agent_core.protocols", False),
+    "StructuredSummary": ("src.agent_core.protocols", False),
+    "SupplementaryData": ("src.agent_core.protocols", False),
+    # base.node（存量引用补齐）
+    "TraceContextFilter": ("src.agent_core.base.node", False),
+    "trace_filter": ("src.agent_core.base.node", False),
+    # adapters（存量引用补齐）
+    "AKShareAdapter": ("src.agent_core.adapters", False),
+    "BaoStockAdapter": ("src.agent_core.adapters", False),
+    "TushareAdapter": ("src.agent_core.adapters", False),
+    "AsyncDataSourceAdapter": ("src.agent_core.adapters", False),
+    "DSAFetcherAdapter": ("src.agent_core.adapters.dsa_adapter", False),
+    # managers（存量引用补齐：工厂函数与类）
+    "DataSourceManager": ("src.agent_core.managers", False),
+    "get_mongo_manager": ("src.agent_core.managers.mongo_manager", False),
+    "PromptManager": ("src.agent_core.managers.prompt_manager", False),
+    "is_non_retryable_llm_error": ("src.agent_core.managers.llm_manager", False),
+    # legacy_llm / report_generator / settings（存量引用补齐）
+    "LLMService": ("src.agent_core.legacy_llm.service", False),
+    "llm_service": ("src.agent_core.legacy_llm", False),
+    "ReportGenerator": ("src.agent_core.report_generator", False),
+    "ReportType": ("src.agent_core.report_generator", False),
+    "load_or_create_jwt_secret": ("src.agent_core.settings", False),
+    "jwt_secret_problem": ("src.agent_core.settings", False),
+    "reset_settings_cache": ("src.agent_core.settings", False),
     # managers（单例与类）
     "redis_manager": ("src.agent_core.managers", False),
     "mongo_manager": ("src.agent_core.managers", False),
