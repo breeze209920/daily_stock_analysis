@@ -855,6 +855,20 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[ShadowLearning] 影子提案调度启动失败: %s", exc)
 
+    # --- 影子权重 A/B 对照调度（智能系统 S3，默认关闭）---
+    # 门槛判定通过的影子提案才进入 A/B 对照，仅记录分数差、绝不改生产权重；
+    # 关开关即回滚（SHADOW_AB_ENABLED=true 开启）。
+    try:
+        from src.services.shadow_ab_service import ShadowABService
+
+        if ShadowABService.is_enabled():
+            app.state.shadow_ab_scheduler_thread = (
+                ShadowABService().start_background_scheduler()
+            )
+            logger.info("[ShadowAB] 影子权重 A/B 对照调度已启动（仅对照不改生产）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[ShadowAB] A/B 对照调度启动失败: %s", exc)
+
     # --- 融合预测验证调度（交易日收盘后 15:05-23:59）---
     # 同步开盘前综合研判个股预测并用未来真实收盘价验证方向命中，
     # 形成「技术×资讯×价值」融合预测的独立命中率台账。
