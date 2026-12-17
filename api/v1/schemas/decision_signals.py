@@ -31,6 +31,11 @@ class DecisionSignalCreateRequest(BaseModel):
     source_agent: Optional[str] = Field(None, json_schema_extra={"maxLength": 64})
     source_report_id: Optional[int] = None
     trace_id: Optional[str] = Field(None, json_schema_extra={"maxLength": 64})
+    prediction_id: Optional[str] = Field(
+        None,
+        json_schema_extra={"maxLength": 32},
+        description="统一预测身份；缺省时服务端按信号身份字段确定性生成",
+    )
     market_phase: Optional[MarketPhaseValue] = None
     trigger_source: str = Field(..., min_length=1, json_schema_extra={"maxLength": 64})
     action: DecisionAction
@@ -213,6 +218,7 @@ class DecisionSignalItem(BaseModel):
     source_agent: Optional[str] = None
     source_report_id: Optional[int] = None
     trace_id: Optional[str] = None
+    prediction_id: Optional[str] = None
     market_phase: Optional[str] = None
     trigger_source: str
     action: str

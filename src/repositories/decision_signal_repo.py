@@ -43,6 +43,7 @@ class DecisionSignalRepository:
         "source_type",
         "source_agent",
         "trace_id",
+        "prediction_id",
         "trigger_source",
         "market",
         "stock_code",

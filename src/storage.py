@@ -1180,6 +1180,9 @@ class DecisionSignalRecord(Base):
     source_agent = Column(String(64))
     source_report_id = Column(Integer, index=True)
     trace_id = Column(String(64), index=True)
+    # 统一预测身份（S1 身份主轴）：把决策信号与预测/验证/学习链路对齐。
+    # 可空 + 索引：存量信号为 NULL（向后兼容），新信号写入时按身份字段确定性生成。
+    prediction_id = Column(String(32), nullable=True, index=True)
     market_phase = Column(String(24), index=True)
     trigger_source = Column(String(64), nullable=False, index=True)
     action = Column(String(16), nullable=False, index=True)
@@ -2177,6 +2180,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_schema_migration_record()
             self._ensure_intelligence_items_unique_index()
             self._ensure_tracked_prediction_columns()
+            self._ensure_decision_signal_prediction_id()
             self._ensure_locked_stock_buy_fee()
             self._ensure_locked_stock_extra_columns()
             self._ensure_intraday_execution_signal_columns()
@@ -2452,6 +2456,48 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 if "duplicate column name" in str(exc).lower():
                     continue
                 raise
+
+    def _ensure_decision_signal_prediction_id(self) -> None:
+        """为既有 SQLite 库幂等补加 ``decision_signals.prediction_id`` 列（S1 身份主轴）。
+
+        ``create_all()`` 只建新表、不给已存在的表补列；存量库上缺失该列时，
+        新信号写入会因"no column named prediction_id"失败，故启动期显式补列。
+        可空、无默认值——存量信号保持 NULL，向后兼容；索引单独建。
+        """
+        if not self._is_sqlite_engine:
+            return
+        table = DecisionSignalRecord.__tablename__
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(table)
+            }
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第八批）
+            logger.warning(
+                "[Decision signals] failed to inspect columns; skip prediction_id backfill: %s", exc
+            )
+            return
+
+        if "prediction_id" not in existing:
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN prediction_id VARCHAR(32)"
+                    )
+                logger.info("[Decision signals] added prediction_id column")
+            except OperationalError as exc:
+                if not self._is_sqlite_duplicate_column_error(exc, "prediction_id"):
+                    raise
+
+        # 索引单独建（列级 index=True 只对新表生效）。
+        index_name = "ix_decision_signals_prediction_id"
+        try:
+            with self._engine.begin() as connection:
+                connection.exec_driver_sql(
+                    f"CREATE INDEX IF NOT EXISTS {index_name} ON {table} (prediction_id)"
+                )
+        except OperationalError as exc:  # noqa: BLE001 - 索引缺失不影响写入，仅影响查询性能
+            logger.warning("[Decision signals] prediction_id index creation skipped: %s", exc)
 
     def _ensure_locked_stock_buy_fee(self) -> None:
         """为既有 SQLite 库幂等补加 locked_stocks.buy_fee 列。"""

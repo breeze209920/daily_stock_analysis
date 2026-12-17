@@ -22,6 +22,7 @@ from src.schemas.decision_action import (
 )
 from src.schemas.decision_scale import action_for_score, score_action_conflicts_without_guardrail
 from src.services.portfolio_service import VALID_MARKETS
+from src.services.predictors.bridge import prediction_id_for_signal
 from src.storage import (
     AnalysisHistory,
     DatabaseManager,
@@ -679,6 +680,10 @@ class DecisionSignalService:
             "source_agent": self._optional_public_text(payload.get("source_agent"), "source_agent", max_length=64),
             "source_report_id": self._optional_int(payload.get("source_report_id"), "source_report_id"),
             "trace_id": self._optional_identity_text(payload.get("trace_id"), "trace_id", max_length=64),
+            # 显式 prediction_id 优先（便于上游预测契约回流）；否则按身份字段确定性生成。
+            "prediction_id": self._optional_identity_text(
+                payload.get("prediction_id"), "prediction_id", max_length=32
+            ),
             "market_phase": market_phase,
             "trigger_source": self._normalize_trigger_source(payload.get("trigger_source")),
             "action": action,
@@ -703,6 +708,10 @@ class DecisionSignalService:
         }
         if created_at is not None:
             fields["created_at"] = created_at
+        # S1 身份主轴：缺省时用规范化后的身份字段生成稳定 prediction_id。
+        # 放在规范化之后，确保 code/market/action/horizon 等口径与落库一致。
+        if not fields.get("prediction_id"):
+            fields["prediction_id"] = prediction_id_for_signal(fields)
         if fields["status"] == "active" and self._is_expired(fields["expires_at"]):
             fields["status"] = "expired"
         self._validate_entry_range(fields)
@@ -1154,6 +1163,7 @@ class DecisionSignalService:
             "source_agent": row.source_agent,
             "source_report_id": row.source_report_id,
             "trace_id": row.trace_id,
+            "prediction_id": getattr(row, "prediction_id", None),
             "market_phase": row.market_phase,
             "trigger_source": row.trigger_source,
             "action": row.action,
