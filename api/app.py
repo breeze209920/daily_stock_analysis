@@ -841,6 +841,20 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[SignalStats] 盘后台账调度启动失败: %s", exc)
 
+    # --- 验证→学习 影子提案调度（智能系统 S2，默认关闭）---
+    # 从决策信号 outcome 台账装配样本，跑出影子权重提案写入独立账本；
+    # 绝不改生产权重、不提供 apply 入口（SHADOW_LEARNING_ENABLED=true 开启）。
+    try:
+        from src.services.outcome_learning_service import OutcomeLearningService
+
+        if OutcomeLearningService.is_enabled():
+            app.state.shadow_learning_scheduler_thread = (
+                OutcomeLearningService().start_background_scheduler()
+            )
+            logger.info("[ShadowLearning] 验证→学习影子提案调度已启动（仅写影子账本）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[ShadowLearning] 影子提案调度启动失败: %s", exc)
+
     # --- 融合预测验证调度（交易日收盘后 15:05-23:59）---
     # 同步开盘前综合研判个股预测并用未来真实收盘价验证方向命中，
     # 形成「技术×资讯×价值」融合预测的独立命中率台账。
