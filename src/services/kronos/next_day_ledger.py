@@ -54,6 +54,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from zoneinfo import ZoneInfo
 
 from src.services.kronos.anchor_guard import anchor_guard_enabled, check_anchor
+from src.services.ledger_base import connect_ledger, prune_ledger, round_number
 from src.utils.duckdb_read import open_duckdb_readonly
 from src.utils.env import env_float_bounded as _env_float
 
@@ -481,14 +482,7 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
 
 
 def _connect() -> sqlite3.Connection:
-    path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(_SCHEMA)
-    _ensure_columns(conn)
-    return conn
+    return connect_ledger(_ledger_path(), _SCHEMA, ensure_columns=_ensure_columns)
 
 
 def ensure_schema() -> None:
@@ -766,13 +760,8 @@ def _record_time(value: Any = None) -> datetime:
 
 
 def _round(value: Any, digits: int = 3) -> Optional[float]:
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
-        return None
-    if f != f:  # NaN
-        return None
-    return round(f, digits)
+    """保留原签名（默认 3 位），实际规整委托给公共底座。"""
+    return round_number(value, digits)
 
 
 def _compliance_issues(
@@ -2172,19 +2161,14 @@ def repair_verified(
 
 def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection] = None) -> int:
     """删除 ``as_of_date`` 早于 N 天的记录（默认 30 天）。返回删除条数。"""
-    days = _LEDGER_KEEP_DAYS if keep_days is None else int(keep_days)
-    if days <= 0:
-        return 0
-    cutoff = (_today() - timedelta(days=days)).isoformat()
-    own = conn is None
-    conn = conn or _connect()
-    try:
-        cur = conn.execute("DELETE FROM next_day_forecasts WHERE as_of_date < ?", (cutoff,))
-        conn.commit()
-        return cur.rowcount or 0
-    finally:
-        if own:
-            conn.close()
+    return prune_ledger(
+        table="next_day_forecasts",
+        keep_days=keep_days,
+        default_days=_LEDGER_KEEP_DAYS,
+        connect=_connect,
+        conn=conn,
+        today=_today,
+    )
 
 
 # ── 基准口径：面板四价优先 ───────────────────────────────────────────────────

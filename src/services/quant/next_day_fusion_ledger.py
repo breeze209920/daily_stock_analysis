@@ -26,6 +26,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.services.ledger_base import connect_ledger, prune_ledger, round_number
+
 logger = logging.getLogger("KronosNextDayFusionLedger")
 
 _KEEP_DAYS = int(os.getenv("KRONOS_NEXT_DAY_FUSION_LEDGER_DAYS", "14") or 14)
@@ -75,23 +77,12 @@ def _ledger_path() -> Path:
 
 
 def _connect() -> sqlite3.Connection:
-    path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(_SCHEMA)
-    return conn
+    return connect_ledger(_ledger_path(), _SCHEMA)
 
 
 def _round(value: Any, digits: int = 3) -> Optional[float]:
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
-        return None
-    if f != f:
-        return None
-    return round(f, digits)
+    """保留原签名（默认 3 位），实际规整委托给公共底座。"""
+    return round_number(value, digits)
 
 
 def record_fusion(
@@ -236,19 +227,13 @@ def verify_pending(*, limit: int = 2000) -> int:
 
 
 def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection] = None) -> int:
-    days = _KEEP_DAYS if keep_days is None else int(keep_days)
-    if days <= 0:
-        return 0
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
-    own = conn is None
-    conn = conn or _connect()
-    try:
-        cur = conn.execute("DELETE FROM next_day_fusion WHERE as_of_date < ?", (cutoff,))
-        conn.commit()
-        return cur.rowcount or 0
-    finally:
-        if own:
-            conn.close()
+    return prune_ledger(
+        table="next_day_fusion",
+        keep_days=keep_days,
+        default_days=_KEEP_DAYS,
+        connect=_connect,
+        conn=conn,
+    )
 
 
 def stats(*, days: Optional[int] = None) -> Dict[str, Any]:

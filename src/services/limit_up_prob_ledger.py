@@ -33,6 +33,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from src.services.ledger_base import connect_ledger, prune_ledger, round_number
 from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger("LimitUpProbLedger")
@@ -99,14 +100,7 @@ def _warehouse_path() -> Path:
 
 
 def _connect() -> sqlite3.Connection:
-    path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(_SCHEMA)
-    _ensure_columns(conn)
-    return conn
+    return connect_ledger(_ledger_path(), _SCHEMA, ensure_columns=_ensure_columns)
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
@@ -119,13 +113,8 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
 
 
 def _round(value: Any, digits: int = 4) -> Optional[float]:
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
-        return None
-    if f != f:
-        return None
-    return round(f, digits)
+    """保留原签名（默认 4 位），实际规整委托给公共底座。"""
+    return round_number(value, digits)
 
 
 def next_trading_day(day: date) -> date:
@@ -316,19 +305,13 @@ def ingest(*, verify: bool = True) -> Dict[str, Any]:
 
 
 def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection] = None) -> int:
-    days = _KEEP_DAYS if keep_days is None else int(keep_days)
-    if days <= 0:
-        return 0
-    cutoff = (date.today() - timedelta(days=days)).isoformat()
-    own = conn is None
-    conn = conn or _connect()
-    try:
-        cur = conn.execute("DELETE FROM limit_up_prob WHERE as_of_date < ?", (cutoff,))
-        conn.commit()
-        return cur.rowcount or 0
-    finally:
-        if own:
-            conn.close()
+    return prune_ledger(
+        table="limit_up_prob",
+        keep_days=keep_days,
+        default_days=_KEEP_DAYS,
+        connect=_connect,
+        conn=conn,
+    )
 
 
 def list_recent(*, days: Optional[int] = None, limit: int = 200) -> List[Dict[str, Any]]:
