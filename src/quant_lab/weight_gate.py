@@ -163,7 +163,7 @@ def evaluate_gate(
         "changed": "提案未判定为需要变更",
         "dry_run_only": "提案非纯 dry-run（来源不可信）",
         "real_evidence_ratio": (
-            f"真实分维度证据占比 {ratio:.0%} < 门槛 {float(cfg['min_real_evidence_ratio']):.0%}"
+            f"真实分维度证据占比 {ratio:.2%} < 门槛 {float(cfg['min_real_evidence_ratio']):.0%}"
             "（纯综合代理证据不得进灰度）"
         ),
         "min_samples": f"有效样本 {samples} < 门槛 {int(cfg['min_samples'])}",

@@ -126,7 +126,7 @@ class ShadowABService:
         production = load_weights()
         evaluated = 0
         admitted: List[Dict[str, Any]] = []
-        rejected = 0
+        rejected_details: List[Dict[str, Any]] = []
 
         for record in records:
             for horizon, payload in (record.get("proposals") or {}).items():
@@ -135,11 +135,26 @@ class ShadowABService:
                 evaluated += 1
                 decision = self.gate_evaluator(payload)
                 if not decision.admit:
-                    rejected += 1
+                    # 被拒提案也留痕：门槛判定结论（含逐条 reasons/metrics）写入账本，
+                    # 供 S4 决策链解释"为何不进灰度"，做到有因有据、可回溯。
+                    rejected_details.append(
+                        {
+                            "source_generated_at": record.get("generated_at"),
+                            "horizon": horizon,
+                            "gate": decision.to_dict(),
+                        }
+                    )
                     continue
                 after = (payload.get("proposal") or {}).get("after")
                 if not isinstance(after, Mapping):
-                    rejected += 1
+                    rejected_details.append(
+                        {
+                            "source_generated_at": record.get("generated_at"),
+                            "horizon": horizon,
+                            "gate": decision.to_dict(),
+                            "reason": "shadow proposal missing after-weights",
+                        }
+                    )
                     continue
                 admitted.append(
                     {
@@ -160,9 +175,10 @@ class ShadowABService:
             "shadow_records_seen": len(records),
             "proposals_evaluated": evaluated,
             "proposals_admitted": len(admitted),
-            "proposals_rejected": rejected,
+            "proposals_rejected": len(rejected_details),
             "comparison_samples": len(samples),
             "admitted": admitted,
+            "rejected_details": rejected_details,
         }
 
     def append_ledger(self, report: Mapping[str, Any]) -> Path:

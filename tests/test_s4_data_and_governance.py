@@ -321,3 +321,44 @@ def test_dimensions_persisted_and_read_back_on_isolated_db(tmp_path, monkeypatch
     finally:
         DatabaseManager.reset_instance()
         Config.reset_instance()
+
+
+def test_rejected_proposal_gate_reason_is_traceable(tmp_path):
+    """真实闭环发现的回归：被 gate 拒绝的提案须在 A/B 账本+决策链里留下拒绝原因。"""
+    from src.services.shadow_ab_service import ShadowABService
+
+    payload = {
+        "dry_run": True,
+        "weights_written": False,
+        "score_sources": {"resolver": 6681, "composite_proxy": 22},  # 99.67% < 100%
+        "proposal": {
+            "changed": True,
+            "samples": 6703,
+            "before": {"trend": 0.35, "momentum": 0.3, "volume": 0.2, "volatility": 0.15},
+            "after": {"trend": 0.352172, "momentum": 0.301927, "volume": 0.197263, "volatility": 0.148637},
+            "dimensions": {"trend": {"hit_rate_pct": 56.88}},
+        },
+    }
+    shadow_path = tmp_path / "shadow.jsonl"
+    _write_jsonl(shadow_path, [{"generated_at": "t-reject", "proposals": {"3d": payload}}])
+    ab_path = tmp_path / "ab.jsonl"
+
+    s3 = ShadowABService(shadow_ledger_path=shadow_path, ab_ledger_path=ab_path)
+    report = s3.build_report()
+    assert report["proposals_admitted"] == 0 and report["proposals_rejected"] == 1
+    assert len(report["rejected_details"]) == 1
+    reasons = report["rejected_details"][0]["gate"]["reasons"]
+    assert any("真实分维度证据占比" in r for r in reasons)
+
+    # 落账本后，决策链报告应读取到真实 gate 拒绝原因（而非笼统"门槛未过"）
+    s3.append_ledger(report)
+    trace_svc = DecisionTraceService(
+        shadow_ledger_path=shadow_path,
+        ab_ledger_path=ab_path,
+        versions_ledger_path=tmp_path / "v.jsonl",
+        production_weights=DIMS,
+    )
+    trace = trace_svc.build_report()["traces"][0]
+    assert trace["gate_and_ab"]["admitted"] is False
+    assert trace["gate_and_ab"]["gate"] is not None
+    assert "真实分维度证据占比" in trace["gate_and_ab"]["explanation"]

@@ -72,11 +72,24 @@ class DecisionTraceService:
 
     @staticmethod
     def _match_ab(ab_rows: List[Dict[str, Any]], generated_at: Any, horizon: Any) -> Optional[Dict[str, Any]]:
-        for row in ab_rows:
+        for row in reversed(ab_rows):
             if row.get("source_generated_at") == generated_at:
                 for item in row.get("admitted") or []:
                     if isinstance(item, Mapping) and item.get("horizon") == horizon:
                         return dict(item)
+        return None
+
+    @staticmethod
+    def _match_rejection(ab_rows: List[Dict[str, Any]], generated_at: Any, horizon: Any) -> Optional[Dict[str, Any]]:
+        """从 A/B 账本读取被拒提案的 gate 判定结论（S3 现会把被拒提案也留痕）。"""
+        # 倒序：同一提案可能被多轮 A/B 记录过，取最近一次的判定（含最新文案/口径）。
+        for row in reversed(ab_rows):
+            for item in row.get("rejected_details") or []:
+                if not isinstance(item, Mapping):
+                    continue
+                same_time = item.get("source_generated_at") == generated_at
+                if same_time and item.get("horizon") == horizon:
+                    return dict(item)
         return None
 
     def build_report(self) -> Dict[str, Any]:
@@ -106,6 +119,7 @@ class DecisionTraceService:
                     for key, value in score_sources.items()
                 )
                 ab = self._match_ab(ab_rows, generated_at, horizon)
+                rejection = None if ab else self._match_rejection(ab_rows, generated_at, horizon)
                 after = proposal.get("after") if isinstance(proposal, Mapping) else None
                 matched_version = version_by_hash.get(weights_hash(after)) if isinstance(after, Mapping) else None
 
@@ -131,20 +145,24 @@ class DecisionTraceService:
                         "gate_and_ab": (
                             {
                                 "admitted": True,
-                                "gate": ab.get("gate") if ab else None,
-                                "comparison": ab.get("comparison") if ab else None,
-                                "explanation": (
-                                    "已过门槛并留下 A/B 对照（仅对照，未改生产权重）"
-                                    if ab
-                                    else "影子提案存在，但尚无 A/B 对照账本记录（如实标注）"
-                                ),
+                                "gate": ab.get("gate"),
+                                "comparison": ab.get("comparison"),
+                                "explanation": "已过门槛并留下 A/B 对照（仅对照，未改生产权重）",
                             }
                             if ab
                             else {
                                 "admitted": False,
-                                "gate": None,
+                                "gate": rejection.get("gate") if rejection else None,
                                 "comparison": None,
-                                "explanation": "未进入 A/B 对照：门槛未过、无对照数据或未开启灰度（如实标注）",
+                                "explanation": (
+                                    "门槛未过："
+                                    + "；".join(
+                                        str(x)
+                                        for x in ((rejection.get("gate") or {}).get("reasons") or [])
+                                    )
+                                    if rejection
+                                    else "尚无门槛判定记录（可能未开启灰度或账本未落盘，如实标注）"
+                                ),
                             }
                         ),
                         "version": {
