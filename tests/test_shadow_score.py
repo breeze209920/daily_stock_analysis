@@ -127,3 +127,21 @@ def test_ledger_never_touches_production_weights_file(tmp_path, monkeypatch):
     assert rec["production_weights_untouched"] is True
     # 生产权重路径不受影响（未传 base_dir 的 save 调用根本不存在于本模块）。
     assert not (tmp_path / "strength_weights.json").exists()
+
+
+def test_ledger_append_is_idempotent(tmp_path):
+    """回归：同一 signal_id + 同一影子权重重复 append 不重复写（避免累积证据污染账本）。"""
+    from src.quant_lab.shadow_score import SHADOW_SCORE_LEDGER_NAME
+
+    ledger = ShadowScoreLedger(tmp_path / SHADOW_SCORE_LEDGER_NAME)
+    rec = {"signal_id": 1, "delta": 0.5, "shadow_weights": SHADOW}
+    first = ledger.append(rec)
+    second = ledger.append(rec)
+    assert first["appended"] is True
+    assert second["appended"] is False
+    assert len(ledger.list_records(limit=10)) == 1  # 仍只有 1 行
+
+    # 影子权重变化 → 新身份 → 允许写入（新版本证据）
+    third = ledger.append({**rec, "shadow_weights": {**SHADOW, "trend": 0.36}})
+    assert third["appended"] is True
+    assert len(ledger.list_records(limit=10)) == 2

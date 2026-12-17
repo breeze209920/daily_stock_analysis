@@ -159,13 +159,31 @@ class ShadowScoreLedger:
             return []
         return rows
 
+    @staticmethod
+    def _identity(record: Mapping[str, Any]) -> str:
+        """旁路记录身份：signal_id + 影子权重 hash（同一信号同一影子权重只记一次）。"""
+        from src.quant_lab.weight_versions import weights_hash
+
+        shadow = record.get("shadow_weights")
+        return f"{record.get('signal_id')}:{weights_hash(shadow) if isinstance(shadow, dict) else 'none'}"
+
     def append(self, record: Mapping[str, Any]) -> Dict[str, Any]:
-        """追加一条旁路评分记录（只写自身账本，不碰任何权重文件）。"""
+        """追加一条旁路评分记录（只写自身账本，不碰任何权重文件）。
+
+        幂等：同一 ``signal_id`` + 同一影子权重 hash 已存在则跳过（避免重复跑污染账本）；
+        返回附带 ``appended`` 布尔，调用方可统计新增/跳过。
+        """
+        identity = self._identity(record)
+        for row in self._read_all():
+            if self._identity(row) == identity:
+                return {**dict(record), "appended": False}
         payload = dict(record)
+        payload["record_identity"] = identity
         payload.setdefault("recorded_at", _now_iso())
         payload.setdefault("dry_run", True)
         payload.setdefault("weights_written", False)
         payload.setdefault("production_weights_untouched", True)
+        payload["appended"] = True
         self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
         with self.ledger_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")

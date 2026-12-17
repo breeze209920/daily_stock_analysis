@@ -85,6 +85,8 @@ def main() -> int:
     in_traffic = 0
     scored = 0
     skipped_bad = 0
+    appended = 0
+    deduped = 0
     samples = []
     deltas: list[float] = []
     global_limit = args.limit if args.limit > 0 else None
@@ -132,7 +134,7 @@ def main() -> int:
                 }
             )
         if should_write:
-            ledger.append(
+            rec = ledger.append(
                 {
                     "signal_id": row.id,
                     "prediction_id": pid or None,
@@ -144,6 +146,10 @@ def main() -> int:
                     "shadow_weights": delta["shadow_weights"],
                 }
             )
+            if rec.get("appended"):
+                appended += 1
+            else:
+                deduped += 1
 
     report = {
         "dry_run": not should_write,
@@ -156,6 +162,8 @@ def main() -> int:
         "in_traffic": in_traffic,
         "scored": scored,
         "skipped_bad_dimensions": skipped_bad,
+        "ledger_appended": appended,
+        "ledger_deduped": deduped,
         "mean_delta": round(sum(deltas) / len(deltas), 4) if deltas else None,
         "ledger_summary": ledger.summary(),
         "samples": samples,
