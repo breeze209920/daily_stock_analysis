@@ -6,12 +6,12 @@ import {
   type JiayiFundamentals,
   type JiayiFusedPrediction,
   type JiayiPrediction,
-  type JiayiRating,
   type JiayiScoreItem,
 } from '../../api/jiayiScore';
 import { cn } from '../../utils/cn';
 import { formatDateTimeIntl } from '../../utils/format';
 import { Info } from 'lucide-react';
+import { ScoreBadge } from './ScoreBadge';
 import { Tooltip } from './Tooltip';
 import { uiText } from '../../i18n/translate';
 
@@ -37,14 +37,6 @@ export interface JiayiScoreCardProps {
   auxiliarySlot?: React.ReactNode;
   className?: string;
 }
-
-/** A/B/C/D 评级配色：A=红（强）→ D=绿（偏弱），沿用 A 股红涨绿跌惯例 */
-const RATING_TONE: Record<JiayiRating, string> = {
-  A: 'border-danger/40 bg-danger/12 text-danger',
-  B: 'border-amber-500/40 bg-amber-500/12 text-amber-500',
-  C: 'border-sky-500/40 bg-sky-500/12 text-sky-500',
-  D: 'border-success/40 bg-success/12 text-success',
-};
 
 const sourceLabel = (source?: JiayiPrediction['source']): string => (
   source === 'panel' ? 'Kronos 面板' : source === 'engine' ? '本地引擎' : '未知口径'
@@ -459,7 +451,6 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
     );
   }
 
-  const ratingTone = item.rating ? RATING_TONE[item.rating] : RATING_TONE.D;
   const missing = item.missingDimensions ?? [];
   const fundamentals = item.fundamentals ?? null;
   const predictionNote = item.prediction?.note?.trim() ?? '';
@@ -492,9 +483,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           <span className="font-mono text-smToken font-extrabold tabular-nums text-foreground">
             {item.compositeScore == null ? '--' : item.compositeScore.toFixed(1)}
           </span>
-          <span className={cn('rounded border px-1 py-px text-microToken font-bold', ratingTone)}>
-            {item.rating ?? '--'}
-          </span>
+          <ScoreBadge rating={item.rating} compact />
           {item.ratingLabel ? (
             <span className="text-microToken text-muted-text">{item.ratingLabel}</span>
           ) : null}
@@ -532,11 +521,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
         <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-caption font-bold text-muted-text">
           {item.compositeScore == null ? uiText('auto.components.225') : uiText('auto.components.226')}
         </span>
-        {item.rating ? (
-          <span className={cn('rounded-md border px-2 py-0.5 text-caption font-bold', ratingTone)}>
-            {item.rating} · {item.ratingLabel || '—'}
-          </span>
-        ) : null}
+        <ScoreBadge rating={item.rating} label={item.ratingLabel} />
         {supplemental ? (
           <Tooltip content={supplementTooltip}>
             <span

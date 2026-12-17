@@ -1,3 +1,4 @@
+/** 手写配置项帮助文案：不由 extract-ui-text.mjs 生成，可安全按业务语义维护。 */
 import type { SystemConfigDocLink } from '../types/systemConfig';
 
 export interface SettingsHelpContent {

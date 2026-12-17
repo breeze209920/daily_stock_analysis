@@ -3,6 +3,34 @@
  * Aligned with the API schema.
  */
 
+// ============ Shared attribution types ============
+
+/**
+ * 融合归因字段（Kronos 基准 + 多维市场支持 + 新闻动态 → 最终展示四价）。
+ *
+ * 单一来源：``ForecastSummary.nextDayFusion`` 与 ``JiayiPrediction.fusion``
+ * 使用同一份结构；API 层只 re-export，不再重复声明。
+ */
+export interface FusionAttribution {
+  market?: {
+    source?: string;
+    support?: number;
+    gatedSupport?: number;
+    avgScore?: number | null;
+    score?: number | null;
+    used?: string[] | boolean;
+    coverage?: number;
+    confidence?: string;
+    gate?: number;
+    hardVetoes?: string[];
+  };
+  news?: { impact?: number; raw?: number | null; newsCount?: number; factors?: string[] };
+  combinedSupport?: number;
+  adjustPct?: number;
+  atrPct?: number;
+  weights?: Record<string, number>;
+}
+
 // ============ Request Types ============
 
 export type StockReportType = 'simple' | 'detailed' | 'full' | 'brief';
@@ -98,25 +126,7 @@ export interface ForecastSummary {
     isLimitUp?: boolean;
     volBucket?: string;
   } | null;
-  nextDayFusion?: {
-    market?: {
-      source?: string;
-      support?: number;
-      gatedSupport?: number;
-      avgScore?: number | null;
-      score?: number | null;
-      used?: string[] | boolean;
-      coverage?: number;
-      confidence?: string;
-      gate?: number;
-      hardVetoes?: string[];
-    };
-    news?: { impact?: number; raw?: number | null; newsCount?: number; factors?: string[] };
-    combinedSupport?: number;
-    adjustPct?: number;
-    atrPct?: number;
-    weights?: Record<string, number>;
-  } | null;
+  nextDayFusion?: FusionAttribution | null;
   /** L3 收盘区间（只考核覆盖率，与四价展示严格分离）。 */
   nextDayRangeLow?: number;
   nextDayRangeHigh?: number;

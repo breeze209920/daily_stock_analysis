@@ -5,8 +5,12 @@
  * 前端按约定用 SWR 定时刷新，即可同时看到「实时更新」与「数据时间」。
  * 约定：请求参数按后端要求传查询串，响应经 toCamelCase 转为 camelCase。
  */
+import type { FusionAttribution } from '../types/analysis';
 import apiClient from './index';
 import { toCamelCase } from './utils';
+
+// 单一来源：fusion 归因结构与 ForecastSummary.nextDayFusion 共用同一接口。
+export type { FusionAttribution } from '../types/analysis';
 
 const BASE = '/api/v1/jiayi-score';
 
@@ -777,25 +781,7 @@ export interface JiayiPrediction {
   calibratedLow?: number | null;
   calibratedClose?: number | null;
   /** 融合归因：Kronos 原始 + 多维市场支持 + 新闻动态 → 最终展示四价。 */
-  fusion?: {
-    market?: {
-      source?: string;
-      support?: number;
-      gatedSupport?: number;
-      avgScore?: number | null;
-      score?: number | null;
-      used?: string[] | boolean;
-      coverage?: number;
-      confidence?: string;
-      gate?: number;
-      hardVetoes?: string[];
-    };
-    news?: { impact?: number; raw?: number | null; newsCount?: number; factors?: string[] };
-    combinedSupport?: number;
-    adjustPct?: number;
-    atrPct?: number;
-    weights?: Record<string, number>;
-  } | null;
+  fusion?: FusionAttribution | null;
   /**
    * 锚点日（四价所依据的最后交易日收盘，YYYY-MM-DD）。
    * 与四价同源，供详情页渲染「数据截至」——避免日期取自 K 线接口、四价取自

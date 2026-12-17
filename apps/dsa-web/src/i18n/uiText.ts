@@ -1,3 +1,9 @@
+/**
+ * 手写界面文案（语义键）：由开发按业务语义维护。
+ *
+ * 边界：`uiTextAuto.ts` 由 scripts/extract-ui-text.mjs 生成，禁止手改；
+ * `locales/settingsHelp.ts` 为配置项帮助文案，由业务维护。三者不互相覆盖。
+ */
 import { AUTO_EN, AUTO_ZH, type AutoUiTextKey } from './uiTextAuto';
 
 export type UiLanguage = 'zh' | 'en';
