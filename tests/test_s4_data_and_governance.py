@@ -330,7 +330,9 @@ def test_rejected_proposal_gate_reason_is_traceable(tmp_path):
     payload = {
         "dry_run": True,
         "weights_written": False,
-        "score_sources": {"resolver": 6681, "composite_proxy": 22},  # 99.67% < 100%
+        # 纯代理证据（真实占比 0%）：任何门槛下都必拒，稳定测"被拒原因可追溯"。
+        # 注：全量闭环曾以 99.67% 被拒，但 0.99 治理决策后该形态转为准入（见 test_weight_gate）。
+        "score_sources": {"composite_proxy": 6703},
         "proposal": {
             "changed": True,
             "samples": 6703,
@@ -362,3 +364,84 @@ def test_rejected_proposal_gate_reason_is_traceable(tmp_path):
     assert trace["gate_and_ab"]["admitted"] is False
     assert trace["gate_and_ab"]["gate"] is not None
     assert "真实分维度证据占比" in trace["gate_and_ab"]["explanation"]
+
+
+# ---------- 闭环脚本版本登记（准入才登记、幂等、不碰生产权重） ----------
+
+def test_closure_version_register_only_admitted_and_idempotent(tmp_path):
+    """治理决策后的闭环：准入提案登记版本、重复运行幂等、被拒与坏账本不登记。"""
+    from scripts.run_intelligent_closure import register_admitted_versions
+
+    weights = {"trend": 0.352172, "momentum": 0.301927, "volume": 0.197263, "volatility": 0.148637}
+    report = {
+        "admitted": [
+            {
+                "source_generated_at": "2026-12-17T12:22:18+00:00",
+                "horizon": "3d",
+                "shadow_weights": weights,
+                "gate": {"checks": {"real_evidence_ratio": True}, "metrics": {"samples": 6703}},
+                "comparison": {"samples": 3000, "mean_delta": 0.4},
+            }
+        ],
+        "rejected_details": [{"source_generated_at": "t", "gate": {"admit": False}}],
+    }
+    ledger = WeightVersionLedger(tmp_path / "versions.jsonl")
+
+    first = register_admitted_versions(report, ledger=ledger)
+    assert len(first) == 1
+    row = ledger.list_versions(limit=10)[0]
+    assert row["weights_hash"] == weights_hash(weights)
+    assert row["production_weights_untouched"] is True
+    assert row["provenance"]["horizon"] == "3d"
+    assert row["provenance"]["ab_comparison"]["samples"] == 3000
+
+    # 幂等：同 generated_at + horizon + hash 不重复登记
+    second = register_admitted_versions(report, ledger=ledger)
+    assert second == []
+    assert len(ledger.list_versions(limit=10)) == 1
+
+    # 被拒 / 坏账本：不登记
+    assert register_admitted_versions({"admitted": [], "rejected_details": [{"gate": {}}]}, ledger=ledger) == []
+    assert register_admitted_versions(
+        {"admitted": [{"shadow_weights": "bad", "source_generated_at": "t", "horizon": "1d"}]}, ledger=ledger
+    ) == []
+    assert len(ledger.list_versions(limit=10)) == 1
+
+
+def test_ab_run_once_persists_admission_for_decision_trace(tmp_path):
+    """回归：A/B 必须落盘本轮判定，决策链才能显示准入（避免已登记版本却显示无判定）。"""
+    from src.services.shadow_ab_service import ShadowABService
+
+    accepted = {
+        "dry_run": True,
+        "weights_written": False,
+        "score_sources": {"resolver": 6681, "composite_proxy": 22},  # 99.67% >= 0.99
+        "proposal": {
+            "changed": True,
+            "samples": 6703,
+            "before": {"trend": 0.35, "momentum": 0.3, "volume": 0.2, "volatility": 0.15},
+            "after": {"trend": 0.352172, "momentum": 0.301927, "volume": 0.197263, "volatility": 0.148637},
+            "dimensions": {"trend": {"hit_rate_pct": 56.88}},
+        },
+    }
+    shadow_path = tmp_path / "shadow.jsonl"
+    ab_path = tmp_path / "ab.jsonl"
+    _write_jsonl(shadow_path, [{"generated_at": "t-admit", "proposals": {"3d": accepted}}])
+
+    svc = ShadowABService(
+        shadow_ledger_path=shadow_path,
+        ab_ledger_path=ab_path,
+        dimensions_provider=lambda: [{"dimensions": dict(DIMS)}],
+    )
+    report = svc.run_once(persist=True)
+    assert report["proposals_admitted"] == 1
+    assert ab_path.exists() and len(ab_path.read_text(encoding="utf-8").strip().splitlines()) == 1
+
+    trace = DecisionTraceService(
+        shadow_ledger_path=shadow_path,
+        ab_ledger_path=ab_path,
+        versions_ledger_path=tmp_path / "v.jsonl",
+        production_weights=DIMS,
+    ).build_report()["traces"][0]
+    assert trace["gate_and_ab"]["admitted"] is True
+    assert trace["gate_and_ab"]["gate"]["admit"] is True

@@ -69,7 +69,24 @@ def test_mixed_evidence_below_ratio_is_rejected():
         sources={SOURCE_DIMENSIONS: 40, SOURCE_COMPOSITE_PROXY: 60},
         samples=total,
     )
-    assert evaluate_gate(payload).admit is False  # 真实占比 40% < 100%
+    assert evaluate_gate(payload).admit is False  # 真实占比 40% < 门槛 99%
+
+
+def test_default_ratio_admits_real_production_shape_and_rejects_98pct():
+    """治理决策固化：默认 0.99 门槛精准容忍实测 99.67%，98% 仍被拒。"""
+    # 生产实测形态：6681 真实 + 22 代理 = 99.67%
+    production_shape = evaluate_gate(
+        _proposal(sources={SOURCE_DIMENSIONS: 6681, SOURCE_COMPOSITE_PROXY: 22}, samples=6703)
+    )
+    assert production_shape.admit is True
+    assert production_shape.checks["real_evidence_ratio"] is True
+    # 低于门槛仍需拒绝：98% < 99%
+    below = evaluate_gate(
+        _proposal(sources={SOURCE_DIMENSIONS: 98, SOURCE_COMPOSITE_PROXY: 2}, samples=100)
+    )
+    assert below.admit is False
+    assert below.checks["real_evidence_ratio"] is False
+    assert any("99%" in r or "0.99" in r for r in below.reasons)
 
 
 def test_gate_rejects_each_failed_check():

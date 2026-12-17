@@ -72,11 +72,21 @@ class DecisionTraceService:
 
     @staticmethod
     def _match_ab(ab_rows: List[Dict[str, Any]], generated_at: Any, horizon: Any) -> Optional[Dict[str, Any]]:
+        """匹配 A/B 准入记录。
+
+        ``source_generated_at`` 实战中出现在两处口径：S3 落盘的 ``admitted`` 子项上，
+        以及历史/外部构造的账本行顶层。两口径均兼容，倒序取最近一次判定。
+        """
         for row in reversed(ab_rows):
-            if row.get("source_generated_at") == generated_at:
-                for item in row.get("admitted") or []:
-                    if isinstance(item, Mapping) and item.get("horizon") == horizon:
-                        return dict(item)
+            row_time = row.get("source_generated_at")
+            for item in row.get("admitted") or []:
+                if not isinstance(item, Mapping):
+                    continue
+                if item.get("horizon") != horizon:
+                    continue
+                item_time = item.get("source_generated_at", row_time)
+                if item_time == generated_at:
+                    return dict(item)
         return None
 
     @staticmethod

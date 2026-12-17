@@ -18,6 +18,14 @@ S2 产出带完整审计的影子提案，但**提案 ≠ 允许生效**。本�
 - **默认保守**：默认门槛下，当前 S2 数据形态（纯代理）必然 ``admit=False``。
 - **可解释**：逐条给出 ``checks`` 与 ``reasons``，每次判定有因有据、可回溯。
 - **不生效**：``admit=True`` 只代表"允许进入 A/B 对照"，本模块绝不应用权重。
+
+门槛取值变更（2026-12-17，经用户授权的治理决策）：``min_real_evidence_ratio``
+从 1.0（零容忍）调整为 0.99。理由：真实生产库 6703 个样本中 6681 条为真实四维分
+（99.67%），22 条因锚定日日线不足 30 根而降级代理；这 22 条经只读诊断确认**无法**
+靠现有数据补齐（17 条仅 20~29 根、5 条仅 1~4 根，而 dimension_scores 硬门槛 30 根），
+除非伪造数据或降低算法门槛（两者均损害证据可信度，不做）。0.99 精准容忍这 0.33%
+弱证据，既不让弱证据 dominance，也让有界回流链路可实质运行；纯代理（0%）与 40%
+等弱证据形态依然被拒。
 """
 from __future__ import annotations
 
@@ -29,10 +37,10 @@ from src.quant_lab.outcome_learning import SOURCE_COMPOSITE_PROXY
 from src.quant_lab.strength import DIMENSIONS, MAX_WEIGHT, MIN_WEIGHT, normalize_weights
 from src.utils.numbers import finite_float
 
-# 默认门槛（保守）。纯代理证据占比 > 0 即被拒（min_real_evidence_ratio=1.0）。
+# 默认门槛（保守）。纯代理证据（0% 真实）必被拒；0.99 容忍实测 0.33% 的日线不足降级。
 DEFAULT_GATE_CONFIG: Dict[str, Any] = {
     "min_samples": MIN_DIRECTION_SAMPLES,
-    "min_real_evidence_ratio": 1.0,
+    "min_real_evidence_ratio": 0.99,
     "min_edge_pp": 5.0,
     "max_delta": 0.15,
 }

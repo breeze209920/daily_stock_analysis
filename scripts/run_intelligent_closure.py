@@ -31,6 +31,61 @@ def _weights_fingerprint() -> str:
     return weights_hash(load_weights())
 
 
+def register_admitted_versions(report: dict, ledger=None) -> list:
+    """把 A/B 准入的影子权重登记到 S4 版本账本（可回溯、可撤销）。
+
+    红线：
+    - 只登记 ``report['admitted']`` 中真实过门槛的提案，不伪造 provenance；
+    - 只写版本账本，不 import save_weights、不碰生产权重文件；
+    - 幂等：相同 weights_hash + 相同 provenance（generated_at/horizon）不重复登记。
+    """
+    from src.quant_lab.weight_versions import WeightVersionLedger, weights_hash
+
+    ledger = ledger or WeightVersionLedger()
+    existing = {
+        (str(v.get("weights_hash") or ""), str((v.get("provenance") or {}).get("source_generated_at") or ""),
+         str((v.get("provenance") or {}).get("horizon") or ""))
+        for v in ledger.list_versions(limit=500)
+    }
+    registered = []
+    for item in report.get("admitted") or []:
+        weights = item.get("shadow_weights")
+        if not isinstance(weights, dict):
+            continue
+        generated_at = str(item.get("source_generated_at") or "")
+        horizon = str(item.get("horizon") or "")
+        key = (weights_hash(weights), generated_at, horizon)
+        if key in existing:
+            continue
+        gate = item.get("gate") or {}
+        comparison = item.get("comparison") or {}
+        provenance = {
+            "source_generated_at": generated_at,
+            "horizon": horizon,
+            "gate": {
+                "checks": gate.get("checks") or {},
+                "metrics": gate.get("metrics") or {},
+                "config": gate.get("config") or {},
+            },
+            "ab_comparison": {
+                "samples": comparison.get("samples"),
+                "mean_delta": comparison.get("mean_delta"),
+                "max_abs_delta": comparison.get("max_abs_delta"),
+            },
+            "pipeline": "S2 shadow -> S3 gate -> S3 A/B -> S4 version register",
+        }
+        record = ledger.register(weights, provenance, kind="shadow", note="A/B 准入的影子权重版本")
+        existing.add(key)
+        registered.append(
+            {
+                "version_id": record.get("version_id"),
+                "weights_hash": record.get("weights_hash"),
+                "horizon": horizon,
+            }
+        )
+    return registered
+
+
 def _dimension_samples(limit: int):
     """从已回填的四维分快照构造 A/B 对照样本（只读，不臆造）。"""
     from sqlalchemy import text
@@ -95,7 +150,9 @@ def main() -> int:
     samples = _dimension_samples(args.ab_samples)
     print("ab dimension samples:", len(samples), flush=True)
     s3 = ShadowABService(dimensions_provider=lambda: samples)
-    s3_report = s3.build_report()
+    # run_once(persist=True) = build_report + append_ledger：必须落盘，
+    # 否则决策链读不到本轮门槛判定，出现"已登记版本但 gate 显示无判定"的口径不一致。
+    s3_report = s3.run_once(persist=True)
     print(
         "evaluated=%s admitted=%s rejected=%s comparison_samples=%s"
         % (
@@ -114,6 +171,12 @@ def main() -> int:
             % (item.get("horizon"), metrics.get("max_hit_edge_pp"), cmpn.get("mean_delta")),
             flush=True,
         )
+
+    print("=== S4 版本登记（仅准入提案，只写账本） ===", flush=True)
+    registered = register_admitted_versions(s3_report)
+    print("versions_registered=%s" % len(registered), flush=True)
+    for item in registered:
+        print("  VERSION %s hash=%s horizon=%s" % (item["version_id"], item["weights_hash"], item["horizon"]), flush=True)
 
     print("=== 决策链报告 ===", flush=True)
     trace = DecisionTraceService().build_report()
@@ -149,6 +212,7 @@ def main() -> int:
             "admitted": s3_report.get("proposals_admitted"),
             "rejected": s3_report.get("proposals_rejected"),
         },
+        "s4": {"versions_registered": registered},
         "trace": {"traces": len(trace.get("traces") or [])},
         "production_weights_unchanged": before_hash == after_hash,
     }
