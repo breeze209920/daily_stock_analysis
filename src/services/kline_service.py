@@ -35,7 +35,7 @@ except ImportError:  # pragma: no cover - 老版本 Python 兜底
     except ImportError:
         _SHANGHAI_TZ = None  # type: ignore[assignment]
 
-from api.v1.schemas.kline import RealtimeQuote
+from src.schemas.realtime_quote import RealtimeQuote
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +294,7 @@ def _pooled_quote(code: str) -> Optional[RealtimeQuote]:
             # 与单只行情端点共用同一套判定，避免两处窗口各写各的。
             _pooled_ok, _pooled_age = _pool_read.pooled_quote_usable(_payload, _stamp)
             if _stamp and _pooled_price is not None and _pooled_ok:
-                from api.v1.schemas.kline import RealtimeQuote as _RQ
+                from src.schemas.realtime_quote import RealtimeQuote as _RQ
 
                 # 数据源标记：优先用 payload 里的**行情来源**（tencent/em…），
                 # 前缀 `pool:` 让人一眼看出这次是吃池子（命中率核验用）；池的 source 列是写入方，不冒充行情源。

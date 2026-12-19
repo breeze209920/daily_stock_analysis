@@ -110,31 +110,6 @@ class MultiPeriodKLineResponse(BaseModel):
     generated_at: str = Field(..., description="响应生成时间")
 
 
-class RealtimeQuote(BaseModel):
-    """实时行情快照"""
-    stock_code: str = Field(..., description="股票代码")
-    stock_name: Optional[str] = Field(None, description="股票名称")
-    price: Optional[float] = Field(None, description="最新价格")
-    open: Optional[float] = Field(None, description="今日开盘价")
-    high: Optional[float] = Field(None, description="今日最高价")
-    low: Optional[float] = Field(None, description="今日最低价")
-    prev_close: Optional[float] = Field(None, description="昨日收盘价")
-    change: Optional[float] = Field(None, description="涨跌额")
-    change_pct: Optional[float] = Field(None, description="涨跌幅 %")
-    volume: Optional[float] = Field(None, description="成交量（手）")
-    amount: Optional[float] = Field(None, description="成交额（元）")
-    turnover_rate: Optional[float] = Field(None, description="换手率 %")
-    volume_ratio: Optional[float] = Field(None, description="量比")
-    market_phase: Optional[str] = Field(None, description="当前市场阶段：premarket/intraday/postmarket/non_trading")
-    trade_date: Optional[str] = Field(None, description="当前市场所处交易日 YYYY-MM-DD（上海时区）")
-
-    is_trading: bool = Field(False, description="当前是否在交易时间内")
-    updated_at: str = Field(..., description="行情更新时间")
-    data_source: Optional[str] = Field(None, description="数据来源")
-
-
-class RealtimeQuoteResponse(BaseModel):
-    """实时行情响应（支持批量）"""
-    items: List[RealtimeQuote] = Field(default_factory=list)
-    total: int = Field(0)
-    fetched_at: str = Field(..., description="批量获取完成时间")
+# 架构复查 2026-12-19：实时行情 schema 下沉到 src/schemas 唯一定义，
+# 此处 re-export 保持对象身份与 FastAPI response_model 契约不变。
+from src.schemas.realtime_quote import RealtimeQuote, RealtimeQuoteResponse  # noqa: F401,E402

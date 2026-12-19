@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
-"""架构守护：业务层（src/）不得反向 import 接口层（api/v1/endpoints）。
+"""架构守护：业务层（src/）不得反向 import 接口层（api/v1/endpoints 与 api/v1/schemas）。
 
-背景（架构重构 2026-12-19）：
-    日线取数 ``_fetch_daily_bars``、指数判定 ``_cn_index_symbol`` 原定义在
-    ``api/v1/endpoints/kline.py``，却被多个业务层模块跨层引用——接口层私有函数
-    事实成了公共服务，构成分层倒置。本轮已把它们下沉为
-    ``src/services/daily_bar_fetch.py`` 的唯一实现，业务层改为直接依赖 services。
+背景（架构重构 2026-12-19，三步）：
+    ① 日线取数 ``_fetch_daily_bars``、指数判定原定义在 ``api/v1/endpoints/kline.py``，
+       被多业务层模块跨层引用 → 下沉 ``src/services/daily_bar_fetch.py``。
+    ② 股票名解析、大盘天气计算/缓存清理原在 api endpoints → 下沉
+       ``src/services/daily_bar_fetch.py`` / ``src/services/market_weather.py``。
+    ③ 复查发现守护盲点：原仅覆盖 endpoints，漏了 schemas；``RealtimeQuote`` /
+       ``RunFlowSnapshot`` 被 services 构造却定义在 api schemas → 下沉 ``src/schemas``，
+       api 层 re-export 保持对象身份与 FastAPI 契约不变。
 
 本测试把这条边界固化为 CI 门禁：
-    - 扫描 ``src/`` 下所有 .py，用 AST 检出任何 ``from api.v1.endpoints... import ...``；
+    - 扫描 ``src/`` 下所有 .py，用 AST 检出任何 ``from api.v1.{endpoints,schemas}... import ...``；
     - 白名单收录两类：① 已下沉但保留兼容的存量项；② 评审后认定的有意例外（附理由）；
     - 任何**新增**的反向引用都会让测试失败，防止分层倒置回潮。
 
@@ -39,13 +42,23 @@ _SRC_DIR = _REPO_ROOT / "src"
 # 若未来要清理，正确方向是"抽纯业务核心到 services + endpoint 保留 HTTP 包装"，
 # 而非把 handler 整体搬走。新增任何其它跨层引用仍会被本测试拦截。
 BASELINE_ENDPOINT_IMPORTS: dict[str, set[str]] = {
-    "core/analysis_orchestration.py": {"verify_tracked_predictions"},
-    "services/pool_analysis_cache.py": {"get_history_detail"},
+    "core/analysis_orchestration.py": {
+        "api.v1.endpoints.tracked_prediction.verify_tracked_predictions"
+    },
+    "services/pool_analysis_cache.py": {"api.v1.endpoints.history.get_history_detail"},
 }
 
 
+# 受保护的接口层子模块：业务层不得反向 import 这两层的任何符号。
+_PROTECTED_PREFIXES = ("api.v1.endpoints", "api.v1.schemas")
+
+
 def _scan_endpoint_imports() -> list[tuple[str, str]]:
-    """返回 src/ 下所有 (相对路径, 从 api.v1.endpoints 导入的符号)。"""
+    """返回 src/ 下所有 (相对路径, 从受保护接口层导入的符号)。
+
+    符号用 ``<模块前缀>.<符号名>`` 形式，区分 endpoints 与 schemas 同名符号，
+    且让白名单精确到具体子层（2026-12-19 复查后覆盖 schemas）。
+    """
     found: list[tuple[str, str]] = []
     for py in _SRC_DIR.rglob("*.py"):
         if "__pycache__" in py.parts:
@@ -58,22 +71,22 @@ def _scan_endpoint_imports() -> list[tuple[str, str]]:
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom):
                 continue
-            if not node.module or not node.module.startswith("api.v1.endpoints"):
+            if not node.module or not node.module.startswith(_PROTECTED_PREFIXES):
                 continue
             for alias in node.names:
-                found.append((rel, alias.name))
+                found.append((rel, f"{node.module}.{alias.name}"))
     return found
 
 
 def test_no_new_business_to_endpoint_imports():
-    """白名单之外的任何 src/ -> api/v1/endpoints 引用都是新增的分层倒置。"""
+    """白名单之外的任何 src/ -> api.v1.{endpoints,schemas} 引用都是新增的分层倒置。"""
     unexpected: list[str] = []
     for rel, symbol in _scan_endpoint_imports():
         allowed = BASELINE_ENDPOINT_IMPORTS.get(rel, set())
         if symbol not in allowed:
-            unexpected.append(f"{rel}: from api.v1.endpoints import {symbol}")
+            unexpected.append(f"{rel}: from {symbol.rsplit('.', 1)[0]} import {symbol.rsplit('.', 1)[1]}")
     assert not unexpected, (
-        "业务层不得新增对接口层的反向 import（应下沉到 src/services 后直接依赖）:\n"
+        "业务层不得新增对接口层的反向 import（应下沉到 src/services 或 src/schemas 后直接依赖）:\n"
         + "\n".join(unexpected)
     )
 
@@ -156,3 +169,24 @@ def test_market_weather_is_single_implementation():
     assert callable(compute_market_weather)
     assert callable(compute_selected_stocks)
     assert callable(clear_weather_cache)
+
+
+def test_schemas_are_single_definition_with_api_reexport():
+    """RealtimeQuote / RunFlowSnapshot 只能在 src/schemas 定义，api 层必须 re-export。"""
+    # 1. api 层不得重新定义这些类（只允许 import 别名）
+    for rel in ("api/v1/schemas/kline.py", "api/v1/schemas/run_flow.py"):
+        tree = ast.parse((_REPO_ROOT / rel).read_text(encoding="utf-8"))
+        class_names = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
+        assert "RealtimeQuote" not in class_names, f"{rel} 不应重新定义 RealtimeQuote"
+        assert "RunFlowSnapshot" not in class_names, f"{rel} 不应重新定义 RunFlowSnapshot"
+
+    # 2. 唯一定义在 src/schemas，且 api re-export 的对象身份一致
+    from src.schemas.realtime_quote import RealtimeQuote, RealtimeQuoteResponse
+    from src.schemas.run_flow import RunFlowSnapshot
+    from api.v1.schemas.kline import RealtimeQuote as ApiRealtimeQuote
+    from api.v1.schemas.kline import RealtimeQuoteResponse as ApiRealtimeQuoteResponse
+    from api.v1.schemas.run_flow import RunFlowSnapshot as ApiRunFlowSnapshot
+
+    assert ApiRealtimeQuote is RealtimeQuote
+    assert ApiRealtimeQuoteResponse is RealtimeQuoteResponse
+    assert ApiRunFlowSnapshot is RunFlowSnapshot
