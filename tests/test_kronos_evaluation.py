@@ -9,9 +9,13 @@ import pytest
 
 from src.services.kronos.evaluation import (
     _bias_pct,
+    _cache_key,
+    _eval_cache,
     _mae,
     _mape,
+    _store_evaluation,
     evaluate_forecast_history,
+    get_cached_evaluation,
 )
 
 
@@ -154,3 +158,33 @@ class TestEvaluateForecastHistory:
         assert first["success"] is True
         assert second is first
         assert calls["n"] == 3  # 第二次直接命中缓存，不重复推理
+
+
+def test_cache_key_includes_top_p_and_version() -> None:
+    base = dict(
+        stock_code="CACHE1", model_type="kronos-mini", lookback=60,
+        pred_len=5, sample_count=3, temperature=0.5, max_steps=3, eval_stride=2,
+    )
+    key_a = _cache_key(**base, top_p=0.9)
+    key_b = _cache_key(**base, top_p=0.7)
+    assert key_a[0] == "v2"
+    assert key_a != key_b
+
+
+def test_cached_evaluation_respects_top_p() -> None:
+    _eval_cache.clear()
+    try:
+        payload = {
+            "stock_code": "CACHE2", "model_type": "kronos-mini", "lookback": 60,
+            "pred_len": 5, "sample_count": 3, "temperature": 0.5,
+            "top_p": 0.9, "max_steps": 3, "eval_stride": 2,
+        }
+        _store_evaluation(payload)
+        common = dict(
+            stock_code="CACHE2", model_type="kronos-mini", lookback=60,
+            pred_len=5, sample_count=3, temperature=0.5, max_steps=3, eval_stride=2,
+        )
+        assert get_cached_evaluation(**common, top_p=0.9) is payload
+        assert get_cached_evaluation(**common, top_p=0.7) is None
+    finally:
+        _eval_cache.clear()

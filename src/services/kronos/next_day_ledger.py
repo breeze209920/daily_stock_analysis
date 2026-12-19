@@ -57,16 +57,14 @@ from src.services.kronos.anchor_guard import anchor_guard_enabled, check_anchor
 from src.services.ledger_base import connect_ledger, prune_ledger, round_number
 from src.utils.duckdb_read import open_duckdb_readonly
 from src.utils.env import env_float_bounded as _env_float
+from src.utils.env import env_int
 
 logger = logging.getLogger("KronosNextDayLedger")
 
 
 def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
-    try:
-        value = int(os.getenv(name, str(default)) or default)
-    except (TypeError, ValueError):
-        return default
-    return max(minimum, min(maximum, value))
+    # 薄委托：私有历史语义（int(raw) 严格解析）由公共 env_int(strict=True) 承载。
+    return env_int(name, default, minimum=minimum, maximum=maximum, strict=True)
 
 
 # 保留天数（「最多一月」）与台账文件路径，均可用环境变量覆盖。

@@ -40,6 +40,8 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping, Optional, Sequence
 
+from src.utils.numbers import finite_float_or
+
 # 复用现有止盈止损语义（仓库硬规则：优先复用，不新增平行实现）
 try:
     from src.sim_trading.exit_policy import evaluate_exit_decision as _legacy_exit_decision
@@ -52,11 +54,9 @@ except ImportError:  # pragma: no cover - 独立单测/脚本环境兜底
 # ---------------------------------------------------------------------------
 
 def _num(value: Any, default: float = 0.0) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return float(default)
-    return result if math.isfinite(result) else float(default)
+    # 薄委托：历史语义（非法/NaN/Inf -> float(default)）由公共 finite_float_or 承载，
+    # 保留 _num 名称以兼容 external import（global_strategy_state.py）。
+    return finite_float_or(value, default)
 
 
 def _opt_num(value: Any) -> Optional[float]:
@@ -158,8 +158,8 @@ class ExitConfig:
     pred_target_enabled: bool = True     # 目标位（预测高位）止盈
     pred_target_min_profit_pct: float = 0.0
     trailing_enabled: bool = True        # 移动止盈
-    trailing_trigger_pct: float = 0.08   # 浮盈达 8% 后启用
-    trailing_drawdown_pct: float = 0.04  # 从高点回撤 4% 触发
+    trailing_trigger_pct: float = 0.05   # 浮盈达 5% 后启用（2026-12-19 收紧，原 8% 对日内冲高回落过宽）
+    trailing_drawdown_pct: float = 0.025  # 从高点回撤 2.5% 触发（原 4%）
     chandelier_stop_pct: float = 0.06    # 吊灯止损：从持仓期最高价回撤 6%（只上移不下移）
     break_low_stop: bool = True          # 跌破预测低点 → 止损
     break_high_hold: bool = True         # 突破预测高位 → 持有并上移止损线

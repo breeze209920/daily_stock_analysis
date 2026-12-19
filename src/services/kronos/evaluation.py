@@ -34,6 +34,9 @@ _EVAL_CACHE_TTL_S = 1800.0
 # 判定“方向有意义”的最小实际涨跌幅（%），低于该值视为平盘，不计入方向准确率
 _DIRECTION_MIN_CHANGE_PCT = 0.2
 
+# 缓存键版本：2026-12-18 补入 top_p，旧结构键必须自然失效
+_CACHE_KEY_VERSION = "v2"
+
 _eval_cache: Dict[tuple, Dict[str, Any]] = {}
 
 
@@ -46,14 +49,17 @@ def _cache_key(
     temperature: float,
     max_steps: int,
     eval_stride: int,
+    top_p: float = 0.9,
 ) -> tuple:
     return (
+        _CACHE_KEY_VERSION,
         stock_code,
         model_type,
         lookback,
         pred_len,
         sample_count,
         round(float(temperature), 4),
+        round(float(top_p), 4),
         max_steps,
         eval_stride,
     )
@@ -71,6 +77,7 @@ def get_cached_evaluation(**kwargs: Any) -> Optional[Dict[str, Any]]:
             temperature=kwargs.get("temperature", 0.5),
             max_steps=kwargs.get("max_steps", 10),
             eval_stride=kwargs.get("eval_stride", 2),
+            top_p=kwargs.get("top_p", 0.9),
         )
     except KeyError:
         return None
@@ -96,6 +103,7 @@ def _store_evaluation(result: Dict[str, Any]) -> None:
             temperature=result["temperature"],
             max_steps=result["max_steps"],
             eval_stride=result["eval_stride"],
+            top_p=result.get("top_p", 0.9),
         )
     except KeyError:
         return
@@ -171,7 +179,7 @@ def evaluate_forecast_history(
         "pred_len": pred_len,
         "sample_count": sample_count,
         "temperature": round(float(temperature), 4),
-        "top_p": float(top_p),
+        "top_p": round(float(top_p), 4),
         "max_steps": max_steps,
         "eval_stride": eval_stride,
     }

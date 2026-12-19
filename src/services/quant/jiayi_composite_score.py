@@ -56,6 +56,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from src.utils.env import env_int
+
 logger = logging.getLogger(__name__)
 
 
@@ -71,11 +73,8 @@ def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> 
 
 
 def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
-    try:
-        value = int(os.getenv(name, str(default)) or default)
-    except (TypeError, ValueError):
-        return default
-    return max(minimum, min(maximum, value))
+    # 薄委托：私有历史语义（int(raw) 严格解析）由公共 env_int(strict=True) 承载。
+    return env_int(name, default, minimum=minimum, maximum=maximum, strict=True)
 
 
 _PANEL_EXECUTOR = ThreadPoolExecutor(

@@ -26,16 +26,14 @@ import pandas as pd
 from src.core.price_limit import clip_interval_to_price_limits
 from src.utils.duckdb_read import open_duckdb_readonly
 from src.utils.env import env_float_bounded as _env_float
+from src.utils.env import env_int
 
 logger = logging.getLogger(__name__)
 
 
 def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
-    try:
-        value = int(os.getenv(name, str(default)) or default)
-    except (TypeError, ValueError):
-        return default
-    return max(minimum, min(maximum, value))
+    # 薄委托：私有历史语义（int(raw) 严格解析）由公共 env_int(strict=True) 承载。
+    return env_int(name, default, minimum=minimum, maximum=maximum, strict=True)
 
 
 def _forecast_cache_session_key() -> str:

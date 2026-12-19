@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import math
+import os
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 SCHEMA_VERSION = 1
@@ -185,7 +186,13 @@ def validate_ohlc(ohlc: Mapping[str, Any], price_limit_pct: float = 10.0) -> Lis
     if anchor and anchor > 0 and price_limit_pct > 0:
         upper = anchor * (1 + price_limit_pct / 100.0)
         lower = anchor * (1 - price_limit_pct / 100.0)
-        if max(open_, high, low, close) > upper + 1e-6 or min(open_, high, low, close) < lower - 1e-6:
+        # 四价已 round 到分（A 股最小变动单位 0.01），边界却是未舍入的理论值。
+        # 例：prev_close=10.05、涨停 10% → upper=11.055，合法涨停价 11.06 会被
+        # 误判为越界（11.06 > 11.055 + 1e-6）。故比较时放宽半个 tick 的舍入容差；
+        # 真正越界（如 11.10）仍会被拦下。所有价位均为两位小数，tick 固定 0.01。
+        tick_tolerance = 0.005 + 1e-9
+        if (max(open_, high, low, close) > upper + tick_tolerance
+                or min(open_, high, low, close) < lower - tick_tolerance):
             issues.append("价格越过涨跌停区间")
     return issues
 
@@ -203,6 +210,9 @@ def build_ohlc_forecast(
     reference_weight: float = 0.0,
     factor_mode: str = "on",
     direction_mode: str = "on",
+    regime_mode: Optional[str] = None,
+    gap_mode: Optional[str] = None,
+    range_width: Optional[float] = None,
 ) -> Dict[str, Any]:
     """生成下一交易日 OHLC 四价预测。
 
@@ -222,6 +232,17 @@ def build_ohlc_forecast(
             影线与置信度；``"off"`` 则逐字段退回 v1 旧口径，用于 A/B 与回滚。
         direction_mode: ``"on"``（默认）附一份独立的次日方向信号（状态校准 +
             置信分层，不改四价）；``"off"`` 则退回「从四价反推方向」的旧行为。
+        regime_mode: ``"on"`` 用最近收益率的 lag-1 自相关对漂移做有界收缩
+            （趋势段保留、均值回归段收缩）；缺省时读取 ``OHLC_REGIME_DRIFT_GATE``，
+            默认关闭。无论开关如何，四价始终满足原有涨跌停与 OHLC 约束。
+        gap_mode: ``"on"`` 读取最近一次开盘缺口及其日内回补行为，对预测开盘
+            漂移做有界位移；缺省时读取 ``OHLC_GAP_AWARE``，默认关闭。
+            这是研究型 opt-in 能力，不改变关闭时的任何输出字段与数值。
+        range_width: 影线区间宽度乘数（>0），只放大/收缩 high/low 的影线，
+            不改开收价与收盘 MAPE。缺省时读取 ``OHLC_RANGE_WIDTH``，默认 2.0。
+            量化实验室 8 标的 / 5312 步 walk-forward：``2.0`` 相对 ``1.0`` 在
+            训练与验证段同时降低 high/low MAPE、提升区间覆盖率，且收盘 MAPE 不变；
+            传 ``1.0`` 或设 ``OHLC_RANGE_WIDTH=1.0`` 可完整回到旧影线口径。
 
     Returns:
         含四价、涨跌幅、区间、置信度、推理倾向与输入指标的字典；
@@ -325,17 +346,85 @@ def build_ohlc_forecast(
         }
     drift_pct = max(-0.6 * limit_pct, min(0.6 * limit_pct, raw_drift))
 
+    # 状态自适应漂移门控（opt-in）：样本上收盘方向接近抛硬币，但对收益率有正
+    # 自相关的趋势段仍有条件信息；随机游走/均值回归段把漂移有界收缩回锚点。
+    # 默认关闭，因此此处不改变既有四价口径，仅在回执里追加诊断字段。
+    drift_before_regime = drift_pct
+    resolved_regime = str(
+        regime_mode if regime_mode is not None
+        else os.getenv("OHLC_REGIME_DRIFT_GATE", "false")
+    ).strip().lower()
+    regime_on = resolved_regime in ("on", "true", "1", "yes")
+    if regime_on:
+        from src.services.ohlc_regime import drift_gate
+
+        gate = drift_gate(normalized)
+        if gate.get("available"):
+            drift_pct = round(drift_pct * float(gate["weight"]), 6)
+        regime_info = {"applied": bool(gate.get("available")), "mode": "on", **gate}
+    else:
+        regime_info = {"applied": False, "mode": "off", "available": False,
+                       "weight": 1.0, "acf_lag1": None, "state": "disabled",
+                       "samples": 0}
+
     last_body_pct = (last["close"] - last["open"]) / max(last["open"], 0.01) * 100
     gap_pct = min(
         _MAX_GAP_ATR * atr_pct,
         max(-_MAX_GAP_ATR * atr_pct, drift_pct * 0.3 + last_body_pct * 0.2),
     )
 
+    # 缺口行为门控（opt-in）：最近一次开盘缺口若日内被回补，说明该缺口方向
+    # 的延续性较弱；这里只把位移限制在 ATR 的一小部分内，避免用单次事件
+    # 覆盖技术因子与推理倾向。默认关闭，因此不改变关闭时的四价口径。
+    resolved_gap = str(
+        gap_mode if gap_mode is not None
+        else os.getenv("OHLC_GAP_AWARE", "false")
+    ).strip().lower()
+    gap_on = resolved_gap in ("on", "true", "1", "yes")
+    gap_info: Dict[str, Any] = {"applied": False, "mode": "on" if gap_on else "off"}
+    if gap_on:
+        from src.services.ohlc_gap import latest_gap
+
+        historical_gap = latest_gap(normalized, min_gap_pct=0.5)
+        if historical_gap is not None:
+            follow_through = float(historical_gap["close_return_pct"])
+            magnitude = min(0.12 * atr_pct, abs(follow_through) * 0.15)
+            shift = magnitude if follow_through > 0 else -magnitude
+            before_gap = gap_pct
+            gap_pct = min(
+                _MAX_GAP_ATR * atr_pct,
+                max(-_MAX_GAP_ATR * atr_pct, gap_pct + shift),
+            )
+            gap_info = {
+                "applied": True,
+                "mode": "on",
+                "direction": historical_gap["direction"],
+                "kind": historical_gap["kind"],
+                "historical_gap_pct": historical_gap["gap_pct"],
+                "close_return_pct": round(follow_through, 4),
+                "filled_prev_close": historical_gap["filled_prev_close"],
+                "shift_pct": round(gap_pct - before_gap, 6),
+            }
+
     open_ = prev_close * (1 + gap_pct / 100.0)
     close = prev_close * (1 + drift_pct / 100.0)
+    # 区间宽度乘数：只放大 high/low 影线，不改开收价，因此收盘 MAPE 恒定。
+    # 缺省读取 OHLC_RANGE_WIDTH，默认 2.0（walk-forward 两段同向改善）；显式传参优先，
+    # 传 1.0 或设 OHLC_RANGE_WIDTH=1.0 可完整回到旧影线口径。
+    if range_width is None:
+        try:
+            resolved_width = float(os.getenv("OHLC_RANGE_WIDTH", "2.0"))
+        except (TypeError, ValueError):
+            resolved_width = 2.0
+    else:
+        resolved_width = float(range_width)
+    if not math.isfinite(resolved_width) or resolved_width <= 0:
+        resolved_width = 2.0
+    # 上界防止误配置把区间推到涨跌停外（validate_ohlc 会兜底，但这里先收敛）。
+    resolved_width = min(10.0, resolved_width)
     # 影线幅度由 ATR / 漂移决定，再用布林收口开口与波动率缩放；上下影线按
     # 最近一根 K 线的实际影线比例做轻微非对称，避免永远对称外扩。
-    wick_pct = max(0.18 * atr_pct, 0.35 * abs(drift_pct)) * wick_scale
+    wick_pct = max(0.18 * atr_pct, 0.35 * abs(drift_pct)) * wick_scale * resolved_width
     upper_wick = max(0.0, float((factors.get("candle") or {}).get("upper_wick_pct") or 0.0))
     lower_wick = max(0.0, float((factors.get("candle") or {}).get("lower_wick_pct") or 0.0))
     wick_total = upper_wick + lower_wick
@@ -399,9 +488,17 @@ def build_ohlc_forecast(
             "score": confidence_score,
         },
         "method": (
-            "reasoning-ohlc-calibration-v2-factors" if factor_mode != "off"
-            else "reasoning-ohlc-calibration-v1"
+            ("reasoning-ohlc-calibration-v2-factors" if factor_mode != "off"
+             else "reasoning-ohlc-calibration-v1")
+            + ("+regime" if regime_info.get("applied") else "")
+            + ("+gap" if gap_info.get("applied") else "")
         ),
+        "regime": regime_info,
+        "regime_adjustment": {
+            "enabled": regime_on,
+            "drift_before_pct": round(drift_before_regime, 6),
+            "drift_after_pct": round(drift_pct, 6),
+        },
         "reasoning": tilt,
         "market": market_info,
         "model_reference": reference_info,
@@ -415,6 +512,10 @@ def build_ohlc_forecast(
             "confidence_delta": round(confidence_delta, 3),
             "base_drift_pct": round(base_drift, 4),
         },
+        "range_width": {
+            "applied": round(resolved_width, 4),
+            "source": "param" if range_width is not None else "env/default",
+        },
         "inputs": {
             "atr_pct": round(atr_pct, 3),
             "momentum_pct": round(momentum, 3),
@@ -423,6 +524,8 @@ def build_ohlc_forecast(
             "wick_pct": round(wick_pct, 3),
         },
     }
+    if gap_info.get("applied"):
+        result["gap"] = gap_info
     # 方向信号层与四价精度解耦：四价仍按 MAPE 最优口径收敛，方向单独给出
     # 校准结论、置信度与「不建议按方向行动」标记，避免用价格精度冒充方向能力。
     from src.services.ohlc_direction import build_direction_signal
