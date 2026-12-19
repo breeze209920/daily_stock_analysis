@@ -58,6 +58,36 @@ export const MA_CONFIG = [
   { period: 20, color: '#06B6D4' },
 ];
 
+type FunnelRecord = KLineData & {
+  upperBound?: number;
+  lowerBound?: number;
+  upperBound95?: number;
+  lowerBound95?: number;
+  /** 历史字段别名：部分上游/快照使用 lower95Bound/upper95Bound。 */
+  lower95Bound?: number;
+  upper95Bound?: number;
+  reliableHorizon?: boolean;
+};
+
+const finiteValue = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+const minDefined = (values: Array<number | undefined>): number | undefined => {
+  const clean = values.filter((value): value is number => value !== undefined);
+  return clean.length > 0 ? Math.min(...clean) : undefined;
+};
+
+const maxDefined = (values: Array<number | undefined>): number | undefined => {
+  const clean = values.filter((value): value is number => value !== undefined);
+  return clean.length > 0 ? Math.max(...clean) : undefined;
+};
+
+/**
+ * 构造预测置信漏斗的四条边界线。
+ *
+ * 兼容历史字段别名，并保证逐根满足 lower95 <= lower <= 蜡烛最低 <= 蜡烛最高
+ * <= upper <= upper95：上游字段错位或手工快照不会画出交叉的漏斗线。
+ */
 export function buildFunnelData(predictedData: KLineData[]) {
   const upper: Array<{ time: Time; value: number }> = [];
   const lower: Array<{ time: Time; value: number }> = [];
@@ -66,17 +96,35 @@ export function buildFunnelData(predictedData: KLineData[]) {
   let reliableCount = predictedData.length;
 
   predictedData.forEach((data, index) => {
-    const record = data as KLineData & {
-      upperBound?: number;
-      lowerBound?: number;
-      upperBound95?: number;
-      lowerBound95?: number;
-      reliableHorizon?: boolean;
-    };
-    if (record.upperBound !== undefined) upper.push({ time: record.time as Time, value: record.upperBound });
-    if (record.lowerBound !== undefined) lower.push({ time: record.time as Time, value: record.lowerBound });
-    if (record.upperBound95 !== undefined) upper95.push({ time: record.time as Time, value: record.upperBound95 });
-    if (record.lowerBound95 !== undefined) lower95.push({ time: record.time as Time, value: record.lowerBound95 });
+    const record = data as FunnelRecord;
+    const time = record.time as Time;
+    let lo95 = finiteValue(record.lowerBound95) ?? finiteValue(record.lower95Bound);
+    let up95 = finiteValue(record.upperBound95) ?? finiteValue(record.upper95Bound);
+    let lo = finiteValue(record.lowerBound);
+    let up = finiteValue(record.upperBound);
+
+    const candleLow = minDefined([
+      finiteValue(record.low), finiteValue(record.open), finiteValue(record.close),
+    ]);
+    const candleHigh = maxDefined([
+      finiteValue(record.high), finiteValue(record.open), finiteValue(record.close),
+    ]);
+
+    if (lo95 !== undefined && candleLow !== undefined) lo95 = Math.min(lo95, candleLow);
+    if (lo !== undefined) {
+      if (lo95 !== undefined) lo = Math.max(lo, lo95);
+      if (candleLow !== undefined) lo = Math.min(lo, candleLow);
+    }
+    if (up95 !== undefined && candleHigh !== undefined) up95 = Math.max(up95, candleHigh);
+    if (up !== undefined) {
+      if (up95 !== undefined) up = Math.min(up, up95);
+      if (candleHigh !== undefined) up = Math.max(up, candleHigh);
+    }
+
+    if (up !== undefined) upper.push({ time, value: up });
+    if (lo !== undefined) lower.push({ time, value: lo });
+    if (up95 !== undefined) upper95.push({ time, value: up95 });
+    if (lo95 !== undefined) lower95.push({ time, value: lo95 });
     if (record.reliableHorizon === false && reliableCount === predictedData.length) {
       reliableCount = index;
     }

@@ -2229,6 +2229,12 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const sigStatusIcon = (status: 'positive' | 'neutral' | 'negative') =>
     status === 'positive' ? '✅' : status === 'negative' ? '🔴' : '⚪';
 
+  // 紧凑状态条：把原本三条常驻横幅（T+0 监控雷达 / 做T实时提醒 / CES 评分）并为一条，
+  // 高度约等于原 CES 框。各子段仍按自己的条件渲染，信息不丢、只是压缩排版。
+  const showT0Radar = isT0Enabled && selectedPeriod === '1min' && !!t0Result;
+  const showCes = !!(strategy || latestAction);
+  const showCompactStatus = showT0Radar || !!t0LiveStatus || showCes;
+
   return (
     <div className={`flex flex-col gap-2 ${isFullscreen ? 'fixed inset-0 z-50 bg-background p-4' : className}`}>
       {isPredictionMode ? (
@@ -2242,58 +2248,46 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             />
           )}
 
-          {/* 顶部信息栏：OHLC 和 MA 均线图例 */}
-          <div
-            style={{
-              position:   'absolute',
-              top:        8,
-              left:       8,
-              zIndex:     20,
-              display:    'flex',
-              flexDirection: 'column',
-              gap:        '4px',
-              pointerEvents: 'none',
-            }}
-          >
-            {/* OHLC 悬浮信息 */}
-            {predHoveredBar && (
-              <div className="flex items-center gap-2.5 text-labelToken font-mono tracking-tight bg-card/60 px-2 py-0.5 rounded shadow-sm backdrop-blur-md border border-border/50">
-                {predHoveredBar.isPrediction ? (
-                  <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-microToken font-bold text-violet-500">
-                    {uiText('auto.components.110')}
-                  </span>
-                ) : null}
-                <span className="font-semibold text-foreground">{formatTradingDateLabel(predHoveredBar.time)}</span>
-                <span>
-                  <span className="text-secondary-text mr-1">{uiText('auto.components.111')}</span>
-                  <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.open.toFixed(2)}</span>
-                </span>
-                <span>
-                  <span className="text-secondary-text mr-1">{uiText('auto.components.112')}</span>
-                  <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.high.toFixed(2)}</span>
-                </span>
-                <span>
-                  <span className="text-secondary-text mr-1">{uiText('auto.components.113')}</span>
-                  <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.low.toFixed(2)}</span>
-                </span>
-                <span>
-                  <span className="text-secondary-text mr-1">{uiText('auto.components.114')}</span>
-                  <span className="font-bold" style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.close.toFixed(2)}</span>
-                </span>
-                {predHoveredBar.changePct !== undefined && (
-                  <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>
+          {/* 顶部信息栏：OHLC 悬浮读数（等宽数字 / 标签-数值分层 / 小屏可换行） */}
+          {predHoveredBar && (
+            <div className="ui-ohlc-readout">
+              {predHoveredBar.isPrediction ? (
+                <span className="ui-ohlc-readout__badge">{uiText('auto.components.110')}</span>
+              ) : null}
+              <span className="ui-ohlc-readout__item">
+                <span className="ui-ohlc-readout__value">{formatTradingDateLabel(predHoveredBar.time)}</span>
+              </span>
+              <span className="ui-ohlc-readout__item">
+                <span className="ui-ohlc-readout__label">{uiText('auto.components.111')}</span>
+                <span className="ui-ohlc-readout__value" style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.open.toFixed(2)}</span>
+              </span>
+              <span className="ui-ohlc-readout__item">
+                <span className="ui-ohlc-readout__label">{uiText('auto.components.112')}</span>
+                <span className="ui-ohlc-readout__value" style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.high.toFixed(2)}</span>
+              </span>
+              <span className="ui-ohlc-readout__item">
+                <span className="ui-ohlc-readout__label">{uiText('auto.components.113')}</span>
+                <span className="ui-ohlc-readout__value" style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.low.toFixed(2)}</span>
+              </span>
+              <span className="ui-ohlc-readout__item">
+                <span className="ui-ohlc-readout__label">{uiText('auto.components.114')}</span>
+                <span className="ui-ohlc-readout__value" style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.close.toFixed(2)}</span>
+              </span>
+              {predHoveredBar.changePct !== undefined && (
+                <span className="ui-ohlc-readout__item">
+                  <span className="ui-ohlc-readout__value" style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>
                     {predHoveredBar.isUp ? '+' : ''}{predHoveredBar.changePct.toFixed(2)}%
                   </span>
-                )}
-                {predHoveredBar.volume != null && (
-                  <span className="text-secondary-text">
-                    <span className="mr-1">{uiText('auto.components.115')}</span>{fmtVolume(predHoveredBar.volume)}
-                  </span>
-                )}
-              </div>
-            )}
-
-          </div>
+                </span>
+              )}
+              {predHoveredBar.volume != null && (
+                <span className="ui-ohlc-readout__item">
+                  <span className="ui-ohlc-readout__label">{uiText('auto.components.115')}</span>
+                  <span className="ui-ohlc-readout__value">{fmtVolume(predHoveredBar.volume)}</span>
+                </span>
+              )}
+            </div>
+          )}
 
           {/* 主图容器 */}
           <div className="relative">
@@ -2380,76 +2374,106 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         </div>
       ) : (
       <>
-      {/* T+0 智能决策横幅 */}
-      {isT0Enabled && selectedPeriod === '1min' && t0Result && (
-        <div className={`relative overflow-hidden rounded-xl border px-4 py-2.5 flex items-center gap-3 transition-all duration-300 ${
-          t0Result.currentStatus === 'HOLD' ? 'bg-secondary/10 border-border/50 text-secondary-text' :
-          t0Result.currentStatus === 'WATCH_SPIKE' ? 'bg-orange-500/10 border-orange-500/30 text-orange-500 shadow-[0_0_15px_rgba(249,115,22,0.1)]' :
-          t0Result.currentStatus === 'SELL_T' ? 'bg-red-500/10 border-red-500/40 text-red-500 shadow-[0_0_15px_rgba(239,68,68,0.2)] animate-pulse' :
-          'bg-green-500/10 border-green-500/40 text-green-500 shadow-[0_0_15px_rgba(34,197,94,0.2)] animate-pulse'
-        }`}>
-          <div className="relative flex items-center justify-center shrink-0">
-            {t0Result.currentStatus !== 'HOLD' && (
-              <span className={`absolute w-3 h-3 rounded-full animate-ping opacity-75 ${
-                t0Result.currentStatus === 'WATCH_SPIKE' ? 'bg-orange-500' :
-                t0Result.currentStatus === 'SELL_T' ? 'bg-red-500' : 'bg-green-500'
-              }`}></span>
+      {/* 紧凑状态条：CES 结论 + T+0 雷达 + 做T实时提醒三合一，压成两行。
+          2026-12-18 收紧：① 均价/均价线在 WAIT 态是同一个数（vwap），去重；
+          ② 一票否决文案与第2行 timingAdvice 重复，合并为风险徽标 + 单一原因句；
+          ③ 四维评分移到 title，正文只留信号短标签；信息不丢、高度再降约 1/3。 */}
+      {showCompactStatus && (
+        <div
+          data-testid="kline-compact-status"
+          className="rounded-xl border px-2.5 py-1 flex flex-col gap-0.5"
+          style={showCes ? { borderColor: `${ces.color}35`, background: `${ces.color}0A` } : undefined}
+        >
+          {/* 第1行：动作/结论主密度行（CES 结论+分数+风险，右侧做T动作+日内位置） */}
+          <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap">
+            {showCes && (
+              <>
+                <span className="font-bold text-xs leading-4 shrink-0" style={{ color: ces.color }}>{ces.verdictLabel}</span>
+                <span
+                  className="font-mono text-caption font-bold px-1 py-px rounded shrink-0"
+                  style={{ color: ces.color, background: `${ces.color}1A`, border: `1px solid ${ces.color}35` }}
+                >{ces.score}<span className="opacity-60">/100</span></span>
+                <span
+                  className="text-caption px-1 py-px rounded-full font-medium shrink-0"
+                  style={{
+                    color: ces.riskLevel === 'low' ? '#10b981' : ces.riskLevel === 'high' ? '#ef4444' : '#f59e0b',
+                    background: ces.riskLevel === 'low' ? '#10b98114' : ces.riskLevel === 'high' ? '#ef444414' : '#f59e0b14',
+                    border: `1px solid ${ces.riskLevel === 'low' ? '#10b98135' : ces.riskLevel === 'high' ? '#ef444435' : '#f59e0b35'}`,
+                  }}
+                  data-tooltip={ces.confidenceLabel}
+                >{ces.riskLabel}</span>
+              </>
             )}
-            <AlertTriangle className={`h-4 w-4 relative z-10 ${t0Result.currentStatus === 'HOLD' ? 'opacity-60' : ''}`} />
-          </div>
-          <div className="flex flex-col min-w-0 relative z-10">
-            <span className="text-caption uppercase tracking-wider opacity-60 font-bold mb-0.5">{uiText('auto.components.116')}</span>
-            <span className="text-sm font-bold tracking-wide truncate">{t0Result.currentDesc}</span>
-          </div>
-        </div>
-      )}
-
-      {/* 做T 实时动态提醒：日内高位/低位位置 + 动作建议，随行情 3s 刷新 */}
-      {t0LiveStatus && (
-        <div className={`rounded-xl border px-3 py-2 flex items-start gap-2 ${
-          t0LiveStatus.action === 'B' ? 'bg-green-500/10 border-green-500/40 text-green-500' :
-          t0LiveStatus.action === 'S' ? 'bg-red-500/10 border-red-500/40 text-red-500' :
-          'bg-secondary/10 border-border/40 text-secondary-text'
-        }`}>
-          <div className="relative flex items-center justify-center shrink-0 mt-0.5">
-            {t0LiveStatus.action !== 'WAIT' && (
-              <span className={`absolute w-3 h-3 rounded-full animate-ping opacity-75 ${
-                t0LiveStatus.action === 'B' ? 'bg-green-500' : 'bg-red-500'
-              }`}></span>
-            )}
-            <AlertTriangle className="h-4 w-4 relative z-10" />
-          </div>
-          <div className="flex flex-col min-w-0 gap-0.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-caption uppercase tracking-wider opacity-60 font-bold">{uiText('auto.components.117')}</span>
-              <span className={`text-sm font-bold ${
-                t0LiveStatus.action === 'B' ? 'text-green-500' :
-                t0LiveStatus.action === 'S' ? 'text-red-500' : ''
-              }`}>
-                {t0LiveStatus.action === 'B' ? uiText('auto.components.118') :
-                 t0LiveStatus.action === 'S' ? uiText('auto.components.119') : uiText('auto.components.120')}
+            {t0LiveStatus && (
+              <span className="flex items-center gap-x-1.5 flex-wrap ml-auto">
+                <span className="text-caption uppercase tracking-wider opacity-55 font-bold">{uiText('auto.components.117')}</span>
+                <span className={`text-xs font-bold ${
+                  t0LiveStatus.action === 'B' ? 'text-green-500' :
+                  t0LiveStatus.action === 'S' ? 'text-red-500' : ''
+                }`}>
+                  {t0LiveStatus.action === 'B' ? uiText('auto.components.118') :
+                   t0LiveStatus.action === 'S' ? uiText('auto.components.119') : uiText('auto.components.120')}
+                </span>
+                <span className="text-caption opacity-75">{uiText('auto.components.121')} {t0LiveStatus.dayPosPct.toFixed(0)}%</span>
+                {t0LiveStatus.action === 'B' && isSettlementPhaseNow() && (
+                  <span className="text-caption px-1 py-px rounded-full font-bold bg-amber-500/15 text-amber-500 border border-amber-500/40">
+                    {uiText('auto.components.122')}
+                  </span>
+                )}
               </span>
-              <span className="text-xs opacity-80">{uiText('auto.components.121')} {t0LiveStatus.dayPosPct.toFixed(0)}%</span>
-              {t0LiveStatus.action === 'B' && isSettlementPhaseNow() && (
-                <span className="text-caption px-1.5 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-500 border border-amber-500/40">
-                  {uiText('auto.components.122')}
+            )}
+          </div>
+
+          {/* 第2行：唯一原因句 + 关键价位 + 四维信号短标签（评分/依据 hover 可见） */}
+          {(showT0Radar || t0LiveStatus || showCes) && (
+            <div className="flex items-center gap-x-2.5 gap-y-0.5 flex-wrap text-caption leading-4">
+              {showCes && (
+                <span className="shrink-0 font-medium truncate max-w-full" style={{ color: ces.color }}
+                  data-tooltip={ces.timingAdvice}>
+                  📍 {ces.timingAdvice}
+                </span>
+              )}
+              {showT0Radar && t0Result && (
+                <span className="text-secondary-text flex items-center gap-1 min-w-0">
+                  <span className="opacity-55 font-bold shrink-0">{uiText('auto.components.116')}</span>
+                  <span className="truncate" data-tooltip={t0Result.currentDesc}>{t0Result.currentDesc}</span>
+                </span>
+              )}
+              {t0LiveStatus && (
+                <span className="flex items-center gap-x-2 flex-wrap">
+                  <span>{uiText('auto.components.123')} <span className="font-mono">{t0LiveStatus.dayHigh.toFixed(2)}</span></span>
+                  <span>{uiText('auto.components.124')} <span className="font-mono">{t0LiveStatus.dayLow.toFixed(2)}</span></span>
+                  <span>{uiText('auto.components.125')} <span className="font-mono">{t0LiveStatus.vwap.toFixed(2)}</span></span>
+                  {/* WAIT 态 refPrice 就是 vwap，不再重复渲染「均价线 同一价格」 */}
+                  {!(t0LiveStatus.action === 'WAIT' && t0LiveStatus.refLabel === '均价线') && (
+                    <span>{t0LiveStatus.refLabel} <span className="font-mono">{t0LiveStatus.refPrice != null ? t0LiveStatus.refPrice.toFixed(2) : '-'}</span></span>
+                  )}
+                  {t0LiveStatus.reasons.length > 0 && (
+                    <span className="opacity-70 truncate max-w-[16rem]" data-tooltip={t0LiveStatus.reasons.join('；')}>
+                      {t0LiveStatus.reasons.join('；')}
+                    </span>
+                  )}
+                </span>
+              )}
+              {showCes && (
+                <span className="flex items-center gap-x-2 flex-wrap">
+                  {ces.signals.map((sig) => (
+                    <span key={sig.label} className="text-secondary-text flex items-center gap-0.5"
+                      data-tooltip={`${sig.desc} · ${sig.score}/${sig.maxScore}`}>
+                      <span>{sigStatusIcon(sig.status)}</span>
+                      <span className="font-medium"
+                        style={{ color: sig.status === 'positive' ? '#10b981' : sig.status === 'negative' ? '#f87171' : undefined }}
+                      >{sig.label}</span>
+                    </span>
+                  ))}
                 </span>
               )}
             </div>
-            <div className="text-xs opacity-90 flex flex-wrap gap-x-3">
-              <span>{uiText('auto.components.123')} <span className="font-mono">{t0LiveStatus.dayHigh.toFixed(2)}</span></span>
-              <span>{uiText('auto.components.124')} <span className="font-mono">{t0LiveStatus.dayLow.toFixed(2)}</span></span>
-              <span>{uiText('auto.components.125')} <span className="font-mono">{t0LiveStatus.vwap.toFixed(2)}</span></span>
-              <span>{t0LiveStatus.refLabel} <span className="font-mono">{t0LiveStatus.refPrice != null ? t0LiveStatus.refPrice.toFixed(2) : '-'}</span></span>
-            </div>
-            {t0LiveStatus.reasons.length > 0 && (
-              <div className="text-xs opacity-70">{t0LiveStatus.reasons.join('；')}</div>
-            )}
-          </div>
+          )}
         </div>
       )}
 
-      {/* 预测警报提示横幅 */}
+      {/* 预测警报提示横幅（偶发独立警告，不并入紧凑条） */}
       {predictionAlert && (
         <div className={`rounded-xl border px-3 py-2 flex items-center gap-2 ${
           predictionAlert.level === 'critical' ? 'bg-red-500/10 border-red-500/30 text-red-500' :
@@ -2458,48 +2482,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         }`}>
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span className="text-sm font-medium">{predictionAlert.message}</span>
-        </div>
-      )}
-
-      {/* CES 综合评分横幅 */}
-      {(strategy || latestAction) && (
-        <div
-          className="rounded-xl border px-3 py-2.5 flex flex-col gap-1.5"
-          style={{ borderColor: `${ces.color}40`, background: `${ces.color}0D` }}
-        >
-          {/* 第1行：主结论 + 分数 + 风险 + 置信度 */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-bold text-sm" style={{ color: ces.color }}>{ces.verdictLabel}</span>
-            <span
-              className="text-xs font-mono font-bold px-1.5 py-0.5 rounded-md"
-              style={{ color: ces.color, background: `${ces.color}20`, border: `1px solid ${ces.color}40` }}
-            >{ces.score}<span className="opacity-60">/100</span></span>
-            <span
-              className="text-caption px-1.5 py-0.5 rounded-full font-medium"
-              style={{
-                color: ces.riskLevel === 'low' ? '#10b981' : ces.riskLevel === 'high' ? '#ef4444' : '#f59e0b',
-                background: ces.riskLevel === 'low' ? '#10b98118' : ces.riskLevel === 'high' ? '#ef444418' : '#f59e0b18',
-                border: `1px solid ${ces.riskLevel === 'low' ? '#10b98140' : ces.riskLevel === 'high' ? '#ef444440' : '#f59e0b40'}`,
-              }}
-            >{ces.riskLabel}</span>
-            <span className="text-caption text-secondary-text opacity-70 ml-auto">{ces.confidenceLabel}</span>
-          </div>
-          {/* 第2行：入场时机建议 */}
-          <div className="text-xs opacity-80" style={{ color: ces.color }}>
-            📍 {ces.timingAdvice}
-          </div>
-          {/* 第3行：4维信号速览 */}
-          <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-            {ces.signals.map((sig) => (
-              <span key={sig.label} className="text-caption text-secondary-text flex items-center gap-0.5">
-                <span>{sigStatusIcon(sig.status)}</span>
-                <span className="font-medium"
-                  style={{ color: sig.status === 'positive' ? '#10b981' : sig.status === 'negative' ? '#f87171' : undefined }}
-                >{sig.label}</span>
-                <span className="opacity-50 hidden sm:inline">({sig.score}/{sig.maxScore})</span>
-              </span>
-            ))}
-          </div>
         </div>
       )}
 
@@ -2850,23 +2832,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           </div>
         </div>
       )}
-
-      {/* 五大规则说明 */}
-      <div className="grid grid-cols-1 gap-1.5 rounded-xl border border-border/50 bg-card/40 p-3">
-        <div className="text-xs font-bold text-foreground mb-1">{uiText('auto.components.166')}</div>
-        {[
-          { color: '#ff4d4f', rule: '①大阳线', desc: '涨幅≥5%为主力进场信号，无大阳线的股票一律不碰' },
-          { color: '#52c41a', rule: '②回踩买点', desc: '大阳线后回踩MA5不破，直接买入（阳线定主力，回踩定买点）' },
-          { color: '#faad14', rule: '③远离减仓', desc: '股价大幅偏离MA5，先卖出一半锁定利润，等回踩再买回' },
-          { color: '#ff7a00', rule: '④跌破减仓', desc: '收盘跌破MA5立即减仓一半，每天14:50检查' },
-          { color: '#cf1322', rule: '⑤连破清仓', desc: '连续3日跌破MA5全部清仓，强势股不会在MA5下停留超3天' },
-        ].map((item) => (
-          <div key={item.rule} className="flex items-start gap-2 text-xs">
-            <span className="font-bold shrink-0 mt-0.5" style={{ color: item.color }}>{item.rule}</span>
-            <span className="text-secondary-text">{item.desc}</span>
-          </div>
-        ))}
-      </div>
 
       {/* 做T到价提醒浮窗（不遮挡K线图，6秒自动消失，B/S/关键位三态） */}
       {t0Toast && (

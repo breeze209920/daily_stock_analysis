@@ -18,6 +18,7 @@ import type { AlertLogItem } from '../../stores/alertLogStore';
 import type { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { uiText } from '../../i18n/translate';
 import { openFloatingWidget, type FloatingWidgetSlot } from '../../utils/floatingWidgetBus';
+import { cn } from '../../utils/cn';
 import { HeaderAlertTicker } from './HeaderAlertTicker';
 
 type Translate = ReturnType<typeof useUiLanguage>['t'];
@@ -76,8 +77,9 @@ export interface HomeHeaderProps {
 }
 
 /**
- * Presentation-only homepage command bar and non-blocking status banners.
- * Interaction handlers are owned by the page controller and passed in.
+ * 终端式首页命令栏：搜索区 — 操作区 — 状态区 三段布局。
+ * 外观使用 ui-shell-* 语义类（实色底、单描边、方形柔角、去渐变发光）；
+ * 所有事件处理由页面控制器注入，测试 id / aria-label / 菜单键盘契约保持不变。
  */
 export const HomeHeader: React.FC<HomeHeaderProps> = ({
   query,
@@ -116,28 +118,33 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
 }) => (
   <>
     <header
-      className={`sticky top-0 z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible bg-background/95 backdrop-blur-sm transform-gpu transition-all duration-300 ease-in-out ${
+      data-fullscreen={isFullscreenOrMaximized ? 'true' : 'false'}
+      className={cn(
+        'ui-shell-header sticky top-0 z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible',
+        'transform-gpu transition-all duration-300 ease-in-out',
         isFullscreenOrMaximized
           ? 'px-3 py-2.5 md:px-5 md:py-3.5'
-          : 'px-1 py-1.5 md:px-2.5 md:py-2'
-      }`}
+          : 'px-1 py-1.5 md:px-2.5 md:py-2',
+      )}
     >
-      <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5 lg:gap-2.5">
+      <div className="flex min-w-0 flex-1 flex-row items-center gap-2 lg:gap-3">
+        {/* ── 区 1：搜索与主键操作 ─────────────────────────────────────── */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 lg:flex-none lg:gap-2.5">
           <button
             onClick={onOpenSidebar}
-            className="lg:hidden -ml-1 flex-shrink-0 rounded-lg p-1.5 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+            className="ui-shell-icon-btn lg:hidden"
             aria-label={t('home.historyButton')}
           >
-            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          {/* 桌面端与个股栏同宽（常规 w-80 / 全屏 w-84），腾出页眉空间给右侧预警条等后续内容 */}
+
           <div
-            className={`relative min-w-0 flex-1 lg:flex-none ${
-              isFullscreenOrMaximized ? 'lg:w-84' : 'lg:w-80'
-            }`}
+            className={cn(
+              'relative min-w-0 flex-1 lg:flex-none',
+              isFullscreenOrMaximized ? 'lg:w-84' : 'lg:w-80',
+            )}
           >
             <StockAutocomplete
               value={query}
@@ -148,6 +155,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
               className={inputError ? 'min-w-0 border-danger/50' : 'min-w-0'}
             />
           </div>
+
           {showStrategyMenu ? (
             <div ref={strategyMenuRef} className="relative flex-shrink-0">
               <button
@@ -161,10 +169,10 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                 onClick={onToggleStrategyMenu}
                 onKeyDown={onStrategyButtonKeyDown}
                 disabled={isAnalyzing}
-                className="home-surface-button flex h-10 max-w-[8.5rem] items-center gap-1.5 rounded-xl px-3 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60 max-sm:w-10 max-sm:justify-center max-sm:px-0 sm:max-w-[11rem]"
+                className="ui-shell-icon-btn max-sm:w-10 sm:w-auto sm:gap-2 sm:px-3"
               >
-                <SlidersHorizontal className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
-                <span className="hidden truncate sm:inline">{selectedStrategy?.name || t('home.strategy')}</span>
+                <SlidersHorizontal className="h-[18px] w-[18px] flex-shrink-0" aria-hidden="true" />
+                <span className="hidden max-w-[7rem] truncate sm:inline">{selectedStrategy?.name || t('home.strategy')}</span>
               </button>
               {strategyMenuOpen ? (
                 <div
@@ -172,7 +180,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                   role="menu"
                   aria-labelledby="strategy-menu-button"
                   onKeyDown={onStrategyMenuKeyDown}
-                  className="absolute right-0 top-11 z-[120] max-h-80 w-[min(18rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-subtle bg-elevated p-1.5 text-sm text-foreground shadow-2xl"
+                  className="absolute right-0 top-11 z-[120] max-h-80 w-[min(18rem,calc(100vw-1.5rem))] overflow-y-auto rounded-lg border border-subtle bg-elevated p-1.5 text-sm text-foreground shadow-2xl"
                 >
                   {strategyOptions.map((option, index) => {
                     const selected = selectedStrategyId === option.id;
@@ -187,7 +195,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                         aria-checked={selected}
                         tabIndex={-1}
                         onClick={() => onSelectStrategy(option.id)}
-                        className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-hover"
+                        className="flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-hover"
                       >
                         <Check className={`mt-0.5 h-4 w-4 flex-shrink-0 ${selected ? 'opacity-100' : 'opacity-0'}`} aria-hidden="true" />
                         <span className="min-w-0">
@@ -206,11 +214,11 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
             type="button"
             onClick={() => onAnalyze(query)}
             disabled={!query || isAnalyzing}
-            className="btn-primary flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-xs sm:px-4"
+            className="ui-shell-primary-btn btn-primary flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap"
           >
             {isAnalyzing ? (
               <>
-                <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                 </svg>
@@ -231,7 +239,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                       key={entry.slot}
                       type="button"
                       onClick={() => openFloatingWidget(entry.slot)}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
                     >
                       {uiText(entry.labelKey)}
                     </button>
@@ -240,12 +248,12 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                   <button
                     type="button"
                     onClick={onToggleNotifications}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
                   >
                     {notificationsEnabled ? <BellRing className="h-4 w-4" aria-hidden="true" /> : <BellOff className="h-4 w-4" aria-hidden="true" />}
                     {uiText('home.notify')}
                   </button>
-                  <div className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground">
+                  <div className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-foreground">
                     {uiText('theme.toggle')}
                     <ThemeToggle variant="icon" />
                   </div>
@@ -253,7 +261,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                     type="button"
                     onClick={onTriggerMarketReview}
                     disabled={isMarketReviewRunning}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover disabled:opacity-60"
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover disabled:opacity-60"
                   >
                     <BarChart3 className="h-4 w-4" aria-hidden="true" />
                     {t('home.marketReview')}
@@ -262,7 +270,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                     <button
                       type="button"
                       onClick={onOpenTaskDrawer}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
                     >
                       <span className="h-1.5 w-1.5 rounded-full bg-cyan" aria-hidden="true" />
                       {activeTaskCount} {uiText('auto.pages.674')}
@@ -275,33 +283,36 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                 type="button"
                 aria-label={uiText('home.moreTools')}
                 aria-haspopup="menu"
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-subtle bg-surface/60 text-secondary-text transition-colors hover:border-subtle-hover hover:text-foreground"
+                className="ui-shell-icon-btn"
               >
-                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                <MoreHorizontal className="h-[18px] w-[18px]" aria-hidden="true" />
               </button>
             </Popover>
           </div>
         </div>
 
-        <div className="hidden min-w-0 items-center gap-2.5 lg:flex lg:w-auto lg:flex-1">
+        {/* ── 区 2：全局工具与状态 ─────────────────────────────────────── */}
+        <div className="hidden min-w-0 items-center gap-2 lg:flex lg:w-auto lg:flex-1">
+          <div className="ui-shell-vrule" aria-hidden="true" />
+
           <button
             onClick={onToggleNotifications}
-            className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border transition-all ${
-              notificationsEnabled
-                ? 'border-blue-500/40 bg-blue-500/10 text-blue-500 hover:bg-blue-500/20'
-                : 'border-subtle bg-surface/60 text-secondary-text hover:border-subtle-hover hover:text-foreground'
-            }`}
+            data-on={notificationsEnabled ? 'true' : 'false'}
+            className="ui-shell-icon-btn"
             aria-label={notificationsEnabled ? uiText('auto.pages.696') : uiText('auto.pages.697')}
           >
             {notificationsEnabled ? (
-              <BellRing className="h-4 w-4" />
+              <BellRing className="h-[18px] w-[18px]" />
             ) : (
-              <BellOff className="h-4 w-4" />
+              <BellOff className="h-[18px] w-[18px]" />
             )}
           </button>
 
           <Tooltip content={t('theme.toggle')}>
-            <ThemeToggle variant="icon" />
+            <ThemeToggle
+              variant="icon"
+              wrapperClassName="h-10 rounded-lg border-border/70 bg-card shadow-none"
+            />
           </Tooltip>
 
           <Button
@@ -313,14 +324,16 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
             onClick={onTriggerMarketReview}
             aria-label={t('home.marketReview')}
             title={t('home.marketReview')}
-            className="h-10 w-10 shrink-0 whitespace-nowrap px-0 sm:w-auto sm:px-4"
+            className="ui-shell-tool-btn"
           >
-            <BarChart3 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <BarChart3 className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
             <span className="hidden whitespace-nowrap sm:inline">{t('home.marketReview')}</span>
           </Button>
 
-          {/* 图二黄框位置：今日风控预警日志（个股栏已拆除），无日志时组件自渲染 null */}
-          <HeaderAlertTicker className="flex-1" onSelectLog={onSelectAlertLog} />
+          <div className="ui-shell-vrule" aria-hidden="true" />
+
+          {/* 今日风控预警日志滚动条，无日志时自渲染常驻开关 */}
+          <HeaderAlertTicker className="min-w-0 flex-1" onSelectLog={onSelectAlertLog} />
 
           {activeTaskCount > 0 ? (
             <button
@@ -328,7 +341,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
               onClick={onOpenTaskDrawer}
               aria-label={uiText('auto.pages.673')}
               data-tooltip={`${activeTaskCount} 个任务运行中，点击查看`}
-              className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-cyan/30 bg-cyan/15 px-2.5 text-labelToken font-bold text-cyan transition-all hover:bg-cyan/25 sm:gap-1.5 sm:px-3"
+              className="ui-shell-tool-btn text-labelToken font-bold text-cyan"
             >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan" aria-hidden="true" />
               <span className="hidden whitespace-nowrap sm:inline">{activeTaskCount} {uiText('auto.pages.674')}</span>
@@ -346,7 +359,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
             variant="danger"
             title={t('home.inputInvalid')}
             message={inputError}
-            className="rounded-xl px-3 py-2 text-xs shadow-none"
+            className="rounded-md px-3 py-2 text-xs shadow-none"
           />
         ) : null}
         {!inputError && duplicateError && duplicateBannerVisible ? (
@@ -359,12 +372,12 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                 type="button"
                 onClick={onDismissDuplicateBanner}
                 aria-label={t('common.close')}
-                className="-my-1 -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg opacity-70 transition-colors hover:bg-warning/15 hover:opacity-100"
+                className="-my-1 -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md opacity-70 transition-colors hover:bg-warning/15 hover:opacity-100"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
-            className="rounded-xl px-3 py-2 text-xs shadow-none"
+            className="rounded-md px-3 py-2 text-xs shadow-none"
           />
         ) : null}
       </div>
@@ -385,7 +398,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
               {t('home.goSettings')}
             </Button>
           )}
-          className="rounded-xl px-3 py-2 text-xs shadow-none"
+          className="rounded-md px-3 py-2 text-xs shadow-none"
         />
       </div>
     ) : null}

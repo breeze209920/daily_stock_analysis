@@ -293,10 +293,12 @@ describe('FourPriceRankPanel 持仓联动', () => {
     expect(children.indexOf(actions)).toBeLessThan(children.indexOf(badge));
     expect(header?.contains(insight)).toBe(false);
 
-    // 操作条内确有阈值与快捷按钮；洞察卡已是卡片最后一层（不再有底部操作行）
+    // 操作条内确有阈值与快捷按钮；洞察卡之后只剩「分时图」开关区（不再有底部操作行）
     expect(actions.textContent).toContain('--');
     expect(actions.querySelectorAll('button').length).toBeGreaterThan(0);
-    expect(insight.closest('li')?.lastElementChild).toBe(insight);
+    const lastChild = insight.closest('li')?.lastElementChild as HTMLElement | null;
+    expect(lastChild).not.toBe(insight);
+    expect(lastChild?.querySelector('[data-testid^="holding-intraday-toggle-"]')).not.toBeNull();
   });
 
   it('持仓行嵌入实时 OHLC 四价预测：显示开高低收 / 置信度 / 成本现价标尺', async () => {

@@ -1,6 +1,6 @@
 import { formatLocalToday } from '../../utils/format';
-import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, LineChart, RefreshCw } from 'lucide-react';
 import type { HoldingsOverview, HoldingsSummary, HoldingView } from '../../hooks/useHoldingsOverview';
 import { cn } from '../../utils/cn';
 import { Button } from '../common/Button';
@@ -22,6 +22,13 @@ import {
   type HoldingAction,
   type HoldingDecision,
 } from '../../utils/holdingDecision';
+
+/** 分时图懒加载：只有展开的卡片才加载图表库与 K 线数据 */
+const HoldingIntradayChart = lazy(() =>
+  import('./HoldingIntradayChart').then((module) => ({
+    default: module.HoldingIntradayChart,
+  })),
+);
 
 /** 与四价榜同一套涨红跌绿语义，但用个股卡的柔和色阶（加仓红、减/清绿、持有灰、回避琥珀） */
 const DECISION_TONE_CLASS: Record<'danger' | 'success' | 'warning' | 'muted', string> = {
@@ -80,19 +87,41 @@ export interface HoldingsSummaryBarProps {
   ohlcByCode?: Map<string, OhlcForecast> | null;
 }
 
+/**
+ * 止损/止盈阈值胶囊：视觉维持「一字标签 + 价格 + 状态」的紧凑宽度，
+ * 把语义补全与「现价距阈值多远」放进 tooltip —— 盘中扫一眼看状态，需要时悬停看口径。
+ * 状态色只编码风险（红=已触发、琥珀=接近、灰=正常），不做涨跌色误读。
+ */
 function ThresholdChip({
   label,
   value,
   state,
+  currentPrice,
 }: {
   label: string;
   value: number | null;
   state: HoldingView['stopState'];
+  currentPrice?: number;
   }) {
   const tone =
-    state === 'breach' ? 'border-holding-up/50 text-holding-up' : state === 'near' ? 'border-warning/50 text-warning' : 'border-border/60 text-muted-text';
+    state === 'breach' ? 'border-holding-up/50 bg-holding-up/5 text-holding-up' : state === 'near' ? 'border-warning/50 bg-warning/5 text-warning' : 'border-border/60 text-muted-text';
+  const dotTone = state === 'breach' ? 'bg-holding-up' : state === 'near' ? 'bg-warning' : 'bg-muted-text/40';
+  const stateText = state === 'breach' ? uiText('auto.components.2706') : state === 'near' ? uiText('auto.components.2707') : '正常';
+  const distance =
+    value != null && Number.isFinite(currentPrice) && Number.isFinite(value) && value > 0 && (currentPrice ?? 0) > 0
+      ? (((currentPrice ?? 0) - value) / (currentPrice ?? 0)) * 100
+      : null;
+  const tooltip = [
+    `${label === uiText('auto.components.2715') ? '止损' : '止盈'}价 ${value != null ? fmtPrice(value) : '--'}`,
+    stateText,
+    distance != null ? `现价距该价位 ${distance >= 0 ? '+' : ''}${distance.toFixed(2)}%` : null,
+  ].filter(Boolean).join(' · ');
   return (
-    <span className={cn('rounded border px-1 py-0.5 text-caption tabular-nums', tone)}>
+    <span
+      className={cn('inline-flex items-center gap-1 rounded border px-1 py-0.5 text-caption tabular-nums', tone)}
+      data-tooltip={tooltip}
+    >
+      <i className={cn('inline-block h-1.5 w-1.5 shrink-0 rounded-full', dotTone)} aria-hidden="true" />
       {label} {value != null ? fmtPrice(value) : '--'}
       {state === 'breach' ? ' ' + uiText('auto.components.2706') : state === 'near' ? ' ' + uiText('auto.components.2707') : ''}
     </span>
@@ -182,7 +211,7 @@ function RealHoldingRowActions({
   );
 }
 
-/** 未入榜时逐票重复的样板长句：收敛成短标签，全文保留在 title 里可自查 */
+/** 未入榜时逐票重复的样板长句：档位徽标已写「未入榜」，这里整条剔除，不再重复第二遍 */
 const UNRANKED_BOILERPLATE = '该持仓未进入四价榜 TOP10，无四价方向信号，仅按真实持仓风控判断';
 
 /**
@@ -204,8 +233,9 @@ function HoldingDecisionDetail({ decision }: { decision: HoldingDecision }) {
     muted: 'bg-muted-text/60',
   };
   const [primaryReason, ...restReasons] = decision.reasons;
-  const detailText = restReasons.filter(Boolean).join('；');
-  const compactDetail = detailText.replace(UNRANKED_BOILERPLATE, '未入榜 · 仅按持仓风控');
+  // 剔除「未入榜」样板句：档位徽标已表达，明细里再写一遍只是占高度（2026-12-18 收紧）
+  const detailText = restReasons.filter((reason) => Boolean(reason) && reason !== UNRANKED_BOILERPLATE).join('；');
+  const compactDetail = detailText;
   return (
     <div data-testid={`four-price-decision-detail-${decision.code}`} className="min-w-0">
       <div className="flex w-full min-w-0 items-center gap-1.5">
@@ -298,6 +328,16 @@ export function HoldingsSummaryBar({
   const [tradeState, setTradeState] = useState<{ mode: RealTradeMode; holding: HoldingView | null } | null>(null);
   const [lockedTradeState, setLockedTradeState] = useState<{ mode: LockedTradeMode; holding: HoldingView } | null>(null);
   const [cashOpen, setCashOpen] = useState(false);
+  /** 分时图展开的代码集合：每张卡独立开合，避免一次展开全部拉 K 线 */
+  const [chartOpenCodes, setChartOpenCodes] = useState<Set<string>>(() => new Set());
+  const toggleChart = (code: string) => {
+    setChartOpenCodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  };
   const [createBusy, setCreateBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -451,7 +491,6 @@ export function HoldingsSummaryBar({
             size="xsm"
             onClick={() => void refresh()}
             disabled={loading}
-            title={uiText('auto.components.2710')}
           >
             <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
           </Button>
@@ -542,8 +581,8 @@ export function HoldingsSummaryBar({
                         className="ml-auto flex flex-wrap items-center justify-end gap-1"
                       >
                         <div className="flex flex-wrap items-center gap-1">
-                          <ThresholdChip label={uiText('auto.components.2715')} value={holding.stopLoss} state={holding.stopState} />
-                          <ThresholdChip label={uiText('auto.components.2716')} value={holding.takeProfit} state={holding.takeState} />
+                          <ThresholdChip label={uiText('auto.components.2715')} value={holding.stopLoss} state={holding.stopState} currentPrice={holding.price} />
+                          <ThresholdChip label={uiText('auto.components.2716')} value={holding.takeProfit} state={holding.takeState} currentPrice={holding.price} />
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
                           {group.key === 'sim' && group.allowActions ? (
@@ -650,6 +689,44 @@ export function HoldingsSummaryBar({
                             <div className="mb-0.5 text-microToken font-semibold text-secondary-text">持仓判断</div>
                             <HoldingDecisionDetail decision={decision} />
                           </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {/* ④ 分时图开关：卡片下方同宽内联 K 线分时图，免去与 K 线抽屉来回切换。
+                        仅 A 股（6 位数字代码）提供；展开时才懒加载图表并拉数据。 */}
+                    {/^\d{6}$/.test(holding.code) ? (
+                      <div className="mt-1.5">
+                        <button
+                          type="button"
+                          data-testid={`holding-intraday-toggle-${holding.code}`}
+                          aria-expanded={chartOpenCodes.has(holding.code)}
+                          onClick={() => toggleChart(holding.code)}
+                          className="flex w-full items-center justify-between rounded-md px-1 py-1 text-xs font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <LineChart className="h-3.5 w-3.5" aria-hidden="true" />
+                            分时图
+                          </span>
+                          {chartOpenCodes.has(holding.code) ? (
+                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                        {chartOpenCodes.has(holding.code) ? (
+                          <Suspense
+                            fallback={(
+                              <div className="mt-1.5 flex h-40 items-center justify-center rounded-lg border border-border/40 bg-holding-inset/40 text-xs text-secondary-text">
+                                图表加载中...
+                              </div>
+                            )}
+                          >
+                            <HoldingIntradayChart
+                              stockCode={holding.code}
+                              stockName={holding.name}
+                            />
+                          </Suspense>
                         ) : null}
                       </div>
                     ) : null}

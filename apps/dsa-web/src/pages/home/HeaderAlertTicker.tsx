@@ -87,7 +87,7 @@ export const HeaderAlertTicker: React.FC<HeaderAlertTickerProps> = ({ onSelectLo
       aria-label={lhPopupEnabled ? '预测四价预警浮窗：弹出中，点击关闭' : '预测四价预警浮窗：已关闭，点击开启'}
       data-tooltip={lhPopupEnabled ? '预警浮窗：弹出中，点击改为不显示' : '预警浮窗：已关闭，点击改为弹出'}
       onClick={toggleLhPopup}
-      className={`flex shrink-0 items-center gap-1 rounded-lg border px-1.5 py-0.5 text-caption font-semibold transition-colors ${
+      className={`flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-caption font-semibold transition-colors ${
         lhPopupEnabled
           ? 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/20'
           : 'border-border/50 bg-background/60 text-muted-text hover:text-foreground'
@@ -101,7 +101,7 @@ export const HeaderAlertTicker: React.FC<HeaderAlertTickerProps> = ({ onSelectLo
   // 无日志时仅保留常驻开关，页眉保持干净
   if (logs.length === 0) {
     return (
-      <div className={`flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-border/40 bg-background/50 px-2 ${className}`} data-testid="header-alert-ticker">
+      <div className={`ui-shell-ticker flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-2 ${className}`} data-testid="header-alert-ticker">
         <span className="whitespace-nowrap text-caption text-muted-text">预警浮窗</span>
         {lhToggle}
       </div>
@@ -177,16 +177,13 @@ export const HeaderAlertTicker: React.FC<HeaderAlertTickerProps> = ({ onSelectLo
 
   return (
     <div
-      className={`alert-log-ticker flex h-10 min-w-0 items-center gap-2 rounded-xl border border-warning/25 bg-warning/5 px-2 ${className}`}
+      className={`alert-log-ticker ui-shell-ticker flex h-10 min-w-0 items-center gap-2 rounded-lg px-2 ${className}`}
       data-testid="header-alert-ticker"
     >
       <div className="flex shrink-0 items-center gap-1.5">
-        <span className="relative flex h-2 w-2">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500" />
-        </span>
+        <span className="ui-shell-ticker__dot relative inline-flex h-2 w-2 rounded-full" />
         <span
-          className="whitespace-nowrap text-caption font-bold uppercase tracking-wider text-warning"
+          className="ui-shell-ticker__label whitespace-nowrap text-caption font-bold uppercase tracking-wider"
           data-tooltip={`预警 ${logs.length} 条`}
         >
           预警

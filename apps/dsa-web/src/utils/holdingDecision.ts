@@ -50,6 +50,8 @@ export interface HoldingDecision {
   /** 一票否决/不可执行时的冻结原因；null = 可正常执行 */
   blocked: boolean;
   blockReason: string | null;
+  /** 日内冲高回落保护：盘中曾浮盈达标又明显回吐时给出，否则 null */
+  giveBack: IntradayGiveBack | null;
   /** 底层四价决策，供展开详情复用 */
   base: FourPriceDecision;
 }
@@ -57,6 +59,124 @@ export interface HoldingDecision {
 export interface HoldingDecisionContext {
   /** 账户可用资金，用于加仓单的资金门禁；不传则不做资金判断 */
   availableCash?: number | null;
+  /** 日内冲高回落保护参数（可覆盖默认 5% 触发 / 2.5% 回撤） */
+  giveBack?: IntradayGiveBackParams;
+}
+
+/** 日内冲高回落保护参数 */
+export interface IntradayGiveBackParams {
+  /** 当日高点相对成本的浮盈达到该比例(%)才启用保护，默认 5 */
+  triggerPct?: number;
+  /** 现价从当日高点回撤达到该比例(%)即提示减仓，默认 2.5 */
+  drawdownPct?: number;
+}
+
+/** 日内冲高回落检测结果 */
+export interface IntradayGiveBack {
+  /** 当日最高价 */
+  dayHigh: number;
+  /** 当日高点时的浮盈(%) */
+  peakPnlPct: number;
+  /** 现价从当日高点的回撤(%) */
+  drawdownPct: number;
+  /** 建议保护价（= 当日高点 ×(1-回撤阈值)，只用于展示，非挂单价） */
+  protectPrice: number;
+  /** 现价是否仍高于成本（true=锁定利润，false=浮盈已回吐完，措辞改为减仓止损） */
+  stillProfitable: boolean;
+}
+
+const DEFAULT_GIVEBACK_TRIGGER_PCT = 5;
+const DEFAULT_GIVEBACK_DRAWDOWN_PCT = 2.5;
+
+/**
+ * 检测「日内冲高回落」：早盘低位买入、盘中冲高、尾盘跳水是利润回吐的典型场景。
+ *
+ * 触发条件（全部满足）：
+ *  1. 有成本、有当日最高价、有现价，且成本 > 0；
+ *  2. 当日高点相对成本浮盈 ≥ triggerPct（默认 5%）—— 说明盘中确实赚到过钱；
+ *  3. 现价从当日高点回撤 ≥ drawdownPct（默认 2.5%）—— 说明利润正在明显回吐。
+ *
+ * 现价跌破成本也算回吐（stillProfitable=false），此时措辞改为「减仓止损」而非「锁定利润」——
+ * 这正是截图里「早盘 6.40 买入、盘中 6.96、收盘 6.20」这类案例：保护来晚也要提示反弹减仓。
+ * 纯函数、不改状态；行情缺失(dayHigh 为空)时安全返回 null。
+ */
+export function detectIntradayGiveBack(
+  holding: HoldingView | null,
+  params: IntradayGiveBackParams = {},
+): IntradayGiveBack | null {
+  if (!holding) return null;
+  const cost = holding.avgCost;
+  const price = holding.price;
+  const dayHigh = holding.dayHigh;
+  if (!(cost > 0) || !(price > 0) || !(dayHigh && dayHigh > 0)) return null;
+
+  const triggerPct = Number.isFinite(params.triggerPct)
+    ? (params.triggerPct as number)
+    : DEFAULT_GIVEBACK_TRIGGER_PCT;
+  const drawdownPct = Number.isFinite(params.drawdownPct)
+    ? (params.drawdownPct as number)
+    : DEFAULT_GIVEBACK_DRAWDOWN_PCT;
+
+  const peakPnlPct = ((dayHigh - cost) / cost) * 100;
+  const drawdownFromHigh = ((dayHigh - price) / dayHigh) * 100;
+  if (peakPnlPct < triggerPct) return null;
+  if (drawdownFromHigh < drawdownPct) return null;
+
+  return {
+    dayHigh: Math.round(dayHigh * 100) / 100,
+    peakPnlPct: Math.round(peakPnlPct * 100) / 100,
+    drawdownPct: Math.round(drawdownFromHigh * 100) / 100,
+    protectPrice: Math.round(dayHigh * (1 - drawdownPct / 100) * 100) / 100,
+    stillProfitable: price > cost,
+  };
+}
+
+/**
+ * 当日买入 + 冲高回落时的「明日预案」文案。
+ *
+ * A 股 T+1：当日买入部分不可卖。若此时命中回吐保护，直接说「减仓锁定利润」
+ * 会与「无可卖数量」自相矛盾、且用户当日根本执行不了。这里改用可执行口径：
+ *   · 现价仍高于成本 → 明日反弹至保护价（高点回撤阈值价位）减仓，锁定剩余利润；
+ *   · 现价已跌破成本 → 明日反弹至成本价减仓保本，跌破止损则坚决离场。
+ * 纯函数，供榜单/未入榜两条路径复用，避免文案逻辑分叉。
+ */
+function describeGiveBackT1Plan(
+  giveBack: IntradayGiveBack,
+  avgCost: number | null,
+  stopLoss: number | null,
+): { headline: string; reason: string; entry: string } {
+  const peakInfo = `盘中最高 ${giveBack.dayHigh.toFixed(2)}（浮盈 ${giveBack.peakPnlPct.toFixed(1)}%）后回撤 ${giveBack.drawdownPct.toFixed(1)}%`;
+  if (giveBack.stillProfitable) {
+    const ref = giveBack.protectPrice.toFixed(2);
+    return {
+      headline: '冲高回落今日锁仓，明日保护价减仓',
+      reason: `日内冲高回落：${peakInfo}；今日买入 T+1 锁定不可卖，明日反弹至保护价 ${ref} 附近减仓锁定剩余利润`,
+      entry: `明日 ${ref} 附近减仓锁定利润（今日 T+1 不可卖；保护价 = 高点回撤后价位）`,
+    };
+  }
+  const cost = avgCost != null && avgCost > 0 ? avgCost.toFixed(2) : null;
+  const stop = stopLoss != null && stopLoss > 0 ? stopLoss.toFixed(2) : null;
+  const plan = cost ? `明日反弹至成本价 ${cost} 附近减仓保本` : '明日反弹减仓控制风险';
+  return {
+    headline: '冲高回落今日锁仓，明日按成本/止损处理',
+    reason: `日内冲高回落：${peakInfo}，现价已跌破成本；今日买入 T+1 锁定不可卖，${plan}${stop ? `，跌破止损 ${stop} 坚决离场` : ''}`,
+    entry: cost
+      ? `明日 ${cost} 附近减仓保本${stop ? ` / 跌破 ${stop} 止损` : ''}（今日 T+1 不可卖）`
+      : `明日反弹减仓（今日 T+1 不可卖）`,
+  };
+}
+
+/** 回吐命中且被 T+1 冻结（今日买入不可卖）—— 需要切换到明日预案口径 */
+function giveBackT1PlanFor(
+  giveBack: IntradayGiveBack | null,
+  blocked: boolean,
+  blockReason: string | null,
+  avgCost: number | null,
+  stopLoss: number | null,
+) {
+  return giveBack && blocked && blockReason?.includes('T+1')
+    ? describeGiveBackT1Plan(giveBack, avgCost, stopLoss)
+    : null;
 }
 
 const ACTION_LABELS: Record<HoldingAction, string> = {
@@ -119,6 +239,7 @@ function mapAction(
   reliable: boolean,
   holding: HoldingView | null,
   pnlPct: number | null,
+  giveBack: IntradayGiveBack | null = null,
 ): { action: HoldingAction; reasons: string[] } {
   const reasons: string[] = [];
   const bullish = base === 'buy' || base === 'add';
@@ -130,6 +251,20 @@ function mapAction(
     return {
       action: 'sell',
       reasons: [hitStop ? '已跌破止损线，按纪律离场' : '已触及止盈/风控阈值，落袋为安'],
+    };
+  }
+
+  // 日内冲高回落保护：盘中浮盈达标后又明显回吐，先于普通看多/看空信号落袋。
+  // 优先级低于 breach（破位强制卖），高于四价方向信号。
+  if (giveBack && holding) {
+    return {
+      action: 'reduce',
+      reasons: [
+        `日内冲高回落：盘中最高 ${giveBack.dayHigh.toFixed(2)}（浮盈 ${giveBack.peakPnlPct.toFixed(1)}%）`,
+        giveBack.stillProfitable
+          ? `现价自高点回撤 ${giveBack.drawdownPct.toFixed(1)}%，利润正在回吐，建议先减仓锁定`
+          : `现价已跌破成本，浮盈全部回吐，反弹时先减仓控制风险`,
+      ],
     };
   }
 
@@ -196,12 +331,14 @@ export function buildHoldingDecision(
   const availableQty = holding?.availableQuantity ?? null;
   const avgCost = holding?.avgCost ?? null;
   const pnlPct = holding?.pnlPct ?? null;
+  const giveBack = detectIntradayGiveBack(holding, context.giveBack);
 
   const { action, reasons } = mapAction(
     base.action,
     reliable,
     holding,
     pnlPct,
+    giveBack,
   );
 
   // 冻结门禁：卖出看可卖数量，加仓看资金 + 可卖（T+1）
@@ -223,10 +360,14 @@ export function buildHoldingDecision(
     blockReason = '账户可用资金不足，加仓单冻结';
   }
 
+  const t1Plan = giveBackT1PlanFor(giveBack, blocked, blockReason, avgCost, holding?.stopLoss ?? null);
+
   const headlineMap: Record<HoldingAction, string> = {
     add: holding ? `${holding.name || item.stockCode} 可回踩小幅加仓` : '四价偏多，列入关注',
     hold: holding ? `${holding.name || item.stockCode} 持有，不追加` : '方向未明，观察为主',
-    reduce: `${holding?.name || item.stockCode} 逢反弹减仓`,
+    reduce: giveBack
+      ? `${holding?.name || item.stockCode} 冲高回落，减仓锁定利润`
+      : `${holding?.name || item.stockCode} 逢反弹减仓`,
     sell: `${holding?.name || item.stockCode} 按纪律卖出`,
     watch: `${item.stockName || item.stockCode} 观察，暂不介入`,
     avoid: `${item.stockName || item.stockCode} 回避`,
@@ -238,11 +379,21 @@ export function buildHoldingDecision(
     isHolding: Boolean(holding),
     action,
     actionLabel: ACTION_LABELS[action],
-    headline: blocked ? `${headlineMap[action]}（${blockReason}）` : headlineMap[action],
-    reasons: [...reasons, ...(blocked && blockReason ? [`冻结原因：${blockReason}`] : [])],
-    entry: base.entry,
+    // T+1 冻结 + 回吐：改说今日锁仓/明日预案，避免「减仓锁定利润」与「不可卖」自相矛盾
+    headline: t1Plan
+      ? `${holding?.name || item.stockCode} ${t1Plan.headline}`
+      : blocked ? `${headlineMap[action]}（${blockReason}）` : headlineMap[action],
+    reasons: t1Plan
+      ? [t1Plan.reason, ...reasons.filter((r) => !r.includes('冲高回落') && !r.includes('回吐'))]
+      : [...reasons, ...(blocked && blockReason ? [`冻结原因：${blockReason}`] : [])],
+    entry: t1Plan
+      ? t1Plan.entry
+      : giveBack
+        ? `冲高回落，减仓锁定（高点 ${giveBack.dayHigh.toFixed(2)}，回撤 ${giveBack.drawdownPct.toFixed(1)}%）`
+        : base.entry,
     stopLoss: base.stopLoss,
     targetPrice: base.targetPrice,
+    giveBack,
     reliable,
     tierLabel: tierLabel(item),
     confidence: base.confidence,
@@ -269,7 +420,7 @@ export function buildHoldingDecision(
  */
 export function buildHoldingDecisionFromRankless(
   holding: HoldingView,
-  _context: HoldingDecisionContext = {},
+  context: HoldingDecisionContext = {},
 ): HoldingDecision {
   const code = normalizeCode(holding.code);
   const pnlPct = Number.isFinite(holding.pnlPct) ? holding.pnlPct : null;
@@ -277,6 +428,7 @@ export function buildHoldingDecisionFromRankless(
   const availableQty = holding.availableQuantity || null;
   const avgCost = holding.avgCost || null;
   const hitStop = holding.stopState === 'breach';
+  const giveBack = detectIntradayGiveBack(holding, context.giveBack);
 
   let action: HoldingAction;
   const reasons: string[] = ['该持仓未进入四价榜 TOP10，无四价方向信号，仅按真实持仓风控判断'];
@@ -284,8 +436,18 @@ export function buildHoldingDecisionFromRankless(
     action = 'sell';
     reasons.unshift(hitStop ? '已跌破止损线，按纪律离场' : '已触及止盈阈值，落袋为安');
   } else if (pnlPct !== null && pnlPct <= -8) {
+    // 深套优先：理由比回吐更严重，避免「曾冲高」掩盖「已深套」。
     action = 'reduce';
     reasons.unshift('浮亏已超 8%，不摊薄成本，逢反弹降低仓位');
+  } else if (giveBack) {
+    // 日内冲高回落：盘中曾浮盈达标又明显回吐，优先于普通持有（截图案例的核心保护）。
+    action = 'reduce';
+    reasons.unshift(
+      `日内冲高回落：盘中最高 ${giveBack.dayHigh.toFixed(2)}（浮盈 ${giveBack.peakPnlPct.toFixed(1)}%），` +
+      (giveBack.stillProfitable
+        ? `现价自高点回撤 ${giveBack.drawdownPct.toFixed(1)}%，建议先减仓锁定利润`
+        : '现价已跌破成本，浮盈全部回吐，反弹时先减仓控制风险'),
+    );
   } else {
     action = 'hold';
     reasons.unshift('未触及止损/止盈，维持现有仓位');
@@ -304,11 +466,17 @@ export function buildHoldingDecisionFromRankless(
     }
   }
 
-  const entry = action === 'hold'
-    ? `持有，跌破 ${holding.stopLoss?.toFixed(2) ?? '止损线'} 减仓`
-    : action === 'sell'
-      ? `对手价卖出，可卖 ${availableQty ?? 0} 股`
-      : `反弹减仓，可卖 ${availableQty ?? 0} 股`;
+  const t1Plan = giveBackT1PlanFor(giveBack, blocked, blockReason, avgCost, holding.stopLoss);
+
+  const entry = t1Plan
+    ? t1Plan.entry
+    : giveBack
+      ? `冲高回落，减仓锁定（高点 ${giveBack.dayHigh.toFixed(2)}，回撤 ${giveBack.drawdownPct.toFixed(1)}%）`
+      : action === 'hold'
+        ? `持有，跌破 ${holding.stopLoss?.toFixed(2) ?? '止损线'} 减仓`
+        : action === 'sell'
+          ? `对手价卖出，可卖 ${availableQty ?? 0} 股`
+          : `反弹减仓，可卖 ${availableQty ?? 0} 股`;
 
   // 构造一个「不可用」的底层决策占位，保持 HoldingDecision 形状统一，渲染层无需判空。
   const base = buildFourPriceDecision({
@@ -326,13 +494,20 @@ export function buildHoldingDecisionFromRankless(
     isHolding: true,
     action,
     actionLabel: ACTION_LABELS[action],
-    headline: blocked
-      ? `${holding.name || code} ${ACTION_LABELS[action]}（${blockReason}）`
-      : `${holding.name || code} ${ACTION_LABELS[action]}`,
-    reasons: [...reasons, ...(blocked && blockReason ? [`冻结原因：${blockReason}`] : [])],
+    headline: t1Plan
+      ? `${holding.name || code} ${t1Plan.headline}`
+      : blocked
+        ? `${holding.name || code} ${ACTION_LABELS[action]}（${blockReason}）`
+        : giveBack
+          ? `${holding.name || code} 冲高回落，减仓锁定利润`
+          : `${holding.name || code} ${ACTION_LABELS[action]}`,
+    reasons: t1Plan
+      ? [t1Plan.reason, ...reasons.filter((r) => !r.includes('冲高回落') && !r.includes('回吐'))]
+      : [...reasons, ...(blocked && blockReason ? [`冻结原因：${blockReason}`] : [])],
     entry,
     stopLoss: holding.stopLoss ?? null,
     targetPrice: holding.takeProfit ?? null,
+    giveBack,
     reliable: false,
     tierLabel: '未入榜',
     confidence: null,

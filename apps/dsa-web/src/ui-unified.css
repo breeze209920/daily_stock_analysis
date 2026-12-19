@@ -1,0 +1,404 @@
+/* =============================================================================
+   UI UNIFIED · 干净简洁式全局统一层
+   -----------------------------------------------------------------------------
+   借鉴 GitHub 成熟方案的通用做法（不引入新依赖、不替换图表引擎）：
+   - shadcn-fintech：单一语义令牌驱动表面/文字/描边，卡片层级收敛；
+   - TradeCanvas：图表与页面的样式变量化，避免零散硬编码色；
+   - KLineChart 生态：OHLC 悬浮读数等宽对齐、标签与数值分层。
+   本文件在 index.css 之后加载，规则不进 @layer，用于统一收敛旧页面的
+   玻璃拟态、渐变描边、重阴影与大圆角；仅覆盖外观，不改业务行为与布局尺寸。
+   ========================================================================== */
+
+:root {
+  --ui-card-radius: 12px;
+  --ui-card-shadow: 0 1px 2px hsl(220 20% 20% / 0.06);
+  --ui-focus-ring: hsl(var(--primary) / 0.35);
+}
+
+.dark {
+  --ui-card-shadow: 0 1px 3px hsl(220 25% 3% / 0.45);
+}
+
+/* ── 数据可读性：所有表格与指标数字等宽对齐 ───────────────────────────── */
+table th,
+table td,
+.ui-data-number,
+.ui-metric__value,
+.ui-ohlc-readout {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* ── 统一卡片表面：一层浅描边 + 实色底 + 轻投影 ───────────────────────── */
+.terminal-card,
+.gradient-border-card-inner {
+  border-radius: var(--ui-card-radius);
+  border: 1px solid var(--terminal-card-border, var(--border-default));
+  background: hsl(var(--card));
+  box-shadow: var(--ui-card-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.gradient-border-card {
+  border-radius: var(--ui-card-radius);
+  background: hsl(var(--border));
+  box-shadow: var(--ui-card-shadow);
+}
+
+/* 去掉渐变描边装饰，减少视觉噪音；内容边界由单色描边承担。 */
+.terminal-card::before {
+  display: none;
+}
+
+/* ── 统一页眉：标题/说明两级层级，行动区不被挤压 ─────────────────────── */
+.ui-page-header {
+  padding-block: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.ui-page-header h1 {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  letter-spacing: var(--tracking-tight);
+  color: var(--text-primary);
+}
+
+.ui-page-header p {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-base);
+  color: var(--text-secondary-text);
+}
+
+/* ── 统一小标签：降低字重与字距，避免“全屏大写强调” ──────────────────── */
+.label-uppercase {
+  font-size: var(--font-size-nano);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.1em;
+}
+
+/* ── 统一指标卡：标签 → 大数字 → 辅助说明，三级清晰层级 ───────────────── */
+.ui-metric {
+  border-radius: var(--ui-card-radius);
+  border: 1px solid var(--border-default);
+  background: hsl(var(--card));
+  box-shadow: var(--ui-card-shadow);
+  padding: var(--space-4);
+}
+
+.ui-metric--primary { border-left: 3px solid hsl(var(--primary)); }
+.ui-metric--success { border-left: 3px solid hsl(var(--success)); }
+.ui-metric--warning { border-left: 3px solid hsl(var(--warning)); }
+.ui-metric--danger  { border-left: 3px solid hsl(var(--danger)); }
+
+.ui-metric__label {
+  font-size: var(--font-size-nano);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+  line-height: var(--line-height-tight);
+  color: var(--text-secondary-text);
+}
+
+.ui-metric__value {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-4xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  color: var(--text-primary);
+}
+
+.ui-metric__hint {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-base);
+  color: var(--text-secondary-text);
+}
+
+.ui-metric__icon {
+  color: hsl(var(--primary));
+  opacity: 0.75;
+}
+
+/* ── 统一卡片标题：与页眉错开一级，防止标题争夺注意力 ─────────────────── */
+.ui-card-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
+  color: var(--text-primary);
+}
+
+/* ── OHLC / K 线读数：等宽、可换行、小屏不溢出 ─────────────────────────── */
+.ui-ohlc-readout {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  max-width: calc(100% - 16px);
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: hsl(var(--card) / 0.94);
+  box-shadow: var(--ui-card-shadow);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.ui-ohlc-readout__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.ui-ohlc-readout__label {
+  color: var(--text-muted-text);
+}
+
+.ui-ohlc-readout__value {
+  font-weight: var(--font-weight-semibold);
+}
+
+.ui-ohlc-readout__badge {
+  padding: 1px 4px;
+  border: 1px solid hsl(var(--primary) / 0.35);
+  border-radius: var(--radius-xs);
+  background: hsl(var(--primary) / 0.1);
+  color: hsl(var(--primary));
+  font-size: var(--font-size-nano);
+  font-weight: var(--font-weight-bold);
+}
+
+/* ── 焦点可见性：键盘操作始终能定位到交互元素 ─────────────────────────── */
+button:focus-visible,
+[role='button']:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--ui-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .terminal-card,
+  .gradient-border-card,
+  .gradient-border-card-inner {
+    transition: none !important;
+  }
+}
+
+/* =============================================================================
+   TERMINAL SHELL · 专业金融终端导航外壳（页眉 + 侧栏）
+   -----------------------------------------------------------------------------
+   设计语言：单一强调色（--primary），利落描边、方形柔角、纯色表面；
+   去掉渐变 / 发光 / 重阴影 / 玻璃拟态；信息按「品牌—导航—工具—状态」分区。
+   仅覆盖外观类名（ui-shell-*），不触碰业务行为与既有 data-testid / aria-label。
+   ========================================================================== */
+
+/* ── 侧栏容器：实色底 + 右侧单描边 ─────────────────────────────────────── */
+.ui-shell-rail {
+  background: hsl(var(--card));
+  border-right: 1px solid var(--border-default);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 品牌标记：方形柔角纯色块，取代渐变发光 logo */
+.ui-shell-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  box-shadow: none;
+  transition: filter var(--duration-fast) var(--ease-standard);
+}
+.ui-shell-brand:hover { filter: brightness(1.08); }
+
+/* 分区细线：比整条 border 更轻，用于导航组内分隔 */
+.ui-shell-sep {
+  height: 1px;
+  background: var(--border-default);
+  margin: var(--space-2) var(--space-1);
+}
+
+/* 分区角标：rail 模式下的极小组标题 */
+.ui-shell-group-label {
+  color: var(--text-muted-text);
+  font-size: var(--font-size-nano);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-align: center;
+  padding: var(--space-1) 0;
+}
+
+/* 导航项：方形柔角、左侧激活指示条、单一主色强调 */
+.ui-shell-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.5rem;
+  border-radius: var(--radius-lg);
+  color: var(--text-muted-text);
+  transition: background var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
+}
+.ui-shell-nav-item:hover {
+  background: var(--bg-subtle-hover);
+  color: hsl(var(--foreground));
+}
+.ui-shell-nav-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: hsl(var(--primary));
+  transform: translateY(-50%);
+  transition: height var(--duration-base) var(--ease-standard);
+}
+.ui-shell-nav-item[aria-current='page'] {
+  background: hsl(var(--primary) / 0.1);
+  color: hsl(var(--primary));
+}
+.ui-shell-nav-item[aria-current='page']::before { height: 18px; }
+
+/* 完成态角标：去发光，纯色小点 + 描边底 */
+.ui-shell-nav-badge {
+  box-shadow: 0 0 0 2px hsl(var(--card));
+}
+
+/* ── 页眉命令栏：分区、等宽、单描边 ────────────────────────────────────── */
+.ui-shell-header {
+  background: hsl(var(--background));
+  border-bottom: 1px solid var(--border-default);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.ui-shell-header[data-fullscreen='true'] {
+  background: hsl(var(--card));
+}
+
+/* 统一图标按钮：方形柔角、单描边、无发光 */
+.ui-shell-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.5rem;
+  width: 2.5rem;
+  flex-shrink: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: hsl(var(--card));
+  color: var(--text-secondary-text);
+  transition: background var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard);
+}
+.ui-shell-icon-btn:hover {
+  background: hsl(var(--primary) / 0.07);
+  border-color: hsl(var(--primary) / 0.28);
+  color: hsl(var(--primary));
+}
+.ui-shell-icon-btn[data-on='true'] {
+  background: hsl(var(--primary) / 0.12);
+  border-color: hsl(var(--primary) / 0.4);
+  color: hsl(var(--primary));
+}
+
+/* 带文字的工具按钮：同款外观但宽度随内容 */
+.ui-shell-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.5rem;
+  flex-shrink: 0;
+  gap: 0.5rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: hsl(var(--card));
+  color: var(--text-secondary-text);
+  white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard);
+}
+.ui-shell-tool-btn:hover {
+  background: hsl(var(--primary) / 0.07);
+  border-color: hsl(var(--primary) / 0.28);
+  color: hsl(var(--primary));
+}
+
+/* 主操作按钮：纯色强调，去渐变去发光（覆盖 .btn-primary 旧外观） */
+.ui-shell-primary-btn {
+  border: 1px solid hsl(var(--primary)) !important;
+  border-radius: var(--radius-lg) !important;
+  background: hsl(var(--primary)) !important;
+  color: hsl(var(--primary-foreground)) !important;
+  box-shadow: none !important;
+  transform: none !important;
+  padding: 0 0.9rem !important;
+  height: 2.5rem !important;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+}
+.ui-shell-primary-btn:hover {
+  background: hsl(var(--primary) / 0.9) !important;
+  filter: none !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
+.ui-shell-primary-btn:disabled {
+  opacity: 0.5;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+/* 竖直分隔：区分搜索 / 操作 / 状态三区 */
+.ui-shell-vrule {
+  width: 1px;
+  align-self: stretch;
+  margin-block: var(--space-2);
+  background: var(--border-default);
+  flex-shrink: 0;
+}
+
+/* 预警条：终端告警风格，去闪烁重色块、信息等宽 */
+.ui-shell-ticker {
+  border: 1px solid hsl(var(--warning) / 0.28);
+  background: hsl(var(--warning) / 0.045);
+}
+.ui-shell-ticker__dot {
+  background: hsl(var(--warning));
+  box-shadow: none;
+  animation: none;
+}
+.ui-shell-ticker__label {
+  color: hsl(var(--warning));
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-shell-brand,
+  .ui-shell-nav-item,
+  .ui-shell-nav-item::before,
+  .ui-shell-icon-btn { transition: none !important; }
+}

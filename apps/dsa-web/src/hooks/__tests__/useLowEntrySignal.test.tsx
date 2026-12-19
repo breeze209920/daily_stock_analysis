@@ -1,7 +1,7 @@
 /**
  * useLowEntrySignal 状态机单测：去重 / 首次触发时间 / 停闪 / 离开重置。
  */
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useLowEntrySignal, formatHitTime } from '../useLowEntrySignal';
 
@@ -12,6 +12,10 @@ function makeParams(price: number | null) {
 describe('useLowEntrySignal', () => {
   beforeEach(() => {
     localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('idle 时不闪、无信号', () => {
@@ -60,6 +64,11 @@ describe('useLowEntrySignal', () => {
   });
 
   it('跨股票/交易日各 key 独立记录首次时间', () => {
+    // 用递增假时钟：真实时钟下两次渲染可能落在同一毫秒，导致 firstHitAt 相等而误判失败。
+    // 存储本身按 code+tradeDate 隔离，这里只需保证两次「首次时间」可区分。
+    let now = 1_797_591_600_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+
     const { result, rerender } = renderHook(({ code, tradeDate }) =>
       useLowEntrySignal({ code, tradeDate, price: 55.5, predLow: 55.63 }), {
       initialProps: { code: '300820', tradeDate: '2026-12-16' },

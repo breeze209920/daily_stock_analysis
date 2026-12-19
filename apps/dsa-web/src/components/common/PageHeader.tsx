@@ -17,16 +17,12 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   className = '',
 }) => {
   return (
-    <header className={cn('border-b border-border/60 pb-3', className)}>
+    <header className={cn('ui-page-header', className)}>
       <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
         <div className="min-w-0 flex-1">
           {eyebrow ? <span className="label-uppercase">{eyebrow}</span> : null}
-          <h1 className="mt-0.5 text-lg font-semibold tracking-tight text-foreground sm:text-xl">{title}</h1>
-          {description ? (
-            <p className="mt-1 max-w-3xl text-xs leading-5 text-secondary-text">
-              {description}
-            </p>
-          ) : null}
+          <h1>{title}</h1>
+          {description ? <p className="max-w-3xl">{description}</p> : null}
         </div>
         {actions ? (
           <div className="flex w-full flex-wrap items-center gap-2 md:w-auto md:justify-end">

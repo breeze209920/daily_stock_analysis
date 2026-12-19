@@ -71,6 +71,8 @@ export interface HoldingView {
   prevClose: number | null;
   /** 今日涨跌幅（收盘价相对昨收），行情缺失为 null */
   dayChangePct: number | null;
+  /** 当日最高价（行情源提供，用于日内冲高回落保护）；行情缺失为 null */
+  dayHigh?: number | null;
   /** 成本对应的浮动盈亏（%） */
   pnlPct: number;
   marketValue: number;
@@ -351,6 +353,7 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
         price,
         prevClose,
         dayChangePct,
+        dayHigh: typeof quote?.high === 'number' && quote.high > 0 ? quote.high : null,
         pnlPct,
         marketValue: item.marketValue,
         stopLoss,
@@ -442,6 +445,7 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
         price,
         prevClose,
         dayChangePct,
+        dayHigh: typeof quote?.high === 'number' && quote.high > 0 ? quote.high : null,
         pnlPct,
         marketValue: price * pos.quantity,
         stopLoss: th.stopLoss,
@@ -484,6 +488,7 @@ export function useHoldingsOverview(accountId?: number | null): HoldingsOverview
         price,
         prevClose,
         dayChangePct,
+        dayHigh: typeof quote?.high === 'number' && quote.high > 0 ? quote.high : null,
         pnlPct,
         marketValue: price * quantity,
         stopLoss: th.stopLoss,

@@ -398,7 +398,7 @@ describe('MarketReviewReportView', () => {
 
     const badge = screen.getByTestId('market-review-session-badge');
     expect(badge).toHaveTextContent('收盘后复盘');
-    expect(badge.getAttribute('title') || '').toContain('采集时间');
+    expect(badge.getAttribute('data-tooltip') || '').toContain('采集时间');
   });
 
   it('无时点字段时不渲染时点徽标', () => {

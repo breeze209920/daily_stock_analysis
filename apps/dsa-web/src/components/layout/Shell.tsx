@@ -46,9 +46,9 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
       >
         <aside
           className={cn(
-            'sticky top-0 z-40 hidden shrink-0 overflow-visible border-r border-[var(--shell-sidebar-border)] bg-card/80 p-2.5 shadow-soft-card backdrop-blur-sm transition-all duration-300 ease-in-out lg:flex',
+            'ui-shell-rail sticky top-0 z-40 hidden shrink-0 overflow-visible p-2 transition-all duration-300 ease-in-out lg:flex',
             'h-[100dvh] self-start',
-            collapsed ? 'w-[68px]' : 'w-[180px]'
+            collapsed ? 'w-[64px]' : 'w-[196px]'
           )}
           aria-label={t('layout.desktopSidebar')}
         >

@@ -52,6 +52,8 @@ interface SimAutoPanelProps {
 }
 
 const STATUS_POLL_MS = 30_000;
+/** 比例(0~1) → 百分数字符串，保留一位小数（2.5% 不会被 Math.round 变成 3%） */
+const pctToInput = (ratio: number): string => String(Math.round(ratio * 1000) / 10);
 // 未配置过时与后端默认保持一致：自动选股场景下「入选跟随」才会真正建仓
 const DEFAULT_AUTO_STRATEGY = 'momentum_follow';
 // 风控/做T 阈值都存在策略 params 里，表单单独渲染，避免动态参数区重复展示
@@ -97,8 +99,9 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
   const [entryMaxDayGainPct, setEntryMaxDayGainPct] = useState('4');
   const [entryMaxPercentile, setEntryMaxPercentile] = useState('65');
   const [trailingEnabled, setTrailingEnabled] = useState(true);
-  const [trailingTriggerPct, setTrailingTriggerPct] = useState('8');
-  const [trailingDrawdownPct, setTrailingDrawdownPct] = useState('4');
+  // 2026-12-19 收紧默认：5% 触发 / 2.5% 回撤，防日内冲高回落。
+  const [trailingTriggerPct, setTrailingTriggerPct] = useState('5');
+  const [trailingDrawdownPct, setTrailingDrawdownPct] = useState('2.5');
   const [t0Enabled, setT0Enabled] = useState(false);
   const [t0HighPct, setT0HighPct] = useState('80');
   const [t0LowPct, setT0LowPct] = useState('20');
@@ -188,8 +191,8 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     setEntryMaxPercentile(String(Math.round((entryPolicy.maxPercentile ?? 0.65) * 100)));
     const exitPolicy = auto.exitPolicy ?? {};
     setTrailingEnabled(exitPolicy.trailingEnabled !== false);
-    setTrailingTriggerPct(String(Math.round((exitPolicy.trailingTriggerPct ?? 0.08) * 100)));
-    setTrailingDrawdownPct(String(Math.round((exitPolicy.trailingDrawdownPct ?? 0.04) * 100)));
+    setTrailingTriggerPct(pctToInput(exitPolicy.trailingTriggerPct ?? 0.05));
+    setTrailingDrawdownPct(pctToInput(exitPolicy.trailingDrawdownPct ?? 0.025));
     const t0 = auto.t0?.config;
     setT0Enabled(Boolean(t0?.enabled));
     setT0HighPct(String(Math.round((t0?.highPct ?? 0.8) * 100)));
@@ -263,8 +266,8 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     entryMaxDayGainPct: Number(entryMaxDayGainPct) || 4,
     entryMaxPercentile: (Number(entryMaxPercentile) || 65) / 100,
     trailingTakeProfitEnabled: trailingEnabled,
-    trailingTakeProfitTriggerPct: (Number(trailingTriggerPct) || 8) / 100,
-    trailingTakeProfitDrawdownPct: (Number(trailingDrawdownPct) || 4) / 100,
+    trailingTakeProfitTriggerPct: (Number(trailingTriggerPct) || 5) / 100,
+    trailingTakeProfitDrawdownPct: (Number(trailingDrawdownPct) || 2.5) / 100,
     t0Enabled,
     t0HighPct: (Number(t0HighPct) || 80) / 100,
     t0LowPct: (Number(t0LowPct) || 20) / 100,
@@ -360,8 +363,8 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     setEntryMaxDayGainPct(String(preset.params.entry_max_day_gain_pct ?? 4));
     setEntryMaxPercentile(String(Math.round((preset.params.entry_max_percentile ?? 0.65) * 100)));
     setTrailingEnabled(preset.params.trailing_take_profit_enabled !== 0);
-    setTrailingTriggerPct(String(Math.round((preset.params.trailing_take_profit_trigger_pct ?? 0.08) * 100)));
-    setTrailingDrawdownPct(String(Math.round((preset.params.trailing_take_profit_drawdown_pct ?? 0.04) * 100)));
+    setTrailingTriggerPct(pctToInput(preset.params.trailing_take_profit_trigger_pct ?? 0.05));
+    setTrailingDrawdownPct(pctToInput(preset.params.trailing_take_profit_drawdown_pct ?? 0.025));
     setNotice(`已套用参考方案「${preset.label}」，保存或启动后生效`);
   };
 

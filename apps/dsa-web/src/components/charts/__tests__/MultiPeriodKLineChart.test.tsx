@@ -282,6 +282,39 @@ describe('MultiPeriodKLineChart', () => {
     expect(createSeriesMarkersMock).toHaveBeenCalled();
   });
 
+  it('风险状态条收紧为两行：风险徽标保留置信度 tooltip，四维评分不再污染正文', async () => {
+    render(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} latestAction="buy" />);
+    await flush();
+
+    const bar = screen.getByTestId('kline-compact-status');
+    // 两行结构：结论行 + 依据行（不再有第三条 CES 明细行）
+    expect(bar.children.length).toBe(2);
+    // 置信度从常驻文案改为徽标 tooltip，hover 仍可读
+    expect(bar.querySelector('[data-tooltip]')).not.toBeNull();
+    // 四维评分 (x/y) 已移入 title，正文不再出现形如 (12/25) 的评分
+    expect(bar.textContent).not.toMatch(/\(\d+\/\d+\)/);
+  });
+
+  it('分时T0观望态去重：均价与均价线同一价格只显示一次', async () => {
+    isT0Mock.mockReturnValue(true);
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={[{ ...DAY_PERIODS[2] }]}
+        activePeriod="1min"
+      />,
+    );
+    await flush();
+
+    const bar = screen.getByTestId('kline-compact-status');
+    // WAIT 态 refPrice === vwap，只保留「均价」一个标签
+    expect(bar.textContent).toContain('均价');
+    // 若仍处于观望（当前夹具无买卖命中），不应再出现重复的「均价线」
+    if (!/低吸|高抛/.test(bar.textContent ?? '')) {
+      expect(bar.textContent).not.toContain('均价线');
+    }
+  });
+
   it('分时T0开启时展示做T实时提醒（日内高低位置+动作+参考价）并注入日内高低价线', async () => {
     isT0Mock.mockReturnValue(true);
     quoteRef.value = { price: 9.22, volume: 8000, isTrading: true };
@@ -432,7 +465,7 @@ describe('MultiPeriodKLineChart', () => {
     fireEvent.click(screen.getByRole('button', { name: /做T/ }));
     await flush();
     expect(screen.getByText('做T系统分析')).toBeInTheDocument();
-    expect(screen.getByText('📋 五大操盘规则')).toBeInTheDocument();
+    expect(screen.queryByText('📋 五大操盘规则')).not.toBeInTheDocument();
 
     const closeBtn = screen.getAllByRole('button').find((b) => b.textContent?.trim() === '');
     expect(closeBtn).toBeDefined();

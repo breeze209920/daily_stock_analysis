@@ -23,30 +23,35 @@ function timeText(raw: string | null | undefined): string {
 export function HoldingAlertBanner({ overview, className }: HoldingAlertBannerProps) {
   const { triggers, unreadAlertCount, markAlertsRead } = overview;
   if (unreadAlertCount === 0) return null;
-  const latest = triggers.slice(0, 3);
+  // 收紧为单行：正文只留最新一条，完整列表放进 tooltip；未读条数仍是唯一计数口径。
+  const latest = triggers.slice(0, 5);
+  const headline = latest[0];
+  const fullText = latest
+    .map((item) => `${timeText(item.triggeredAt)} ${item.reason || `${item.target} 触发阈值`}`)
+    .join('\n');
 
   return (
     <div
       role="status"
       aria-live="polite"
       className={cn(
-        'flex flex-wrap items-start gap-x-3 gap-y-1.5 rounded-t-xl border-b border-danger/30 bg-danger/10 px-3 py-2',
+        'flex items-center gap-x-2 gap-y-1 rounded-t-xl border-b border-danger/30 bg-danger/10 px-3 py-1',
         className,
       )}
     >
-      <span className="flex items-center gap-1 text-xs font-semibold text-danger">
+      <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-danger">
         <BellRing className="h-3.5 w-3.5" />
         {uiText('auto.components.2700')}
         <span className="rounded bg-danger/20 px-1 font-mono text-caption">{unreadAlertCount} {uiText('auto.components.2701')}</span>
       </span>
-      <ul className="min-w-0 flex-1 space-y-0.5 text-labelToken text-secondary-text">
-        {latest.map((item) => (
-          <li key={item.id} className="truncate">
-            <span className="font-mono text-caption text-muted-text">{timeText(item.triggeredAt)}</span>{' '}
-            <span className="text-foreground">{item.reason || `${item.target} 触发阈值`}</span>
-          </li>
-        ))}
-      </ul>
+      {headline ? (
+        <span className="min-w-0 flex-1 truncate text-labelToken text-secondary-text"
+          data-tooltip={fullText}>
+          <span className="font-mono text-caption text-muted-text">{timeText(headline.triggeredAt)}</span>{' '}
+          <span className="text-foreground">{headline.reason || `${headline.target} 触发阈值`}</span>
+          {latest.length > 1 ? <span className="ml-1 text-caption text-muted-text">等 {latest.length} 条</span> : null}
+        </span>
+      ) : null}
       <Button variant="ghost" size="xsm" onClick={markAlertsRead} title={uiText('auto.components.2702')}>
         {uiText('auto.components.31')}
       </Button>

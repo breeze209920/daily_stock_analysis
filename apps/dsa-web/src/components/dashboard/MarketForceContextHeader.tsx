@@ -369,12 +369,12 @@ const MarketForceContextDetails: React.FC<{
         <>
           <div className="grid grid-cols-2 divide-x divide-y divide-border/30 sm:grid-cols-4 xl:grid-cols-8">
             {rows.map((row) => (
-              <div key={row.key} title={row.fullTip} className="min-w-0 bg-background/20 px-1.5 py-1.5">
+              <div key={row.key} data-tooltip={row.fullTip} className="min-w-0 bg-background/20 px-1.5 py-1.5">
                 <div className="flex items-center gap-1">
-                  <span className="truncate text-microToken font-medium text-muted-text" title={row.label}>{row.label}</span>
+                  <span className="truncate text-microToken font-medium text-muted-text" data-tooltip={row.label}>{row.label}</span>
                   {row.source !== 'none' ? (
                     <span
-                      title={row.source === 'direct' ? '个股直连数据' : '行业代理数据（申万一级）'}
+                      data-tooltip={row.source === 'direct' ? '个股直连数据' : '行业代理数据（申万一级）'}
                       className={`inline-flex h-3.5 shrink-0 items-center rounded-sm px-0.5 text-[9px] font-bold leading-none ${
                         row.source === 'direct' ? 'bg-primary/20 text-primary' : 'bg-hover/60 text-muted-text'
                       }`}
@@ -386,7 +386,7 @@ const MarketForceContextDetails: React.FC<{
                     row.tone === 'neutral' ? 'text-foreground' : toneClass(row.raw)
                   }`}
                 >{row.value}</div>
-                <div className="mt-0.5 truncate text-microToken text-muted-text" title={row.detail}>{row.detail}</div>
+                <div className="mt-0.5 truncate text-microToken text-muted-text" data-tooltip={row.detail}>{row.detail}</div>
               </div>
             ))}
           </div>

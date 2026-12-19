@@ -19,6 +19,11 @@ type SidebarNavProps = {
   variant?: 'default' | 'rail';
 };
 
+/**
+ * 终端式主导航：品牌 — 导航分组 — 工具/退出 三段式。
+ * 外观采用 ui-shell-* 语义类（实色底、单描边、方形柔角、单色激活指示条），
+ * 交互与可访问性契约保持原样：链接顺序、aria-label、data-testid、折叠态 tooltip portal。
+ */
 export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavigate, variant = 'default' }) => {
   const { authEnabled, logout } = useAuth();
   const { t } = useUiLanguage();
@@ -26,6 +31,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showAlphaSiftNav, setShowAlphaSiftNav] = useState(false);
   const [cacheStatus, setCacheStatus] = useState<'idle' | 'clearing' | 'success' | 'error'>('idle');
+  const [showCacheConfirm, setShowCacheConfirm] = useState(false);
   const isClearingCache = cacheStatus === 'clearing';
 
   useEffect(() => {
@@ -64,85 +70,117 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
         : section.items.filter((item) => item.key !== 'screening'),
     }))
     .filter((section) => section.items.length > 0);
+
   const isRail = variant === 'rail';
-  const itemBaseClass = cn(
-    'group relative flex w-full items-center rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
-    isRail ? 'h-10' : 'h-[var(--nav-item-height)]',
-    isRail
-      ? 'justify-center gap-2.5 px-2'
-      : collapsed
-        ? 'justify-center px-0'
-        : 'gap-3 px-[var(--nav-item-padding-x)]'
-  );
-  const itemInteractiveClass = cn(
-    itemBaseClass,
-    'hover:bg-[var(--nav-hover-bg)] hover:text-foreground'
-  );
-  const itemActiveClass = 'border-[var(--nav-active-border)] bg-[var(--nav-active-bg)] font-medium text-[hsl(var(--primary))]';
-  const itemIconClass = cn(isRail ? 'h-[18px] w-[18px]' : 'h-5 w-5', 'shrink-0 transition-transform duration-300');
-  const itemLabelClass = cn(
-    'flex-1 truncate transition-[opacity,max-width] duration-300 ease-in-out',
-    isRail ? 'text-center' : '',
-    collapsed ? 'max-w-0 opacity-0' : 'max-w-[140px] opacity-100'
-  );
   const tooltipSide = isRail ? 'right' : 'bottom';
-  const [showCacheConfirm, setShowCacheConfirm] = useState(false);
+  const showLabels = !collapsed;
+
+  const navItem = (
+    { key, labelKey, to, icon: Icon, exact, badge }: (typeof visibleSections)[number]['items'][number],
+    isActive: boolean,
+  ) => {
+    const label = t(labelKey);
+    return (
+      <>
+        <Icon
+          className={cn(
+            'h-5 w-5 shrink-0 transition-transform duration-300',
+            isActive ? 'text-current' : 'text-current',
+          )}
+          aria-hidden="true"
+        />
+        {showLabels ? <span className="min-w-0 flex-1 truncate text-left">{label}</span> : null}
+        {badge === 'completion' && completionBadge ? (
+          <StatusDot
+            tone="info"
+            data-testid="chat-completion-badge"
+            className={cn(
+              'ui-shell-nav-badge absolute',
+              showLabels ? 'right-3' : 'right-1.5 top-1.5',
+            )}
+            aria-label={t('layout.newChatMessage')}
+          />
+        ) : null}
+      </>
+    );
+  };
+
   const cacheLabel = isClearingCache
     ? '正在清理系统缓存...'
     : cacheStatus === 'success'
       ? '缓存已清除！'
       : '一键清系统缓存';
-  const cacheButton = (
+
+  // 品牌标记 = 清缓存入口（保留 aria-label 与行为），终端化为纯色方块。
+  const brandButton = (
     <button
       type="button"
       onClick={() => setShowCacheConfirm(true)}
       disabled={isClearingCache}
       className={cn(
-        'group relative flex items-center w-full text-left rounded-2xl p-1.5 transition-all duration-200 hover:bg-primary/10 active:scale-95 focus:outline-none',
-        isRail ? 'mb-4 justify-center pt-1' : 'mb-3 gap-2 px-1',
-        collapsed || isRail ? 'justify-center' : '',
-        isClearingCache ? 'opacity-80 cursor-wait' : 'cursor-pointer'
+        'ui-shell-brand relative flex-shrink-0 focus:outline-none disabled:cursor-wait disabled:opacity-80',
+        showLabels ? 'ml-1' : '',
       )}
       aria-label={uiText('auto.components.1632')}
     >
-      <div
-        className={cn(
-          'relative flex items-center justify-center bg-primary-gradient text-[hsl(var(--primary-foreground))] shadow-[0_12px_28px_var(--nav-brand-shadow)] transition-all duration-300 group-hover:scale-105 group-hover:shadow-[0_0_20px_rgba(168,85,247,0.5)] shrink-0',
-          isRail ? 'h-9 w-9 rounded-[1rem]' : 'h-10 w-10 rounded-2xl'
-        )}
-      >
-        {isClearingCache ? (
-          <RotateCcw className={cn('animate-spin text-white', isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
-        ) : cacheStatus === 'success' ? (
-          <Sparkles className={cn('text-amber-300 animate-pulse', isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
-        ) : (
-          <BarChart3 className={cn(isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
-        )}
-      </div>
-      {!collapsed ? (
-        <div className="min-w-0 flex-1 leading-tight">
-          <span className="block font-bold text-foreground text-xs truncate">
-            JiaYi Daily Stock
-          </span>
-          <span className="block text-caption font-semibold text-primary hover:underline mt-0.5 tracking-tight truncate">
-            {isClearingCache ? uiText('auto.components.1633') : cacheStatus === 'success' ? uiText('auto.components.1634') : uiText('auto.components.1632')}
-          </span>
-        </div>
-      ) : null}
+      {isClearingCache ? (
+        <RotateCcw className="h-[21px] w-[21px] animate-spin" />
+      ) : cacheStatus === 'success' ? (
+        <Sparkles className="h-[21px] w-[21px] text-amber-300" />
+      ) : (
+        <BarChart3 className="h-[21px] w-[21px]" />
+      )}
     </button>
   );
 
+  const logoutButton = (
+    <button
+      type="button"
+      onClick={() => setShowLogoutConfirm(true)}
+      className={cn(
+        'ui-shell-nav-item group relative flex w-full items-center text-sm leading-none',
+        showLabels ? 'h-10 gap-3 px-3' : 'h-10 justify-center px-0',
+      )}
+      aria-label={t('layout.logout')}
+    >
+      <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />
+      {showLabels ? <span className="min-w-0 flex-1 truncate text-left">{t('layout.logout')}</span> : null}
+    </button>
+  );
+
+  const wrapTooltip = (node: React.ReactNode, content: string, key?: string) =>
+    collapsed ? (
+      <Tooltip key={key} content={content} side={tooltipSide} className="w-full">
+        {node}
+      </Tooltip>
+    ) : (
+      <React.Fragment key={key}>{node}</React.Fragment>
+    );
+
   return (
     <div className="flex h-full flex-col">
-      {collapsed ? (
-        <Tooltip content={cacheLabel} side={tooltipSide} className="w-full">
-          {cacheButton}
-        </Tooltip>
-      ) : cacheButton}
+      {/* 品牌区 */}
+      <div className={cn('flex shrink-0 items-center', showLabels ? 'gap-2.5 p-2' : 'justify-center pb-2 pt-1')}>
+        {collapsed ? wrapTooltip(brandButton, cacheLabel) : brandButton}
+        {showLabels ? (
+          <div className="min-w-0 leading-tight">
+            <span className="block truncate text-xs font-bold text-foreground">JiaYi Daily Stock</span>
+            <span className="mt-0.5 block truncate text-caption font-semibold text-primary">
+              {isClearingCache
+                ? uiText('auto.components.1633')
+                : cacheStatus === 'success'
+                  ? uiText('auto.components.1634')
+                  : uiText('auto.components.1632')}
+            </span>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="ui-shell-sep shrink-0" />
 
       <nav
         className={cn(
-          'flex min-h-0 flex-col gap-1.5 overscroll-contain',
+          'flex min-h-0 flex-col gap-1 overscroll-contain',
           isRail ? 'overflow-y-auto' : 'flex-1 overflow-y-auto pr-1',
         )}
         aria-label={t('layout.mainNav')}
@@ -150,97 +188,48 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
         {visibleSections.map((section, sectionIndex) => (
           <div
             key={section.key}
-            className={cn(
-              'flex flex-col gap-1.5',
-              sectionIndex > 0
-                ? (collapsed
-                  ? 'mt-1 border-t border-border/40 pt-1'
-                  : 'mt-2 border-t border-border/40 pt-2')
-                : ''
-            )}
+            className="flex flex-col gap-1"
           >
-            {!collapsed && section.items.length > 1 ? (
-              <span className="px-2 text-caption font-semibold uppercase tracking-[0.16em] text-muted-text">
+            {sectionIndex > 0 ? <div className="ui-shell-sep shrink-0" /> : null}
+            {showLabels && section.items.length > 1 ? (
+              <span className="ui-shell-group-label px-2 text-left uppercase">
                 {t(section.labelKey)}
               </span>
             ) : null}
-            {section.items.map(({ key, labelKey, to, icon: Icon, exact, badge }) => {
-          const label = t(labelKey);
-          const navLink = (
-          <NavLink
-            key={key}
-            to={to}
-            end={exact}
-            onClick={onNavigate}
-            onPointerEnter={() => prefetchNavRoute(to)}
-            onFocus={() => prefetchNavRoute(to)}
-            aria-label={label}
-            className={({ isActive }) =>
-              cn(
-                itemInteractiveClass,
-                isActive ? itemActiveClass : ''
-              )
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <Icon className={cn(itemIconClass, isActive ? 'text-[var(--nav-icon-active)]' : 'text-current')} />
-                {!collapsed ? (
-                  <span className={itemLabelClass}>{label}</span>
-                ) : null}
-                {badge === 'completion' && completionBadge ? (
-                  <StatusDot
-                    tone="info"
-                    data-testid="chat-completion-badge"
-                    className={cn(
-                      'absolute right-3 border-2 border-background shadow-[0_0_10px_var(--nav-indicator-shadow)]',
-                      collapsed ? 'right-2 top-2' : ''
-                    )}
-                    aria-label={t('layout.newChatMessage')}
-                  />
-                ) : null}
-              </>
-            )}
-          </NavLink>
-          );
-          return collapsed ? (
-            <Tooltip
-              key={key}
-              content={label}
-              side={tooltipSide}
-              className="w-full"
-            >
-              {navLink}
-            </Tooltip>
-          ) : navLink;
+            {section.items.map((item) => {
+              const label = t(item.labelKey);
+              const link = (
+                <NavLink
+                  to={item.to}
+                  end={item.exact}
+                  onClick={onNavigate}
+                  onPointerEnter={() => prefetchNavRoute(item.to)}
+                  onFocus={() => prefetchNavRoute(item.to)}
+                  aria-label={label}
+                  className={({ isActive }) =>
+                    cn(
+                      'ui-shell-nav-item group relative flex w-full items-center text-sm leading-none',
+                      showLabels ? 'h-10 gap-3 px-3' : 'h-10 justify-center px-0',
+                      isActive ? 'font-medium' : '',
+                    )
+                  }
+                >
+                  {({ isActive }) => navItem(item, isActive)}
+                </NavLink>
+              );
+              return wrapTooltip(link, label, item.key);
             })}
           </div>
         ))}
       </nav>
 
       {authEnabled ? (
-        collapsed ? (
-          <Tooltip content={t('layout.logout')} side={tooltipSide} className="w-full">
-            <button
-              type="button"
-              onClick={() => setShowLogoutConfirm(true)}
-              className={cn(itemInteractiveClass, 'shrink-0', isRail ? 'mt-1.5' : 'mt-5')}
-              aria-label={t('layout.logout')}
-            >
-              <LogOut className={itemIconClass} />
-            </button>
-          </Tooltip>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setShowLogoutConfirm(true)}
-            className={cn(itemInteractiveClass, 'shrink-0', isRail ? 'mt-1.5' : 'mt-5')}
-            aria-label={t('layout.logout')}
-          >
-            <LogOut className={itemIconClass} />
-            <span className={itemLabelClass}>{t('layout.logout')}</span>
-          </button>
-        )
+        <div className="mt-auto shrink-0">
+          <div className="ui-shell-sep" />
+          <div className="flex flex-col px-0">
+            {collapsed ? wrapTooltip(logoutButton, t('layout.logout')) : logoutButton}
+          </div>
+        </div>
       ) : null}
 
       <ConfirmDialog

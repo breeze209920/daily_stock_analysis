@@ -619,10 +619,19 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
           : node.level === 1
             ? '点击收起 / 展开二级行业'
             : '点击展开 / 收起成分股';
-    element.innerHTML =
-      `<div class="font-semibold text-foreground">${node.label}</div>` +
-      `<div class="mt-0.5 font-mono text-caption text-muted-text">${node.code ?? ''} ${pctText}</div>` +
-      `<div class="mt-1 text-caption text-secondary-text">${hint}</div>`;
+    // 用 textContent 逐节点构造，避免把后端的行业名称 / 股票代码当作 HTML 解析。
+    // tooltip 内容来自行情数据，虽然一般不含标记，但 innerHTML 拼接会引入注入面。
+    element.replaceChildren();
+    const labelRow = document.createElement('div');
+    labelRow.className = 'font-semibold text-foreground';
+    labelRow.textContent = node.label;
+    const codeRow = document.createElement('div');
+    codeRow.className = 'mt-0.5 font-mono text-caption text-muted-text';
+    codeRow.textContent = `${node.code ?? ''} ${pctText}`;
+    const hintRow = document.createElement('div');
+    hintRow.className = 'mt-1 text-caption text-secondary-text';
+    hintRow.textContent = hint;
+    element.append(labelRow, codeRow, hintRow);
     element.style.opacity = '1';
     element.style.transform = `translate3d(${clientX + 14}px, ${clientY + 14}px, 0)`;
   }, []);
