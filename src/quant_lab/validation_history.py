@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
+from src.quant_lab.ledger_io import read_jsonl_ledger
 from src.quant_lab.strength import state_dir
 from src.quant_lab.weight_versions import weights_hash
 
@@ -77,22 +78,7 @@ class ValidationHistoryLedger:
         self.ledger_path = Path(ledger_path) if ledger_path else _default_path()
 
     def _read_all(self) -> List[Dict[str, Any]]:
-        if not self.ledger_path.exists():
-            return []
-        rows: List[Dict[str, Any]] = []
-        try:
-            for line in self.ledger_path.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                try:
-                    item = json.loads(line)
-                except (TypeError, ValueError):
-                    continue
-                if isinstance(item, dict):
-                    rows.append(item)
-        except OSError:
-            return []
-        return rows
+        return read_jsonl_ledger(self.ledger_path)
 
     def append(self, report: Mapping[str, Any]) -> Dict[str, Any]:
         """追加一条验证快照（幂等；只写自身账本，不碰生产权重）。

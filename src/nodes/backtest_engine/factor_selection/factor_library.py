@@ -370,3 +370,18 @@ FactorLibrary.register(FactorDefinition(
         (df["high"].rolling(60).max() - df["low"].rolling(60).min() + 1e-10)
     ),
 ))
+
+
+# ---------------------------------------------------------------------------
+# Alpha101 纯时序因子（移植自 aurumq-rl，MIT）
+# ---------------------------------------------------------------------------
+# 放在文件末尾延迟导入：此时 FactorDefinition / FactorLibrary 已完全定义，
+# alpha101_factors 反向 import 本模块不会形成循环。导入即完成注册。
+try:  # pragma: no cover - 注册失败不应拖垮因子库加载
+    from src.core.factors.alpha101_factors import register_alpha101_factors as _register_alpha101
+
+    _register_alpha101()
+except Exception as _exc:  # noqa: BLE001 - 降级留痕
+    import logging as _logging
+
+    _logging.getLogger(__name__).warning("Alpha101 因子注册失败: %s", _exc)

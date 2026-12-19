@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
+from src.quant_lab.ledger_io import read_jsonl_ledger
 from src.quant_lab.strength import DIMENSIONS, composite, normalize_weights, state_dir
 from src.utils.numbers import finite_float
 
@@ -142,22 +143,7 @@ class ShadowScoreLedger:
         self.ledger_path = Path(ledger_path) if ledger_path else _default_ledger_path()
 
     def _read_all(self) -> List[Dict[str, Any]]:
-        if not self.ledger_path.exists():
-            return []
-        rows: List[Dict[str, Any]] = []
-        try:
-            for line in self.ledger_path.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                try:
-                    item = json.loads(line)
-                except (TypeError, ValueError):
-                    continue
-                if isinstance(item, dict):
-                    rows.append(item)
-        except OSError:
-            return []
-        return rows
+        return read_jsonl_ledger(self.ledger_path)
 
     @staticmethod
     def _identity(record: Mapping[str, Any]) -> str:
