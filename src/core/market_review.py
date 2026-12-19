@@ -1241,6 +1241,15 @@ def _persist_market_review_history(
         )
         _refresh_market_review_history_diagnostics(query_id=history_query_id)
         if saved_history_id:
+            # 事件驱动失效（性能复查 2026-12-19）：新情绪分已入库，主动清共享缓存，
+            # 让下一次读取即时拿到新值，无需等 60s TTL 自然过期。失败只影响新鲜度，
+            # 不影响本次报告保存结果，故吞掉异常。
+            try:
+                from src.services.market_sentiment_cache import invalidate_market_sentiment_cache
+
+                invalidate_market_sentiment_cache()
+            except Exception as exc:  # noqa: BLE001 - 缓存失效失败不阻断复盘保存
+                logger.debug("[MarketReview] 情绪缓存失效失败: %s", exc)
             logger.info("大盘复盘历史记录已保存: query_id=%s", history_query_id)
         else:
             logger.warning("大盘复盘历史记录保存失败: query_id=%s", history_query_id)

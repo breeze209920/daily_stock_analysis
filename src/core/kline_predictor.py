@@ -413,42 +413,16 @@ def _recent_hit_rate(stock_code: str) -> Optional[float]:
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# 大盘情绪：逐标的查库 → 进程级 TTL 缓存
-# 实测 StockValueService.get_latest_market_sentiment() 单次 5.4ms（每次都开一次
-# session 查最新一条 market_review 记录），而同一批次内所有标的读到的是同一个全局值；
-# evaluate_signal 与 project_paths 各调一次，单标的即 ~10.7ms 纯重复 DB 开销。
-# 该值每个交易日只由大盘复盘任务写入一次，故按 TTL 缓存与 _recent_hit_rate 同款语义。
-_MARKET_SENTIMENT_TTL_SECONDS = 60.0
-_market_sentiment_cache: Optional[float] = None
-_market_sentiment_loaded_at: float = 0.0
-_market_sentiment_lock = threading.Lock()
-# 缓存首次解析到的 DatabaseManager，避免调度线程在 cwd 漂移后重新 get_instance()
-# 而在临时目录创建并锁定 stock_analysis.db（WinError 32）。
-_market_sentiment_db = None
-
-
+# 大盘情绪：进程级 SWR 缓存（唯一实现在 src/services/market_sentiment_cache.py）
+# 性能复查 2026-12-19：旧实现用 60s TTL 同步查库，实测首次冷启动 ~911ms、
+# 每 60s 过期同步重查 ~74ms，是 evaluate_signal P99 尖刺的根因。现改为
+# stale-while-revalidate：缓存过期时返回旧值 + 后台单飞刷新，调用方永不等待查库。
+# 保留本函数作为模块内唯一入口，函数签名与返回语义不变。
 def _cached_market_sentiment() -> Optional[float]:
-    """最新大盘情绪分（进程级 TTL 缓存）；不可用返回 None。"""
-    global _market_sentiment_cache, _market_sentiment_loaded_at, _market_sentiment_db
+    """最新大盘情绪分（进程级 SWR 缓存）；不可用返回 None。"""
+    from src.services.market_sentiment_cache import get_market_sentiment
 
-    if time.time() - _market_sentiment_loaded_at > _MARKET_SENTIMENT_TTL_SECONDS:
-        with _market_sentiment_lock:
-            # 双重检查：并发下只让一个线程真正查库
-            if time.time() - _market_sentiment_loaded_at > _MARKET_SENTIMENT_TTL_SECONDS:
-                try:
-                    from src.services.stock_value_service import StockValueService
-                    from src.storage import get_db
-
-                    if _market_sentiment_db is None:
-                        _market_sentiment_db = get_db()
-                    _market_sentiment_cache = StockValueService.get_latest_market_sentiment(
-                        db=_market_sentiment_db
-                    )
-                except Exception as exc:  # noqa: BLE001 - 情绪读取失败不阻断引擎
-                    logger.debug("[KLinePredictor] 大盘情绪读取失败: %s", exc)
-                    _market_sentiment_cache = None
-                _market_sentiment_loaded_at = time.time()
-    return _market_sentiment_cache
+    return get_market_sentiment()
 
 
 class KLinePredictor:

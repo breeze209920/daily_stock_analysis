@@ -104,13 +104,14 @@ def _compute_up_probability(
 
 
 def _get_market_sentiment_cached() -> Optional[float]:
-    """获取最新大盘情绪分（复用 StockValueService 现有静态方法，无副作用）。"""
-    try:
-        from src.services.stock_value_service import StockValueService
-        return StockValueService.get_latest_market_sentiment()
-    except Exception as exc:  # noqa: BLE001 - 大盘情绪获取失败不阻断个股预测
-        logger.debug("[TrendForecast] 大盘情绪获取失败: %s", exc)
-        return None
+    """获取最新大盘情绪分（进程级 SWR 缓存，与 KLinePredictor 共用唯一实现）。
+
+    性能复查 2026-12-19：旧实现名带 cached 却零缓存，每只股票预测都同步查一次库，
+    是批量 3 日预测的主要 DB 开销。现委托到共享 SWR 缓存，读取永不阻塞。
+    """
+    from src.services.market_sentiment_cache import get_market_sentiment
+
+    return get_market_sentiment()
 
 
 class TrendForecastService:
