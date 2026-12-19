@@ -9,7 +9,7 @@
 
 本测试把这条边界固化为 CI 门禁：
     - 扫描 ``src/`` 下所有 .py，用 AST 检出任何 ``from api.v1.endpoints... import ...``；
-    - 存量未下沉项列入 ``BASELINE_ENDPOINT_IMPORTS`` 白名单（附 TODO，逐项清理）；
+    - 白名单收录两类：① 已下沉但保留兼容的存量项；② 评审后认定的有意例外（附理由）；
     - 任何**新增**的反向引用都会让测试失败，防止分层倒置回潮。
 
 白名单只按「文件路径 + 导入符号」精确匹配；删掉某处引用后白名单条目不会被误用，
@@ -25,19 +25,22 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SRC_DIR = _REPO_ROOT / "src"
 
-# 存量白名单：架构重构时尚未下沉的接口层引用（逐项带 TODO，清理后从此处删除）。
+# 白名单：已评审的 endpoint 跨层引用例外。
 # 键 = 相对 src/ 的 POSIX 路径，值 = 该文件中允许从 api.v1.endpoints 导入的符号集合。
+#
+# 这两项刻意保留在 endpoint 层，原因不是"还没来得及下沉"，而是下沉会破坏现有契约：
+#   - verify_tracked_predictions: 真路由 handler（@router.post("/verify")），7 个判定
+#     helper 与单条 verify handler 共用；下沉要么制造两份实现，要么把 HTTPException
+#     依赖搬进 services。orchestration 调的是无 Depends 注入的对账函数本体。
+#   - get_history_detail: 返回 AnalysisReport schema + Depends 注入；pool_analysis_cache
+#     必须复用 endpoint 的构造函数，才能保证写回公共池的 payload 与前端
+#     historyApi.getDetail() 拿到的一模一样（见该调用点注释的历史 bug 记录）。
+#
+# 若未来要清理，正确方向是"抽纯业务核心到 services + endpoint 保留 HTTP 包装"，
+# 而非把 handler 整体搬走。新增任何其它跨层引用仍会被本测试拦截。
 BASELINE_ENDPOINT_IMPORTS: dict[str, set[str]] = {
-    # TODO(架构债): 次日预测校验应下沉到 services/verification，勿长期依赖 endpoint
     "core/analysis_orchestration.py": {"verify_tracked_predictions"},
-    # TODO(架构债): 大盘天气计算应下沉到 services/market_weather，websocket 直接依赖 services
-    "nodes/web/websocket.py": {"_compute_market_weather"},
-    # TODO(架构债): 历史详情取数应下沉到 services/history，缓存层直接依赖 services
     "services/pool_analysis_cache.py": {"get_history_detail"},
-    # TODO(架构债): 股票名解析随 _fetch_daily_bars 一并下沉到 services/daily_bar_fetch
-    "services/screening_service.py": {"_get_stock_name"},
-    # TODO(架构债): 天气缓存清理应下沉到 services/weather_pool 的公共 API
-    "services/system_cache_service.py": {"clear_weather_cache"},
 }
 
 
@@ -107,6 +110,49 @@ def test_daily_bar_fetch_is_single_implementation():
     assert "_fetch_daily_bars = fetch_daily_bars" in kline_src
 
     # 唯一实现在 services 层
-    from src.services.daily_bar_fetch import fetch_daily_bars
+    from src.services.daily_bar_fetch import fetch_daily_bars, get_stock_name
 
     assert callable(fetch_daily_bars)
+    # 股票名解析同样下沉，kline.py 只保留别名，不得重新出现函数体
+    assert "_get_stock_name" not in func_names
+    assert "get_stock_name" not in func_names
+    assert "_get_stock_name = get_stock_name" in kline_src
+    assert callable(get_stock_name)
+
+
+def test_market_weather_is_single_implementation():
+    """天气计算/缓存清理在 weather.py 必须是别名转发，不得重新出现函数体实现。"""
+    weather_src = (_REPO_ROOT / "api" / "v1" / "endpoints" / "weather.py").read_text(
+        encoding="utf-8"
+    )
+    tree = ast.parse(weather_src)
+    func_names = {
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    # 下沉后 weather.py 顶层不再定义这些计算函数（只保留 endpoint 响应包装）
+    for name in (
+        "_compute_market_weather",
+        "compute_market_weather",
+        "_fetch_quotes",
+        "fetch_quotes",
+        "_tracked_top_codes",
+        "tracked_top_codes",
+        "_compute_selected_stocks",
+        "compute_selected_stocks",
+        "clear_weather_cache",
+    ):
+        assert name not in func_names, f"weather.py 不应重新定义 {name}"
+    # 唯一实现在 services 层，且 endpoint 保留别名转发
+    from src.services.market_weather import (
+        clear_weather_cache,
+        compute_market_weather,
+        compute_selected_stocks,
+    )
+
+    assert "_compute_market_weather = compute_market_weather" in weather_src
+    assert "_compute_selected_stocks = compute_selected_stocks" in weather_src
+    assert callable(compute_market_weather)
+    assert callable(compute_selected_stocks)
+    assert callable(clear_weather_cache)

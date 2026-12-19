@@ -48,6 +48,7 @@ from src.services.daily_bar_fetch import (
     cn_index_name,
     cn_index_symbol,
     fetch_daily_bars,
+    get_stock_name,
 )
 from src.services.stock_market_data_service import realtime_bar_from_quote, realtime_bar_patch
 from src.utils.indicators import macd, wilder_rsi
@@ -715,18 +716,8 @@ def _load_report_annotations(stock_code: str) -> Dict[str, Dict]:
         return {}
 
 
-def _get_stock_name(stock_code: str) -> Optional[str]:
-    try:
-        # 全局核查 2026-12-01 P4：换复用池（同 _fetch_daily_bars）
-        from data_provider.base import acquire_data_manager, release_data_manager
-        mgr = acquire_data_manager()
-        try:
-            return mgr.get_stock_name(stock_code)
-        finally:
-            release_data_manager(mgr)
-    except Exception as exc:  # 审计 H3：补降级留痕  # noqa: BLE001
-        logger.debug("[KLine] 获取股票名称失败 %s: %s", stock_code, exc)
-        return None
+# 架构重构 2026-12-19：股票名解析下沉到 services 唯一实现，此处保留别名转发兼容。
+_get_stock_name = get_stock_name
 
 
 def _estimate_chip_distribution(df: pd.DataFrame, bins: int = 60) -> Optional[List[Dict[str, float]]]:

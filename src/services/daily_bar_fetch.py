@@ -146,3 +146,22 @@ def fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame]
             logger.warning("[KLine] 获取日线失败 %s (重试 %d 次): %s", stock_code, attempt, exc)
             return None, "error"
     return None, "error"
+
+
+def get_stock_name(stock_code: str) -> Optional[str]:
+    """股票代码 → 名称（通过 DataFetcherManager 复用池，与取数同款）。
+
+    架构重构 2026-12-19：原 ``api/v1/endpoints/kline.py::_get_stock_name``
+    被 screening_service 跨层引用，下沉为 services 唯一实现；kline.py 保留别名转发。
+    """
+    try:
+        from data_provider.base import acquire_data_manager, release_data_manager
+
+        mgr = acquire_data_manager()
+        try:
+            return mgr.get_stock_name(stock_code)
+        finally:
+            release_data_manager(mgr)
+    except Exception as exc:  # noqa: BLE001 - 审计 H3：补降级留痕
+        logger.debug("[KLine] 获取股票名称失败 %s: %s", stock_code, exc)
+        return None

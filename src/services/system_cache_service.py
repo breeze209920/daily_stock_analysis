@@ -24,7 +24,7 @@ def clear_system_caches() -> Dict[str, Any]:
 
     # 1. 大盘天气内存缓存（/api/v1/weather/current）
     try:
-        from api.v1.endpoints.weather import clear_weather_cache
+        from src.services.market_weather import clear_weather_cache
 
         clear_weather_cache()
         cleared.append("weather")

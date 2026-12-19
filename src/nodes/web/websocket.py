@@ -226,9 +226,9 @@ async def _weather_push_loop(websocket: WebSocket, interval: float) -> None:
     """
     from fastapi.concurrency import run_in_threadpool
 
-    from api.v1.endpoints.weather import _compute_market_weather
     from src.services import weather_pool
     from src.services.dashboard_features import weather_enabled
+    from src.services.market_weather import compute_market_weather
 
     if not weather_enabled():
         return
@@ -237,7 +237,7 @@ async def _weather_push_loop(websocket: WebSocket, interval: float) -> None:
         while True:
             payload = await run_in_threadpool(
                 lambda: weather_pool.get_snapshot(
-                    weather_pool.KEY_CURRENT, _compute_market_weather
+                    weather_pool.KEY_CURRENT, compute_market_weather
                 )[0]
             )
             await websocket.send_json({"type": "weather", "data": payload})

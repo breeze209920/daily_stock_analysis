@@ -610,7 +610,11 @@ def run_full_analysis(
             def _do_verifications():
                 import asyncio
 
-                # 仓储直接取自 src.repositories（M14：入口脚本不得依赖 API 层的依赖注入工厂）
+                # 仓储取自 src.repositories（M14：入口脚本不得依赖 API 层的依赖注入工厂）。
+                # 例外：verify_tracked_predictions 是无 Depends 注入的纯对账函数（@router.post("/verify")
+                # 的 handler 本体），且 7 个判定 helper 与单条 verify handler 共用——下沉会制造
+                # 两份实现或把 HTTPException 依赖带进 services，故保留 endpoint 直调，
+                # 已在 tests/test_layer_dependency_guard.py 白名单登记为已评审例外。
                 from api.v1.endpoints.tracked_prediction import verify_tracked_predictions
                 from src.repositories.locked_stock_repo import LockedStockRepository
                 from src.repositories.stock_repo import StockRepository

@@ -1663,9 +1663,10 @@ class ScreeningService:
             return []
 
         try:
-            from src.services.daily_bar_fetch import fetch_daily_bars as _fetch_daily_bars
-            # TODO(架构债 baseline): _get_stock_name 仍在 api 层，待下沉后改直接依赖 services
-            from api.v1.endpoints.kline import _get_stock_name
+            from src.services.daily_bar_fetch import (
+                fetch_daily_bars as _fetch_daily_bars,
+                get_stock_name as _get_stock_name,
+            )
             from src.services.kline_service import fetch_realtime_quote as _fetch_realtime_quote
         except ImportError:  # pragma: no cover - 运行环境始终可导入
             _fetch_realtime_quote = None
