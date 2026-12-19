@@ -2290,6 +2290,9 @@ async def forecast_klines(
                     pred_len=request.pred_len,
                     sample_count=request.sample_count,
                     temperature=request.temperature,
+                    # 缓存键 v2 已含 top_p；此处不传会用默认 0.9，
+                    # 导致非默认 top_p 请求永远查不到刚写入的评估结果。
+                    top_p=request.top_p,
                 )
             except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
                 logger.debug("[forecast] 附加自评估缓存失败: %s", e)
