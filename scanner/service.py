@@ -261,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         try:
             data = json.loads(self.rfile.read(n).decode("utf-8"))
-        except Exception:
+        except Exception:  # noqa: BLE001 - 请求体解析兜底：任意畸形/编码错误都按空 body 处理
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -283,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(_last_stats)
             else:
                 self._json({"error": "not found"}, 404)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - GET 路由兜底：任意异常统一转 500，不拖垮扫描服务
             self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
     def do_POST(self):
@@ -307,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(build_portfolio(result, **portfolio_args(body)))
             else:
                 self._json({"error": "not found"}, 404)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - POST 路由兜底：任意异常统一转 500，不拖垮扫描服务
             self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
 
@@ -322,7 +322,7 @@ def cron_loop(hour: int, minute: int) -> None:
             try:
                 r = run_scan(1200, None)
                 print(f"[cron] {now} scan done: strong={r['strong']} latency={r['latency_ms']}ms")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - 定时任务兜底：单次扫描失败只告警，守护进程继续
                 print(f"[cron] failed: {exc}")
         time.sleep(30)
 
@@ -344,7 +344,7 @@ def main() -> None:
     # 启动时预热扫描一次，便于 health 立即可用
     try:
         run_scan(300, None)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 预热兜底：预热失败不影响服务正常启动
         print(f"[warmup] failed: {exc}")
 
     srv = ThreadingHTTPServer((args.host, args.port), Handler)

@@ -73,11 +73,11 @@ def _captured_cache_keys():
             svc.get_analysis_history_max_id.return_value = 0
             try:
                 history_module.get_history_diagnostics("1", db_manager=object())
-            except Exception:
+            except Exception:  # noqa: BLE001 - 测试故意传无效 db_manager 触发异常，只验证缓存 key 捕获
                 pass
             try:
                 history_module.get_history_news("1", limit=20, db_manager=object())
-            except Exception:
+            except Exception:  # noqa: BLE001 - 同上：容忍端点抛错，关注点在缓存隔离而非异常类型
                 pass
     finally:
         (

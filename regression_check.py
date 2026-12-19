@@ -26,7 +26,7 @@ def run(cmd, cwd):
     try:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=180)
         return r.returncode, (r.stdout + r.stderr).strip()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 回归脚本兜底：任意子进程失败都记为 -1 并返回错误信息
         return -1, str(e)
 
 
