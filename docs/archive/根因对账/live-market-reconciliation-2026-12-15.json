@@ -1,0 +1,38 @@
+{
+  "audit_time": "2026-12-15T23:09:07.086861",
+  "market_tone": "neutral_oscillation",
+  "tone_label": "震荡博弈·控制节奏",
+  "suggested_position": "40% ~ 50%（保留不少于30%机动现金）",
+  "total_samples": 1,
+  "aligned_count": 0,
+  "alignment_rate_pct": 0.0,
+  "alignment_basis": "real_quote_verified_only",
+  "verified_count": 0,
+  "pending_count": 1,
+  "alignment_note": "1/1 样本未取到实时行情，未参与对齐率计算",
+  "skipped_count": 0,
+  "skipped": [],
+  "results": [
+    {
+      "code": "601088",
+      "name": "A",
+      "sector": "",
+      "real_price": 0.0,
+      "real_chg": 0.0,
+      "score": 20.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -9.32,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-9.32%"
+        }
+      ],
+      "aligned": true,
+      "verification_status": "pending"
+    }
+  ]
+}
