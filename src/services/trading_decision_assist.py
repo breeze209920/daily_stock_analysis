@@ -153,6 +153,7 @@ def _unavailable_assist(code: str, mode: str, reason: str) -> Dict[str, Any]:
         "confidence": None,
         "method": None,
         "factors": None,
+        "range_widening": None,
         "disclaimer": DISCLAIMER,
         "reason": reason,
     }
@@ -196,13 +197,27 @@ def _build_short(bars: List[Dict[str, Any]], code: str) -> Dict[str, Any]:
     atr_pct = float((t2.get("inputs") or {}).get("atr_pct") or 1.5)
     iter_half = anchor * (atr_pct / 100.0) * T2_ATR_SIGMA
     current_half = (t2["high"] - t2["low"]) / 2.0
-    cap_half = current_half * T2_RANGE_WIDEN_MAX
-    target_half = min(max(iter_half, current_half), cap_half)
-    t2["high"] = round(min(anchor * (1 + limit / 100), t2["close"] + target_half), 2)
-    t2["low"] = round(max(anchor * (1 - limit / 100), t2["close"] - target_half), 2)
+    # 原 T+2 区间可能相对收盘不对称（例如 close 贴近 low），只按 current_half
+    # 计算外扩会在 cap 较小时把区间反向收缩，甚至丢掉原有 high/low 包络。
+    # 这里把「不得收缩」写成硬下限：floor_half 取现有半幅与近侧半幅的较大者。
+    existing_half = max(t2["high"] - t2["close"], t2["close"] - t2["low"], 0.0)
+    floor_half = max(current_half, existing_half)
+    cap_half = floor_half * T2_RANGE_WIDEN_MAX
+    target_half = min(max(iter_half, floor_half), cap_half)
+    upper_limit = anchor * (1 + limit / 100)
+    lower_limit = anchor * (1 - limit / 100)
+    t2["high"] = round(min(upper_limit, max(t2["high"], t2["close"] + target_half)), 2)
+    t2["low"] = round(max(lower_limit, min(t2["low"], t2["close"] - target_half)), 2)
     t2["high"] = max(t2["high"], t2["open"], t2["close"])
     t2["low"] = min(t2["low"], t2["open"], t2["close"])
     t2["t1"] = {k: t1.get(k) for k in ("open", "high", "low", "close", "change_pct")}
+    t2["range_widening"] = {
+        "iter_half": round(iter_half, 4),
+        "floor_half": round(floor_half, 4),
+        "cap_half": round(cap_half, 4),
+        "target_half": round(target_half, 4),
+        "never_shrinks": True,
+    }
     t2["method"] = "iterative-two-step-t2"
     return t2
 
@@ -231,6 +246,18 @@ def _build_long(bars: List[Dict[str, Any]], code: str, horizon: int) -> Dict[str
         "scenario_high": round(center * (1 + band_pct / 100.0), 2),
         "band_pct": round(band_pct, 2),
         "note": "持有期区间按单日真实波幅×√持有期外推，为情景参考，随持有期增长不确定性显著上升",
+    }
+    # 与短线 _build_short 对齐：build_decision_assist 统一透传 range_widening。
+    # 中长线不是迭代外扩而是 √持有期 情景外推，故用独立 strategy 标记，避免前端误读为短线口径。
+    base["range_widening"] = {
+        "applied": True,
+        "strategy": "sqrt_horizon_band",
+        "band_pct": round(band_pct, 4),
+        "iter_half": None,
+        "floor_half": None,
+        "cap_half": None,
+        "target_half": None,
+        "never_shrinks": True,
     }
     # 中长线方向置信度整体下调，避免把弱信号包装成中期确定性。
     conf = dict(base.get("confidence") or {})
@@ -379,6 +406,7 @@ def build_decision_assist(
         "confidence": forecast.get("confidence"),
         "method": forecast.get("method"),
         "factors": forecast.get("factor_adjustment"),
+        "range_widening": forecast.get("range_widening"),
         "disclaimer": DISCLAIMER,
     }
 

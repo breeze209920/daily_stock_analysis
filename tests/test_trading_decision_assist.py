@@ -48,6 +48,13 @@ def test_long_mode_has_holding_scenario_and_clamped_horizon():
     assert holding is not None
     assert holding["scenario_low"] <= holding["scenario_center"] <= holding["scenario_high"]
     assert result["method"].startswith("trend-anchor-long")
+    # 回归：long 模式必须与 short / unavailable 一样透传 range_widening 诊断字段，
+    # 否则前端在中长线模式下拿到 null，short 与 long 的回执形状不一致。
+    widening = result["range_widening"]
+    assert widening is not None
+    assert widening["applied"] is True
+    assert widening["strategy"] == "sqrt_horizon_band"
+    assert widening["band_pct"] > 0
 
 
 def test_probability_is_bounded_and_never_fabricated():
@@ -173,3 +180,59 @@ def test_date_hint_is_target_not_first_bar():
         assert hint is not None
         assert hint > bars[-1]["date"], f"{mode}: 目标日必须晚于末根 K 线日期"
         assert hint != bars[0]["date"], f"{mode}: 不得再取历史首根日期"
+
+
+# ---- T+2 区间外扩：只扩不缩 ----
+
+def _t1_stub():
+    return {
+        "available": True, "open": 10.0, "high": 10.4, "low": 9.6,
+        "close": 10.2, "change_pct": 2.0,
+    }
+
+
+def _t2_stub(*, high, low, close, atr_pct):
+    return {
+        "available": True, "open": 10.1, "high": high, "low": low,
+        "close": close, "prev_close": 10.0, "change_pct": (close / 10.0 - 1) * 100,
+        "inputs": {"atr_pct": atr_pct},
+    }
+
+
+def _stub_forecast_chain(monkeypatch, t1, t2):
+    def fake_forecast(bars, code, target):
+        return t1 if target == "t1" else t2
+
+    monkeypatch.setattr(tda, "_forecast", fake_forecast)
+
+
+def test_t2_widening_never_shrinks_existing_envelope(monkeypatch):
+    """cap 小于近侧半幅时，旧实现会把 T+2 区间反向收缩并丢掉原高低包络。"""
+    original = _t2_stub(high=11.0, low=10.0, close=10.05, atr_pct=0.1)
+    _stub_forecast_chain(monkeypatch, _t1_stub(), original)
+    result = tda._build_short(_bars(5), "600519")
+    widening = result["range_widening"]
+    assert widening["never_shrinks"] is True
+    assert widening["floor_half"] == 0.95
+    assert result["high"] >= original["high"] - 1e-9
+    assert result["low"] <= original["low"] + 1e-9
+    assert result["high"] >= max(result["open"], result["close"])
+    assert result["low"] <= min(result["open"], result["close"])
+
+
+def test_t2_widening_expands_to_atr_scale(monkeypatch):
+    original = _t2_stub(high=10.5, low=10.0, close=10.2, atr_pct=2.0)
+    _stub_forecast_chain(monkeypatch, _t1_stub(), original)
+    result = tda._build_short(_bars(5), "600519")
+    widening = result["range_widening"]
+    assert widening["target_half"] >= widening["floor_half"]
+    assert widening["target_half"] <= widening["cap_half"]
+    assert result["high"] >= original["high"] - 1e-9
+    assert result["low"] <= original["low"] + 1e-9
+
+
+def test_unavailable_assist_exposes_range_widening_shape():
+    empty = tda.build_decision_assist([], "600519", "short")
+    full = tda.build_decision_assist(_bars(), "600519", "short")
+    assert "range_widening" in empty
+    assert "range_widening" in full

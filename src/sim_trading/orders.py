@@ -855,8 +855,16 @@ class SimOrderService:
             return
         realized = ZERO
         if order.side == "buy":
+            # 释放的冻结额必须与下单时冻结的金额同基准：冻结发生在 place_order，
+            # 用的是 order.reference_price（下单参考价）。若这里改用 fill_price，
+            # 跨 bar 成交价格变动时 reserved 与冻结额不等，会导致 cash_frozen 变负、
+            # cash_available 多退（凭空造钱）或少退（资金卡死）。_release_frozen 撤单
+            # 路径同样以 reference_price 为基准，两路口径必须一致。
             reserved = self._estimate_reserved(
-                order.order_type, fill_price, to_money(order.limit_price), qty
+                order.order_type,
+                to_float(order.reference_price),
+                to_money(order.limit_price),
+                qty,
             )
             fee = settle_buy(
                 session, account, reserved=reserved, price=fill_price, quantity=qty,

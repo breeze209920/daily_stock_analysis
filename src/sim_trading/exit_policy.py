@@ -7,22 +7,23 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any, Mapping, Optional
+
+from src.utils.numbers import finite_float_or
 
 import pandas as pd
 
-DEFAULT_TRAILING_TRIGGER_PCT = 0.08
-DEFAULT_TRAILING_DRAWDOWN_PCT = 0.04
+# 2026-12-19 收紧默认：浮盈 5% 即启用移动止盈，从高点回撤 2.5% 落袋。
+# 原 8%/4% 对当日冲高回落过于宽松（实盘案例：盘中浮盈 +8.8% 尾盘倒亏 -3.1%，
+# 4% 回撤线到收盘都没触及）。用户仍可通过 params 覆盖为任意档位。
+DEFAULT_TRAILING_TRIGGER_PCT = 0.05
+DEFAULT_TRAILING_DRAWDOWN_PCT = 0.025
 DEFAULT_TRAILING_LOOKBACK = 20
 
 
 def _num(value: Any, default: float = 0.0) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return float(default)
-    return result if math.isfinite(result) else float(default)
+    # 薄委托：历史语义（非法/NaN/Inf -> float(default)）由公共 finite_float_or 承载。
+    return finite_float_or(value, default)
 
 
 def _clamp(value: float, low: float, high: float) -> float:

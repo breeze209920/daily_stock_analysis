@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.utils.numbers import loose_float_or
+
 MIN_CLOSE_LOCATION = 0.55
 MIN_BODY_RATIO = 0.18
 MAX_UPPER_WICK_RATIO = 0.48
@@ -16,11 +18,8 @@ MIN_PREDICTED_UPSIDE_PCT = 0.5
 
 
 def _num(value: Any, default: float = 0.0) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return default
-    return result if result == result else default
+    # 薄委托：严格 NaN 回落、Inf 保留的历史语义由公共 loose_float_or 承载。
+    return loose_float_or(value, default)
 
 
 def _clamp(value: float, low: float, high: float) -> float:

@@ -28,6 +28,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,17 @@ _lock = threading.Lock()
 def _round_tick(value: float) -> float:
     """A 股报价网格：0.01 元。"""
     return round(float(value) + 1e-9, 2)
+
+
+def _cache_session_token() -> str:
+    """盘中/盘后会话边界（Asia/Shanghai 15:00），与 Kronos 预测缓存口径一致。
+
+    同一交易日的盘中预测与收盘后预测可能给出不同的次日高低点；缓存键只按代码
+    区分会让收盘后自动操盘继续用盘中的限价，故把会话并入缓存键。
+    """
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    session = "postclose" if now.hour >= 15 else "preclose"
+    return f"{now.date().isoformat()}:{session}"
 
 
 def _positive(value: Any) -> Optional[float]:
@@ -140,9 +152,10 @@ def fetch_levels(symbol: str, *, use_cache: bool = True) -> Optional[dict[str, A
         return None
 
     now = time.monotonic()
+    cache_key = f"{code}|{_cache_session_token()}"
     if use_cache:
         with _lock:
-            hit = _cache.get(code)
+            hit = _cache.get(cache_key)
         if hit is not None and now - hit[0] < _CACHE_TTL_SECONDS:
             return hit[1]
 
@@ -153,7 +166,7 @@ def fetch_levels(symbol: str, *, use_cache: bool = True) -> Optional[dict[str, A
             oldest = sorted(_cache.items(), key=lambda item: item[1][0])[: _CACHE_MAX // 2]
             for key, _ in oldest:
                 _cache.pop(key, None)
-        _cache[code] = (now, levels)
+        _cache[cache_key] = (now, levels)
     return levels
 
 

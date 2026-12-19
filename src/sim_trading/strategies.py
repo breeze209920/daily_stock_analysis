@@ -24,8 +24,9 @@ DEFAULT_EXECUTION_PARAMS: dict[str, Any] = {
     "entry_max_day_gain_pct": 4.0,
     "entry_max_percentile": 0.65,
     "trailing_take_profit_enabled": 1,
-    "trailing_take_profit_trigger_pct": 0.08,
-    "trailing_take_profit_drawdown_pct": 0.04,
+    # 2026-12-19 收紧默认：与 exit_policy 新默认一致（5% 触发 / 2.5% 回撤）。
+    "trailing_take_profit_trigger_pct": 0.05,
+    "trailing_take_profit_drawdown_pct": 0.025,
     "max_position_pct": 1.0,
 }
 

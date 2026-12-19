@@ -36,6 +36,7 @@ import pandas as pd
 
 from src.sim_trading.entry_timing import rank_candidate_timing
 from src.utils.duckdb_read import open_duckdb_readonly
+from src.utils.numbers import loose_float_or
 from src.utils.simple_ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
@@ -148,11 +149,8 @@ def snapshot_path() -> Path:
 
 
 def _num(value: Any, default: float = 0.0) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return default
-    return result if result == result else default
+    # 薄委托：严格 NaN 回落、Inf 保留的历史语义由公共 loose_float_or 承载。
+    return loose_float_or(value, default)
 
 
 def _clamp(value: float, low: float, high: float) -> float:

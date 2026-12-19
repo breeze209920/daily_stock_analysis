@@ -463,6 +463,6 @@ def test_strategy_catalog_exposes_shared_execution_defaults() -> None:
 
     assert momentum["defaults"]["entry_min_score"] == 55.0
     assert momentum["defaults"]["entry_timing_enabled"] == 1
-    assert momentum["defaults"]["trailing_take_profit_drawdown_pct"] == 0.04
+    assert momentum["defaults"]["trailing_take_profit_drawdown_pct"] == 0.025
     assert momentum["defaults"]["max_position_pct"] == 1.0
     assert momentum["defaults"]["ma_period"] == 10

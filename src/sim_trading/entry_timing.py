@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any, Mapping, Optional
 
 import pandas as pd
+
+from src.utils.numbers import finite_float_or
 
 DEFAULT_ENTRY_MIN_SCORE = 55.0
 DEFAULT_MAX_ENTRY_DAY_GAIN_PCT = 4.0
@@ -40,11 +41,8 @@ PRED_POS_NEAR_HIGH = 0.75  # pos >= 0.75：已接近预测高位（硬拦截，�
 
 
 def _num(value: Any, default: float = 0.0) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return float(default)
-    return result if math.isfinite(result) else float(default)
+    # 薄委托：历史语义（非法/NaN/Inf -> float(default)）由公共 finite_float_or 承载。
+    return finite_float_or(value, default)
 
 
 def _clamp(value: float, low: float, high: float) -> float:

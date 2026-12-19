@@ -76,27 +76,33 @@ class TestSyncEventHub:
         asyncio.run(run())
 
     def test_publish_drops_oldest_when_queue_full(self, hub):
-        # 队列 maxsize=256，灌入 300 条
-        for i in range(300):
-            hub.publish(1, SyncEvent(domain="watchlist", version=f"v{i}"))
-
+        """队列满时丢弃最旧事件：锁定新架构下连接级队列的丢弃策略。"""
         async def run():
-            # 取出所有可用事件
-            events = []
-            for _ in range(256):
-                events.append(await asyncio.wait_for(hub.subscribe(1), timeout=1.0))
-            versions = [e.version for e in events]
+            # 用连接级订阅队列（新架构主路径），灌入 300 条
+            q = hub.create_subscription(1)
+            for i in range(300):
+                hub.publish(1, SyncEvent(domain="watchlist", version=f"v{i}"))
+
+            versions = [q.get_nowait().version for _ in range(256)]
             # 最旧的应该被丢弃，保留最新的 256 条
             assert versions[0] == "v44"  # 300 - 256 = 44
             assert versions[-1] == "v299"
 
         asyncio.run(run())
 
+    def test_publish_does_not_create_unconsumed_default_queue(self, hub):
+        """publish 不得为无订阅者凭空创建默认队列（生产 SSE 路径会永久积压）。"""
+        hub.publish(1, SyncEvent(domain="watchlist", version="v1"))
+        assert 1 not in hub._default_queues
+        assert 1 not in hub._queues
+
     def test_disconnect_removes_user_queue(self, hub):
+        q = hub.create_subscription(1)
         hub.publish(1, SyncEvent(domain="watchlist", version="v1"))
         assert 1 in hub._queues
         hub.disconnect(1)
         assert 1 not in hub._queues
+        assert q.empty() is True or 1 not in hub._queues
 
     def test_get_instance_is_singleton(self):
         a = SyncEventHub.get_instance()
