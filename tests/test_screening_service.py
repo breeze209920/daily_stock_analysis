@@ -136,7 +136,7 @@ class TestAggregatePriceFilter:
         chat = AsyncMock(return_value=str(payload).replace("'", '"'))
         with patch("src.services.screening_service.llm_manager.chat", chat), \
              patch("src.services.kline_service.fetch_realtime_quote", side_effect=lambda code: _fake_quote(code, price=None)), \
-             patch("api.v1.endpoints.kline._fetch_daily_bars", return_value=(None, "no data")):
+             patch("src.services.daily_bar_fetch.fetch_daily_bars", return_value=(None, "no data")):
             stocks = _run(service._aggregate_results(all_results, "test-model", price_min=1.0))
 
         assert stocks == []

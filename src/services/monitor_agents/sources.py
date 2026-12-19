@@ -44,9 +44,9 @@ def frame_to_rows(frame: Any) -> List[Dict[str, Any]]:
 def load_daily_rows(code: str, days: int = DEFAULT_DAILY_DAYS) -> Tuple[List[Dict[str, Any]], str]:
     """按代码加载日线：返回 (rows, source)；失败时 rows 为空、source=unavailable。"""
     try:
-        from api.v1.endpoints.kline import _fetch_daily_bars
+        from src.services.daily_bar_fetch import fetch_daily_bars
 
-        frame, source = _fetch_daily_bars(code, days)
+        frame, source = fetch_daily_bars(code, days)
         rows = frame_to_rows(frame)
         if not rows:
             return [], "unavailable"
@@ -61,9 +61,9 @@ def resolve_market_code(code: str) -> str:
     key = (code or "").strip().upper()
     if not key or key.startswith(("HK", "US", "KS")):
         return ""
-    from api.v1.endpoints.kline import _cn_index_symbol
+    from src.services.daily_bar_fetch import cn_index_symbol
 
-    if _cn_index_symbol(key):
+    if cn_index_symbol(key):
         return ""
     digits = key[2:] if key[:2] in {"SH", "SZ", "BJ"} else key
     return "SH000001" if digits.isdigit() and len(digits) == 6 else ""

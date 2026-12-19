@@ -18,7 +18,6 @@
 
 import logging
 import math
-import re
 import time
 from datetime import datetime, timedelta
 from threading import Event, RLock, Thread
@@ -43,6 +42,12 @@ from src.services.daily_bar_store import (
     load_local_daily_rows,
     merge_daily_rows,
     parse_daily_date,
+)
+from src.services.daily_bar_fetch import (
+    _fetch_index_daily_bars,
+    cn_index_name,
+    cn_index_symbol,
+    fetch_daily_bars,
 )
 from src.services.stock_market_data_service import realtime_bar_from_quote, realtime_bar_patch
 from src.utils.indicators import macd, wilder_rsi
@@ -390,7 +395,6 @@ def _df_to_bars(
     return bars
 
 
-_LOOKBACK_MULTIPLIER = 1.6
 _FAST_REFRESHING_LOCK = RLock()
 _FAST_REFRESHING: set[str] = set()
 
@@ -484,133 +488,16 @@ def _normalize_minute_df(df: pd.DataFrame, days: int) -> pd.DataFrame:
     return df
 
 
-# A 股主要指数 → akshare 指数日线 symbol。
-# 只收录本系统首页盯盘需要的宽基与板块指数，避免把任意带前缀代码当指数。
-_CN_INDEX_SYMBOLS: Dict[str, str] = {
-    "SH000001": "sh000001",  # 上证指数
-    "SH000016": "sh000016",  # 上证50
-    "SH000300": "sh000300",  # 沪深300
-    "SH000688": "sh000688",  # 科创50
-    "SH000905": "sh000905",  # 中证500
-    "SZ399001": "sz399001",  # 深证成指
-    "SZ399005": "sz399005",  # 中小100
-    "SZ399006": "sz399006",  # 创业板指
-}
-
-_CN_INDEX_NAMES: Dict[str, str] = {
-    "SH000001": "上证指数",
-    "SH000016": "上证50",
-    "SH000300": "沪深300",
-    "SH000688": "科创50",
-    "SH000905": "中证500",
-    "SZ399001": "深证成指",
-    "SZ399005": "中小100",
-    "SZ399006": "创业板指",
-}
+# 架构重构 2026-12-19：指数符号判定与指数日线取数已下沉到 services 唯一实现。
+# 保留本别名转发，兼容 kline.py 内部既有调用。
+_cn_index_symbol = cn_index_symbol
+_cn_index_name = cn_index_name
 
 
-def _cn_index_key(stock_code: str) -> Optional[str]:
-    """把带交易所标识的指数代码归一成 `SH000001` 形式；非指数返回 None。
-
-    裸 6 位数字一律按个股处理（例如 000001 是平安银行，而不是上证指数），
-    只有显式带 SH/SS/SZ 前缀或 .SH/.SZ 后缀时才判定为指数。
-    """
-    raw = (stock_code or "").strip().upper()
-    prefixed = re.match(r"^(SH|SS|SZ)(\d{6})$", raw)
-    suffixed = re.match(r"^(\d{6})\.(SH|SS|SZ)$", raw)
-    if prefixed:
-        market, digits = prefixed.groups()
-    elif suffixed:
-        digits, market = suffixed.groups()
-    else:
-        return None
-    code = ("SH" if market in ("SH", "SS") else "SZ") + digits
-    return code if code in _CN_INDEX_SYMBOLS else None
-
-
-def _cn_index_symbol(stock_code: str) -> Optional[str]:
-    """指数代码 → akshare 指数 symbol；非指数返回 None。"""
-    key = _cn_index_key(stock_code)
-    return _CN_INDEX_SYMBOLS.get(key) if key else None
-
-
-def _cn_index_name(stock_code: str) -> Optional[str]:
-    """指数代码 → 指数中文名；非指数返回 None。"""
-    key = _cn_index_key(stock_code)
-    return _CN_INDEX_NAMES.get(key) if key else None
-
-
-def _fetch_index_daily_bars(symbol: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
-    """通过 akshare 指数日线通道获取 A 股指数行情（新浪源，指数不复权）。
-
-    与个股不同，指数没有复权概念；该接口也不返回成交额，这里补齐 amount=0，
-    保证周/月线 resample 与 `_df_to_bars` 的列契约一致。返回 None 时
-    由上层按「数据获取失败」处理，不阻塞个股链路。
-    """
-    try:
-        from data_provider.akshare_fetcher import fetch_index_daily_sina
-
-        frame = fetch_index_daily_sina(symbol)
-    except Exception as exc:  # noqa: BLE001 - 指数源失败交由上层降级
-        logger.warning("[KLine] 获取指数日线失败 %s: %s", symbol, exc)
-        return None, "error"
-    if frame is None or frame.empty or "close" not in frame.columns:
-        return None, "error"
-
-    frame = frame.copy()
-    frame["date"] = pd.to_datetime(frame["date"])
-    cutoff = datetime.now() - timedelta(days=int(days * _LOOKBACK_MULTIPLIER))
-    frame = frame[frame["date"] >= cutoff]
-    for col in ("open", "high", "low", "close", "volume"):
-        if col in frame.columns:
-            frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    if "amount" not in frame.columns:
-        frame["amount"] = 0.0
-    frame = frame.dropna(subset=["open", "high", "low", "close"]).sort_values("date")
-    if frame.empty:
-        return None, "error"
-    frame = frame.reset_index(drop=True)
-    # 指数通道不返回涨跌幅，按收盘价补齐，保持与个股 bar 的字段契约一致
-    frame["pct_chg"] = (frame["close"].pct_change() * 100).round(2)
-    return frame, "akshare_index"
-
-
-def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
-    """通过 DataFetcherManager 获取日线数据，返回 (DataFrame, source_name)
-    增加重试机制应对偶发网络抖动
-    """
-    index_symbol = _cn_index_symbol(stock_code)
-    if index_symbol:
-        return _fetch_index_daily_bars(index_symbol, days)
-
-    for attempt in range(3):
-        try:
-            # 全局核查 2026-12-01 P4：原每请求（含每次重试）构造 DataFetcherManager，
-            # 实测 ~69ms/次纯 CPU；换用进程级复用池（与 trend_forecast/dividend
-            # 服务同款），重试共用同一实例。
-            from data_provider.base import acquire_data_manager, release_data_manager
-            manager = acquire_data_manager()
-            try:
-                end_date = datetime.now().strftime("%Y-%m-%d")
-                start_dt = datetime.now() - timedelta(days=int(days * _LOOKBACK_MULTIPLIER))
-                start_date = start_dt.strftime("%Y-%m-%d")
-                result = manager.get_daily_data(stock_code, start_date=start_date, end_date=end_date)
-            finally:
-                release_data_manager(manager)
-            if isinstance(result, tuple):
-                df, src = result
-                source = src if src else getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
-            else:
-                df = result
-                source = getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
-            return df, source
-        except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第三批）
-            if attempt < 2:
-                time.sleep(0.5)
-                continue
-            logger.warning("[KLine] 获取日线失败 %s (重试 %d 次): %s", stock_code, attempt, exc)
-            return None, "error"
-    return None, "error"
+# 架构重构 2026-12-19：日线取数已下沉到 services 层唯一实现。
+# 保留本别名转发，兼容 kline.py 内部及 api 层其它端点的既有调用；
+# 业务层（src/）不再反向 import 本模块，改为直接依赖 src.services.daily_bar_fetch。
+_fetch_daily_bars = fetch_daily_bars
 
 
 def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:

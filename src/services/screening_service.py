@@ -619,7 +619,7 @@ class ScreeningService:
             # 市场全景快照（涨跌家数/核心指数），持久化到任务记录用于复盘归因
             market_snapshot: Dict[str, Any] = {}
             try:
-                from api.v1.endpoints.kline import _fetch_daily_bars
+                from src.services.daily_bar_fetch import fetch_daily_bars as _fetch_daily_bars
                 from src.config import Config
                 from src.services.alphasift_service import AlphaSiftService
                 from src.services.quant.quant_data_engine import QuantDataEngine
@@ -1663,7 +1663,9 @@ class ScreeningService:
             return []
 
         try:
-            from api.v1.endpoints.kline import _fetch_daily_bars, _get_stock_name
+            from src.services.daily_bar_fetch import fetch_daily_bars as _fetch_daily_bars
+            # TODO(架构债 baseline): _get_stock_name 仍在 api 层，待下沉后改直接依赖 services
+            from api.v1.endpoints.kline import _get_stock_name
             from src.services.kline_service import fetch_realtime_quote as _fetch_realtime_quote
         except ImportError:  # pragma: no cover - 运行环境始终可导入
             _fetch_realtime_quote = None

@@ -78,8 +78,11 @@ def test_kline_fast_mode_index_bypasses_local_sqlite(monkeypatch) -> None:
         "_load_local_daily_bars",
         lambda code, limit=240: local_calls.append(code) or None,
     )
+    # 架构重构 2026-12-19：指数取数下沉到 services 唯一实现，拦截点随之迁移。
+    from src.services import daily_bar_fetch
+
     monkeypatch.setattr(
-        kline_endpoint,
+        daily_bar_fetch,
         "_fetch_index_daily_bars",
         lambda symbol, days: index_calls.append(symbol) or (frame, "akshare_index"),
     )
