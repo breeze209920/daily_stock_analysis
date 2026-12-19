@@ -33,20 +33,26 @@ async def stream_sync_events(
     hub = SyncEventHub.get_instance()
 
     async def event_generator() -> AsyncGenerator[str, None]:
-        # 初始问候帧
-        yield ": connected\nretry: 5000\n\n"
-        while True:
-            try:
-                # 等待事件，超时则发心跳
-                event = await asyncio.wait_for(
-                    hub.subscribe(user_id), timeout=KEEPALIVE_INTERVAL
-                )
-                yield event.to_sse()
-            except asyncio.TimeoutError:
-                yield ": keepalive\n\n"
-            except Exception:
-                logger.exception("SSE stream error for user %s", user_id)
-                break
+        # 每个 SSE 连接专属队列：多端广播时各连接都能收到同一事件，
+        # 且不会互相竞争消费。连接结束时必须注销，避免队列随连接累积泄漏。
+        queue = hub.create_subscription(user_id)
+        try:
+            # 初始问候帧
+            yield ": connected\nretry: 5000\n\n"
+            while True:
+                try:
+                    # 等待事件，超时则发心跳
+                    event = await asyncio.wait_for(
+                        queue.get(), timeout=KEEPALIVE_INTERVAL
+                    )
+                    yield event.to_sse()
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                except Exception:
+                    logger.exception("SSE stream error for user %s", user_id)
+                    break
+        finally:
+            hub.close_subscription(user_id, queue)
 
     return StreamingResponse(
         event_generator(),

@@ -911,6 +911,8 @@ class Config:
     agent_orchestrator_mode: str = "standard"  # Orchestrator mode: quick/standard/full/specialist
     agent_orchestrator_timeout_s: int = 600  # Cooperative timeout budget for the whole multi-agent pipeline
     agent_risk_override: bool = True  # Allow risk agent to veto buy signals
+    agent_debate_enabled: bool = False  # Structured bull/bear + risk debate before decision (opt-in)
+    agent_auto_factor_enabled: bool = False  # LLM-driven factor proposal/evaluation loop (opt-in)
     agent_deep_research_budget: int = 30000  # Max token budget for deep research
     agent_deep_research_timeout: int = 180  # Max seconds for /research command before returning timeout
     agent_memory_enabled: bool = False  # Enable memory & calibration system
@@ -1883,6 +1885,8 @@ class Config:
                 minimum=0,
             ),
             agent_risk_override=os.getenv('AGENT_RISK_OVERRIDE', 'true').lower() == 'true',
+            agent_debate_enabled=os.getenv('AGENT_DEBATE_ENABLED', 'false').lower() == 'true',
+            agent_auto_factor_enabled=os.getenv('AGENT_AUTO_FACTOR_ENABLED', 'false').lower() == 'true',
             agent_deep_research_budget=parse_env_int(
                 os.getenv('AGENT_DEEP_RESEARCH_BUDGET'),
                 30000,

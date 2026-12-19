@@ -306,6 +306,39 @@ def _run_analysis_with_runtime_scheduler_lock(
     )
 
 
+def _port_has_live_listener(host: str, port: int, timeout: float = 0.3) -> bool:
+    """探测目标端口是否已有服务在监听（含另一个本系统实例）。
+
+    为什么需要它：``start_api_server`` 的 ``bind`` 预检设置了 ``SO_REUSEADDR``，
+    在 Windows 上该选项允许两个进程重复绑定同一个 LISTENING 端口；结果是第二个
+    实例能"启动成功"却抢不到流量，但它的整套后台调度线程照常运行，与第一个实例
+    重复抓数/精算，负载翻倍并把事件循环拖垮（前端表现为「网络连接异常 / 请求超时」）。
+    ``bind`` 预检仍保留用于挡住非本系统的其他占用；这里再加一层 connect 探测，
+    专门识别"已有活服务"并拒绝启动重复实例。
+
+    探测是尽力而为：连接失败、超时或任何异常都视为"无活服务"，不影响正常首次启动。
+    """
+    import socket
+
+    # 通配地址不能用于 connect，回落到回环地址探测本机监听。
+    probe_host = host
+    if host in ("0.0.0.0", "::", ""):
+        probe_host = "127.0.0.1" if ":" not in host else "::1"
+    probe = socket.socket(
+        socket.AF_INET6 if ":" in probe_host else socket.AF_INET,
+        socket.SOCK_STREAM,
+    )
+    try:
+        probe.settimeout(timeout)
+        probe.connect((probe_host, port))
+        return True
+    except (OSError, AttributeError):
+        # AttributeError 兼容只实现了 bind/close 的测试替身；生产 socket 不会触发。
+        return False
+    finally:
+        probe.close()
+
+
 def start_api_server(host: str, port: int, config: Config) -> Tuple[Any, threading.Thread]:
     """
     在后台线程启动 FastAPI 服务
@@ -333,6 +366,14 @@ def start_api_server(host: str, port: int, config: Config) -> Tuple[Any, threadi
         raise RuntimeError(f"FastAPI port is not available: {host}:{port}") from exc
     finally:
         probe.close()
+
+    # 二次探测：bind 成功后仍可能有活服务在监听（Windows SO_REUSEADDR 语义）。
+    # 拒绝启动第二个实例，避免重复后台调度把事件循环拖垮。
+    if _port_has_live_listener(host, port):
+        raise RuntimeError(
+            f"FastAPI port already has a live listener: {host}:{port} "
+            "(另一个服务实例正在运行，拒绝重复启动)"
+        )
 
     level_name = (config.log_level or "INFO").lower()
     use_config_signal_handlers = True

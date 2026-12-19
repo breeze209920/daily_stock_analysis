@@ -69,12 +69,29 @@ router = APIRouter()
 logger = logging.getLogger(__name__)  # 审计 H3 第三批：授权链路降级留痕
 _attempt_lock = threading.Lock()
 _attempts: dict[str, deque[float]] = {}
+# 惰性全局清扫：登录限流的 key 是 IP（外部可控），过期 bucket 若只在自身被
+# 访问时清理，探测过接口的 IP 会永久残留。对标成熟限流器（limits/fastapi-limiter
+# 均带 TTL 过期），每隔 SWEEP_INTERVAL 做一次全表淘汰。调用方须持 _attempt_lock。
+_ATTEMPT_SWEEP_INTERVAL = 300.0
+_LAST_ATTEMPT_SWEEP = 0.0
+
+
+def _sweep_attempts_locked(now: float) -> None:
+    global _LAST_ATTEMPT_SWEEP
+    if now - _LAST_ATTEMPT_SWEEP < _ATTEMPT_SWEEP_INTERVAL:
+        return
+    _LAST_ATTEMPT_SWEEP = now
+    # 空 bucket 或最新一次尝试已过 60s 窗口的 IP 全部回收
+    expired = [k for k, b in _attempts.items() if not b or now - b[-1] > 60]
+    for k in expired:
+        _attempts.pop(k, None)
 
 
 def _enforce_attempt_limit(request: Request, *, limit: int = 10) -> None:
     now = time.monotonic()
     key = _client_ip(request)
     with _attempt_lock:
+        _sweep_attempts_locked(now)
         bucket = _attempts.setdefault(key, deque())
         while bucket and now - bucket[0] > 60:
             bucket.popleft()
@@ -100,6 +117,19 @@ def _request_id(request: Request) -> str:
 
 _HEARTBEAT_RATE_LOCK = asyncio.Lock()
 _HEARTBEAT_LAST_SENT: dict[tuple[int, str, str], float] = {}
+# 同理回收换设备/重装遗留的 (user, machine, app) 条目；调用方须持 _HEARTBEAT_RATE_LOCK。
+_HEARTBEAT_SWEEP_INTERVAL = 300.0
+_LAST_HEARTBEAT_SWEEP = 0.0
+
+
+def _sweep_heartbeat_locked(now: float, interval: float) -> None:
+    global _LAST_HEARTBEAT_SWEEP
+    if now - _LAST_HEARTBEAT_SWEEP < _HEARTBEAT_SWEEP_INTERVAL:
+        return
+    _LAST_HEARTBEAT_SWEEP = now
+    expired = [k for k, last_ts in _HEARTBEAT_LAST_SENT.items() if now - last_ts > interval]
+    for k in expired:
+        _HEARTBEAT_LAST_SENT.pop(k, None)
 
 
 def _heartbeat_report_interval_seconds() -> float:
@@ -130,6 +160,7 @@ async def _should_report_heartbeat(
     key = (int(user_id), str(machine_code).strip(), str(app_code).strip().upper())
     now = time.monotonic()
     async with _HEARTBEAT_RATE_LOCK:
+        _sweep_heartbeat_locked(now, interval)
         last = _HEARTBEAT_LAST_SENT.get(key, 0.0)
         if now - last < interval:
             return False

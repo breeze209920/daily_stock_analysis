@@ -51,6 +51,7 @@ from src.schemas.decision_action import build_display_action_fields
 from src.services.batch_singleflight import BatchSingleFlight
 from src.services.history_service import HistoryService, MarkdownReportGenerationError
 from src.storage import DatabaseManager
+from src.stock_platform.user_context import get_user_data_user_id
 from src.utils.data_processing import (
     extract_board_detail_fields,
     extract_fundamental_detail_fields,
@@ -97,6 +98,22 @@ def _clear_history_section_cache() -> None:
     _empty_news_cache.clear()
     _stocks_cache.clear()
     _stocks_cache_generation += 1
+
+
+def _history_cache_scope(db_manager: "DatabaseManager | None" = None) -> tuple:
+    """缓存 key 的用户/库隔离前缀。
+
+    平台用户按独立库分库，各库 ``AnalysisHistory`` 主键独立自增：不同用户的
+    ``id=1`` 是两份完全不同的报告。诊断/资讯缓存若只用 record_id 做 key，
+    用户 A 打开 /history/1 写入的摘要会被用户 B 命中，造成跨用户数据泄露。
+    这里统一叠加「平台用户 ID + 物理库 URL」作为前缀：
+      · 平台用户模式：user_id 唯一，彻底隔离；
+      · legacy 单库模式：user_id=None，此时主键全局唯一，不会串；
+      · 双保险叠加 db_url，覆盖同 user_id 切换库的边缘场景。
+    """
+    user_id = get_user_data_user_id()
+    db_url = str(getattr(db_manager, "_db_url", "") or "") if db_manager is not None else ""
+    return (user_id, db_url)
 
 
 def _normalize_code_for_grouping(code: str) -> str:
@@ -444,7 +461,7 @@ def get_stock_bar(
         # · MAX(id)：新分析入库后 key 自然变化，不必等 TTL 到期才可见；
         # · generation：删除记录后立即失效，并挡住删除前在途请求的回填。
         cache_key = (
-            str(getattr(db_manager, "_db_url", "") or ""),
+            *_history_cache_scope(db_manager),
             start_date or "",
             end_date or "",
             limit,
@@ -669,12 +686,13 @@ def get_history_diagnostics(
     获取历史报告运行诊断摘要。
     """
     try:
-        summary = _diagnostics_cache.get(record_id)
+        cache_key = (*_history_cache_scope(db_manager), record_id)
+        summary = _diagnostics_cache.get(cache_key)
         if summary is None:
             service = HistoryService(db_manager)
             summary = service.resolve_and_get_diagnostics(record_id)
             if summary is not None:
-                _diagnostics_cache.set(record_id, summary)
+                _diagnostics_cache.set(cache_key, summary)
         if summary is None:
             raise HTTPException(
                 status_code=404,
@@ -770,7 +788,7 @@ def get_history_news(
         NewsIntelResponse: 新闻情报列表
     """
     try:
-        cache_key = (record_id, limit)
+        cache_key = (*_history_cache_scope(db_manager), record_id, limit)
         items = _news_cache.get(cache_key)
         if items is None and _empty_news_cache.get(cache_key) is not None:
             items = []

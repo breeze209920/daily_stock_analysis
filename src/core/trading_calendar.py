@@ -14,9 +14,11 @@
 """
 
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
@@ -148,6 +150,58 @@ def get_market_for_stock(code: str) -> Optional[str]:
     return None
 
 
+def _oob_fixed_holiday_fallback_enabled() -> bool:
+    """越界日期是否启用「固定公历假日」降级（默认开，可关闭回滚到纯 weekday）。"""
+    raw = str(os.getenv("TRADING_CALENDAR_OOB_HOLIDAY_FALLBACK", "1")).strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+@lru_cache(maxsize=16)
+def _fixed_holiday_month_days(exchange: str, lookback_years: int = 6) -> frozenset:
+    """从日历已知历史中推断「跨年稳定的固定公历假日」的 (月, 日) 集合。
+
+    判定规则：在最近 ``lookback_years`` 个完整年份里，某个 (月, 日) 只要落在工作日
+    （周一至周五）且日历判定为休市，就累加一次；只有当该 (月, 日) 在**所有可核实的
+    工作日年份**里都休市时，才认定为固定假日（元旦、劳动节、国庆等）。
+
+    这样设计的原因：
+    - 春节/清明/端午/中秋等农历或浮动假日每年公历日期不同，同一 (月, 日) 不会
+      在所有年份都休市，因此不会被纳入 —— 避免用旧日期误伤越界年的普通工作日；
+    - 完全由日历数据推导，不硬编码任何节假日表，也不引入新依赖；
+    - 结果按 exchange 缓存，越界高峰（跨年批量预测）只计算一次。
+
+    无法获取日历或样本不足时返回空集合，调用方退回纯 weekday 降级。
+    """
+    if not _XCALS_AVAILABLE:
+        return frozenset()
+    try:
+        cal = xcals.get_calendar(exchange)
+        last_year = int(pd.Timestamp(cal.last_session).year)
+        hits: Dict[Tuple[int, int], int] = {}
+        seen: Dict[Tuple[int, int], int] = {}
+        for year in range(last_year - lookback_years + 1, last_year + 1):
+            cursor = date(year, 1, 1)
+            end = date(year, 12, 31)
+            while cursor <= end:
+                if cursor.weekday() < 5:  # 只统计工作日：周末本来就休市，不提供假日信息
+                    key = (cursor.month, cursor.day)
+                    seen[key] = seen.get(key, 0) + 1
+                    try:
+                        if not cal.is_session(datetime(year, cursor.month, cursor.day)):
+                            hits[key] = hits.get(key, 0) + 1
+                    except Exception:  # noqa: BLE001 - 单年越界跳过，不影响其余年份
+                        pass
+                cursor += timedelta(days=1)
+        # 只有在所有可核实的工作日年份都休市、且至少核实过 2 年时，才认定为固定假日
+        return frozenset(
+            key for key, total in seen.items()
+            if total >= 2 and hits.get(key, 0) == total
+        )
+    except Exception as e:  # noqa: BLE001 - 降级已留痕
+        logger.debug("固定公历假日推断失败 exchange=%s: %s", exchange, e)
+        return frozenset()
+
+
 def is_market_open(market: str, check_date: date) -> bool:
     """
     Check if the given market is open on the given date.
@@ -185,9 +239,27 @@ def is_market_open(market: str, check_date: date) -> bool:
         session = datetime(check_date.year, check_date.month, check_date.day)
         return cal.is_session(session)
     except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
-        logger.warning("trading_calendar.is_market_open fail-open: %s", e, exc_info=True)
-        # 异常时也降级为周末过滤而非完全 fail-open
-        return check_date.weekday() < 5
+        # DateOutOfBounds（跨年目标日超出日历覆盖范围）是可预期的降级场景：
+        # 库中节假日数据未录到该年，若仅用 weekday()<5，会把元旦这类固定公历假日
+        # 误判为交易日，导致跨年预测时间戳错位。此处叠加「跨年稳定的固定假日」判断。
+        # 越界日志降为 debug 且不带堆栈，避免生成 10 根 K 线时刷屏整段 traceback。
+        is_oob = type(e).__name__ == "DateOutOfBounds"
+        if is_oob:
+            logger.debug(
+                "trading_calendar.is_market_open 越界降级（日历未覆盖 %s %s）: %s",
+                ex, check_date, e,
+            )
+        else:
+            logger.warning("trading_calendar.is_market_open fail-open: %s", e, exc_info=True)
+        # 先做周末过滤（任何降级路径都适用）
+        if check_date.weekday() >= 5:
+            return False
+        # 越界年：用库已知历史推断的固定公历假日排除元旦/劳动节/国庆等；
+        # 农历浮动假日不会被纳入，普通工作日保持交易日判定（不过度收紧）。
+        if is_oob and _oob_fixed_holiday_fallback_enabled():
+            if (check_date.month, check_date.day) in _fixed_holiday_month_days(ex):
+                return False
+        return True
 
 
 def _next_trading_day(market: str, start_day: date, *, inclusive: bool) -> date:

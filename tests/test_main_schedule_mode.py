@@ -254,6 +254,73 @@ class MainScheduleModeTestCase(unittest.TestCase):
         ]
         self.assertEqual(uvicorn_thread_calls, [])
 
+    def test_start_api_server_refuses_when_port_has_live_listener(self) -> None:
+        """Windows 上 SO_REUSEADDR 允许重复 bind，connect 探测须挡住第二个实例。"""
+        config = self._make_config(log_level="INFO")
+
+        class LiveListenerSocket:
+            """bind 成功（未被独占）但 connect 成功（已有活服务监听）。"""
+
+            def bind(self, address):
+                pass
+
+            def settimeout(self, timeout):
+                pass
+
+            def connect(self, address):
+                pass
+
+            def close(self):
+                pass
+
+        with patch("socket.socket", return_value=LiveListenerSocket()), \
+             patch("threading.Thread") as thread_cls:
+            with self.assertRaises(RuntimeError) as caught:
+                main.start_api_server("127.0.0.1", 8000, config)
+
+        self.assertIn("live listener", str(caught.exception))
+        self.assertIn("127.0.0.1:8000", str(caught.exception))
+        uvicorn_thread_calls = [
+            call
+            for call in thread_cls.call_args_list
+            if "run_server" in getattr(call.kwargs.get("target"), "__qualname__", "")
+        ]
+        self.assertEqual(uvicorn_thread_calls, [])
+
+    def test_port_has_live_listener_false_on_connection_error(self) -> None:
+        """connect 被拒（无活服务）时探测返回 False，不阻碍首次启动。"""
+        class NoListenerSocket:
+            def settimeout(self, timeout):
+                pass
+
+            def connect(self, address):
+                raise ConnectionRefusedError("no listener")
+
+            def close(self):
+                pass
+
+        with patch("socket.socket", return_value=NoListenerSocket()):
+            self.assertFalse(main._port_has_live_listener("127.0.0.1", 8000))
+
+    def test_port_has_live_listener_wildcard_host_uses_loopback(self) -> None:
+        """通配地址 0.0.0.0 不能用 connect，须回落到 127.0.0.1 探测。"""
+        class FakeSocket:
+            connected_to = None
+
+            def settimeout(self, timeout):
+                pass
+
+            def connect(self, address):
+                type(self).connected_to = address
+
+            def close(self):
+                pass
+
+        with patch("socket.socket", return_value=FakeSocket()):
+            self.assertTrue(main._port_has_live_listener("0.0.0.0", 8000))
+
+        self.assertEqual(FakeSocket.connected_to, ("127.0.0.1", 8000))
+
     def test_start_api_server_fails_when_uvicorn_background_startup_fails(self) -> None:
         config = self._make_config(log_level="INFO")
 

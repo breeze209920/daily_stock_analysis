@@ -471,6 +471,11 @@ class AgentOrchestrator:
             if agent.agent_name == "decision" and getattr(self, "_skill_agent_names", None):
                 self._aggregate_skill_opinions(ctx)
 
+            # Optional structured debate (bull/bear + risk三方 + reflection).
+            # Opt-in via AGENT_DEBATE_ENABLED; default off so existing modes are untouched.
+            if agent.agent_name == "decision":
+                self._maybe_inject_debate(ctx)
+
             if progress_callback:
                 progress_callback(stream_event(
                     "stage_start",
@@ -690,6 +695,35 @@ class AgentOrchestrator:
                 logger.info("[Orchestrator] no skill opinions to aggregate")
         except Exception as exc:  # noqa: BLE001 - 降级已留痕（审计 H3 第九批）
             logger.warning("[Orchestrator] skill aggregation failed: %s", exc)
+
+    def _maybe_inject_debate(self, ctx: AgentContext) -> None:
+        """Opt-in 结构化辩论：在 decision 前注入一条辩论纪要 opinion。
+
+        AGENT_DEBATE_ENABLED=true 时生效（默认关闭）。辩论基于已有 opinions，
+        零额外 LLM 调用；任何异常都降级为"不注入"，不影响主流程。
+        """
+        enabled = False
+        if self.config is not None:
+            enabled = bool(getattr(self.config, "agent_debate_enabled", False))
+        if not enabled:
+            return
+        try:
+            from src.agent.debate import debate_to_opinion, run_debate
+
+            result = run_debate(ctx)
+            ctx.add_opinion(debate_to_opinion(result))
+            ctx.set_data("debate_result", {
+                "signal": result.final_signal,
+                "confidence": result.final_confidence,
+                "risk_veto": result.risk_veto,
+                "reflection": result.reflection,
+            })
+            logger.info(
+                "[Orchestrator] debate injected: signal=%s confidence=%.2f veto=%s",
+                result.final_signal, result.final_confidence, result.risk_veto,
+            )
+        except Exception as exc:  # noqa: BLE001 - 降级已留痕
+            logger.warning("[Orchestrator] debate injection failed: %s", exc)
 
     # -----------------------------------------------------------------
     # Helpers

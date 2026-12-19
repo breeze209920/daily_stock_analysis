@@ -52,6 +52,28 @@ def finite_float(value: Any) -> Optional[float]:
     return out if math.isfinite(out) else None
 
 
+def finite_float_or(value: Any, default: float = 0.0) -> float:
+    """严格浮点清洗，失败回落 ``float(default)``（对齐 global_strategy 一组 ``_num``）。
+
+    语义逐字对齐历史 ``global_strategy`` / ``entry_timing`` / ``exit_policy``
+    私有 ``_num``：``float(value)`` → 非法/NaN/Inf 回落 ``float(default)``，
+    bool 按 ``float`` 语义处理（不排除）。
+    """
+    number = optional_float(value)
+    return float(default) if number is None else number
+
+
+def loose_float_or(value: Any, default: float = 0.0) -> float:
+    """宽松浮点清洗，失败原样回落 ``default``（对齐 ohlc_quality 一组 ``_num``）。
+
+    语义逐字对齐历史 ``ohlc_quality`` / ``universe`` 私有 ``_num``：
+    ``float(value)`` → 非法/NaN 回落 ``default``（**不转 float**），Inf 原样保留，
+    bool 按 ``float`` 语义处理（不排除）。
+    """
+    number = loose_float(value)
+    return default if number is None else number
+
+
 def pct_change(current: Optional[float], base: Optional[float]) -> Optional[float]:
     """``current`` 相对 ``base`` 的百分比变动；任一缺失或 ``base`` 为 0 时返回 ``None``。"""
     if current is None or not base:

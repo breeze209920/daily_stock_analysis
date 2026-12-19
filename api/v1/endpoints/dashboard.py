@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
 from src.services import dashboard_features
+from src.services.batch_singleflight import BatchSingleFlight
 from src.services.ohlc_forecast import build_ohlc_forecast, price_limit_pct_for
 from src.services.weekly_report import (
     DEFAULT_TTL_SECONDS,
@@ -39,6 +40,10 @@ router = APIRouter()
 _FORECAST_TTL_SECONDS = 30.0
 _forecast_cache: Dict[str, tuple] = {}
 _forecast_lock = threading.Lock()
+# 缓存冷启动/过期瞬间的并发请求合并：同一标的只有一次真正重算。
+# 复用项目已有的 BatchSingleFlight（失败时等待者自行执行、超时退化为独立计算），
+# 避免多请求同时穿透到多次日线取数 + 大盘锚取数（cache stampede）。
+_forecast_flight = BatchSingleFlight("dashboard-ohlc-forecast", max_entries=128)
 
 
 def _fetch_daily(code: str, days: int):
@@ -211,9 +216,15 @@ async def get_ohlc_forecast(
             hit = _forecast_cache.get(key)
             if hit is not None and now - hit[0] < _FORECAST_TTL_SECONDS:
                 return {"success": True, "data": hit[1]}
-    data = await run_in_threadpool(_build_forecast, code)
-    with _forecast_lock:
-        _forecast_cache[key] = (now, data)
+
+    def _recompute() -> Dict[str, Any]:
+        # 同 key 的并发冷请求共享一次重算；首次请求之外不重复取数。
+        payload = _build_forecast(code)
+        with _forecast_lock:
+            _forecast_cache[key] = (time.monotonic(), payload)
+        return payload
+
+    data = await run_in_threadpool(_forecast_flight.run, key, _recompute)
     return {"success": True, "data": data}
 
 
