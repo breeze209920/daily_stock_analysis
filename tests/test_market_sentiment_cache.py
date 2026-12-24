@@ -20,6 +20,11 @@ import src.services.market_sentiment_cache as cache
 @pytest.fixture(autouse=True)
 def _reset_cache_state(monkeypatch):
     """每个用例隔离模块级缓存状态，避免相互污染。"""
+    # 前序用例的后台刷新线程可能仍在途（_do_refresh 调用模块全局 _load，
+    # 会与当前用例 monkeypatch 的 _load 交错），先等在途刷新收尾再重置状态。
+    deadline = time.monotonic() + 1.0
+    while cache._refreshing and time.monotonic() < deadline:
+        time.sleep(0.005)
     monkeypatch.setattr(cache, "_value", None)
     monkeypatch.setattr(cache, "_loaded_at", 0.0)
     monkeypatch.setattr(cache, "_refreshing", False)

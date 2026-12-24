@@ -106,7 +106,11 @@ class MainScheduleModeTestCase(unittest.TestCase):
             os.environ.pop(key, None)
         for key, value in _MAIN_IMPORT_ENV_OVERRIDES.items():
             os.environ[key] = value
-        self.temp_dir.cleanup()
+        # Windows 下 SQLite 连接句柄释放有延迟，忽略临时目录清理时的文件占用
+        try:
+            self.temp_dir.cleanup()
+        except PermissionError:
+            pass
 
     def _make_args(self, **overrides):
         defaults = {
@@ -349,6 +353,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
                 pass
 
         with patch("socket.socket", return_value=_UnusedSocket()), \
+             patch("src.utils.single_instance.acquire_port_lock", return_value=object()), \
              patch.dict(
                  "sys.modules",
                  {"uvicorn": _FakeUvicornModule(), **_api_app_stub_modules()},
@@ -390,6 +395,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
                 pass
 
         with patch("socket.socket", return_value=_UnusedSocket()), \
+             patch("src.utils.single_instance.acquire_port_lock", return_value=object()), \
              patch.dict(
                  "sys.modules",
                  {
