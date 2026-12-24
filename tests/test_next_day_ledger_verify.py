@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -164,6 +165,42 @@ def test_record_forecast_rejects_target_before_write_day(monkeypatch, tmp_path):
         as_of_date="2026-10-13", target_date="2026-10-14",
         summary=_summary(), market="cn", now="2026-10-13",
     ) is True
+
+
+def test_inversion_warning_is_throttled_per_target(monkeypatch, tmp_path, caplog):
+    """同一 (写入日, 目标日) 的时间倒挂告警只完整打印一次，其余按间隔折叠。"""
+    _use_tmp_ledger(monkeypatch, tmp_path)
+    monkeypatch.setattr(ledger, "_load_actual", _fixed_actual)
+    monkeypatch.setattr(
+        ledger, "_inversion_log_state",
+        {"key": None, "pending": 0, "last_ts": 0.0},
+    )
+    monkeypatch.setattr(ledger, "_INVERSION_LOG_INTERVAL_SEC", 60.0)
+
+    with caplog.at_level(logging.WARNING, logger="KronosNextDayLedger"):
+        for i in range(5):
+            assert ledger.record_forecast(
+                stock_code=f"60062{i}", stock_name="测试标的",
+                as_of_date="2026-11-01", target_date="2026-11-02",
+                summary=_summary(), market="cn", now="2026-11-05",
+            ) is False
+
+    inversion = [r for r in caplog.records if "时间倒挂" in r.getMessage()]
+    assert len(inversion) == 1
+    assert "600620" in inversion[0].getMessage()
+    assert ledger._inversion_log_state["pending"] == 4
+
+    # 间隔置 0 关闭节流：恢复逐条告警（排障模式）
+    caplog.clear()
+    monkeypatch.setattr(ledger, "_INVERSION_LOG_INTERVAL_SEC", 0.0)
+    with caplog.at_level(logging.WARNING, logger="KronosNextDayLedger"):
+        for i in range(3):
+            assert ledger.record_forecast(
+                stock_code=f"60063{i}", stock_name="测试标的",
+                as_of_date="2026-11-01", target_date="2026-11-02",
+                summary=_summary(), market="cn", now="2026-11-05",
+            ) is False
+    assert len([r for r in caplog.records if "时间倒挂" in r.getMessage()]) == 3
 
 
 def test_alias_prefixed_code_does_not_write_a_second_row(monkeypatch, tmp_path):

@@ -37,10 +37,17 @@ def _action(
 
 
 def _problem_keys(check: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """非 ok 且需要修复的问题项。
+
+    ``state`` 为 ``running`` / ``grace`` 的检查属于「暂缓判定」（批处理运行中或
+    目标日未开盘），不是真实故障，不能触发补写/重建等修复动作。
+    """
     return {
         item["key"]: item
         for item in (check.get("checks") or [])
-        if item.get("level") and item["level"] != "ok"
+        if item.get("level")
+        and item["level"] != "ok"
+        and item.get("state") not in ("running", "grace")
     }
 
 
@@ -98,7 +105,7 @@ def _verify_pending_actuals() -> Dict[str, Any]:
     每 10 分钟一轮会把仓库打满。这里只处理 ``target_date < 今天``、且仓库已有该日
     日线的行，并按轮次限额（``ACCEPTANCE_VERIFY_LIMIT``，默认 200 行）逐步收敛。
     """
-    import sqlite3
+    from src.db.sqlite_connect import connect_sqlite
 
     try:
         budget = max(1, int(os.getenv("ACCEPTANCE_VERIFY_LIMIT", "") or 200))
@@ -115,8 +122,7 @@ def _verify_pending_actuals() -> Dict[str, Any]:
         path = ledger_db_path()
         if not path.exists():
             return _action("verify", "verify_pending", ok=False, skipped=True, detail="台账库不存在")
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
-        conn.row_factory = sqlite3.Row
+        conn = connect_sqlite(path, timeout=5, readonly=True, row_factory=True)
         try:
             rows = conn.execute(
                 "SELECT stock_code, target_date FROM next_day_forecasts "

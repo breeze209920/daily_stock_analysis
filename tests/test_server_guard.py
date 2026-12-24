@@ -68,6 +68,48 @@ class ServerGuardTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("未找到入口文件", result.stdout)
 
+    def test_log_rotation_caps_file_size(self):
+        """日志超过阈值后复制备份并原地截断，历史备份按数量滚动。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "guard.log"
+            probe = Path(tmp) / "probe.py"
+            probe.write_text(
+                "import importlib.util, pathlib, sys\n"
+                "guard_path, log_path = sys.argv[1], pathlib.Path(sys.argv[2])\n"
+                "spec = importlib.util.spec_from_file_location('guard_mod', guard_path)\n"
+                "mod = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(mod)\n"
+                "log_path.write_bytes(b'x' * 4096)\n"
+                "assert mod._rotate_log(force=True) is True\n"
+                "assert log_path.stat().st_size == 0\n"
+                "assert pathlib.Path(str(log_path) + '.1').stat().st_size == 4096\n"
+                "log_path.write_bytes(b'y' * 4096)\n"
+                "assert mod._rotate_log(force=True) is True\n"
+                "assert pathlib.Path(str(log_path) + '.2').stat().st_size == 4096\n"
+                "assert pathlib.Path(str(log_path) + '.1').read_bytes()[:1] == b'y'\n"
+                "print('rotation-ok')\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env.update({
+                "SERVER_GUARD_LOG_FILE": str(log_path),
+                "SERVER_GUARD_LOG_MAX_BYTES": "1024",
+                "SERVER_GUARD_LOG_BACKUPS": "2",
+                "PYTHONIOENCODING": "utf-8",
+                "PYTHONUTF8": "1",
+            })
+            result = subprocess.run(
+                [sys.executable, str(probe), str(GUARD), str(log_path)],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("rotation-ok", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

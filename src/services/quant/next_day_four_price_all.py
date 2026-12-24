@@ -230,12 +230,16 @@ def data_path() -> Path:
     return _path()
 
 
+_DEFAULT_ARTIFACT_PATH = (
+    Path(__file__).resolve().parents[3] / "data" / "next_day_four_price_all.json"
+)
+
+
 def _path() -> Path:
     override = os.getenv("NEXT_DAY_FOUR_PRICE_ALL_PATH")
     if override:
         return Path(override)
-    here = Path(__file__).resolve()
-    return here.parents[3] / "data" / "next_day_four_price_all.json"
+    return _DEFAULT_ARTIFACT_PATH
 
 
 #: 缓存键 = (文件路径, mtime)：只用 mtime 时，不同路径但时间戳相同会串数据
@@ -805,6 +809,20 @@ def build_all(
 
 
 def _main() -> int:
+    # 单实例锁：既是并发保护（避免两个批处理同时写台账/产物），也是验收侧的
+    # 「批处理运行中」信号（acceptance.checks 通过尝试获取同名锁判断 running 态）。
+    from src.utils.single_instance import SingleInstanceLock
+
+    job_lock = SingleInstanceLock("next_day_four_price_all")
+    if not job_lock.acquire():
+        owner = job_lock.owner_pid() or "?"
+        logger.warning("[FourPriceAll] 已有全量四价批处理在运行（PID %s），本次拒绝重复启动", owner)
+        print(json.dumps(
+            {"status": "busy", "owner_pid": owner, "reason": "another four_price_all build is running"},
+            ensure_ascii=False,
+        ))
+        return 4
+
     ap = argparse.ArgumentParser(description="全量个股次日四价（口径由系统设置 FORECAST_ENGINE_MODE 单选；旧键 KRONOS_NEXT_DAY_FOURPRICE_TIER 仍兼容）")
     ap.add_argument("--codes", default="", help="逗号分隔；缺省全量")
     ap.add_argument("--limit", type=int, default=0)

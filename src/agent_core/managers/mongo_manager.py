@@ -129,15 +129,32 @@ class MongoManager(BaseManager):
         return self._db_for_current_loop()
 
     async def _safe_create_indexes(self, collection_name: str, indexes: List[IndexModel]) -> None:
-        """安全创建索引，处理索引冲突
-        
-        当已存在同名但属性不同的索引时，先删除旧索引再创建新索引。
+        """安全创建索引，处理索引冲突。
+
+        - code 86 (IndexKeySpecsConflict)：同名但键/选项不同，先删除旧索引再创建；
+        - code 85 (IndexOptionsConflict)：已有相同键但用了另一个名字的索引，
+          按「已有同键索引即复用」跳过，避免把启动初始化升级成连接失败
+          （历史库里存在 ix_code_date_session 这类自定义命名索引）。
         """
         collection = self._db[collection_name]
         try:
             await collection.create_indexes(indexes)
         except OperationFailure as e:
-            if e.code == 86:  # IndexKeySpecsConflict
+            if e.code == 85:  # IndexOptionsConflict: same key spec under a different name
+                existing = {
+                    tuple((k, v) for k, v in idx.get("key", {}).items())
+                    for idx in await collection.list_indexes().to_list(length=None)
+                }
+                pending = [
+                    idx for idx in indexes
+                    if tuple((k, v) for k, v in idx.document.get("key", {}).items()) not in existing
+                ]
+                if pending:
+                    await collection.create_indexes(pending)
+                self.logger.info(
+                    f"Index options conflict in {collection_name}, reused existing key specs"
+                )
+            elif e.code == 86:  # IndexKeySpecsConflict
                 self.logger.warning(f"Index conflict in {collection_name}, recreating...")
                 for idx in indexes:
                     idx_name = idx.document.get("name")
@@ -341,6 +358,16 @@ class MongoManager(BaseManager):
         # 数据同步记录表 (每个 sync_type 只保留一条记录)
         await self._safe_create_indexes("sync_records", [
             IndexModel([("sync_type", ASCENDING)], unique=True),
+        ])
+
+        # 价值评估表：按 code 批量取最新评估（$match code in + $sort trade_date/session_order + $group）。
+        # 此前仅有 _id_ 索引，全表扫描 + 内存排序导致 /stocks/value-assessments 实测 2.4~3.7s。
+        await self._safe_create_indexes("stock_value_assessments", [
+            IndexModel(
+                [("code", ASCENDING), ("trade_date", DESCENDING), ("session_order", DESCENDING)],
+                name="ix_code_date_session",
+            ),
+            IndexModel([("trade_date", DESCENDING)], name="ix_trade_date"),
         ])
 
         self.logger.info("MongoDB indexes ensured")

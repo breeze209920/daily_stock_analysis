@@ -20,9 +20,12 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from src.db.sqlite_connect import connect_sqlite
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +124,7 @@ def _summarize(module: str, checks: List[Dict[str, Any]], *, metrics: Dict[str, 
     passed = sum(1 for item in checks if item["level"] == "ok")
     warns = sum(1 for item in checks if item["level"] == "warn")
     fails = sum(1 for item in checks if item["level"] == "fail")
+    deferred = sum(1 for item in checks if item.get("state") in ("running", "grace"))
     return {
         "module": module,
         "label": MODULE_LABELS.get(module, module),
@@ -130,6 +134,7 @@ def _summarize(module: str, checks: List[Dict[str, Any]], *, metrics: Dict[str, 
         "passed": passed,
         "warn": warns,
         "fail": fails,
+        "deferred": deferred,
         "total": len(checks),
         "checks": checks,
         "metrics": metrics,
@@ -140,8 +145,7 @@ def _open_ro(path: Path) -> sqlite3.Connection:
     """只读打开台账；文件缺失时抛 ``FileNotFoundError``（与"打开但读不动"区分）。"""
     if not path.exists():
         raise FileNotFoundError(f"台账库不存在: {path}")
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
-    conn.row_factory = sqlite3.Row
+    conn = connect_sqlite(path, timeout=5, readonly=True, row_factory=True)
     return conn
 
 
@@ -174,6 +178,77 @@ def _ledger_row_count(target_date: str) -> int:
         conn.close()
 
 
+def _batch_job_running() -> Optional[Tuple[str, float]]:
+    """探测全量四价批处理是否在运行。
+
+    约定：批处理入口 ``next_day_four_price_all._main`` 启动时持有
+    ``data/.next_day_four_price_all.lock`` 单实例锁。这里用非阻塞抢锁探测——
+    抢到说明没有批处理在跑（立即释放）；抢不到说明正在运行，读 PID 与锁文件
+    年龄（约等于已运行时长）。运行超过 ``ACCEPTANCE_BATCH_MAX_RUNNING_HOURS``
+    （默认 8 小时）视为僵死，不再当作 running 态放行，避免掩盖真实故障。
+    """
+    try:
+        from src.utils.single_instance import SingleInstanceLock
+
+        lock = SingleInstanceLock("next_day_four_price_all")
+        if lock.acquire():
+            lock.release()
+            return None
+        pid = lock.owner_pid() or "?"
+        try:
+            age = max(0.0, time.time() - lock.path.stat().st_mtime)
+        except OSError:
+            age = 0.0
+        max_hours = _env_float("ACCEPTANCE_BATCH_MAX_RUNNING_HOURS", 8.0, minimum=0.0)
+        if max_hours > 0 and age > max_hours * 3600.0:
+            logger.warning(
+                "[acceptance] 批处理锁已持有 %.1fh（PID %s），超过上限 %.1fh，按僵死处理",
+                age / 3600.0, pid, max_hours,
+            )
+            return None
+        return str(pid), age
+    except Exception:  # noqa: BLE001 - 探测失败不阻断验收
+        return None
+
+
+def _cohort_grace_cutoff() -> Optional[Tuple[int, int]]:
+    """样本量宽限截止时刻（HH, MM），默认 09:30；置空/off 关闭宽限。"""
+    raw = (os.getenv("ACCEPTANCE_COHORT_GRACE_UNTIL", "09:30") or "").strip().lower()
+    if not raw or raw in ("0", "off", "false", "none", "disabled"):
+        return None
+    try:
+        hour_text, minute_text = raw.split(":", 1)
+        hour, minute = int(hour_text), int(minute_text)
+    except (TypeError, ValueError):
+        return 9, 30
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return 9, 30
+    return hour, minute
+
+
+def _cohort_state(target_date: str, clock: datetime) -> Tuple[str, str]:
+    """判断样本量不足时的验收态：``running`` / ``grace`` / ``settled``。
+
+    - ``running``：批处理进程存活（持锁），样本仍在写入，暂缓判定；
+    - ``grace``：目标日就是今天且尚未开盘（默认 09:30 前），仍处于隔夜批处理的
+      生成窗口内，暂缓判定；
+    - ``settled``：其余情况，按阈值正常判定 fail/warn。
+    """
+    running = _batch_job_running()
+    if running is not None:
+        pid, age_sec = running
+        return "running", f"全量四价批处理运行中（PID {pid}，已运行 {age_sec / 60.0:.0f} 分钟），暂缓判定"
+    cutoff = _cohort_grace_cutoff()
+    if cutoff is not None and target_date == clock.date().isoformat() and (
+        clock.hour, clock.minute
+    ) < cutoff:
+        return "grace", (
+            f"目标日 {target_date} 尚未开盘（{cutoff[0]:02d}:{cutoff[1]:02d} 前），"
+            "样本仍在隔夜生成窗口内，暂缓判定"
+        )
+    return "settled", ""
+
+
 # ---------------------------------------------------------------------------
 # 模块一：全市场台账（data/kronos_next_day_ledger.db）
 # ---------------------------------------------------------------------------
@@ -189,6 +264,7 @@ def check_market_ledger(*, now: Optional[datetime] = None) -> Dict[str, Any]:
         "target_date": None,
         "rows": 0,
         "min_rows": _env_int("ACCEPTANCE_LEDGER_MIN_ROWS", 3000, minimum=1),
+        "cohort_state": "settled",
         "verified_pct": None,
         "sync_pct": None,
     }
@@ -269,9 +345,21 @@ def check_market_ledger(*, now: Optional[datetime] = None) -> Dict[str, Any]:
     sizes = [int(latest["n"] or 0), len(rows)]
     metrics["rows"] = max(sizes)
 
-    # 2) 样本量
+    # 2) 样本量（批处理运行中 / 目标日未开盘的宽限窗口内暂缓判定，避免把
+    #    「正在生成」误报成 fail 并触发无意义的重建修复）
     min_rows = metrics["min_rows"]
-    if metrics["rows"] < min_rows * 0.6:
+    cohort_state, cohort_note = ("settled", "")
+    if metrics["rows"] < min_rows:
+        cohort_state, cohort_note = _cohort_state(target_date, clock)
+    metrics["cohort_state"] = cohort_state
+    if cohort_state in ("running", "grace"):
+        check = _check(
+            "cohort", "样本量", "warn",
+            f"目标日 {target_date} 仅 {metrics['rows']} 只（下限 {min_rows}）；{cohort_note}",
+        )
+        check["state"] = cohort_state
+        checks.append(check)
+    elif metrics["rows"] < min_rows * 0.6:
         checks.append(
             _check("cohort", "样本量", "fail", f"目标日 {target_date} 仅 {metrics['rows']} 只，低于下限 {min_rows}")
         )

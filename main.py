@@ -339,6 +339,9 @@ def _port_has_live_listener(host: str, port: int, timeout: float = 0.3) -> bool:
         probe.close()
 
 
+_HELD_SERVER_LOCKS: list = []
+
+
 def start_api_server(host: str, port: int, config: Config) -> Tuple[Any, threading.Thread]:
     """
     在后台线程启动 FastAPI 服务
@@ -374,6 +377,18 @@ def start_api_server(host: str, port: int, config: Config) -> Tuple[Any, threadi
             f"FastAPI port already has a live listener: {host}:{port} "
             "(另一个服务实例正在运行，拒绝重复启动)"
         )
+
+    # 文件级单实例锁：端口探测存在竞态（0.0.0.0 与 127.0.0.1 可同时 bind），
+    # 用进程级文件锁保证同一端口只有一个 API 实例持有写库资格。
+    from src.utils.single_instance import acquire_port_lock
+
+    instance_lock = acquire_port_lock(port)
+    if instance_lock is None:
+        raise RuntimeError(
+            f"Another API server instance is already running on port {port} "
+            "(data/.server_%s.lock 被占用，拒绝重复启动)" % port
+        )
+    _HELD_SERVER_LOCKS.append(instance_lock)
 
     level_name = (config.log_level or "INFO").lower()
     use_config_signal_handlers = True

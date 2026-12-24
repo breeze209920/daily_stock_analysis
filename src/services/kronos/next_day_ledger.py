@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 from zoneinfo import ZoneInfo
 
+from src.db.sqlite_connect import connect_sqlite
 from src.services.kronos.anchor_guard import anchor_guard_enabled, check_anchor
 from src.services.ledger_base import connect_ledger, prune_ledger, round_number
 from src.utils.duckdb_read import open_duckdb_readonly
@@ -65,6 +66,65 @@ logger = logging.getLogger("KronosNextDayLedger")
 def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
     # 薄委托：私有历史语义（int(raw) 严格解析）由公共 env_int(strict=True) 承载。
     return env_int(name, default, minimum=minimum, maximum=maximum, strict=True)
+
+
+# ── 时间倒挂拒写告警节流（2026-12-24）────────────────────────────────────────
+# 批量落库跨午夜后会整批触发「目标日早于写入日」，逐只 WARNING 曾在最近 20MB
+# 服务日志里占到 86%（88,663/102,021 行），把真正需要关注的告警淹没，也把
+# server_guard.log 撑到 600MB+。这里把同一 (写入日, 目标日) 组合收敛为：
+# 首次完整打印一条，之后每间隔 N 秒（默认 60s）汇总一次拒写条数。
+# 置 0 可关闭节流恢复逐条告警（排障时使用）。
+_INVERSION_LOG_INTERVAL_SEC = _env_float(
+    "KRONOS_NDL_INVERSION_LOG_INTERVAL_SEC", 60.0, minimum=0.0, maximum=3600.0
+)
+_inversion_log_lock = threading.Lock()
+_inversion_log_state: Dict[str, Any] = {
+    "key": None,      # 当前聚合的 (write_day, target)
+    "pending": 0,     # 自上次输出以来折叠的拒写条数
+    "last_ts": 0.0,   # 上次输出时刻（monotonic）
+}
+
+
+def _log_inversion_rejected(code: str, target: str, write_day: str) -> None:
+    """记录一次时间倒挂拒写；同一 (写入日, 目标日) 按间隔聚合，避免刷屏。"""
+    if _INVERSION_LOG_INTERVAL_SEC <= 0:
+        logger.warning(
+            "[NDL] 拒绝写入时间倒挂记录 %s：目标日 %s 早于写入日 %s（台账只记下一交易日预测）",
+            code, target, write_day,
+        )
+        return
+
+    key = (write_day, target)
+    now = time.monotonic()
+    with _inversion_log_lock:
+        state = _inversion_log_state
+        if state["key"] != key:
+            prev_key = state["key"]
+            prev_pending = int(state["pending"])
+            if prev_key is not None and prev_pending > 0:
+                logger.warning(
+                    "[NDL] 时间倒挂拒写汇总：写入日 %s / 目标日 %s 另有 %d 条已折叠",
+                    prev_key[0], prev_key[1], prev_pending,
+                )
+            state["key"] = key
+            state["pending"] = 0
+            state["last_ts"] = now
+            logger.warning(
+                "[NDL] 拒绝写入时间倒挂记录 %s：目标日 %s 早于写入日 %s（台账只记下一交易日预测）；"
+                "同一批次后续拒写将每 %ds 汇总一次",
+                code, target, write_day, int(_INVERSION_LOG_INTERVAL_SEC),
+            )
+            return
+        state["pending"] += 1
+        if now - float(state["last_ts"]) < _INVERSION_LOG_INTERVAL_SEC:
+            return
+        pending = int(state["pending"])
+        state["pending"] = 0
+        state["last_ts"] = now
+    logger.warning(
+        "[NDL] 时间倒挂拒写持续中：目标日 %s 早于写入日 %s，近 %ds 内又拒写 %d 条（明细已折叠）",
+        target, write_day, int(_INVERSION_LOG_INTERVAL_SEC), pending,
+    )
 
 
 # 保留天数（「最多一月」）与台账文件路径，均可用环境变量覆盖。
@@ -285,12 +345,14 @@ _INSERT_COLUMNS = (
 )
 
 
+_DEFAULT_LEDGER_PATH = Path(__file__).resolve().parents[3] / "data" / "kronos_next_day_ledger.db"
+
+
 def _ledger_path() -> Path:
     override = os.getenv("KRONOS_NEXT_DAY_LEDGER_PATH")
     if override:
         return Path(override)
-    here = Path(__file__).resolve()
-    return here.parents[3] / "data" / "kronos_next_day_ledger.db"
+    return _DEFAULT_LEDGER_PATH
 
 
 def ledger_db_path() -> Path:
@@ -476,6 +538,19 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     for name, col_type in _MIGRATION_COLUMNS.items():
         if name not in existing:
             conn.execute(f"ALTER TABLE next_day_forecasts ADD COLUMN {name} {col_type}")
+            existing.add(name)
+    # 盯盘/四价榜按目标日批量取「每票最新写入」的覆盖索引（放在列迁移之后建，
+    # 避免老库尚未补 unavailable_reason 列时 CREATE INDEX 报错；列不全的极老库直接跳过）。
+    # 唯一索引是 (stock_code, target_date)，只按 target_date 过滤要全索引扫描 11 万+ 条；
+    # 该索引让 GROUP BY 子查询走覆盖索引（~50ms → ~30ms/次）。
+    if {
+        "target_date", "stock_code", "predicted_at",
+        "anchor_close", "pred_close", "unavailable_reason",
+    } <= existing:
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ndl_target ON next_day_forecasts("
+            "target_date, stock_code, predicted_at, anchor_close, pred_close, unavailable_reason)"
+        )
     conn.commit()
 
 
@@ -499,8 +574,7 @@ def _connect_readonly() -> sqlite3.Connection:
     ``executescript(_SCHEMA)`` / ``_ensure_columns`` 会刷新文件时间戳，导致每次请求都
     重新全量扫榜；老库缺少索引列时还会直接抛错。这里显式用 ``mode=ro``。
     """
-    conn = sqlite3.connect(f"{_ledger_path().as_uri()}?mode=ro", uri=True, timeout=5)
-    conn.row_factory = sqlite3.Row
+    conn = connect_sqlite(_ledger_path(), timeout=5, readonly=True, row_factory=True)
     return conn
 
 
@@ -1204,10 +1278,7 @@ def record_forecast(
     record_time = _record_time(now)
     write_day = record_time.date().isoformat()
     if target < write_day:
-        logger.warning(
-            "[NDL] 拒绝写入时间倒挂记录 %s：目标日 %s 早于写入日 %s（台账只记下一交易日预测）",
-            code, target, write_day,
-        )
+        _log_inversion_rejected(code, target, write_day)
         return False
 
     anchor_close = _round(summary.get("last_close"))

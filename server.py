@@ -67,6 +67,20 @@ if __name__ == "__main__":
             "[server] SERVER_RELOAD 已开启：watch 模式仅供本地开发，请勿用于生产"
         )
 
+    # 单实例保护：避免与 run_server_guard 托管的实例或手工 --serve-only 实例
+    # 同时监听同一端口（Windows 下 0.0.0.0 与 127.0.0.1 可并存），导致两个进程
+    # 争用同一批 SQLite 文件（database is locked）与内存翻倍。
+    from src.utils.single_instance import acquire_port_lock
+
+    instance_lock = acquire_port_lock(port)
+    if instance_lock is None:
+        logging.getLogger(__name__).error(
+            "[server] 端口 %s 已有另一个 API 服务实例在运行（data/.server_%s.lock 被占用），拒绝重复启动",
+            port,
+            port,
+        )
+        raise SystemExit(1)
+
     uvicorn.run(
         "server:app",
         host=host,

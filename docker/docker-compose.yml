@@ -2,25 +2,23 @@ name: daily-stock-analysis
 x-common: &common
   env_file:
     - ../.env
+  # 仅挂载运行时数据/配置目录，不挂载宿主源码：
+  # src/ api/ bot/ data_provider/ main.py requirements*.txt 以及前端构建产物
+  # 均已由 Dockerfile 固化进不可变镜像，宿主只读卷会覆盖镜像内代码导致
+  # 「镜像 tag 与运行代码不一致」，回滚/发布不可控（见评估报告 A3 / P0-4）。
   volumes: &common_volumes
     - ../data:/app/data
     - ../logs:/app/logs
     - ../reports:/app/reports
     - ../strategies:/app/strategies:ro
     - ../longbridge_tokens:/home/dsa/.longbridge
-    - ../static:/app/static:ro
-    - ../src:/app/src:ro
-    - ../api:/app/api:ro
-    - ../bot:/app/bot:ro
     - ../agent_config:/app/agent_config:ro
-    - ../data_provider:/app/data_provider:ro
-    - ../requirements.txt:/app/requirements.txt:ro
-    - ../requirements-ml.txt:/app/requirements-ml.txt:ro
-    - ../main.py:/app/main.py:ro
   deploy:
     resources:
       limits:
-        memory: 1G
+        # 实测 API 进程常驻 0.85–1.85GB（含冷启动峰值），1G 会导致 OOMKill；
+        # 按峰值上浮余量调整为 2G，并配合单实例锁避免多进程叠加占用。
+        memory: 2G
       reservations:
         memory: 512M
 services:

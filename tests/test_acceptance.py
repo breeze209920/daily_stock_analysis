@@ -34,6 +34,9 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCEPTANCE_DATA_DIR", str(tmp_path / "acceptance_data"))
     monkeypatch.setattr(runner_mod, "_STATUS_CACHE", {})
     monkeypatch.setattr(runner_mod, "_LAST_RUN_AT", {})
+    # 隔离真实批处理进程：默认视为没有批处理在跑，避免测试结果依赖机器上是否有任务存活
+    monkeypatch.setattr(checks_mod, "_batch_job_running", lambda: None)
+    monkeypatch.delenv("ACCEPTANCE_COHORT_GRACE_UNTIL", raising=False)
     yield
     runner_mod._RUNNING.clear()
 
@@ -180,6 +183,62 @@ def test_market_ledger_reports_timestamp_anomaly():
     assert by_key["timestamps"]["level"] == "fail"
     assert "不可解析 1 行" in by_key["timestamps"]["detail"]
     assert "时序颠倒 1 行" in by_key["timestamps"]["detail"]
+
+
+# ---------------------------------------------------------------------------
+# 样本量 running / grace 态
+# ---------------------------------------------------------------------------
+def test_market_ledger_cohort_running_state_defers_fail(monkeypatch):
+    """批处理存活时样本不足只报 running/warn，不判 fail 且不触发补写修复。"""
+    _create_ledger(_cohort(10))
+    _write_artifact(10)
+    monkeypatch.setattr(checks_mod, "_batch_job_running", lambda: ("12345", 300.0))
+
+    out = checks_mod.check_market_ledger(now=NOW)
+    by_key = _by_key(out)
+
+    assert out["status"] == "warn"
+    assert out["fail"] == 0 and out["deferred"] == 1
+    assert out["metrics"]["cohort_state"] == "running"
+    assert by_key["cohort"]["level"] == "warn"
+    assert by_key["cohort"]["state"] == "running"
+    assert "批处理运行中" in by_key["cohort"]["detail"] and "12345" in by_key["cohort"]["detail"]
+    # running/grace 不属于可修复问题，不应触发全量补写
+    from src.services.acceptance import repair as repair_mod
+
+    assert "cohort" not in repair_mod._problem_keys(out)
+
+
+def test_market_ledger_cohort_grace_before_open_then_fail_after_open(monkeypatch):
+    """目标日=今天且未开盘 → grace；开盘后仍不足 → fail。"""
+    rows = _cohort(10, target="2026-10-29", as_of="2026-10-28",
+                   predicted_at="2026-10-28T22:00:00")
+    _create_ledger(rows)
+
+    before_open = checks_mod.check_market_ledger(now=datetime(2026, 10, 29, 3, 0, 0))
+    by_key = _by_key(before_open)
+    assert before_open["status"] == "warn" and before_open["deferred"] == 1
+    assert by_key["cohort"]["level"] == "warn"
+    assert by_key["cohort"]["state"] == "grace"
+    assert "尚未开盘" in by_key["cohort"]["detail"]
+
+    after_open = checks_mod.check_market_ledger(now=datetime(2026, 10, 29, 10, 0, 0))
+    by_key = _by_key(after_open)
+    assert after_open["status"] == "fail" and after_open["deferred"] == 0
+    assert by_key["cohort"]["level"] == "fail"
+    assert "state" not in by_key["cohort"]
+
+
+def test_market_ledger_cohort_grace_can_be_disabled(monkeypatch):
+    monkeypatch.setenv("ACCEPTANCE_COHORT_GRACE_UNTIL", "off")
+    rows = _cohort(10, target="2026-10-29", as_of="2026-10-28",
+                   predicted_at="2026-10-28T22:00:00")
+    _create_ledger(rows)
+
+    out = checks_mod.check_market_ledger(now=datetime(2026, 10, 29, 3, 0, 0))
+
+    assert out["metrics"]["cohort_state"] == "settled"
+    assert _by_key(out)["cohort"]["level"] == "fail"
 
 
 # ---------------------------------------------------------------------------

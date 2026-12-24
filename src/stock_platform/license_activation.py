@@ -23,6 +23,21 @@ def _field(payload: Dict[str, Any], *names: str) -> Any:
     return None
 
 
+def license_center_offline() -> bool:
+    """本地离线部署时跳过所有对授权中心/中控面板的外呼。
+
+    与 ``license_guard._offline_mode`` 保持同一口径：只有显式设置
+    ``STOCK_PLATFORM_LICENSE_OFFLINE`` 才视为离线。此前心跳上报没有检查
+    该开关，导致离线部署下每次心跳都要等待 5s 超时（实测 p50 4.1s）。
+    """
+    return (os.getenv("STOCK_PLATFORM_LICENSE_OFFLINE") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 class LicenseActivationService:
     _legacy_migration_lock = threading.Lock()
     _legacy_migration_attempts: Dict[str, float] = {}
@@ -105,6 +120,8 @@ class LicenseActivationService:
         machine = machine_code.strip()
         if not machine:
             return
+        if license_center_offline():
+            return
         license_url = self._base_url()
         monitor_url = self._monitor_url()
         if not license_url and not monitor_url:
@@ -127,7 +144,8 @@ class LicenseActivationService:
             if api_key:
                 monitor_headers["Authorization"] = f"Bearer {api_key}"
             targets[f"{monitor_url}/api/client/heartbeat"] = monitor_headers
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        # 连接超时单独收紧到 2s：授权中心不可达时不应把调用方拖住 5s。
+        async with httpx.AsyncClient(timeout=httpx.Timeout(3.0, connect=2.0)) as client:
             for url, headers in targets.items():
                 try:
                     await client.post(url, json=payload, headers=headers or None)

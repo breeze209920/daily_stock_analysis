@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import atexit
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -72,8 +73,48 @@ LOG_FILE = (
     if _LOG_FILE_RAW else None
 )
 
+# 日志轮转：按大小切分，默认单文件 20MB、保留 3 个历史备份（置 0 关闭轮转）。
+# 子进程继承的是追加写句柄，Windows 下无法 rename，故采用「复制备份 + 原地截断」
+# （logrotate copytruncate 同思路）：守护与子进程都以 O_APPEND 写入，截断后下一次
+# 写入自然落到新 EOF，无需重启子进程。
+LOG_MAX_BYTES = _env_int("SERVER_GUARD_LOG_MAX_BYTES", 20 * 1024 * 1024, 0)
+LOG_BACKUP_COUNT = _env_int("SERVER_GUARD_LOG_BACKUPS", 3, 0)
+LOG_ROTATE_CHECK_INTERVAL = 30.0  # 轮转检查最小间隔（秒），避免主循环每秒 stat
+
 _stop_requested = False
 _log_handle = None
+_last_rotate_check = 0.0
+
+
+def _rotate_log(force: bool = False) -> bool:
+    """日志超过阈值时轮转（复制备份 + 原地截断），返回本次是否发生轮转。"""
+    global _last_rotate_check
+    if LOG_FILE is None or LOG_MAX_BYTES <= 0:
+        return False
+    now = time.time()
+    if not force and now - _last_rotate_check < LOG_ROTATE_CHECK_INTERVAL:
+        return False
+    _last_rotate_check = now
+    try:
+        size = LOG_FILE.stat().st_size
+    except OSError:
+        return False
+    if size < LOG_MAX_BYTES:
+        return False
+    try:
+        if LOG_BACKUP_COUNT > 0:
+            for idx in range(LOG_BACKUP_COUNT, 1, -1):
+                src = LOG_FILE.with_name(f"{LOG_FILE.name}.{idx - 1}")
+                dst = LOG_FILE.with_name(f"{LOG_FILE.name}.{idx}")
+                if src.exists():
+                    os.replace(src, dst)
+            shutil.copyfile(LOG_FILE, LOG_FILE.with_name(f"{LOG_FILE.name}.1"))
+        with open(LOG_FILE, "r+b") as handle:
+            handle.truncate(0)
+    except OSError as exc:
+        print(f"{LOG_PREFIX} 日志轮转失败 {LOG_FILE}: {exc}", flush=True)
+        return False
+    return True
 
 
 def _log(message: str) -> None:
@@ -169,6 +210,8 @@ def main() -> int:
             LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
             _log_handle = open(LOG_FILE, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - 进程级日志需常驻
             atexit.register(_log_handle.close)
+            if _rotate_log(force=True):
+                _log(f"启动时日志已超过 {LOG_MAX_BYTES} 字节，已轮转（保留 {LOG_BACKUP_COUNT} 个备份）")
         except OSError as exc:
             print(f"{LOG_PREFIX} 无法打开日志文件 {LOG_FILE}: {exc}", flush=True)
 
@@ -213,6 +256,8 @@ def main() -> int:
                         exit_code = -1
                         break
                 next_health = now + HEALTH_INTERVAL
+            if _rotate_log():
+                _log(f"日志超过 {LOG_MAX_BYTES} 字节，已轮转（保留 {LOG_BACKUP_COUNT} 个备份）")
             time.sleep(1.0)
 
         if _stop_requested:

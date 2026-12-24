@@ -15,6 +15,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from api.platform_session import (
     forget_platform_session,
@@ -42,6 +43,7 @@ from src.config import get_config
 from src.stock_platform.license_activation import (
     LicenseActivationError,
     LicenseActivationService,
+    license_center_offline,
 )
 from src.stock_platform.machine_identity import (
     get_device_info,
@@ -64,6 +66,7 @@ from src.stock_platform.users import (
     PlatformUserService,
     serialize_user,
 )
+from src.utils.shared_attempt_limiter import get_shared_attempt_limiter
 
 router = APIRouter()
 logger = logging.getLogger(__name__)  # 审计 H3 第三批：授权链路降级留痕
@@ -88,8 +91,19 @@ def _sweep_attempts_locked(now: float) -> None:
 
 
 def _enforce_attempt_limit(request: Request, *, limit: int = 10) -> None:
-    now = time.monotonic()
     key = _client_ip(request)
+    # 多进程/重启后仍生效的共享滑动窗口（opt-in，SQLite 不可用时降级内存）
+    shared = get_shared_attempt_limiter()
+    if shared is not None:
+        allowed = shared.allow(key, limit=limit, window_sec=60)
+        if allowed is False:
+            raise HTTPException(
+                status_code=429,
+                detail={"error": "rate_limited", "message": "尝试次数过多，请稍后再试"},
+            )
+        if allowed is True:
+            return
+    now = time.monotonic()
     with _attempt_lock:
         _sweep_attempts_locked(now)
         bucket = _attempts.setdefault(key, deque())
@@ -333,6 +347,11 @@ def _raise_platform_error(exc: PlatformUserError) -> None:
 
 @router.get("/status", response_model=PlatformAuthStatusResponse)
 async def platform_auth_status(request: Request) -> PlatformAuthStatusResponse:
+    # 同步读库 + 授权中心网络校验（冷缓存/刷新时单次最长数秒）不能在事件循环里跑。
+    return await run_in_threadpool(_platform_auth_status_sync, request)
+
+
+def _platform_auth_status_sync(request: Request) -> PlatformAuthStatusResponse:
     service = PlatformUserService()
     user = _current_user(request)
     machine_code = _request_machine_code(request)
@@ -732,7 +751,8 @@ async def platform_membership_notice(
     request: Request,
 ) -> PlatformMembershipNoticeResponse:
     """Return file-published membership information for the task panel."""
-    if _current_user(request) is None:
+    # 会话解析会读库并按需同步校验授权，同样不能留在事件循环里。
+    if await run_in_threadpool(_current_user, request) is None:
         raise HTTPException(
             status_code=401,
             detail={"error": "unauthorized", "message": "Valid platform session required"},
@@ -748,7 +768,7 @@ async def platform_authorization_notice(
     request: Request,
 ) -> PlatformMembershipNoticeResponse:
     """Return file-published information for the authorization detail footer."""
-    if _current_user(request) is None:
+    if await run_in_threadpool(_current_user, request) is None:
         raise HTTPException(
             status_code=401,
             detail={"error": "unauthorized", "message": "Valid platform session required"},
@@ -759,6 +779,14 @@ async def platform_authorization_notice(
 
 @router.get("/authorization", response_model=PlatformAuthorizationDetailResponse)
 async def platform_authorization_detail(
+    request: Request,
+    refresh: bool = False,
+) -> PlatformAuthorizationDetailResponse:
+    # refresh=true 会强制走同步 httpx 访问授权中心，必须移出事件循环。
+    return await run_in_threadpool(_platform_authorization_detail_sync, request, refresh)
+
+
+def _platform_authorization_detail_sync(
     request: Request,
     refresh: bool = False,
 ) -> PlatformAuthorizationDetailResponse:
@@ -896,6 +924,12 @@ async def platform_authorization_detail(
 async def platform_rebind_current_device(
     request: Request,
 ) -> PlatformAuthorizationDetailResponse:
+    return await run_in_threadpool(_platform_rebind_current_device_sync, request)
+
+
+def _platform_rebind_current_device_sync(
+    request: Request,
+) -> PlatformAuthorizationDetailResponse:
     """Move an authenticated account's remote entitlement to the current device."""
     _enforce_attempt_limit(request, limit=5)
     user = _current_user(request, force_guard=True)
@@ -940,8 +974,7 @@ async def platform_rebind_current_device(
     license_payload = dict(resolution.payload)
     if source_machine_code != current_machine_code:
         try:
-            bind_result = await asyncio.to_thread(
-                license_service.bind_machine,
+            bind_result = license_service.bind_machine(
                 machine_code=current_machine_code,
                 payload=license_payload,
             )
@@ -973,10 +1006,14 @@ async def platform_rebind_current_device(
         _raise_platform_error(exc)
 
     PlatformLicenseGuard.clear_for_user(user)
-    return await platform_authorization_detail(request, refresh=True)
+    return _platform_authorization_detail_sync(request, refresh=True)
 
 
 async def _report_heartbeat(user, machine_code: str) -> None:
+    # 离线部署跳过所有授权中心/中控外呼：解析授权与上报都会访问远端，
+    # 此前每次心跳因此阻塞 4~5s（实测 p50 4.12s）。
+    if license_center_offline():
+        return
     service = PlatformUserService()
     access = service.access_info(user)
     license_service = LicenseActivationService()
@@ -1030,8 +1067,28 @@ async def platform_heartbeat(request: Request) -> Response:
         user_id=int(user.id),
         token_version=int(user.token_version or 1),
     )
-    await _report_heartbeat(user, _request_machine_code(request))
+    # 心跳上报涉及授权中心/中控外呼（远端不可达时可达数秒），不能阻塞心跳响应：
+    # 放进后台任务执行，请求立即返回 204。持有任务引用避免被 GC 提前回收。
+    _schedule_background(_report_heartbeat(user, _request_machine_code(request)))
     return Response(status_code=204)
+
+
+# 后台心跳上报任务引用集合（避免 asyncio 任务被提前 GC）。
+_BACKGROUND_HEARTBEAT_TASKS: set = set()
+
+
+def _schedule_background(coro) -> None:
+    """调度一个后台协程任务；无运行中事件循环时安静丢弃。"""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        close = getattr(coro, "close", None)
+        if callable(close):
+            close()
+        return
+    task = loop.create_task(coro)
+    _BACKGROUND_HEARTBEAT_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_HEARTBEAT_TASKS.discard)
 
 
 @router.post("/activate", response_model=PlatformUserItem)
@@ -1149,7 +1206,7 @@ async def platform_start_trial(
 
 
 @router.post("/bootstrap", response_model=PlatformUserItem)
-async def platform_bootstrap(
+def platform_bootstrap(
     request: Request,
     body: PlatformBootstrapRequest,
 ) -> JSONResponse:
@@ -1180,7 +1237,7 @@ async def platform_bootstrap(
 
 
 @router.post("/register", response_model=PlatformUserItem)
-async def platform_register(
+def platform_register(
     request: Request,
     body: PlatformRegisterRequest,
 ) -> JSONResponse:
@@ -1218,6 +1275,14 @@ async def platform_register(
 
 @router.post("/login", response_model=PlatformUserItem)
 async def platform_login(
+    request: Request,
+    body: PlatformLoginRequest,
+) -> JSONResponse:
+    # PBKDF2 口令校验 + 读库 + 授权中心同步校验（force=True）组合，必须移出事件循环。
+    return await run_in_threadpool(_platform_login_sync, request, body)
+
+
+def _platform_login_sync(
     request: Request,
     body: PlatformLoginRequest,
 ) -> JSONResponse:
@@ -1285,9 +1350,11 @@ async def platform_logout(request: Request) -> Response:
     # 先让本进程的会话解析缓存失效，保证"退出后旧 Cookie 立刻不可用"，
     # 而不是等 10 秒 TTL（2026-10-17 会话解析缓存上线配套）。
     forget_platform_session(request.cookies.get(SESSION_COOKIE_NAME))
-    user = _current_user(request)
+    # 会话解析 + 会话吊销都是同步读库/写库，移出事件循环。
+    user = await run_in_threadpool(_current_user, request)
     if user is not None:
-        PlatformSessionService().revoke(
+        await run_in_threadpool(
+            PlatformSessionService().revoke,
             session_id=_current_session_id(request),
             reason="logout",
         )
@@ -1298,6 +1365,13 @@ async def platform_logout(request: Request) -> Response:
 
 @router.post("/change-password", status_code=204)
 async def platform_change_password(
+    request: Request,
+    body: PlatformChangePasswordRequest,
+) -> Response:
+    return await run_in_threadpool(_platform_change_password_sync, request, body)
+
+
+def _platform_change_password_sync(
     request: Request,
     body: PlatformChangePasswordRequest,
 ) -> Response:
@@ -1456,7 +1530,7 @@ async def platform_upload_contacts(request: Request) -> dict:
 
 
 @router.get("/contacts")
-async def platform_list_contacts(request: Request, limit: int = 500) -> dict:
+def platform_list_contacts(request: Request, limit: int = 500) -> dict:
     user = _require_user(request)
     limit = max(1, min(limit, _MAX_CONTACT_FETCH))
     from src.stock_platform.database import StockPlatformDatabase
@@ -1493,7 +1567,7 @@ async def platform_list_contacts(request: Request, limit: int = 500) -> dict:
 
 
 @router.delete("/contacts/{contact_id}", status_code=204)
-async def platform_delete_contact(request: Request, contact_id: int) -> Response:
+def platform_delete_contact(request: Request, contact_id: int) -> Response:
     user = _require_user(request)
     from src.stock_platform.database import StockPlatformDatabase
 
@@ -1514,7 +1588,7 @@ async def platform_delete_contact(request: Request, contact_id: int) -> Response
 
 
 @router.delete("/contacts", status_code=204)
-async def platform_clear_contacts(request: Request) -> Response:
+def platform_clear_contacts(request: Request) -> Response:
     """Delete every contact the current user has uploaded."""
     user = _require_user(request)
     from src.stock_platform.database import StockPlatformDatabase

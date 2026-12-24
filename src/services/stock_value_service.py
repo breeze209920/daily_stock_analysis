@@ -15,6 +15,8 @@
 import asyncio
 import logging
 import os
+import threading
+import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
@@ -24,6 +26,13 @@ import pandas as pd
 from src.utils.indicators import wilder_rsi
 
 logger = logging.getLogger(__name__)
+
+# 个股栏代码列表短缓存：get_distinct_stocks_from_history 对 337MB 的 analysis_history
+# 做全表 GROUP BY，实测单次 1.8~2.6s；个股栏列表在一次分析任务期间基本不变，
+# 缓存 60s 可把 /stocks/value-assessments 从秒级降到百毫秒级。
+_BAR_CODES_CACHE: Dict[str, Any] = {"at": 0.0, "limit": 0, "rows": []}
+_BAR_CODES_LOCK = threading.Lock()
+_BAR_CODES_TTL_SEC = max(0.0, float(os.getenv("STOCK_VALUE_BAR_CODES_TTL_SEC", "60") or 60))
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -498,7 +507,17 @@ class StockValueService:
 
     @staticmethod
     def get_bar_stock_codes(limit: int = 200) -> List[Dict[str, str]]:
-        """从个股栏（历史分析去重）提取股票代码与名称。"""
+        """从个股栏（历史分析去重）提取股票代码与名称（带短 TTL 缓存）。"""
+        now = time.monotonic()
+        with _BAR_CODES_LOCK:
+            cached = _BAR_CODES_CACHE
+            if (
+                _BAR_CODES_TTL_SEC > 0
+                and cached["rows"]
+                and cached["limit"] >= limit
+                and now - cached["at"] < _BAR_CODES_TTL_SEC
+            ):
+                return [dict(item) for item in cached["rows"][:limit]]
         from src.storage import get_db
         try:
             db = get_db()
@@ -512,7 +531,11 @@ class StockValueService:
             if not code:
                 continue
             seen.setdefault(code, str(getattr(record, "name", "") or code))
-        return [{"code": c, "name": n} for c, n in seen.items()]
+        rows = [{"code": c, "name": n} for c, n in seen.items()]
+        if rows:
+            with _BAR_CODES_LOCK:
+                _BAR_CODES_CACHE.update({"at": now, "limit": limit, "rows": rows})
+        return [dict(item) for item in rows]
 
     @staticmethod
     def get_latest_market_sentiment(db=None) -> Optional[float]:

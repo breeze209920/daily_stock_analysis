@@ -80,6 +80,22 @@ python scripts/install_server_guard_task.py --dry-run
 | `SERVER_GUARD_HEALTH_FAILS` | `3` | 连续失败多少次判定僵死 |
 | `SERVER_GUARD_HEALTH_PATH` | `/api/v1/health` | 健康检查路径 |
 | `SERVER_GUARD_LOG_FILE` | `logs/server_guard.log` | 守护与子进程日志（置空关闭文件日志） |
+| `SERVER_GUARD_LOG_MAX_BYTES` | `20971520`（20MB） | 日志单文件上限，超过后轮转（置 0 关闭轮转） |
+| `SERVER_GUARD_LOG_BACKUPS` | `3` | 轮转保留的历史备份个数（`server_guard.log.1..N`） |
+
+## 日志轮转
+
+`logs/server_guard.log` 同时承接守护自身日志与子进程 stdout/stderr（子进程以追加模式
+持有同一文件句柄，Windows 下无法 rename），因此轮转采用 **复制备份 + 原地截断**
+（与 logrotate `copytruncate` 同思路）：
+
+1. 守护主循环每 30s 检查一次文件大小，启动时也会立即检查一次；
+2. 超过 `SERVER_GUARD_LOG_MAX_BYTES` 时，把历史备份顺次后移（`.1 → .2 → …`，最旧丢弃），
+   复制当前文件为 `.1`，再把当前文件截断为 0；
+3. 守护与子进程都以 `O_APPEND` 写入，截断后的下一次写入自动落到新文件开头，**无需重启子进程**。
+
+轮转瞬间（复制与截断之间）的极少量日志行可能重复或丢失，属该方案固有代价；
+需要完整逐行日志时请使用应用自身的按日轮转文件 `logs/api_server_YYYYMMDD.log`。
 
 ## 注意
 
