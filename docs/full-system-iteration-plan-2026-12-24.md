@@ -374,7 +374,7 @@
 | 项 | 改动 | 验证 | 回滚 |
 | --- | --- | --- | --- |
 | 入库基准依赖脚本 | `scripts/bench_event_loop_blocking.py`（165 行，仅依赖 httpx/fastapi，CI perf job 已安装；12-19 起稳定未变，无密钥/硬编码路径/环境差异逻辑） | CI 门禁原命令 `check_event_loop_bench.py --baseline docs/architecture/perf-baseline.json` EXIT=0（1519.5ms→56.9ms，26.7x） | `git rm --cached` 或从 HEAD 移除该脚本 |
-| 防回潮守卫 | `tests/test_check_event_loop_bench.py` 增 `test_ci_perf_bench_dependency_is_tracked`，断言门禁调用链本地脚本已 `git ls-files` 入库 | 5 passed | revert 本条 |
+| 防回潮守卫（已泛化） | `tests/test_check_event_loop_bench.py` 增 `test_ci_referenced_scripts_are_tracked`，扫描 `.github/workflows/*.yml` 全部本地脚本引用 + perf-benchmark 门禁内部依赖，断言均 `git ls-files` 入库（当前 10 个 CI 引用脚本全部 OK） | 5 passed；注入未入库 CI 引用验证 EXIT=1，恢复归零 | revert 本条 |
 
 本轮仅精确暂存 2 个零重叠文件，未触碰 227 M 并发重构。`evaluation-baseline` 样本 0 仍属 Phase 3 数据链路前置，不造数。
 

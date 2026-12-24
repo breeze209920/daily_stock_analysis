@@ -41,20 +41,33 @@ def test_baseline_schema_is_valid() -> None:
     assert BASELINE["ratchet"]["probe_gap_max_ms_hard"] == 150.0
 
 
-def test_ci_perf_bench_dependency_is_tracked() -> None:
-    """CI perf-benchmark 门禁的本地脚本依赖必须已入库，否则浅克隆必然失败。"""
+def test_ci_referenced_scripts_are_tracked() -> None:
+    """CI 工作流执行的本地脚本及 perf-benchmark 门禁依赖必须已入库，否则浅克隆失败。"""
+    import re
     import subprocess
+
+    refs: set[str] = set()
+    for wf in (REPO_ROOT / ".github" / "workflows").glob("*.yml"):
+        refs.update(
+            re.findall(
+                r"(?<![A-Za-z0-9_.-])((?:scripts|\.github/scripts)/[A-Za-z0-9_.-]+\.py)",
+                wf.read_text(encoding="utf-8"),
+            )
+        )
+    assert refs, "未发现任何 CI 脚本引用，守卫可能失效"
+    tracked = set(
+        subprocess.run(
+            ["git", "ls-files"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+    )
+    missing = sorted(refs - tracked)
+    assert not missing, f"CI 引用但未入库的脚本（浅克隆会失败）: {missing}"
 
     gate = (REPO_ROOT / "scripts" / "check_event_loop_bench.py").read_text(encoding="utf-8")
     assert "bench_event_loop_blocking.py" in gate
-    dep = REPO_ROOT / "scripts" / "bench_event_loop_blocking.py"
-    assert dep.is_file(), "缺少事件循环基准脚本"
-    tracked = subprocess.run(
-        ["git", "ls-files", "scripts/bench_event_loop_blocking.py"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    assert tracked == "scripts/bench_event_loop_blocking.py", "基准脚本未入库，CI 浅克隆会缺脚本"
+    assert (REPO_ROOT / "scripts" / "bench_event_loop_blocking.py").is_file()
 
