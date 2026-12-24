@@ -393,6 +393,115 @@ def _ladder_seal_time(v: Any) -> str:
     return f"{s[:2]}:{s[2:4]}:{s[4:]}"
 
 
+def _ladder_score(rec: Dict[str, Any], industry_zt: Dict[str, int]) -> Dict[str, Any]:
+    """次日打板潜力分（0~100，启发式且可解释）。
+
+    三条主线：
+      封得住 —— 封板越早、封单/流通市值越大、炸板越少 → 加分；
+      有承接 —— 换手充分但不过度 → 加分；
+      有合力 —— 同板块涨停家数越多、近期反复涨停 → 加分。
+    高位连板（>=4）本身晋级难度上升，基准分下调，避免一味追高。
+    """
+    board = int(_ladder_num(rec.get("连板数")) or 1)
+    broken = int(_ladder_num(rec.get("炸板次数")) or 0)
+    first_t = _ladder_seal_time(rec.get("首次封板时间"))
+    last_t = _ladder_seal_time(rec.get("最后封板时间"))
+    resealed = bool(broken > 0 and first_t and last_t and last_t > first_t)
+
+    # 基准分：首板与 2 板持平——早盘强封 + 厚封单 + 板块合力的首板本就是最主流的
+    # 打板标的（1 进 2 的确定性不输 2 进 3），不应因「板数低」被结构性压分；
+    # 3 板略高体现连板惯性；高位板（>=4）追高风险大，基准回落。
+    score = float({1: 56, 2: 56, 3: 58}.get(board, 48))
+    reasons: List[str] = []
+
+    # 封板时间（越早越强）
+    hhmm = first_t[:5]
+    if hhmm and hhmm <= "09:35":
+        score += 12
+        reasons.append(f"{first_t} 早盘强封")
+    elif hhmm and hhmm <= "10:00":
+        score += 8
+        reasons.append(f"{first_t} 开盘半小时内封板")
+    elif hhmm and hhmm <= "11:30":
+        score += 4
+    elif hhmm and hhmm >= "14:00":
+        score -= 8
+        reasons.append(f"{first_t} 尾盘封板，封板质量偏弱")
+
+    # 封单强度 = 封板资金 / 流通市值
+    seal_amt = _ladder_num(rec.get("封板资金"))
+    float_mv = _ladder_num(rec.get("流通市值"))
+    strength = (seal_amt / float_mv * 100) if (seal_amt and float_mv) else None
+    if strength is not None:
+        if strength >= 5:
+            score += 12
+            reasons.append(f"封单/流通市值 {strength:.1f}%，封单极厚")
+        elif strength >= 2:
+            score += 8
+            reasons.append(f"封单/流通市值 {strength:.1f}%")
+        elif strength >= 1:
+            score += 4
+        elif strength < 0.3:
+            score -= 6
+            reasons.append(f"封单/流通市值 仅 {strength:.2f}%，易开板")
+
+    # 炸板与回封（今天涨停→炸板→重新封板，属可跟进的打板情形）
+    if broken == 0:
+        score += 4
+    elif resealed:
+        score -= 2
+        reasons.append(f"炸板 {broken} 次后回封")
+    else:
+        score -= 8
+        reasons.append(f"炸板 {broken} 次未回封，分歧大")
+
+    # 换手（充分但不过度）
+    turnover = _ladder_num(rec.get("换手率"))
+    if turnover is not None:
+        if 3 <= turnover <= 15:
+            score += 3
+        elif turnover > 30:
+            score -= 5
+            reasons.append(f"换手 {turnover:.0f}%，分歧偏大")
+
+    # 涨停统计 N/M：近期反复涨停说明有活跃资金反复运作
+    stat = str(rec.get("涨停统计") or "")
+    try:
+        _n, _m = (int(x) for x in stat.split("/")[:2])
+        if _m >= 2 and _n >= 2:
+            score += 3
+            reasons.append(f"近 {_m} 日 {_n} 次涨停，资金反复活跃")
+    except (TypeError, ValueError):
+        pass
+
+    # 板块合力
+    sector = str(rec.get("所属行业") or "")
+    sector_n = industry_zt.get(sector, 0) if sector else 0
+    if sector_n >= 5:
+        score += 8
+        reasons.append(f"同板块 {sector_n} 只涨停，板块合力强")
+    elif sector_n >= 3:
+        score += 5
+        reasons.append(f"同板块 {sector_n} 只涨停")
+    elif sector_n >= 2:
+        score += 3
+
+    score = max(0.0, min(100.0, score))
+    if board == 1:
+        reasons.append("首板，次日看承接与板块延续")
+    return {
+        "score": score,
+        # 阈值 74：首板与 2 板同基准后，「高」需真正稀缺才具备筛选意义
+        # （68 时全池 29 只入高、占 42%，区分度被稀释）。
+        "level": "高" if score >= 74 else ("中" if score >= 54 else "低"),
+        "reasons": reasons,
+        "resealed": resealed,
+        "strength": strength,
+        "last_seal_time": last_t,
+        "sector_zt_count": sector_n,
+    }
+
+
 class ShortTermReviewService:
     """七步复盘数据服务（无状态，线程安全）。"""
 
@@ -604,114 +713,6 @@ class ShortTermReviewService:
                 if _ind:
                     industry_zt[_ind] = industry_zt.get(_ind, 0) + 1
 
-        def _score(rec: Dict[str, Any]) -> Dict[str, Any]:
-            """次日打板潜力分（0~100，启发式且可解释）。
-
-            三条主线：
-              封得住 —— 封板越早、封单/流通市值越大、炸板越少 → 加分；
-              有承接 —— 换手充分但不过度 → 加分；
-              有合力 —— 同板块涨停家数越多、近期反复涨停 → 加分。
-            高位连板（>=4）本身晋级难度上升，基准分下调，避免一味追高。
-            """
-            board = int(_ladder_num(rec.get("连板数")) or 1)
-            broken = int(_ladder_num(rec.get("炸板次数")) or 0)
-            first_t = _ladder_seal_time(rec.get("首次封板时间"))
-            last_t = _ladder_seal_time(rec.get("最后封板时间"))
-            resealed = bool(broken > 0 and first_t and last_t and last_t > first_t)
-
-            # 基准分：首板与 2 板持平——早盘强封 + 厚封单 + 板块合力的首板本就是最主流的
-            # 打板标的（1 进 2 的确定性不输 2 进 3），不应因「板数低」被结构性压分；
-            # 3 板略高体现连板惯性；高位板（>=4）追高风险大，基准回落。
-            score = float({1: 56, 2: 56, 3: 58}.get(board, 48))
-            reasons: List[str] = []
-
-            # 封板时间（越早越强）
-            hhmm = first_t[:5]
-            if hhmm and hhmm <= "09:35":
-                score += 12
-                reasons.append(f"{first_t} 早盘强封")
-            elif hhmm and hhmm <= "10:00":
-                score += 8
-                reasons.append(f"{first_t} 开盘半小时内封板")
-            elif hhmm and hhmm <= "11:30":
-                score += 4
-            elif hhmm and hhmm >= "14:00":
-                score -= 8
-                reasons.append(f"{first_t} 尾盘封板，封板质量偏弱")
-
-            # 封单强度 = 封板资金 / 流通市值
-            seal_amt = _ladder_num(rec.get("封板资金"))
-            float_mv = _ladder_num(rec.get("流通市值"))
-            strength = (seal_amt / float_mv * 100) if (seal_amt and float_mv) else None
-            if strength is not None:
-                if strength >= 5:
-                    score += 12
-                    reasons.append(f"封单/流通市值 {strength:.1f}%，封单极厚")
-                elif strength >= 2:
-                    score += 8
-                    reasons.append(f"封单/流通市值 {strength:.1f}%")
-                elif strength >= 1:
-                    score += 4
-                elif strength < 0.3:
-                    score -= 6
-                    reasons.append(f"封单/流通市值 仅 {strength:.2f}%，易开板")
-
-            # 炸板与回封（今天涨停→炸板→重新封板，属可跟进的打板情形）
-            if broken == 0:
-                score += 4
-            elif resealed:
-                score -= 2
-                reasons.append(f"炸板 {broken} 次后回封")
-            else:
-                score -= 8
-                reasons.append(f"炸板 {broken} 次未回封，分歧大")
-
-            # 换手（充分但不过度）
-            turnover = _ladder_num(rec.get("换手率"))
-            if turnover is not None:
-                if 3 <= turnover <= 15:
-                    score += 3
-                elif turnover > 30:
-                    score -= 5
-                    reasons.append(f"换手 {turnover:.0f}%，分歧偏大")
-
-            # 涨停统计 N/M：近期反复涨停说明有活跃资金反复运作
-            stat = str(rec.get("涨停统计") or "")
-            try:
-                _n, _m = (int(x) for x in stat.split("/")[:2])
-                if _m >= 2 and _n >= 2:
-                    score += 3
-                    reasons.append(f"近 {_m} 日 {_n} 次涨停，资金反复活跃")
-            except (TypeError, ValueError):
-                pass
-
-            # 板块合力
-            sector = str(rec.get("所属行业") or "")
-            sector_n = industry_zt.get(sector, 0) if sector else 0
-            if sector_n >= 5:
-                score += 8
-                reasons.append(f"同板块 {sector_n} 只涨停，板块合力强")
-            elif sector_n >= 3:
-                score += 5
-                reasons.append(f"同板块 {sector_n} 只涨停")
-            elif sector_n >= 2:
-                score += 3
-
-            score = max(0.0, min(100.0, score))
-            if board == 1:
-                reasons.append("首板，次日看承接与板块延续")
-            return {
-                "score": score,
-                # 阈值 74：首板与 2 板同基准后，「高」需真正稀缺才具备筛选意义
-                # （68 时全池 29 只入高、占 42%，区分度被稀释）。
-                "level": "高" if score >= 74 else ("中" if score >= 54 else "低"),
-                "reasons": reasons,
-                "resealed": resealed,
-                "strength": strength,
-                "last_seal_time": last_t,
-                "sector_zt_count": sector_n,
-            }
-
         board_cols = ["代码", "名称", "连板数", "所属行业", "涨跌幅", "最新价",
                       "封板资金", "流通市值", "首次封板时间", "最后封板时间",
                       "炸板次数", "涨停统计", "换手率", "成交额"]
@@ -720,7 +721,7 @@ class ShortTermReviewService:
         for rec in zt_df[board_cols].to_dict(orient="records"):
             board = int(_ladder_num(rec.get("连板数")) or 1)
             seal_amt = _ladder_num(rec.get("封板资金"))
-            sc = _score(rec)
+            sc = _ladder_score(rec, industry_zt)
             strength = sc["strength"]
             board_stocks.append({
                 "code": str(rec.get("代码", "")).zfill(6),
