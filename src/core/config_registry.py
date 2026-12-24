@@ -485,20 +485,6 @@ WEB_SETTINGS_HIDDEN_FROM_UI = {
 }
 
 _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
-    "PLATFORM_ADMIN_SESSION_BRIDGE": {
-        "title": "Platform Admin Session Bridge",
-        "description": "Bridge a valid local admin session to a platform admin principal when no platform session cookie is present. Default enabled; set false to require dual login.",
-        "category": "system",
-        "data_type": "boolean",
-        "ui_control": "switch",
-        "is_sensitive": False,
-        "is_required": False,
-        "is_editable": False,
-        "default_value": "true",
-        "options": [],
-        "validation": {},
-        "display_order": 42,
-    },
     "STOCK_LIST": {
         "title": "Stock List",
         "description": "Watchlist stock codes. English commas are recommended; common pasted separators are normalized on save.",
