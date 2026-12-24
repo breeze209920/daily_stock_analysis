@@ -1,0 +1,289 @@
+{
+  "board_stats": {
+    "continuous": 3,
+    "first_board": 1,
+    "resealed": 1,
+    "total": 4
+  },
+  "board_stocks": [
+    {
+      "board_count": 2,
+      "board_type": "连板",
+      "broken_count": 0,
+      "code": "600001",
+      "first_seal_time": "09:25:00",
+      "industry": "半导体",
+      "last_seal_time": "09:25:00",
+      "limit_stat": "2/2",
+      "limit_up_prob": 73.8,
+      "limit_up_prob_base": 58.4,
+      "limit_up_prob_factors": [
+        {
+          "multiplier": 1.35,
+          "name": "封单强度",
+          "source": "heuristic",
+          "value": "10.00%"
+        },
+        {
+          "multiplier": 1.35,
+          "name": "首封时间",
+          "source": "heuristic",
+          "value": "09:25:00"
+        },
+        {
+          "multiplier": 1.1,
+          "name": "板块合力",
+          "source": "heuristic",
+          "value": "同板块 3 只"
+        }
+      ],
+      "limit_up_prob_prior": "height_turnover",
+      "limit_up_prob_reasons": [
+        "基准：历史 2 板 × 换手 <2% 晋级率 58.4%（329 样本）；各因子按似然比在几率尺度相乘（不封顶）；当日观测：昨日 1 板→今日 50.0%（1/2），借自低一档，样本过小仅作参照、不参与基准",
+        "封单强度 10.00% ×1.35",
+        "首封 09:25:00 ×1.35",
+        "同板块 3 只涨停 ×1.1"
+      ],
+      "name": "甲",
+      "pct_chg": 10.0,
+      "price": 10.0,
+      "promote_level": "高",
+      "promote_reasons": [
+        "09:25:00 早盘强封",
+        "封单/流通市值 10.0%，封单极厚",
+        "近 2 日 2 次涨停，资金反复活跃",
+        "同板块 3 只涨停"
+      ],
+      "promote_score": 92.0,
+      "resealed": false,
+      "seal_amount": 100000000.0,
+      "seal_amount_yi": 1.0,
+      "seal_strength_pct": 10.0,
+      "sector_zt_count": 3,
+      "turnover_rate": 1.5
+    },
+    {
+      "board_count": 1,
+      "board_type": "首板",
+      "broken_count": 0,
+      "code": "000001",
+      "first_seal_time": "10:00:00",
+      "industry": "医药",
+      "last_seal_time": "10:00:00",
+      "limit_stat": "1/1",
+      "limit_up_prob": 28.3,
+      "limit_up_prob_base": 22.0,
+      "limit_up_prob_factors": [
+        {
+          "multiplier": 1.35,
+          "name": "封单强度",
+          "source": "heuristic",
+          "value": "10.00%"
+        },
+        {
+          "multiplier": 1.15,
+          "name": "首封时间",
+          "source": "heuristic",
+          "value": "10:00:00"
+        },
+        {
+          "multiplier": 0.9,
+          "name": "板块合力",
+          "source": "heuristic",
+          "value": "同板块 1 只"
+        }
+      ],
+      "limit_up_prob_prior": "height",
+      "limit_up_prob_reasons": [
+        "基准：历史同高度晋级率 22.0%（8000 样本）；各因子按似然比在几率尺度相乘（不封顶）；当日观测：昨日 1 板→今日 50.0%（1/2），样本过小仅作参照、不参与基准",
+        "封单强度 10.00% ×1.35",
+        "首封 10:00:00 ×1.15",
+        "同板块 1 只涨停 ×0.9"
+      ],
+      "name": "丙",
+      "pct_chg": 10.0,
+      "price": 5.0,
+      "promote_level": "高",
+      "promote_reasons": [
+        "10:00:00 开盘半小时内封板",
+        "封单/流通市值 10.0%，封单极厚",
+        "首板，次日看承接与板块延续"
+      ],
+      "promote_score": 83.0,
+      "resealed": false,
+      "seal_amount": 50000000.0,
+      "seal_amount_yi": 0.5,
+      "seal_strength_pct": 10.0,
+      "sector_zt_count": 1,
+      "turnover_rate": 8.0
+    },
+    {
+      "board_count": 4,
+      "board_type": "连板",
+      "broken_count": 1,
+      "code": "300001",
+      "first_seal_time": "09:30:00",
+      "industry": "半导体",
+      "last_seal_time": "09:30:00",
+      "limit_stat": "4/5",
+      "limit_up_prob": 56.2,
+      "limit_up_prob_base": 50.0,
+      "limit_up_prob_factors": [
+        {
+          "multiplier": 1.35,
+          "name": "封单强度",
+          "source": "heuristic",
+          "value": "10.00%"
+        },
+        {
+          "multiplier": 1.15,
+          "name": "首封时间",
+          "source": "heuristic",
+          "value": "09:30:00"
+        },
+        {
+          "multiplier": 0.75,
+          "name": "炸板",
+          "source": "heuristic",
+          "value": "1 次"
+        },
+        {
+          "multiplier": 1.1,
+          "name": "板块合力",
+          "source": "heuristic",
+          "value": "同板块 3 只"
+        }
+      ],
+      "limit_up_prob_prior": "height",
+      "limit_up_prob_reasons": [
+        "基准：历史同高度晋级率 50.0%（400 样本）；各因子按似然比在几率尺度相乘（不封顶）；当日观测：昨日 3 板→今日 0.0%（0/1），借自低一档，样本过小仅作参照、不参与基准",
+        "封单强度 10.00% ×1.35",
+        "首封 09:30:00 ×1.15",
+        "炸板 1 次 ×0.75",
+        "同板块 3 只涨停 ×1.1"
+      ],
+      "name": "丁",
+      "pct_chg": 20.0,
+      "price": 30.0,
+      "promote_level": "高",
+      "promote_reasons": [
+        "09:30:00 早盘强封",
+        "封单/流通市值 10.0%，封单极厚",
+        "炸板 1 次未回封，分歧大",
+        "近 5 日 4 次涨停，资金反复活跃",
+        "同板块 3 只涨停"
+      ],
+      "promote_score": 75.0,
+      "resealed": false,
+      "seal_amount": 200000000.0,
+      "seal_amount_yi": 2.0,
+      "seal_strength_pct": 10.0,
+      "sector_zt_count": 3,
+      "turnover_rate": 6.0
+    },
+    {
+      "board_count": 2,
+      "board_type": "连板",
+      "broken_count": 3,
+      "code": "600002",
+      "first_seal_time": "14:30:00",
+      "industry": "半导体",
+      "last_seal_time": "14:35:00",
+      "limit_stat": "2/2",
+      "limit_up_prob": 13.6,
+      "limit_up_prob_base": 30.2,
+      "limit_up_prob_factors": [
+        {
+          "multiplier": 0.8,
+          "name": "封单强度",
+          "source": "heuristic",
+          "value": "1.00%"
+        },
+        {
+          "multiplier": 0.75,
+          "name": "首封时间",
+          "source": "heuristic",
+          "value": "14:30:00"
+        },
+        {
+          "multiplier": 0.55,
+          "name": "炸板",
+          "source": "heuristic",
+          "value": "3 次"
+        },
+        {
+          "multiplier": 1.1,
+          "name": "板块合力",
+          "source": "heuristic",
+          "value": "同板块 3 只"
+        }
+      ],
+      "limit_up_prob_prior": "height",
+      "limit_up_prob_reasons": [
+        "基准：历史同高度晋级率 30.2%（2231 样本）；各因子按似然比在几率尺度相乘（不封顶）；当日观测：昨日 1 板→今日 50.0%（1/2），借自低一档，样本过小仅作参照、不参与基准",
+        "封单强度 1.00% ×0.8",
+        "首封 14:30:00 ×0.75",
+        "炸板 3 次 ×0.55",
+        "同板块 3 只涨停 ×1.1"
+      ],
+      "name": "乙",
+      "pct_chg": 10.0,
+      "price": 20.0,
+      "promote_level": "中",
+      "promote_reasons": [
+        "14:30:00 尾盘封板，封板质量偏弱",
+        "炸板 3 次后回封",
+        "近 2 日 2 次涨停，资金反复活跃",
+        "同板块 3 只涨停"
+      ],
+      "promote_score": 58.0,
+      "resealed": true,
+      "seal_amount": 10000000.0,
+      "seal_amount_yi": 0.1,
+      "seal_strength_pct": 1.0,
+      "sector_zt_count": 3,
+      "turnover_rate": 25.0
+    }
+  ],
+  "gaps": [
+    3
+  ],
+  "ladder": {
+    "1": 1,
+    "2": 2,
+    "4": 1
+  },
+  "limit_up_prob_note": "次日涨停概率＝**历史晋级率标定先验**（按「连板高度 × 换手档」取档，样本不足依次回退「只按高度」→「全体晋级率」；标定表由 scripts/calibrate_limit_up_promotion.py 从仓库日线按板块涨跌停口径统计）× 封板质量/板块/换手启发式倍率；倍率按似然比在**几率尺度**相乘（p' = o'/(1+o')），结果天然落在 (0,100)，不再有 90 的硬封顶（此前实测 69 只里有 3 只恰好卡在 90.0，看似最强、实为撞上限）。**不再采用「昨日一天的同高度晋级率」**：250 日回测（18,893 个样本）显示把它揉进基准会让 Brier 从 0.1395 恶化到 0.1678、LogLoss 从 0.449 到 0.601——单日样本只有 2~8 只，是噪声不是信息；当日观测仍写进每条的「依据」里供人工对照。倍率当前为经验取值、未经拟合，仅作相对排序参考，不等于校准概率。价格模型对次日「幅度」无信息量（仓库实测 MAPE 2.208% ≈ 随机游走 2.211%），故不用于此处。打板表的「预测四价」来自 Kronos 融合链路（连续价格、已按涨跌停裁剪），与本概率来自不同模型；两者矛盾或四价未给出封板空间时会在该行显式标注 ⚠，封板/断板判断一律以本概率与连板晋级率为准。",
+  "max_continuous_limit": 4,
+  "promotion_stats": [
+    {
+      "from_board": 1,
+      "promoted": 1,
+      "rate_pct": 50.0,
+      "total": 2
+    },
+    {
+      "from_board": 3,
+      "promoted": 0,
+      "rate_pct": 0.0,
+      "total": 1
+    }
+  ],
+  "top_stocks": [
+    {
+      "代码": "300001",
+      "名称": "丁",
+      "所属行业": "半导体",
+      "连板数": 4
+    }
+  ],
+  "yesterday_high_pos_tracking": [
+    {
+      "代码": "600002",
+      "名称": "乙",
+      "振幅": 12.0,
+      "昨日连板数": 3,
+      "涨跌幅": 9.0
+    }
+  ]
+}
