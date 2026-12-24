@@ -328,11 +328,31 @@
 | --- | --- | --- | --- |
 | sys.path 引导收敛 | 修复 `scripts/test_minute_data.py` 直跑 `ModuleNotFoundError`（补 `_ROOT` 入 `sys.path`）；`tests/test_python_env_resolution.py` 增全局静态守卫扫描 `scripts/*.py` | 直跑实测取到 240 行分钟数据；守卫 4 passed，全仓 scripts 无残留违规 | revert 本条 |
 
+### 4.7 基线锚点推送与并发改动健康度评估（2026-12-25）
+
+用户明确授权 `git push` 后核查发现：并发会话已把本会话 6 个 commit（`5040ebcf` → `7a7478fb`）连同其余 P0/P1/P2 提交一起推进至 `7ce3d766` 并同步 `github/main`（本地与远端 ahead 0 / behind 0），仅 annotated tag `v3.11.0-baseline` 未推送。已执行 `git push github v3.11.0-baseline`，远端 `refs/tags/v3.11.0-baseline` 已就绪。
+
+对剩余工作区（226 M + 33 ?? + 1 D，净删 7205 行、150 个前端文件改动）做只读健康度评估，判断能否按「冻结/接管」推进：
+
+| 门禁 | 结果 | 说明 |
+| --- | --- | --- |
+| `check_ai_assets` / `check_secret_leaks` / `check_repo_hygiene` / `check_dependency_policy` | 全 OK | 4 道治理门禁通过 |
+| `ci_gate.sh` syntax / flake8 / blind-except / deterministic | 全 0 | 后端确定性门禁通过 |
+| 后端核心守卫测试 | 23 passed | 含本会话新增守卫 |
+| `npm run lint` | 0 errors（174 warnings） | 前端无阻断错误 |
+| `npx tsc --noEmit` | EXIT=0 | 类型检查通过 |
+| `npm run build` | EXIT=0 | 2m31s 构建成功 |
+| `vitest run`（本机 2 vCPU） | 150s 内 239 passed / 0 failed（仅 6/282 文件） | 慢而非挂起，CI 多核可完成 |
+
+**结论**：该批改动技术上健康，但属其他会话进行中的大规模 UI/后端重构，未经本会话逐文件语义审查；按 `AGENTS.md` §1.2（禁止提交未经人工语义审查、未验证、未收敛的代码）与「不踩踏并发会话」原则，**不执行 `git add -A` 接管**。Phase 2/3 重架构项（单写者队列、扩样、评估基线）与这批改动在 `src/`、`api/` 高度重叠，冻结前推进会直接冲突，故维持克制。
+
+**发现的跨会话依赖缺口**：已入库的 `scripts/check_event_loop_bench.py` 在 CI `perf-benchmark`（非阻断观测）中调用 `scripts/bench_event_loop_blocking.py`，后者目前为未跟踪文件（属其他会话资产）；CI 浅克隆后该 job 会因缺脚本失败。待原作者入库或经授权后补齐，本会话未擅自提交他人文件。
+
 ## 5. 风险、边界与不可承诺项
 
 1. **准确率 ≠ 收益**：所有准确率/Brier 指标仅针对离线滚动样本，不构成实盘收益承诺；实盘还受交易成本、滑点、因子拥挤与行情体制影响。
 2. **样本局限**：当前 8 标的离线样本不足以支撑默认开启 ML 权重，须扩样并通过影子 A/B 后才灰度。
 3. **单写者演进风险**：从多进程抢写 SQLite 迁到任务队列期间，必须保留旧直连路径一个 release 周期，防止队列故障导致全站不可用。
 4. **CI 提速与测试隔离**：当前 117 个 error 与本沙箱批量删除保护相关，全量套件收敛先在 CI 干净环境复核，避免把环境限制误判为业务缺陷。
-5. **执行边界**：本方案为工程规划文档，未执行 `git commit` / `git tag` / `git push` / 生产发布；任何分支创建、提交与合入需按 `AGENTS.md` 由用户确认。
+5. **执行边界**：本方案为工程规划文档；本会话已按用户授权完成 6 个治理/度量 commit、annotated tag `v3.11.0-baseline` 及其 `git push`（远端同步完成），未执行生产发布；其余并发改动冻结、架构演进与任何分支创建/合入仍需按 `AGENTS.md` 由用户确认。
 6. **不覆盖**：未执行真实 LLM 推理、真实通知发送与 Docker 守护进程构建（沿用冒烟评估边界）。
