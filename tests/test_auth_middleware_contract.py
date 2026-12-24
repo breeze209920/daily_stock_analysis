@@ -90,10 +90,11 @@ def test_admin_only_valid_cookie_allowed(monkeypatch):
 
 
 def test_platform_only_anonymous_returns_platform_unauthorized(monkeypatch):
-    """仅平台身份启用时，无平台会话统一返回 platform_unauthorized（含管理员会话）。
+    """仅平台身份启用（管理员认证关闭）且平台会话缺失时返回 platform_unauthorized。
 
-    这是 P1-7 待统一的已知语义：管理员会话此时不被识别，前端须走平台登录或
-    双登录。此测试锁定当前行为，避免后续 principal 改造引入静默越权。
+    本用例 mock 了 ``_has_platform_session``，锁定中间件层在平台会话解析为 None
+    时的兜底语义：未通过本机管理员认证时不存在可桥接凭据，绝不静默放行。
+    真实链路下双开且管理员会话有效的桥接行为见 tests/test_admin_session_bridge.py。
     """
     _configure(monkeypatch, admin=False, platform=True, admin_valid=True)
     r = _client().get("/api/v1/ping", cookies={COOKIE_NAME: "good"})

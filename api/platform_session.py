@@ -106,6 +106,15 @@ def resolve_platform_user(request: Request) -> Optional[PlatformUser]:
 
     payload = verify_session_token(token or "")
     if not payload:
+        # P1-7 统一 principal：仅当无平台 cookie（token 为空）时允许管理员会话
+        # 桥接平台 admin 主体；携带平台 cookie 时绝不桥接，避免身份混淆/覆盖。
+        if not token:
+            from src.stock_platform.admin_bridge import resolve_admin_bridge_user
+
+            bridge_user = resolve_admin_bridge_user(request)
+            if bridge_user is not None:
+                _cache_resolution(request, bridge_user)
+                return bridge_user
         if cache_key:
             _SESSION_USER_CACHE.set(cache_key, _NEGATIVE)
         _cache_resolution(request, None)

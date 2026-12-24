@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] 双身份统一 principal（P1-7）：新增管理员会话到平台 admin 主体的显式安全桥接（PLATFORM_ADMIN_SESSION_BRIDGE，默认开启），无平台 cookie 且管理员会话有效时自动映射为平台 role=admin 主体，贯通 AuthMiddleware / require_platform_user / user_data_scope，消除双开下管理员访问平台接口 401；携带平台 cookie 时绝不桥接防身份混淆，设 false 可恢复严格双登录
 - [修复] **脚本直跑 sys.path 引导收敛**：修复 `scripts/test_minute_data.py` 直接运行报 `ModuleNotFoundError: No module named 'data_provider'`（补 `_ROOT` 入 `sys.path`，与 `bench_ml_prediction.py`/`eval_baseline.py` 同惯例，直跑实测取到 240 行分钟数据）；在 `tests/test_python_env_resolution.py` 增补全局静态守卫，扫描 `scripts/*.py` 顶层导入业务包须有 `sys.path` 引导，防止回潮（4 passed）。回滚方式：revert 本条。
 - [改进] **API 压测基线回归判定增强（Phase 2 P2-4 可量化容量约束）**：抽出 `scripts/benchmark_api_baseline.py::compare_baselines` 纯函数（原逻辑内嵌 `main()` 不可单测），在 p95 相对劣化（默认 1.5×，可由 `--p95-ratio` 覆盖）之外补齐「新增悬挂请求」与「新增 errors」两类回归判定，覆盖方案核心痛点尾延迟与悬挂；新增 `tests/test_benchmark_api_baseline.py` 5 例，现有 `api-baseline.json` 自比零回归。回滚方式：revert 本条并还原 `main()` 内联 compare。
 - [chore] **Phase -1 基线冻结（本会话治理资产）**：将本会话 6 轮已验证的工程化/度量资产按职责拆为 3 个自洽英文 commit（`5040ebcf` 解释器解析单一真源 / `e03605b3` 4 道治理与性能棘轮门禁 / `d5f175db` ML 准确率回归门禁与方案文档，共 22 文件），打 annotated tag `v3.11.0-baseline`；同时补齐 HEAD 中 `ci.yml` 已引用但未入库的 `scripts/check_event_loop_bench.py`。严格按精确路径暂存，未 `git add -A` 踩踏其他会话并发的 225 M 改动；未执行 `git push`。回滚方式：`git revert` 上述 3 个 commit。
