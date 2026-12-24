@@ -374,6 +374,25 @@ def evaluate_four_price_consistency(
     }
 
 
+def _ladder_num(v: Any):
+    try:
+        f = float(v)
+        return f if f == f else None  # NaN -> None
+    except (TypeError, ValueError):
+        return None
+
+
+def _ladder_seal_time(v: Any) -> str:
+    """东财首/末封板时间为 HHMMSS 整数（如 92500 表示 09:25:00）。"""
+    s = str(v or "").strip()
+    if s.endswith(".0"):
+        s = s[:-2]
+    if not s.isdigit() or len(s) > 6:
+        return s[:8]
+    s = s.zfill(6)
+    return f"{s[:2]}:{s[2:4]}:{s[4:]}"
+
+
 class ShortTermReviewService:
     """七步复盘数据服务（无状态，线程安全）。"""
 
@@ -578,23 +597,6 @@ class ShortTermReviewService:
         # 打板对象不限于「连板」：首板（连板数=1）与「炸板后回封」同样是有效标的，
         # 故此处收录全部涨停股，逐只给出可解释的次日潜力分与依据。
         # 数据源为东财涨停池，封板资金/首末封时间/炸板次数/流通市值均已就绪，无需新增取数。
-        def _num(v: Any):
-            try:
-                f = float(v)
-                return f if f == f else None  # NaN -> None
-            except (TypeError, ValueError):
-                return None
-
-        def _seal_time(v: Any) -> str:
-            """东财首/末封板时间为 HHMMSS 整数（如 92500 表示 09:25:00）。"""
-            s = str(v or "").strip()
-            if s.endswith(".0"):
-                s = s[:-2]
-            if not s.isdigit() or len(s) > 6:
-                return s[:8]
-            s = s.zfill(6)
-            return f"{s[:2]}:{s[2:4]}:{s[4:]}"
-
         # 同行业当日涨停家数（板块合力）
         industry_zt: Dict[str, int] = {}
         if "所属行业" in zt_df.columns:
@@ -611,10 +613,10 @@ class ShortTermReviewService:
               有合力 —— 同板块涨停家数越多、近期反复涨停 → 加分。
             高位连板（>=4）本身晋级难度上升，基准分下调，避免一味追高。
             """
-            board = int(_num(rec.get("连板数")) or 1)
-            broken = int(_num(rec.get("炸板次数")) or 0)
-            first_t = _seal_time(rec.get("首次封板时间"))
-            last_t = _seal_time(rec.get("最后封板时间"))
+            board = int(_ladder_num(rec.get("连板数")) or 1)
+            broken = int(_ladder_num(rec.get("炸板次数")) or 0)
+            first_t = _ladder_seal_time(rec.get("首次封板时间"))
+            last_t = _ladder_seal_time(rec.get("最后封板时间"))
             resealed = bool(broken > 0 and first_t and last_t and last_t > first_t)
 
             # 基准分：首板与 2 板持平——早盘强封 + 厚封单 + 板块合力的首板本就是最主流的
@@ -638,8 +640,8 @@ class ShortTermReviewService:
                 reasons.append(f"{first_t} 尾盘封板，封板质量偏弱")
 
             # 封单强度 = 封板资金 / 流通市值
-            seal_amt = _num(rec.get("封板资金"))
-            float_mv = _num(rec.get("流通市值"))
+            seal_amt = _ladder_num(rec.get("封板资金"))
+            float_mv = _ladder_num(rec.get("流通市值"))
             strength = (seal_amt / float_mv * 100) if (seal_amt and float_mv) else None
             if strength is not None:
                 if strength >= 5:
@@ -665,7 +667,7 @@ class ShortTermReviewService:
                 reasons.append(f"炸板 {broken} 次未回封，分歧大")
 
             # 换手（充分但不过度）
-            turnover = _num(rec.get("换手率"))
+            turnover = _ladder_num(rec.get("换手率"))
             if turnover is not None:
                 if 3 <= turnover <= 15:
                     score += 3
@@ -716,8 +718,8 @@ class ShortTermReviewService:
         board_cols = [c for c in board_cols if c in zt_df.columns]
         board_stocks: List[Dict[str, Any]] = []
         for rec in zt_df[board_cols].to_dict(orient="records"):
-            board = int(_num(rec.get("连板数")) or 1)
-            seal_amt = _num(rec.get("封板资金"))
+            board = int(_ladder_num(rec.get("连板数")) or 1)
+            seal_amt = _ladder_num(rec.get("封板资金"))
             sc = _score(rec)
             strength = sc["strength"]
             board_stocks.append({
@@ -726,17 +728,17 @@ class ShortTermReviewService:
                 "board_count": board,
                 "board_type": "首板" if board == 1 else "连板",
                 "industry": str(rec.get("所属行业") or ""),
-                "pct_chg": _num(rec.get("涨跌幅")),
-                "price": _num(rec.get("最新价")),
+                "pct_chg": _ladder_num(rec.get("涨跌幅")),
+                "price": _ladder_num(rec.get("最新价")),
                 "seal_amount": seal_amt,                                   # 元
                 "seal_amount_yi": (seal_amt / 1e8) if seal_amt else None,   # 亿元
                 "seal_strength_pct": round(strength, 2) if strength is not None else None,
-                "first_seal_time": _seal_time(rec.get("首次封板时间")),
+                "first_seal_time": _ladder_seal_time(rec.get("首次封板时间")),
                 "last_seal_time": sc["last_seal_time"],
-                "broken_count": int(_num(rec.get("炸板次数")) or 0),
+                "broken_count": int(_ladder_num(rec.get("炸板次数")) or 0),
                 "resealed": sc["resealed"],                                 # 炸板后回封
                 "limit_stat": str(rec.get("涨停统计") or ""),
-                "turnover_rate": _num(rec.get("换手率")),
+                "turnover_rate": _ladder_num(rec.get("换手率")),
                 "sector_zt_count": sc["sector_zt_count"],                   # 同板块涨停家数
                 "promote_score": round(sc["score"], 1),                     # 次日打板潜力分
                 "promote_level": sc["level"],                               # 高/中/低
