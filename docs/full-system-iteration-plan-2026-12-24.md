@@ -348,6 +348,25 @@
 
 **发现的跨会话依赖缺口**：已入库的 `scripts/check_event_loop_bench.py` 在 CI `perf-benchmark`（非阻断观测）中调用 `scripts/bench_event_loop_blocking.py`，后者目前为未跟踪文件（属其他会话资产）；CI 浅克隆后该 job 会因缺脚本失败。待原作者入库或经授权后补齐，本会话未擅自提交他人文件。
 
+### 4.8 A/B 决策、基线锚点同步与架构复核（2026-12-25）
+
+用户在「A 整批接管 226 M + push 1251aeff」与「B 等并发会话收敛后在其基础上推进 Phase 2/3」之间要求择一推进。核查发现 A 的「按现状冻结」前提不成立：
+
+- 自 `v3.11.0-baseline` 以来并发会话已连续提交 21 个 commit，40 分钟内又新增 5 个（含 `56b52b6e feat(P2-2): 跨进程单一写者锁 + API 只读预计算快照 + 独立 worker`、`a8586164`、`905839d9`），正在亲手落地方案 Phase 2 核心架构；工作区仍有 227 M + 33 ?? + 1 D 活跃改动。
+- 因此不存在稳定快照可冻结，且 `AGENTS.md` §1.2 禁止提交未经人工语义审查、未收敛的代码。
+
+**决策：选 B 的保守原则**（不 `git add -A` 接管、不踩踏并发会话的 `src/`/`api/`/`apps/` 重构）；A 中独立且已授权的动作 `git push github main`（同步 `1251aeff` 纯文档 commit）已执行，本地与 `github/main` 一致，`v3.11.0-baseline` 保持在 `0471a545`。
+
+**B 框架下的质量把关（只读复核，不改业务代码）**：
+
+| 复核项 | 结果 |
+| --- | --- |
+| 并发会话 P2-2 单写者架构 `tests/test_acceptance_single_writer.py` + `tests/test_api_security.py` | 10 passed |
+| 4 道治理门禁 + `ci_gate.sh` syntax/flake8 | 全 OK / 全 0 |
+| `evaluation-baseline` CI 门禁 | schema + 阈值自测 + committed 基线齐全；样本 0 属数据链路前置，不造数 |
+
+**仍待原作者入库／授权的零重叠缺口**：已入库的 `scripts/check_event_loop_bench.py` 在 CI `perf-benchmark`（非阻断观测）调用 `scripts/bench_event_loop_blocking.py`，后者为未跟踪文件（12-19 创建，稳定可用 35x，属其他会话资产）；CI 浅克隆后该 job 会因缺脚本失败。按 B 原则本会话未擅自提交他人文件，待原作者入库或经明确授权后补齐。
+
 ## 5. 风险、边界与不可承诺项
 
 1. **准确率 ≠ 收益**：所有准确率/Brier 指标仅针对离线滚动样本，不构成实盘收益承诺；实盘还受交易成本、滑点、因子拥挤与行情体制影响。
