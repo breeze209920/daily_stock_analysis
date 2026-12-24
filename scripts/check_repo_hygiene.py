@@ -2,12 +2,14 @@
 # -*- coding: utf-8 -*-
 """仓库卫生门禁（棘轮式，只允许收敛不允许新增违规）。
 
-检查两项：
+检查两项 + 一项只读可观测：
   1. 根目录临时 md 棘轮：AGENTS.md 规定临时报告/方案/核查报告不得新增到仓库根目录，
      应归入 docs/ 或 docs/archive/。以 `docs/architecture/root-md-baseline.json`
      为基线，禁止新增基线之外的根目录 .md 文件；存量允许逐步归档（减少不违规）。
   2. 依赖锁文件一致性：P2-1 可复现构建要求 `requirements.txt` 的顶层依赖都能在
      `requirements.lock` 中找到精确版本（== 或 @），且 VCS 依赖固定到 40 位 commit hash。
+  3. `.git` 垃圾包只读可观测（非阻断）：检测 `.git/objects/pack/tmp_pack_*` 残留；
+     有并发 git 进程时不能自动 `git gc`，仅提示运维择机清理。
 
 用法：
   python3 scripts/check_repo_hygiene.py
@@ -85,6 +87,24 @@ def check_lock_consistency() -> List[str]:
     return problems
 
 
+def check_git_garbage() -> Dict[str, object]:
+    """只读检测 .git 残留垃圾包（非阻断，P2-3 可观测化）。
+
+    不执行 git gc：并发会话运行 git 时重写 pack 有风险。仅报告残留文件，
+    由运维在确认无并发 git 进程后择机执行 `git gc --prune=now`。
+    """
+    pack_dir = ROOT / ".git" / "objects" / "pack"
+    try:
+        tmp_packs = sorted(
+            {"name": p.name, "size_bytes": p.stat().st_size}
+            for p in pack_dir.glob("tmp_pack_*")
+            if p.is_file()
+        )
+    except OSError:
+        tmp_packs = []
+    return {"tmp_pack_count": len(tmp_packs), "tmp_packs": tmp_packs}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
@@ -92,15 +112,25 @@ def main() -> int:
 
     new_root_md = check_root_md_baseline()
     lock_problems = check_lock_consistency()
+    git_garbage = check_git_garbage()
     violations = [f"根目录新增临时 md: {n}" for n in new_root_md] + lock_problems
 
     if args.json:
-        print(json.dumps({"new_root_md": new_root_md, "lock_problems": lock_problems}, ensure_ascii=False, indent=2))
-    elif violations:
+        print(json.dumps(
+            {"new_root_md": new_root_md, "lock_problems": lock_problems, "git_garbage": git_garbage},
+            ensure_ascii=False, indent=2,
+        ))
+    else:
         for v in violations:
             print(f"[repo-hygiene] {v}", file=sys.stderr)
-    else:
-        print("[repo-hygiene] OK: root md ratchet & lock consistency passed")
+        if git_garbage["tmp_pack_count"]:
+            print(
+                f"[repo-hygiene] 提示：.git/objects/pack 有 {git_garbage['tmp_pack_count']} 个 "
+                "tmp_pack 残留（非阻断），确认无并发 git 后可 git gc --prune=now",
+                file=sys.stderr,
+            )
+        if not violations:
+            print("[repo-hygiene] OK: root md ratchet & lock consistency passed")
 
     return 1 if violations else 0
 
