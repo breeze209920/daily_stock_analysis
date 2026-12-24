@@ -300,7 +300,21 @@
 | 根目录临时报告棘轮 + 锁文件一致性门禁 | 新增 `scripts/check_repo_hygiene.py` + `docs/architecture/root-md-baseline.json`（20 项基线），接入 `ci.yml` 的 `ai-governance` 阻断 job；棘轮禁止新增根目录 md（存量允许逐步归档），锁文件校验顶层依赖精确版本 + VCS commit hash 固定；新增 `tests/test_check_repo_hygiene.py` 3 例 | 当前仓库零误报；模拟新增根目录 md 验证 EXIT=1；ci.yml YAML 校验通过 | 从 ci.yml 移除 step 并删除脚本/测试/基线 |
 | 根目录 14 份存量临时报告归档（已定位，克制未动） | 均为已跟踪文件且无代码引用，符合 P2-3 归档范围；棘轮已锁死新增，存量留待统一归档 | 归入 Phase -1 基线冻结统一处理，避免路径变更干扰并发会话 | — |
 
-> 未执行 `git commit` / `git tag` / `git push`（`AGENTS.md` §1 硬规则，且 267 个已修改文件属并发会话进行中的治理，须先完成 Phase -1 基线冻结并由用户确认）。
+### 4.4 Phase -1 基线冻结执行结果（2026-12-24）
+
+用户确认推进 Phase -1 后，核查发现 HEAD 已由其他会话推进至 `eb4f6929`（已提交 5 个 P0/P1 commit），工作区剩余 229 M 中绝大多数属其他会话正在进行中的 UI/API/src 改动。按「只冻结本会话已验证资产、不 `git add -A` 踩踏并发会话」原则，将本会话 6 轮治理资产（22 文件）拆为 3 个自洽英文 commit 并提交，随后打 annotated tag `v3.11.0-baseline`：
+
+| Commit | 内容 | 文件数 |
+| --- | --- | ---: |
+| `5040ebcf` chore | 解释器解析单一真源（`_python_env.sh` + 两脚本收敛 + 守卫测试） | 4 |
+| `e03605b3` ci | 4 道治理/性能棘轮门禁 + CI 接入 + 3 基线 + 测试 | 12 |
+| `d5f175db` test | ML 准确率回归门禁 + 方案文档 + CHANGELOG | 6 |
+
+- 验证：新 HEAD 上 4 道治理门禁全 OK、`ci_gate.sh` 四阶段全 0、新增守卫 26 passed、无整文件行尾重排。
+- 未推送（未执行 `git push`）；工作区剩余 225 M + 33 ?? + 1 D 属其他会话并发改动，未误提交。
+- 回滚：`git revert` 上述 3 个 commit，或回退至 `v3.11.0-baseline^{}` 之前的 `eb4f6929`。
+
+> 本轮未执行 `git push`（远端操作需另行确认）；Phase 2/3 架构演进（单写者队列、扩样、评估基线）待其余并发改动冻结后再推进。
 
 ## 5. 风险、边界与不可承诺项
 
