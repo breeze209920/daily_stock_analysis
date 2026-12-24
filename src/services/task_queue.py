@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import os
 import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -198,6 +199,8 @@ class AnalysisTaskQueue:
         self._max_history = 100
         self._max_flow_events_per_task = 200
 
+        # 单一写者归属标识（P2-2：为 API 只读/独立 worker 边界提供写者身份）
+        self._writer_id = f"pid={os.getpid()}:{uuid.uuid4().hex[:8]}"
         self._initialized = True
         logger.info(f"[TaskQueue] 初始化完成，最大并发: {max_workers}")
 
@@ -734,6 +737,30 @@ class AnalysisTaskQueue:
             for task in self._tasks.values():
                 stats[task.status.value] = stats.get(task.status.value, 0) + 1
             return stats
+
+    @property
+    def writer_id(self) -> str:
+        """当前写者实例标识（进程 PID + 随机后缀，P2-2 单一写者边界）。"""
+        return self._writer_id
+
+    def readonly_snapshot(self) -> Dict[str, Any]:
+        """返回任务队列的只读投影（P2-2 读模型/单一写者契约）。
+
+        在 _data_lock 下深拷贝出快照，供 API / 只读消费方使用，避免外部直接
+        持有内部可变 TaskInfo / 字典；不改变任何既有读写语义。
+        """
+        with self._data_lock:
+            tasks = sorted(
+                (copy.deepcopy(t.to_dict()) for t in self._tasks.values()),
+                key=lambda d: d.get("created_at") or "",
+                reverse=True,
+            )
+            return {
+                "writer_id": self._writer_id,
+                "stats": self.get_task_stats(),
+                "analyzing_count": len(self._analyzing_stocks),
+                "tasks": tasks,
+            }
 
     def update_task_progress(
         self,
