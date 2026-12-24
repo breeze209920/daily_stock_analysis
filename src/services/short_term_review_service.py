@@ -25,7 +25,7 @@ import logging
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence
 
 import pandas as pd
 
@@ -523,6 +523,138 @@ def _ladder_factor_multiplier(name: str, stock: Dict[str, Any], heuristic: float
     return float(heuristic), "heuristic"
 
 
+class _LadderProbContext(NamedTuple):
+    """_ladder_limit_up_prob 所需的计算上下文（原嵌套闭包变量显式化）。"""
+    base_rate: Dict[int, Any]
+    calib: Dict[str, Any]
+    calib_min_samples: int
+    pool_total: int
+    pool_frac: float
+    factor_fit: Dict[str, Any]
+
+
+def _ladder_limit_up_prob(stock: Dict[str, Any], ctx: _LadderProbContext) -> Dict[str, Any]:
+    _base_rate = ctx.base_rate
+    _calib = ctx.calib
+    _calib_min_samples = ctx.calib_min_samples
+    _pool_total = ctx.pool_total
+    _pool_frac = ctx.pool_frac
+    _factor_fit = ctx.factor_fit
+    n = int(stock.get("board_count") or 1)
+    stat = _base_rate.get(n)
+    borrowed = False
+    if not (stat and stat.get("total")):
+        # 仅用于 reasons 展示：该高度当日无样本时借低一档
+        stat = _base_rate.get(max(1, n - 1))
+        borrowed = True
+    prior = _ladder_hist_prior(n, stock.get("turnover_rate"), _calib, _calib_min_samples)
+    if prior is None:
+        # 标定表缺失时的降级口径：当日**全池**晋级率（跨高度，样本比单高度大一个量级）。
+        if not _pool_total:
+            return {
+                "prob": None, "factors": [], "base_prob": None, "prior": None,
+                "reasons": [
+                    "历史晋级率标定表缺失（scripts/calibrate_limit_up_promotion.py 未生成），"
+                    "且当日无晋级率样本，无法给出基准概率"
+                ],
+            }
+        prior = {
+            "frac": _pool_frac,
+            "rate_pct": round(_pool_frac * 100.0, 1),
+            "n": _pool_total,
+            "tier": "pool_fallback",
+            "label": f"当日全池晋级率 {_pool_frac * 100:.1f}%（{_pool_total} 样本，标定表缺失的降级口径）",
+        }
+    base = prior["frac"] * 100.0
+    observed_text = ""
+    if isinstance(stat, dict) and stat.get("total"):
+        observed_text = (
+            f"；当日观测：昨日 {stat['from_board']} 板→今日 {stat['rate_pct']}%"
+            f"（{int(stat['promoted'])}/{int(stat['total'])}）"
+            + ("，借自低一档" if borrowed else "")
+            + "，样本过小仅作参照、不参与基准"
+        )
+    head = (
+        f"基准：{prior['label']}"
+        f"；各因子按似然比在几率尺度相乘（不封顶）{observed_text}"
+    )
+
+    mults: List[float] = []
+    factors: List[Dict[str, Any]] = []
+    reasons: List[str] = [head]
+
+    # 封单强度 = 封板资金 / 流通市值
+    s = stock.get("seal_strength_pct")
+    if isinstance(s, (int, float)):
+        if s >= 20:
+            mul = 1.6
+        elif s >= 10:
+            mul = 1.35
+        elif s >= 5:
+            mul = 1.15
+        elif s >= 2:
+            mul = 1.0
+        else:
+            mul = 0.8
+        mul, mul_src = _ladder_factor_multiplier("封单强度", stock, mul, _factor_fit)
+        mults.append(mul)
+        factors.append({"name": "封单强度", "value": f"{s:.2f}%", "multiplier": mul, "source": mul_src})
+        reasons.append(f"封单强度 {s:.2f}% ×{mul}")
+
+    # 首封时间：09:25 集合竞价秒板最强，尾盘封板最弱
+    t = str(stock.get("first_seal_time") or "")
+    if len(t) >= 5:
+        hhmm = t[:5].replace(":", "")
+        if hhmm <= "0925":
+            mul = 1.35
+        elif hhmm <= "1000":
+            mul = 1.15
+        elif hhmm <= "1130":
+            mul = 1.0
+        elif hhmm <= "1400":
+            mul = 0.9
+        else:
+            mul = 0.75
+        mul, mul_src = _ladder_factor_multiplier("首封时间", stock, mul, _factor_fit)
+        mults.append(mul)
+        factors.append({"name": "首封时间", "value": t, "multiplier": mul, "source": mul_src})
+        reasons.append(f"首封 {t} ×{mul}")
+
+    # 炸板次数（分歧度）
+    b = int(stock.get("broken_count") or 0)
+    if b > 0:
+        mul = 0.75 if b == 1 else 0.55
+        mul, mul_src = _ladder_factor_multiplier("炸板", stock, mul, _factor_fit)
+        mults.append(mul)
+        factors.append({"name": "炸板", "value": f"{b} 次", "multiplier": mul, "source": mul_src})
+        reasons.append(f"炸板 {b} 次 ×{mul}")
+
+    # 板块合力
+    sn = int(stock.get("sector_zt_count") or 0)
+    mul = 1.25 if sn >= 5 else (1.1 if sn >= 3 else (0.9 if sn <= 1 else 1.0))
+    if mul != 1.0:
+        mul, mul_src = _ladder_factor_multiplier("板块合力", stock, mul, _factor_fit)
+        mults.append(mul)
+        factors.append({"name": "板块合力", "value": f"同板块 {sn} 只", "multiplier": mul, "source": mul_src})
+        reasons.append(f"同板块 {sn} 只涨停 ×{mul}")
+
+    # 换手过热（分歧加剧）
+    tr = stock.get("turnover_rate")
+    if isinstance(tr, (int, float)) and tr > 30:
+        mults.append(0.85)
+        factors.append({"name": "换手过热", "value": f"{tr:.0f}%", "multiplier": 0.85})
+        reasons.append(f"换手 {tr:.0f}% 过热 ×0.85")
+
+    prob = compose_limit_up_prob(prior["frac"], mults)
+    return {
+        "prob": round(prob, 1),
+        "factors": factors,
+        "reasons": reasons,
+        "base_prob": round(base, 1),
+        "prior": prior.get("tier"),
+    }
+
+
 class ShortTermReviewService:
     """七步复盘数据服务（无状态，线程安全）。"""
 
@@ -826,123 +958,17 @@ class ShortTermReviewService:
         # 否则回退经验值。这样「证据够了才自动接管」，且每行都能追溯到用了哪一套。
         _factor_fit = load_factor_fit()
 
-        def _limit_up_prob(stock: Dict[str, Any]) -> Dict[str, Any]:
-            n = int(stock.get("board_count") or 1)
-            stat = _base_rate.get(n)
-            borrowed = False
-            if not (stat and stat.get("total")):
-                # 仅用于 reasons 展示：该高度当日无样本时借低一档
-                stat = _base_rate.get(max(1, n - 1))
-                borrowed = True
-            prior = _ladder_hist_prior(n, stock.get("turnover_rate"), _calib, _calib_min_samples)
-            if prior is None:
-                # 标定表缺失时的降级口径：当日**全池**晋级率（跨高度，样本比单高度大一个量级）。
-                if not _pool_total:
-                    return {
-                        "prob": None, "factors": [], "base_prob": None, "prior": None,
-                        "reasons": [
-                            "历史晋级率标定表缺失（scripts/calibrate_limit_up_promotion.py 未生成），"
-                            "且当日无晋级率样本，无法给出基准概率"
-                        ],
-                    }
-                prior = {
-                    "frac": _pool_frac,
-                    "rate_pct": round(_pool_frac * 100.0, 1),
-                    "n": _pool_total,
-                    "tier": "pool_fallback",
-                    "label": f"当日全池晋级率 {_pool_frac * 100:.1f}%（{_pool_total} 样本，标定表缺失的降级口径）",
-                }
-            base = prior["frac"] * 100.0
-            observed_text = ""
-            if isinstance(stat, dict) and stat.get("total"):
-                observed_text = (
-                    f"；当日观测：昨日 {stat['from_board']} 板→今日 {stat['rate_pct']}%"
-                    f"（{int(stat['promoted'])}/{int(stat['total'])}）"
-                    + ("，借自低一档" if borrowed else "")
-                    + "，样本过小仅作参照、不参与基准"
-                )
-            head = (
-                f"基准：{prior['label']}"
-                f"；各因子按似然比在几率尺度相乘（不封顶）{observed_text}"
-            )
 
-            mults: List[float] = []
-            factors: List[Dict[str, Any]] = []
-            reasons: List[str] = [head]
-
-            # 封单强度 = 封板资金 / 流通市值
-            s = stock.get("seal_strength_pct")
-            if isinstance(s, (int, float)):
-                if s >= 20:
-                    mul = 1.6
-                elif s >= 10:
-                    mul = 1.35
-                elif s >= 5:
-                    mul = 1.15
-                elif s >= 2:
-                    mul = 1.0
-                else:
-                    mul = 0.8
-                mul, mul_src = _ladder_factor_multiplier("封单强度", stock, mul, _factor_fit)
-                mults.append(mul)
-                factors.append({"name": "封单强度", "value": f"{s:.2f}%", "multiplier": mul, "source": mul_src})
-                reasons.append(f"封单强度 {s:.2f}% ×{mul}")
-
-            # 首封时间：09:25 集合竞价秒板最强，尾盘封板最弱
-            t = str(stock.get("first_seal_time") or "")
-            if len(t) >= 5:
-                hhmm = t[:5].replace(":", "")
-                if hhmm <= "0925":
-                    mul = 1.35
-                elif hhmm <= "1000":
-                    mul = 1.15
-                elif hhmm <= "1130":
-                    mul = 1.0
-                elif hhmm <= "1400":
-                    mul = 0.9
-                else:
-                    mul = 0.75
-                mul, mul_src = _ladder_factor_multiplier("首封时间", stock, mul, _factor_fit)
-                mults.append(mul)
-                factors.append({"name": "首封时间", "value": t, "multiplier": mul, "source": mul_src})
-                reasons.append(f"首封 {t} ×{mul}")
-
-            # 炸板次数（分歧度）
-            b = int(stock.get("broken_count") or 0)
-            if b > 0:
-                mul = 0.75 if b == 1 else 0.55
-                mul, mul_src = _ladder_factor_multiplier("炸板", stock, mul, _factor_fit)
-                mults.append(mul)
-                factors.append({"name": "炸板", "value": f"{b} 次", "multiplier": mul, "source": mul_src})
-                reasons.append(f"炸板 {b} 次 ×{mul}")
-
-            # 板块合力
-            sn = int(stock.get("sector_zt_count") or 0)
-            mul = 1.25 if sn >= 5 else (1.1 if sn >= 3 else (0.9 if sn <= 1 else 1.0))
-            if mul != 1.0:
-                mul, mul_src = _ladder_factor_multiplier("板块合力", stock, mul, _factor_fit)
-                mults.append(mul)
-                factors.append({"name": "板块合力", "value": f"同板块 {sn} 只", "multiplier": mul, "source": mul_src})
-                reasons.append(f"同板块 {sn} 只涨停 ×{mul}")
-
-            # 换手过热（分歧加剧）
-            tr = stock.get("turnover_rate")
-            if isinstance(tr, (int, float)) and tr > 30:
-                mults.append(0.85)
-                factors.append({"name": "换手过热", "value": f"{tr:.0f}%", "multiplier": 0.85})
-                reasons.append(f"换手 {tr:.0f}% 过热 ×0.85")
-
-            prob = compose_limit_up_prob(prior["frac"], mults)
-            return {
-                "prob": round(prob, 1),
-                "factors": factors,
-                "reasons": reasons,
-                "base_prob": round(base, 1),
-                "prior": prior.get("tier"),
-            }
-
+        _prob_ctx = _LadderProbContext(
+            base_rate=_base_rate,
+            calib=_calib,
+            calib_min_samples=_calib_min_samples,
+            pool_total=_pool_total,
+            pool_frac=_pool_frac,
+            factor_fit=_factor_fit,
+        )
         for stock in board_stocks:
-            pr = _limit_up_prob(stock)
+            pr = _ladder_limit_up_prob(stock, _prob_ctx)
             stock["limit_up_prob"] = pr["prob"]
             stock["limit_up_prob_factors"] = pr["factors"]
             stock["limit_up_prob_reasons"] = pr["reasons"]
