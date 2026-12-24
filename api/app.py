@@ -277,6 +277,16 @@ def _missing_asset_media_type(asset_path: str) -> str:
     return "text/plain"
 
 
+def _api_docs_enabled() -> bool:
+    """Whether FastAPI's /docs, /redoc and /openapi.json are exposed.
+
+    默认开启，但开启管理员鉴权后这三个路径会被鉴权中间件保护（需登录会话）；
+    生产环境如需彻底关闭文档，设置 ``API_DOCS_ENABLED=false``。
+    """
+    raw = (os.getenv("API_DOCS_ENABLED", "true") or "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
 def _warn_if_open_cors_without_auth() -> None:
     if is_auth_enabled():
         return
@@ -286,10 +296,23 @@ def _warn_if_open_cors_without_auth() -> None:
         "on trusted local networks or enable admin authentication."
     )
 
+
+def _assert_cors_production_lockdown() -> None:
+    """生产锁定：显式开启时禁止以 CORS_ALLOW_ALL=true 启动，强制走白名单。"""
+    lockdown = os.getenv("CORS_PRODUCTION_LOCKDOWN", "").strip().lower()
+    if lockdown not in {"1", "true", "yes", "on"}:
+        return
+    if os.getenv("CORS_ALLOW_ALL", "").strip().lower() == "true":
+        raise RuntimeError(
+            "CORS_PRODUCTION_LOCKDOWN=true forbids CORS_ALLOW_ALL=true; "
+            "set CORS_ALLOW_ALL=false and list trusted origins in CORS_ORIGINS"
+        )
+
 from api.middlewares.auth import add_auth_middleware
 from api.middlewares.error_handler import add_error_handlers
 from api.middlewares.request_context import add_request_context_middleware
 from api.middlewares.response_envelope import add_response_envelope_middleware
+from api.middlewares.security_headers import add_security_headers_middleware
 from api.middlewares.user_data_scope import add_platform_user_data_scope_middleware
 from api.v1 import api_v1_router
 from api.v1.schemas.common import HealthResponse
@@ -1198,6 +1221,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         static_dir = Path(__file__).parent.parent / "static"
 
     # 创建 FastAPI 实例
+    docs_enabled = _api_docs_enabled()
     app = FastAPI(
         title="Daily Stock Analysis API",
         description=(
@@ -1207,11 +1231,14 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             "- 历史记录：查询历史分析报告\n"
             "- 股票数据：获取行情数据\n\n"
             "## 认证方式\n"
-            "支持可选管理员认证：ADMIN_AUTH_ENABLED=true 时，除登录、状态、健康检查和 "
-            "OpenAPI 文档外，/api/v1/* 需要有效管理员会话 Cookie；关闭时不强制认证。"
+            "支持可选管理员认证：ADMIN_AUTH_ENABLED=true 时，除登录、状态、健康检查外，"
+            "/api/v1/*、/docs、/openapi.json 需要有效管理员会话 Cookie；关闭时不强制认证。"
         ),
         version="1.0.0",
         lifespan=app_lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
     )
 
     # ============================================================
@@ -1232,6 +1259,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         allowed_origins.extend([o.strip() for o in extra_origins.split(",") if o.strip()])
 
     # 允许所有来源（开发/演示用）
+    _assert_cors_production_lockdown()
     allow_all_origins = os.environ.get("CORS_ALLOW_ALL", "").lower() == "true"
     allow_credentials = not allow_all_origins
     if allow_all_origins:
@@ -1284,6 +1312,8 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     # 请求上下文中间件最后注册 => 位于调用栈最外层，
     # 保证鉴权 401 / CORS 预检等响应同样带上 X-Request-ID。
     add_request_context_middleware(app)
+    # 安全响应头注册在最外层，确保 401 / 404 / 静态资源等响应也带 nosniff 等头。
+    add_security_headers_middleware(app)
 
     # 注册路由
     # ============================================================

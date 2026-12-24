@@ -158,11 +158,17 @@ class GenerationBackendStatusResponse(BaseModel):
 
 
 class ExportSystemConfigResponse(BaseModel):
-    """Export payload for raw `.env` backups."""
+    """Export payload for `.env` backups.
+
+    ``masked`` 表示内容是否已脱敏（API 默认脱敏）；``masked_keys`` 列出被替换为
+    ``******`` 的敏感键名，便于调用方确认哪些值需要另行保存。
+    """
 
     content: str
     config_version: str
     updated_at: Optional[str] = None
+    masked: bool = False
+    masked_keys: List[str] = Field(default_factory=list)
 
 
 class SystemConfigUpdateItem(BaseModel):

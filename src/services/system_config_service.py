@@ -671,17 +671,96 @@ class SystemConfigService:
 
 
 
-    def export_env(self) -> Dict[str, Any]:
-        """Return the raw active `.env` content for backup."""
+    _ENV_SECRET_NAME_TOKENS: Set[str] = {
+        "KEY",
+        "KEYS",
+        "SECRET",
+        "SECRETS",
+        "TOKEN",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "CREDENTIALS",
+        "WEBHOOK",
+        "PRIVATE",
+    }
+
+    @classmethod
+    def _is_sensitive_env_key(cls, key: str) -> bool:
+        """判断 .env 键是否属于敏感字段（导出脱敏与导入保护共用）。"""
+        normalized = str(key or "").strip().upper()
+        if not normalized:
+            return False
+        try:
+            if bool(get_field_definition(normalized, "").get("is_sensitive", False)):
+                return True
+        except Exception:  # noqa: BLE001 - schema 不可用时退回命名启发
+            pass
+        if normalized in cls._SERVER_MASKED_CONFIG_KEYS:
+            return True
+        tokens = [part for part in normalized.replace("-", "_").split("_") if part]
+        return any(token in cls._ENV_SECRET_NAME_TOKENS for token in tokens)
+
+    @classmethod
+    def _mask_env_content(
+        cls, content: str, *, mask_token: str = "******"
+    ) -> Tuple[str, List[str]]:
+        """把 .env 文本中敏感字段的值替换为掩码，保留注释、空行与其余配置。"""
+        masked_keys: List[str] = []
+        out_lines: List[str] = []
+        for raw_line in content.splitlines(keepends=True):
+            line = raw_line.rstrip("\r\n")
+            newline = raw_line[len(line):]
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in line:
+                out_lines.append(raw_line)
+                continue
+            prefix = ""
+            body = line
+            if body.lstrip().startswith("export "):
+                indent_len = len(body) - len(body.lstrip())
+                prefix = body[:indent_len] + "export "
+                body = body[indent_len + len("export "):]
+            key_part, value_part = body.split("=", 1)
+            key = key_part.strip()
+            if not key or not cls._is_sensitive_env_key(key):
+                out_lines.append(raw_line)
+                continue
+            if not value_part.strip() or value_part.strip().strip("\"'") == mask_token:
+                out_lines.append(raw_line)
+                continue
+            if key not in masked_keys:
+                masked_keys.append(key)
+            out_lines.append(f"{prefix}{key_part}={mask_token}{newline}")
+        return "".join(out_lines), masked_keys
+
+    def export_env(
+        self,
+        *,
+        mask_secrets: bool = False,
+        mask_token: str = "******",
+    ) -> Dict[str, Any]:
+        """Return the active `.env` content.
+
+        ``mask_secrets=True``（API 导出默认）会把 API Key / Token / Secret 等敏感
+        字段的值替换为 ``mask_token``，避免备份接口直接把明文密钥交给调用方；
+        服务内部做备份-恢复往返时保持默认 ``False``（原始内容）。
+        """
         if self._manager.env_path.exists():
             content = self._manager.env_path.read_text(encoding="utf-8")
         else:
             content = ""
 
+        masked_keys: List[str] = []
+        if mask_secrets and content:
+            content, masked_keys = self._mask_env_content(content, mask_token=mask_token)
+
         return {
             "content": content,
             "config_version": self._manager.get_config_version(),
             "updated_at": self._manager.get_updated_at(),
+            "masked": bool(mask_secrets),
+            "masked_keys": masked_keys,
         }
 
     def import_env(
@@ -690,13 +769,21 @@ class SystemConfigService:
         config_version: str,
         content: str,
         reload_now: bool = True,
+        skip_masked_secrets: bool = False,
     ) -> Dict[str, Any]:
-        """Merge imported `.env` assignments into the active config."""
+        """Merge imported `.env` assignments into the active config.
+
+        ``skip_masked_secrets=True`` 用于 Web 端导入脱敏备份：敏感字段的
+        ``******`` 掩码保留现有值，避免用掩码覆盖真实密钥。桌面端直调默认
+        ``False``，保留把 ``******`` 作为字面值写入的既有语义。
+        """
         current_version = self._manager.get_config_version()
         if current_version != config_version:
             raise ConfigConflictError(current_version=current_version)
 
-        updates = self._parse_imported_env_content(content)
+        updates = self._parse_imported_env_content(
+            content, skip_masked_secrets=skip_masked_secrets
+        )
         return self.update(
             config_version=config_version,
             items=updates,
@@ -2295,7 +2382,9 @@ class SystemConfigService:
         )
 
     @staticmethod
-    def _parse_imported_env_content(content: str) -> List[Dict[str, str]]:
+    def _parse_imported_env_content(
+        content: str, *, skip_masked_secrets: bool = False
+    ) -> List[Dict[str, str]]:
         """Parse raw `.env` text into update items without expanding app templates."""
         normalized_content = content.replace("\ufeff", "")
         if not normalized_content.strip():
@@ -2305,17 +2394,26 @@ class SystemConfigService:
 
         parsed = dotenv_values(stream=io.StringIO(normalized_content), interpolate=False)
         updates: List[Dict[str, str]] = []
+        skipped_masked = 0
         for key, value in parsed.items():
             if key is None:
                 continue
-            updates.append(
-                {
-                    "key": str(key).upper(),
-                    "value": "" if value is None else str(value),
-                }
-            )
+            normalized_key = str(key).upper()
+            text = "" if value is None else str(value)
+            # 脱敏导出回灌保护（仅 Web 导入端点启用）：敏感字段值为掩码时保留现有配置，
+            # 绝不把 ****** 写成真实密钥；桌面端直调保留字面值语义。
+            if (
+                skip_masked_secrets
+                and text.strip() == "******"
+                and SystemConfigService._is_sensitive_env_key(normalized_key)
+            ):
+                skipped_masked += 1
+                continue
+            updates.append({"key": normalized_key, "value": text})
 
         if not updates:
+            if skipped_masked:
+                raise ConfigImportError("导入内容中的敏感字段均为脱敏掩码（******），没有可导入的有效配置")
             raise ConfigImportError("未识别到有效 .env 配置")
 
         return updates

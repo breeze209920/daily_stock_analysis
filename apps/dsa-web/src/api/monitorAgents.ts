@@ -4,8 +4,8 @@
  * 对应后端（`api/v1/endpoints/monitor_agents.py`）：
  * - GET  /api/v1/monitor-agents/agents
  * - POST /api/v1/monitor-agents/agents/{key}/toggle
- * - GET  /api/v1/monitor-agents/run/{code}
- * - GET  /api/v1/monitor-agents/agents/{key}/run/{code}
+ * - POST /api/v1/monitor-agents/run/{code}
+ * - POST /api/v1/monitor-agents/agents/{key}/run/{code}
  *
  * 约定：10 个单元的输出统一为 `MonitorAgentOutput`，前端只消费该契约；
  * 四价结果复用 `types/ohlc.ts` 的标准字段，不新增一套价格口径。
@@ -147,16 +147,18 @@ export const monitorAgentsApi = {
   },
 
   async run(code: string, refresh = false): Promise<MonitorAgentRun> {
-    const response = await apiClient.get<Record<string, unknown>>(
+    const response = await apiClient.post<Record<string, unknown>>(
       `/api/v1/monitor-agents/run/${encodeURIComponent(code)}`,
+      undefined,
       { params: refresh ? { refresh: true } : undefined, silent: true },
     );
     return unwrapEnvelope<MonitorAgentRun>(response.data);
   },
 
   async runSingle(key: string, code: string, refresh = false): Promise<MonitorAgentDebug> {
-    const response = await apiClient.get<Record<string, unknown>>(
+    const response = await apiClient.post<Record<string, unknown>>(
       `/api/v1/monitor-agents/agents/${encodeURIComponent(key)}/run/${encodeURIComponent(code)}`,
+      undefined,
       { params: refresh ? { refresh: true } : undefined, silent: true },
     );
     return unwrapEnvelope<MonitorAgentDebug>(response.data);

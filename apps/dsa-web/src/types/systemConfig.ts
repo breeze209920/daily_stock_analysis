@@ -135,6 +135,9 @@ export interface ExportSystemConfigResponse {
   content: string;
   configVersion: string;
   updatedAt?: string;
+  /** 内容是否已脱敏（后端默认脱敏敏感字段为 ******）。 */
+  masked?: boolean;
+  maskedKeys?: string[];
 }
 
 export interface SystemConfigUpdateItem {

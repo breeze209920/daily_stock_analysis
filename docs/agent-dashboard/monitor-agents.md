@@ -102,11 +102,12 @@ layer 3                          validator
 | --- | --- | --- |
 | GET | `/agents` | 10 个单元清单、权重、执行顺序、启停状态 |
 | POST | `/agents/{key}/toggle` | 独立启停（Body `{"enabled": true/false}`），内存态 |
-| GET | `/run/{code}?refresh=` | 执行完整链路 |
-| GET | `/agents/{key}/run/{code}?refresh=` | 只跑目标单元及其上游，返回执行轨迹 |
+| POST | `/run/{code}?refresh=` | 执行完整链路 |
+| POST | `/agents/{key}/run/{code}?refresh=` | 只跑目标单元及其上游，返回执行轨迹 |
 | GET | `/metrics` | 单元耗时 P50/P95、成功率、排队、阶段耗时、熔断状态与告警 |
 
 所有响应沿用 `{"success": true, "data": ...}` 包装。服务层对同一标的 45s 缓存；启停变化或 `refresh=true` 立即失效。
+运行类端点（`/run/*`）会触发真实计算并写缓存，使用 POST 以避免被预取、爬虫或跨站 GET 误触发。
 
 ### 环境变量
 

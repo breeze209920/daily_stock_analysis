@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
@@ -377,31 +378,87 @@ def update_system_config(
         )
 
 
+_RAW_EXPORT_CONFIRM_TOKEN = "EXPORT_RAW_SECRETS"
+
+
+def _request_audit_fields(request: Request) -> dict:
+    state = getattr(request, "state", None)
+    client = getattr(request, "client", None)
+    url = getattr(request, "url", None)
+    return {
+        "request_id": getattr(state, "request_id", "-") or "-",
+        "client": getattr(client, "host", "-") or "-",
+        "path": getattr(url, "path", "/api/v1/system/config/export") or "/api/v1/system/config/export",
+    }
+
+
 @router.get(
     "/config/export",
     response_model=ExportSystemConfigResponse,
     responses={
         200: {"description": "Env exported"},
+        400: {"description": "Raw export confirmation required", "model": ErrorResponse},
         401: {"description": "Unauthorized", "model": ErrorResponse},
         403: {"description": "Env backup disabled", "model": ErrorResponse},
         500: {"description": "Internal server error", "model": ErrorResponse},
     },
     summary="Export env backup",
-    description="Return the raw saved .env content for configuration backup.",
+    description=(
+        "Return the saved .env content for configuration backup. Sensitive values "
+        "(API keys, tokens, secrets, webhooks) are masked as ****** by default; "
+        "raw export requires raw=true together with confirm=EXPORT_RAW_SECRETS and "
+        "a valid admin session, and is audit-logged."
+    ),
 )
 def export_system_config(
     request: Request,
+    raw: Annotated[bool, Query(description="是否返回未脱敏的原始 .env（需同时传 confirm=EXPORT_RAW_SECRETS）")] = False,
+    confirm: Annotated[str, Query(description="二次确认口令；raw=true 时必须为 EXPORT_RAW_SECRETS")] = "",
     service: SystemConfigService = Depends(get_system_config_service),
 ) -> ExportSystemConfigResponse:
-    """Export the active `.env` file for config backup."""
+    """Export the active `.env` file for config backup (masked by default)."""
     try:
         _allow_env_backup_access(request)
     except EnvBackupAccessDenied as exc:
         logger.warning("System config export blocked: %s", exc)
         _raise_env_backup_access_error(exc)
 
+    audit = _request_audit_fields(request)
+    if raw:
+        if confirm.strip() != _RAW_EXPORT_CONFIRM_TOKEN:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "raw_export_confirmation_required",
+                    "message": (
+                        "导出明文 .env 需要二次确认：请同时提供 "
+                        f"confirm={_RAW_EXPORT_CONFIRM_TOKEN}"
+                    ),
+                },
+            )
+        # 明文导出必须持有已启用的管理员会话（平台普通用户会话不足以导出全部密钥）
+        refresh_auth_state()
+        cookie_val = request.cookies.get(COOKIE_NAME)
+        if not is_auth_enabled() or not (cookie_val and verify_session(cookie_val)):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "raw_export_admin_session_required",
+                    "message": "导出明文 .env 需要已启用的管理员会话",
+                },
+            )
+        logger.warning(
+            "[audit] system_config_export mode=raw request_id=%s client=%s path=%s",
+            audit["request_id"], audit["client"], audit["path"],
+        )
+
     try:
-        payload = service.export_env()
+        payload = service.export_env(mask_secrets=not raw)
+        if not raw:
+            logger.info(
+                "[audit] system_config_export mode=masked request_id=%s client=%s masked_keys=%d",
+                audit["request_id"], audit["client"], len(payload.get("masked_keys") or []),
+            )
         return ExportSystemConfigResponse.model_validate(payload)
     except Exception as exc:
         logger.error("Failed to export system configuration: %s", exc, exc_info=True)
@@ -457,6 +514,7 @@ def import_system_config(
             config_version=request.config_version,
             content=request.content,
             reload_now=request.reload_now,
+            skip_masked_secrets=True,
         )
         return UpdateSystemConfigResponse.model_validate(payload)
     except ConfigImportError as exc:

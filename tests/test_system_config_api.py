@@ -450,16 +450,30 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.service = SystemConfigService(manager=self.manager)
         Config.reset_instance()
 
-        payload = system_config.export_system_config(
+        # 默认导出脱敏内容
+        masked_payload = system_config.export_system_config(
             request=self._build_request(),
             service=self.service,
         ).model_dump()
-
+        self.assertTrue(masked_payload["masked"])
         self.assertEqual(
-            payload["content"],
+            masked_payload["content"],
+            "# Web config\nSTOCK_LIST=600519,000001\nGEMINI_API_KEY=******\nADMIN_AUTH_ENABLED=true\n",
+        )
+        self.assertEqual(masked_payload["config_version"], self.manager.get_config_version())
+
+        # 明文导出需二次确认口令 + 管理员会话
+        raw_payload = system_config.export_system_config(
+            request=self._build_request(),
+            raw=True,
+            confirm=system_config._RAW_EXPORT_CONFIRM_TOKEN,
+            service=self.service,
+        ).model_dump()
+        self.assertFalse(raw_payload["masked"])
+        self.assertEqual(
+            raw_payload["content"],
             "# Web config\nSTOCK_LIST=600519,000001\nGEMINI_API_KEY=secret-key-value\nADMIN_AUTH_ENABLED=true\n",
         )
-        self.assertEqual(payload["config_version"], self.manager.get_config_version())
 
     def test_import_system_config_merges_updates(self) -> None:
         current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
@@ -577,6 +591,104 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.assertIn("STOCK_LIST=600519,000001", export_payload["content"])
         self.assertTrue(import_payload["success"])
         self.assertEqual(self.manager.read_config_map()["STOCK_LIST"], "300750")
+
+    def test_config_export_masks_secrets_by_default(self) -> None:
+        payload = system_config.export_system_config(
+            request=self._build_request(),
+            service=self.service,
+        ).model_dump()
+
+        self.assertTrue(payload["masked"])
+        self.assertIn("GEMINI_API_KEY=******", payload["content"])
+        self.assertNotIn("secret-key-value", payload["content"])
+        self.assertIn("STOCK_LIST=600519,000001", payload["content"])
+        self.assertIn("GEMINI_API_KEY", payload["masked_keys"])
+
+    def test_config_export_raw_requires_confirmation_and_admin_session(self) -> None:
+        with self.assertRaises(HTTPException) as ctx:
+            system_config.export_system_config(
+                request=self._build_request(),
+                raw=True,
+                confirm="",
+                service=self.service,
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.detail["error"], "raw_export_confirmation_required")
+
+        with patch.object(system_config, "verify_session", return_value=False):
+            with self.assertRaises(HTTPException) as denied_ctx:
+                system_config.export_system_config(
+                    request=self._build_request(),
+                    raw=True,
+                    confirm=system_config._RAW_EXPORT_CONFIRM_TOKEN,
+                    service=self.service,
+                )
+        # 原有备份门禁先拦截：无效管理员会话直接 401
+        self.assertEqual(denied_ctx.exception.status_code, 401)
+
+        # 即使过了备份门禁（例如平台普通用户会话），明文导出仍要求管理员会话
+        with patch.object(system_config, "_allow_env_backup_access", return_value=None), patch.object(
+            system_config, "verify_session", return_value=False
+        ):
+            with self.assertRaises(HTTPException) as raw_denied_ctx:
+                system_config.export_system_config(
+                    request=self._build_request(),
+                    raw=True,
+                    confirm=system_config._RAW_EXPORT_CONFIRM_TOKEN,
+                    service=self.service,
+                )
+        self.assertEqual(raw_denied_ctx.exception.status_code, 403)
+        self.assertEqual(raw_denied_ctx.exception.detail["error"], "raw_export_admin_session_required")
+
+        raw_payload = system_config.export_system_config(
+            request=self._build_request(),
+            raw=True,
+            confirm=system_config._RAW_EXPORT_CONFIRM_TOKEN,
+            service=self.service,
+        ).model_dump()
+        self.assertFalse(raw_payload["masked"])
+        self.assertIn("GEMINI_API_KEY=secret-key-value", raw_payload["content"])
+        self.assertEqual(raw_payload["masked_keys"], [])
+
+    def test_config_import_skips_masked_secret_values(self) -> None:
+        masked_content = system_config.export_system_config(
+            request=self._build_request(),
+            service=self.service,
+        ).content
+        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+
+        payload = system_config.import_system_config(
+            request_obj=self._build_request(),
+            request=ImportSystemConfigRequest(
+                config_version=current["config_version"],
+                content=masked_content.replace("STOCK_LIST=600519,000001", "STOCK_LIST=300750"),
+                reload_now=False,
+            ),
+            service=self.service,
+        ).model_dump()
+
+        self.assertTrue(payload["success"])
+        saved = self.manager.read_config_map()
+        self.assertEqual(saved["STOCK_LIST"], "300750")
+        # 脱敏掩码不得覆盖真实密钥
+        self.assertEqual(saved["GEMINI_API_KEY"], "secret-key-value")
+
+    def test_config_import_rejects_masked_only_content(self) -> None:
+        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+
+        with self.assertRaises(HTTPException) as ctx:
+            system_config.import_system_config(
+                request_obj=self._build_request(),
+                request=ImportSystemConfigRequest(
+                    config_version=current["config_version"],
+                    content="GEMINI_API_KEY=******\n",
+                    reload_now=False,
+                ),
+                service=self.service,
+            )
+
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.detail["error"], "invalid_import_file")
 
     def test_config_env_endpoints_reject_without_backup_access(self) -> None:
         self.env_path.write_text(

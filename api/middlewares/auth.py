@@ -39,10 +39,11 @@ EXEMPT_PATHS = frozenset({
     "/api/v1/health",
     "/api/v1/system/version",
     "/health",
-    "/docs",
-    "/redoc",
-    "/openapi.json",
 })
+
+# 文档路径：开启鉴权时同样要求登录会话（此前完全公开，未认证即可拿到完整 API 面）；
+# 生产可再用 API_DOCS_ENABLED=false 彻底关闭。
+_DOCS_PATHS = frozenset({"/docs", "/redoc", "/openapi.json"})
 
 # 这些路径由路由层自行校验专用凭据（Admin session 或服务端桥接令牌），
 # 避免与全局中间件的错误体不一致。
@@ -58,6 +59,11 @@ def _path_exempt(path: str) -> bool:
     if normalized in EXEMPT_PATHS:
         return True
     return normalized.startswith(EXEMPT_PATH_PREFIXES)
+
+
+def _is_docs_path(path: str) -> bool:
+    normalized = path.rstrip("/") or "/"
+    return normalized in _DOCS_PATHS or normalized.startswith("/docs/")
 
 
 async def _has_platform_session(request: Request) -> bool:
@@ -130,7 +136,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if _path_exempt(path):
             return await call_next(request)
 
-        if not path.startswith("/api/v1/"):
+        if not path.startswith("/api/v1/") and not _is_docs_path(path):
             return await call_next(request)
 
         if platform_enabled:

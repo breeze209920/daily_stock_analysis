@@ -54,6 +54,27 @@ class AppCorsConfigTestCase(unittest.TestCase):
         self.assertIn("http://localhost:5173", cors.kwargs["allow_origins"])
         self.assertTrue(cors.kwargs["allow_credentials"])
 
+    def test_production_lockdown_rejects_allow_all(self):
+        with patch.dict(
+            os.environ,
+            {"CORS_ALLOW_ALL": "true", "CORS_PRODUCTION_LOCKDOWN": "true"},
+            clear=False,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "CORS_PRODUCTION_LOCKDOWN"):
+                self._build_app()
+
+    def test_production_lockdown_allows_whitelist(self):
+        with patch.dict(
+            os.environ,
+            {"CORS_ALLOW_ALL": "false", "CORS_PRODUCTION_LOCKDOWN": "true"},
+            clear=False,
+        ):
+            app = self._build_app()
+
+        cors = next(m for m in app.user_middleware if m.cls is CORSMiddleware)
+        self.assertNotIn("*", cors.kwargs["allow_origins"])
+        self.assertTrue(cors.kwargs["allow_credentials"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Daily Stock Analysis API",
-    "description": "A股/港股/美股自选股智能分析系统 API\n\n## 功能模块\n- 股票分析：触发 AI 智能分析\n- 历史记录：查询历史分析报告\n- 股票数据：获取行情数据\n\n## 认证方式\n支持可选管理员认证：ADMIN_AUTH_ENABLED=true 时，除登录、状态、健康检查和 OpenAPI 文档外，/api/v1/* 需要有效管理员会话 Cookie；关闭时不强制认证。",
+    "description": "A股/港股/美股自选股智能分析系统 API\n\n## 功能模块\n- 股票分析：触发 AI 智能分析\n- 历史记录：查询历史分析报告\n- 股票数据：获取行情数据\n\n## 认证方式\n支持可选管理员认证：ADMIN_AUTH_ENABLED=true 时，除登录、状态、健康检查外，/api/v1/*、/docs、/openapi.json 需要有效管理员会话 Cookie；关闭时不强制认证。",
     "version": "1.0.0"
   },
   "servers": [
@@ -563,7 +563,7 @@
           "SystemConfig"
         ],
         "summary": "导出 `.env` 备份",
-        "description": "返回当前已保存 `.env` 的原始文本内容，用于配置备份。",
+        "description": "返回当前已保存 .env 的文本内容用于配置备份；API Key/Token/Secret/Webhook 等敏感值默认脱敏为 ******。明文导出需 raw=true 且 confirm=EXPORT_RAW_SECRETS，并持有已启用的管理员会话，同时写入审计日志。",
         "operationId": "exportSystemConfig",
         "responses": {
           "200": {
@@ -605,8 +605,40 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "明文导出缺少二次确认口令",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "raw",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "是否返回未脱敏的原始 .env（需同时传 confirm=EXPORT_RAW_SECRETS）"
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": ""
+            },
+            "description": "二次确认口令；raw=true 时必须为 EXPORT_RAW_SECRETS"
+          }
+        ]
       }
     },
     "/api/v1/system/config/import": {
@@ -3507,11 +3539,11 @@
       },
       "ExportSystemConfigResponse": {
         "type": "object",
-        "description": "`.env` 原文导出响应",
+        "description": "`.env` 导出响应（默认脱敏）",
         "properties": {
           "content": {
             "type": "string",
-            "description": "当前已保存 `.env` 的原始文本内容"
+            "description": "当前已保存 `.env` 的文本内容（默认敏感值已脱敏）"
           },
           "config_version": {
             "type": "string",
@@ -3520,6 +3552,18 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "masked": {
+            "type": "boolean",
+            "default": false,
+            "description": "内容是否已脱敏"
+          },
+          "masked_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "被替换为 ****** 的敏感键名列表"
           }
         },
         "required": [
@@ -3851,6 +3895,19 @@
             "maxLength": 64,
             "title": "Trace Id"
           },
+          "prediction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maxLength": 32,
+            "title": "Prediction Id",
+            "description": "统一预测身份；缺省时服务端按信号身份字段确定性生成"
+          },
           "market_phase": {
             "anyOf": [
               {
@@ -4060,6 +4117,19 @@
             ],
             "title": "Data Quality Summary"
           },
+          "dimensions": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions",
+            "description": "四维强度分快照 {trend,momentum,volume,volatility}；不完整/非法将被忽略（可空、向后兼容）"
+          },
           "plan_quality": {
             "anyOf": [
               {
@@ -4240,6 +4310,17 @@
             ],
             "title": "Trace Id"
           },
+          "prediction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prediction Id"
+          },
           "market_phase": {
             "anyOf": [
               {
@@ -4419,6 +4500,18 @@
               }
             ],
             "title": "Data Quality Summary"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
           },
           "plan_quality": {
             "type": "string",

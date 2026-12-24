@@ -177,8 +177,13 @@ export const systemConfigApi = {
     return data;
   },
 
-  async exportEnv(): Promise<ExportSystemConfigResponse> {
-    const response = await apiClient.get<Record<string, unknown>>('/api/v1/system/config/export');
+  async exportEnv(raw = false): Promise<ExportSystemConfigResponse> {
+    // 默认导出脱敏内容（敏感值为 ******）；raw=true 需后端二次确认口令与管理员会话
+    const response = raw
+      ? await apiClient.get<Record<string, unknown>>('/api/v1/system/config/export', {
+          params: { raw: true, confirm: 'EXPORT_RAW_SECRETS' },
+        })
+      : await apiClient.get<Record<string, unknown>>('/api/v1/system/config/export');
     return toCamelCase<ExportSystemConfigResponse>(response.data);
   },
 

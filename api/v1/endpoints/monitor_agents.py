@@ -3,9 +3,12 @@
 
 - ``GET  /monitor-agents/agents``                 10 个单元清单与启停状态
 - ``POST /monitor-agents/agents/{key}/toggle``    独立启停（调试用，内存态）
-- ``GET  /monitor-agents/run/{code}``             执行完整链路（可选强制刷新）
-- ``GET  /monitor-agents/agents/{key}/run/{code}`` 独立运行单个单元（自动带上游依赖）
+- ``POST /monitor-agents/run/{code}``             执行完整链路（可选强制刷新）
+- ``POST /monitor-agents/agents/{key}/run/{code}`` 独立运行单个单元（自动带上游依赖）
 - ``GET  /monitor-agents/metrics``                调度指标、熔断状态与告警
+
+运行类端点会触发真实计算与缓存写入，必须使用 POST（避免 GET 被预取/爬虫/跨站
+图片标签误触发，也避免浏览器缓存把计算结果当成可缓存资源）。
 
 所有接口沿用 ``{"success": true, "data": ...}`` 包装，和 dashboard 接口保持一致。
 """
@@ -64,7 +67,7 @@ def list_metrics() -> dict:
     }
 
 
-@router.get("/run/{code}", summary="执行完整 Agent 链路并输出 OHLC 优化结果")
+@router.post("/run/{code}", summary="执行完整 Agent 链路并输出 OHLC 优化结果")
 async def run_pipeline(
     code: str,
     refresh: bool = Query(False, description="忽略 45s 缓存，强制重算"),
@@ -74,7 +77,7 @@ async def run_pipeline(
     return {"success": True, "data": data}
 
 
-@router.get("/agents/{key}/run/{code}", summary="独立运行单个 Agent 单元（含上游依赖轨迹）")
+@router.post("/agents/{key}/run/{code}", summary="独立运行单个 Agent 单元（含上游依赖轨迹）")
 async def run_single_agent(
     key: str,
     code: str,
