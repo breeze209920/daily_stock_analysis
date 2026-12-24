@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Callable
+from typing import Callable, NamedTuple, Optional
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -119,6 +119,90 @@ def _auth_failure_response(request: Request, error: str, message: str):
     return JSONResponse(status_code=401, content={"error": error, "message": message})
 
 
+class Principal(NamedTuple):
+    """统一身份主体（P1-7 显式化；当前仅用于决策表达，不改变授权语义）。
+
+    kind 取值：
+    - "disabled"：鉴权整体关闭；
+    - "anonymous"：豁免路径或非 API 路径（未经鉴权直接放行）；
+    - "platform"：通过平台多用户会话；
+    - "admin"：通过管理员会话。
+    """
+    kind: str
+    detail: str = ""
+
+
+class AccessDecision(NamedTuple):
+    """一次请求的鉴权决策结果。"""
+    allowed: bool
+    principal: Principal
+    error: Optional[str] = None
+    message: Optional[str] = None
+
+
+async def decide_access(
+    request: Request,
+    *,
+    auth_enabled: bool,
+    platform_enabled: bool,
+    has_platform_session,
+    has_platform_cookie,
+    verify_admin_session,
+) -> AccessDecision:
+    """将身份×路径决策收敛为单一可独立单测的决策函数（语义与既有 dispatch 完全一致）。
+
+    has_platform_session 为无参 async 可调用；其余为无参 / 单参同步可调用。
+    以回调注入而非在函数内直接读配置或 I/O，便于单测短路顺序与身份矩阵。
+    """
+    if not auth_enabled and not platform_enabled:
+        return AccessDecision(True, Principal("disabled"))
+
+    path = request.url.path
+    if _path_exempt(path):
+        return AccessDecision(True, Principal("anonymous", "exempt"))
+
+    if not path.startswith("/api/v1/") and not _is_docs_path(path):
+        return AccessDecision(True, Principal("anonymous", "non_api"))
+
+    if platform_enabled:
+        if await has_platform_session():
+            return AccessDecision(True, Principal("platform"))
+        if has_platform_cookie():
+            return AccessDecision(
+                False,
+                Principal("anonymous", "platform_cookie_invalid"),
+                "platform_session_invalid",
+                "平台登录状态已失效，请重新登录或激活",
+            )
+
+    if not auth_enabled:
+        return AccessDecision(
+            False,
+            Principal("anonymous", "platform_only"),
+            "platform_unauthorized",
+            "请先注册或登录",
+        )
+
+    cookie_val = request.cookies.get(COOKIE_NAME)
+    if not cookie_val:
+        return AccessDecision(
+            False,
+            Principal("anonymous", "no_cookie"),
+            "no_token",
+            "未检测到登录信息",
+        )
+
+    if not verify_admin_session(cookie_val):
+        return AccessDecision(
+            False,
+            Principal("anonymous", "admin_cookie_invalid"),
+            "token_expired",
+            "登录信息已过期",
+        )
+
+    return AccessDecision(True, Principal("admin"))
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     """Require valid session for /api/v1/* when auth is enabled."""
 
@@ -127,38 +211,16 @@ class AuthMiddleware(BaseHTTPMiddleware):
         request: Request,
         call_next: Callable,
     ):
-        auth_enabled = is_auth_enabled()
-        platform_enabled = _platform_auth_enabled()
-        if not auth_enabled and not platform_enabled:
-            return await call_next(request)
-
-        path = request.url.path
-        if _path_exempt(path):
-            return await call_next(request)
-
-        if not path.startswith("/api/v1/") and not _is_docs_path(path):
-            return await call_next(request)
-
-        if platform_enabled:
-            if await _has_platform_session(request):
-                return await call_next(request)
-            if has_platform_session_cookie(request):
-                return _auth_failure_response(
-                    request,
-                    "platform_session_invalid",
-                    "平台登录状态已失效，请重新登录或激活",
-                )
-
-        if not auth_enabled:
-            return _auth_failure_response(request, "platform_unauthorized", "请先注册或登录")
-
-        cookie_val = request.cookies.get(COOKIE_NAME)
-        if not cookie_val:
-            return _auth_failure_response(request, "no_token", "未检测到登录信息")
-
-        if not verify_session(cookie_val):
-            return _auth_failure_response(request, "token_expired", "登录信息已过期")
-
+        decision = await decide_access(
+            request,
+            auth_enabled=is_auth_enabled(),
+            platform_enabled=_platform_auth_enabled(),
+            has_platform_session=lambda: _has_platform_session(request),
+            has_platform_cookie=lambda: has_platform_session_cookie(request),
+            verify_admin_session=verify_session,
+        )
+        if not decision.allowed:
+            return _auth_failure_response(request, decision.error, decision.message)
         return await call_next(request)
 
 
