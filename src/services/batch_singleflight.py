@@ -26,6 +26,24 @@ class BatchSingleFlight:
         self._max_entries = max_entries
         self._lock = threading.Lock()
         self._inflight: Dict[Hashable, Tuple[threading.Event, Dict[str, Any]]] = {}
+        # 只读观测计数（P2-2 单一写者/防击穿可观测化）：均在现有 _lock 下更新，
+        # 不改变 run() 的并发决策与异常语义。
+        self._stats: Dict[str, int] = {
+            "owner_runs": 0,
+            "coalesced": 0,
+            "timeout_fallback": 0,
+            "error_fallback": 0,
+            "capacity_fallback": 0,
+        }
+
+    def stats(self) -> Dict[str, Any]:
+        """返回累计快照（只读拷贝），用于评估 single-flight 抑制效果。"""
+        with self._lock:
+            return {"name": self._name, "inflight": len(self._inflight), **self._stats}
+
+    def _bump(self, key: str) -> None:
+        with self._lock:
+            self._stats[key] += 1
 
     def run(
         self,
@@ -46,20 +64,25 @@ class BatchSingleFlight:
                 entry = (threading.Event(), {})
                 self._inflight[key] = entry
                 owner = True
+                self._stats["owner_runs"] += 1
             else:
                 owner = False
 
         if entry is None:
             # 合并表已满：退化为独立执行，保证可用性优先。
+            self._bump("capacity_fallback")
             return loader()
 
         event, box = entry
         if not owner:
             if not event.wait(timeout):
                 logger.debug("[%s] 等待同批次结果超时，改为独立执行", self._name)
+                self._bump("timeout_fallback")
                 return loader()
             if "error" in box:
+                self._bump("error_fallback")
                 return loader()
+            self._bump("coalesced")
             return box["value"]
 
         try:

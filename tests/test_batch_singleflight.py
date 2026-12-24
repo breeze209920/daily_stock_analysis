@@ -136,3 +136,78 @@ def test_waiter_timeout_runs_loader_independently():
 
     assert waiter_result == ["waiter"]
     assert owner_result == ["owner"]
+
+
+def test_stats_track_coalesced_and_fallbacks():
+    """观测计数准确反映合并、超时退化与容量退化，且返回只读拷贝。"""
+    flight = BatchSingleFlight("Stats", max_entries=1)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_loader():
+        started.set()
+        release.wait(timeout=5)
+        return "owner"
+
+    owner = threading.Thread(target=lambda: flight.run(("K",), slow_loader))
+    owner.start()
+    assert started.wait(timeout=5)
+
+    # 后台等待者正常合并，同时主线程制造 1 次超时退化 + 1 次容量满退化
+    coalesced = []
+    waiter = threading.Thread(target=lambda: coalesced.append(flight.run(("K",), lambda: "recompute", timeout=5)))
+    waiter.start()
+    time.sleep(0.05)
+    assert flight.run(("K",), lambda: "timeout", timeout=0.05) == "timeout"
+    assert flight.run(("OTHER",), lambda: "capacity") == "capacity"
+    release.set()
+    owner.join(timeout=5)
+    waiter.join(timeout=5)
+
+    assert coalesced == ["owner"]
+    snap = flight.stats()
+    assert snap["name"] == "Stats"
+    assert snap["owner_runs"] == 1  # 仅 ("K",) 占合并槽；("OTHER",) 容量满直接退化
+    assert snap["coalesced"] == 1
+    assert snap["timeout_fallback"] == 1
+    assert snap["capacity_fallback"] == 1
+    assert snap["inflight"] == 0
+    # 返回拷贝，外部修改不影响内部计数
+    snap["owner_runs"] = 999
+    assert flight.stats()["owner_runs"] == 1
+
+
+def test_stats_track_error_fallback():
+    """owner 异常时等待者退化为独立执行，计入 error_fallback。"""
+    flight = BatchSingleFlight("ErrStats")
+    started = threading.Event()
+    release = threading.Event()
+
+    def failing():
+        started.set()
+        release.wait(timeout=5)
+        raise RuntimeError("boom")
+
+    owner_err = []
+    owner = threading.Thread(target=lambda: _swallow(lambda: flight.run(("E",), failing), owner_err))
+    owner.start()
+    assert started.wait(timeout=5)
+
+    waiter = []
+    t = threading.Thread(target=lambda: waiter.append(flight.run(("E",), lambda: "waiter", timeout=5)))
+    t.start()
+    time.sleep(0.05)
+    release.set()
+    owner.join(timeout=5)
+    t.join(timeout=5)
+
+    assert owner_err == ["boom"]
+    assert waiter == ["waiter"]
+    assert flight.stats()["error_fallback"] == 1
+
+
+def _swallow(fn, sink):
+    try:
+        fn()
+    except RuntimeError as exc:
+        sink.append(str(exc))
