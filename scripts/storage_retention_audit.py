@@ -223,10 +223,31 @@ def build_report(top: int = 15) -> Dict[str, object]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="存储容量与保留策略审计（只读）")
+    parser = argparse.ArgumentParser(description="存储容量与保留策略审计（默认只读）")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     parser.add_argument("--top", type=int, default=15, help="Top N 文件/目录")
+    parser.add_argument("--retention-days", type=int, default=90, help="保留天数（最小 7，默认 90）")
+    parser.add_argument("--apply", action="store_true", help="执行保留策略：先归档校验后分批删除（默认仅 dry-run）")
+    parser.add_argument("--confirm", default="", help="真实执行确认令牌，必须等于 APPLY_RETENTION")
+    parser.add_argument("--batch-size", type=int, default=1000, help="归档/删除单批行数（默认 1000）")
+    parser.add_argument("--journal-max-lines", type=int, default=0, help="提醒 JSONL 轮转阈值行数（0=不轮转，复用 journal 轮转）")
+    parser.add_argument("--journal-keep-files", type=int, default=3, help="提醒 JSONL 归档保留份数（默认 3）")
     args = parser.parse_args(argv)
+
+    if args.apply or args.journal_max_lines > 0:
+        from src.services.retention_executor import execute_retention, rotate_alerts_journal
+
+        exec_result = execute_retention(
+            retention_days=args.retention_days,
+            apply=args.apply,
+            confirm=args.confirm,
+            batch_size=args.batch_size,
+        )
+        journal_result = rotate_alerts_journal(
+            max_lines=args.journal_max_lines, keep_files=args.journal_keep_files
+        )
+        print(json.dumps({"execution": exec_result, "journal": journal_result}, ensure_ascii=False, indent=2))
+        return 0
 
     report = build_report(args.top)
     if args.json:
