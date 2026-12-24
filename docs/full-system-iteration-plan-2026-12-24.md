@@ -367,6 +367,17 @@
 
 **仍待原作者入库／授权的零重叠缺口**：已入库的 `scripts/check_event_loop_bench.py` 在 CI `perf-benchmark`（非阻断观测）调用 `scripts/bench_event_loop_blocking.py`，后者为未跟踪文件（12-19 创建，稳定可用 35x，属其他会话资产）；CI 浅克隆后该 job 会因缺脚本失败。按 B 原则本会话未擅自提交他人文件，待原作者入库或经明确授权后补齐。
 
+### 4.9 闭合 CI perf-benchmark 依赖缺口（2026-12-25）
+
+在 B 框架下，闭合本会话 §4.7/§4.8 记录的跨会话契约缺口——该缺口的根源是**本会话已入库**的 `scripts/check_event_loop_bench.py` 直接调用 `scripts/bench_event_loop_blocking.py`，而后者长期未入库，导致 CI 浅克隆后 `perf-benchmark` job（非阻断观测）必然因缺脚本失败。
+
+| 项 | 改动 | 验证 | 回滚 |
+| --- | --- | --- | --- |
+| 入库基准依赖脚本 | `scripts/bench_event_loop_blocking.py`（165 行，仅依赖 httpx/fastapi，CI perf job 已安装；12-19 起稳定未变，无密钥/硬编码路径/环境差异逻辑） | CI 门禁原命令 `check_event_loop_bench.py --baseline docs/architecture/perf-baseline.json` EXIT=0（1519.5ms→56.9ms，26.7x） | `git rm --cached` 或从 HEAD 移除该脚本 |
+| 防回潮守卫 | `tests/test_check_event_loop_bench.py` 增 `test_ci_perf_bench_dependency_is_tracked`，断言门禁调用链本地脚本已 `git ls-files` 入库 | 5 passed | revert 本条 |
+
+本轮仅精确暂存 2 个零重叠文件，未触碰 227 M 并发重构。`evaluation-baseline` 样本 0 仍属 Phase 3 数据链路前置，不造数。
+
 ## 5. 风险、边界与不可承诺项
 
 1. **准确率 ≠ 收益**：所有准确率/Brier 指标仅针对离线滚动样本，不构成实盘收益承诺；实盘还受交易成本、滑点、因子拥挤与行情体制影响。

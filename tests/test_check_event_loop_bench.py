@@ -39,3 +39,22 @@ def test_baseline_schema_is_valid() -> None:
     assert BASELINE["schema_version"] == 1
     assert BASELINE["metric"] == "event_loop_blocking"
     assert BASELINE["ratchet"]["probe_gap_max_ms_hard"] == 150.0
+
+
+def test_ci_perf_bench_dependency_is_tracked() -> None:
+    """CI perf-benchmark 门禁的本地脚本依赖必须已入库，否则浅克隆必然失败。"""
+    import subprocess
+
+    gate = (REPO_ROOT / "scripts" / "check_event_loop_bench.py").read_text(encoding="utf-8")
+    assert "bench_event_loop_blocking.py" in gate
+    dep = REPO_ROOT / "scripts" / "bench_event_loop_blocking.py"
+    assert dep.is_file(), "缺少事件循环基准脚本"
+    tracked = subprocess.run(
+        ["git", "ls-files", "scripts/bench_event_loop_blocking.py"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert tracked == "scripts/bench_event_loop_blocking.py", "基准脚本未入库，CI 浅克隆会缺脚本"
+
