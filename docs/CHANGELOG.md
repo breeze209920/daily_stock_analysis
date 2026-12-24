@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] 验收读写分离与跨进程单一写者（P2-2）：run_acceptance 接入按模块的跨进程写者锁（持有锁的进程写时其他进程自动跳过，杜绝并发重算台账），每轮状态原子落盘预计算快照 status_snapshot.json，GET /api/v1/acceptance/status 优先只读快照（快照缺失模块回退体检，响应契约不变）；新增独立 worker 入口 python -m src.services.acceptance.worker（--once / --tick / --force）
 - [新功能] 数据保留归档执行器（P1-6）：新增 retention_executor，默认 dry-run，显式 --apply --confirm APPLY_RETENTION 先按批导出独立归档库并校验行数后再分批 DELETE（归档失败绝不删数据、保留期下限 7 天保护），审计脚本支持 --apply/--retention-days/--journal-max-lines 参数并复用 journal 既有轮转
 - [改进] 双身份统一 principal（P1-7）：新增管理员会话到平台 admin 主体的显式安全桥接（PLATFORM_ADMIN_SESSION_BRIDGE，默认开启），无平台 cookie 且管理员会话有效时自动映射为平台 role=admin 主体，贯通 AuthMiddleware / require_platform_user / user_data_scope，消除双开下管理员访问平台接口 401；携带平台 cookie 时绝不桥接防身份混淆，设 false 可恢复严格双登录
 - [修复] **脚本直跑 sys.path 引导收敛**：修复 `scripts/test_minute_data.py` 直接运行报 `ModuleNotFoundError: No module named 'data_provider'`（补 `_ROOT` 入 `sys.path`，与 `bench_ml_prediction.py`/`eval_baseline.py` 同惯例，直跑实测取到 240 行分钟数据）；在 `tests/test_python_env_resolution.py` 增补全局静态守卫，扫描 `scripts/*.py` 顶层导入业务包须有 `sys.path` 引导，防止回潮（4 passed）。回滚方式：revert 本条。

@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 
 from src.services.acceptance import repair as repair_mod
 from src.services.acceptance.checks import MODULES, check_module
+from src.utils.single_instance import SingleInstanceLock
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,43 @@ def _audit_path(day: Optional[datetime] = None) -> Path:
     return _audit_dir() / f"audit_{stamp}.jsonl"
 
 
+def _lock_dir() -> Path:
+    """写者锁目录（跟随 ACCEPTANCE_DATA_DIR，便于实例/测试隔离）。"""
+    return _audit_dir() / "locks"
+
+
+def _snapshot_path() -> Path:
+    return _audit_dir() / "status_snapshot.json"
+
+
+def _read_status_snapshot() -> Dict[str, Any]:
+    """只读加载预计算状态快照；缺失/损坏返回空 dict（由调用方回退体检）。"""
+    path = _snapshot_path()
+    try:
+        if not path.is_file():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:  # noqa: BLE001 - 快照读取失败回退体检，不影响接口可用性
+        logger.debug("[acceptance] 状态快照读取失败，回退体检: %s", exc)
+        return {}
+
+
+def _write_status_snapshot(module: str, status: Dict[str, Any]) -> None:
+    """原子写入模块预计算状态快照（供 API 只读消费，避免读取半文件）。"""
+    try:
+        with _LOCK:
+            merged = _read_status_snapshot()
+            merged[module] = status
+            _audit_dir().mkdir(parents=True, exist_ok=True)
+            path = _snapshot_path()
+            tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp_path.write_text(json.dumps(merged, ensure_ascii=False, default=str), encoding="utf-8")
+            os.replace(tmp_path, path)
+    except Exception as exc:  # noqa: BLE001 - 快照写失败不反向打断验收主流程
+        logger.warning("[acceptance] 状态快照写入失败: %s", exc)
+
+
 def _write_audit(record: Dict[str, Any]) -> None:
     try:
         _audit_dir().mkdir(parents=True, exist_ok=True)
@@ -86,9 +124,38 @@ def run_acceptance(
     trigger: str = "manual",
     allow_repair: bool = True,
 ) -> Dict[str, Any]:
-    """跑一轮完整闭环（同步执行，可能因重算而耗时）。"""
+    """跑一轮完整闭环（跨进程单一写者互斥）。
+
+    单一写者保护（P2-2）：同一模块同一时刻只允许一个进程执行验收+修复闭环，
+    避免 API 后台线程与独立 worker / 调度进程并发重算同一台账。若写者锁已被
+    其他进程持有，本轮直接返回 ``skipped=True`` 不执行，不阻塞调用方。
+    """
     if module not in MODULES:
         raise ValueError(f"unknown acceptance module: {module}")
+    writer_lock = SingleInstanceLock(f"acceptance_{module}", lock_dir=_lock_dir())
+    if not writer_lock.acquire():
+        logger.info("[acceptance] module=%s 已有其他进程持写者锁，跳过本轮（单一写者保护）", module)
+        return {
+            "run_id": None,
+            "module": module,
+            "trigger": trigger,
+            "skipped": True,
+            "skip_reason": "writer_busy",
+            "repairs": [],
+        }
+    try:
+        return _run_acceptance_impl(module, trigger=trigger, allow_repair=allow_repair)
+    finally:
+        writer_lock.release()
+
+
+def _run_acceptance_impl(
+    module: str,
+    *,
+    trigger: str,
+    allow_repair: bool,
+) -> Dict[str, Any]:
+    """实际执行一轮自检→修复→复检→审计→预计算快照落盘（调用方已持写者锁）。"""
 
     run_id = f"{datetime.now().strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:6]}"
     started = datetime.now()
@@ -134,6 +201,8 @@ def run_acceptance(
     with _LOCK:
         _LAST_RUN_AT[module] = finished
         _STATUS_CACHE[module] = {"cached_at": finished, "payload": status}
+    # 落盘预计算状态快照：API 只读快照，无需在请求线程里同步 check_module。
+    _write_status_snapshot(module, status)
 
     executed = [item for item in actions if not item.get("skipped")]
     logger.info(
@@ -165,11 +234,16 @@ def _cached_status(module: str, *, now: datetime) -> Dict[str, Any]:
 
 
 def get_status() -> Dict[str, Any]:
-    """对外状态：两模块的实时体检结论 + 修复结果 + 调度信息。"""
+    """对外状态：优先读写者产出的预计算快照（API 只读），快照缺失模块回退体检。"""
     now = datetime.now()
+    snapshot = _read_status_snapshot()
     modules = []
     for module in MODULES:
-        status = _cached_status(module, now=now)
+        entry = snapshot.get(module)
+        if isinstance(entry, dict) and entry.get("status") is not None:
+            status = dict(entry)
+        else:
+            status = _cached_status(module, now=now)
         status["running"] = module in _RUNNING
         modules.append(status)
     return {
