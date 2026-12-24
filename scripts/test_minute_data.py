@@ -1,3 +1,11 @@
+"""分钟数据获取冒烟脚本（可直接以 python scripts/test_minute_data.py 运行）。"""
+import os
+import sys
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
 from data_provider.base import DataFetcherManager
 
 

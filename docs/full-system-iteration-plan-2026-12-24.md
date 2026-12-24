@@ -322,6 +322,12 @@
 | --- | --- | --- | --- |
 | API 压测基线回归判定 | 抽出 `scripts/benchmark_api_baseline.py::compare_baselines` 纯函数，在 p95 劣化（1.5×，`--p95-ratio` 可调）外补齐新增悬挂/新增错误判定；新增 `tests/test_benchmark_api_baseline.py` 5 例 | `api-baseline.json` 自比零回归；p95/悬挂/错误三类注入均能拦截；5 例单测通过 | revert 本条并还原 `main()` 内联 compare |
 
+### 4.6 脚本直跑健壮性收敛（2026-12-24）
+
+| 项 | 改动 | 验证 | 回滚 |
+| --- | --- | --- | --- |
+| sys.path 引导收敛 | 修复 `scripts/test_minute_data.py` 直跑 `ModuleNotFoundError`（补 `_ROOT` 入 `sys.path`）；`tests/test_python_env_resolution.py` 增全局静态守卫扫描 `scripts/*.py` | 直跑实测取到 240 行分钟数据；守卫 4 passed，全仓 scripts 无残留违规 | revert 本条 |
+
 ## 5. 风险、边界与不可承诺项
 
 1. **准确率 ≠ 收益**：所有准确率/Brier 指标仅针对离线滚动样本，不构成实盘收益承诺；实盘还受交易成本、滑点、因子拥挤与行情体制影响。

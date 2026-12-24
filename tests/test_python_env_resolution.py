@@ -43,3 +43,15 @@ def test_no_hardcoded_python3_commands() -> None:
         text = (SCRIPTS / name).read_text(encoding="utf-8")
         assert not pattern.search(text), f"{name} 仍存在硬编码 python3/flake8 命令"
         assert '"$PYTHON"' in text, f"{name} 未使用 $PYTHON"
+
+
+def test_direct_run_scripts_bootstrap_sys_path() -> None:
+    """直接运行的 scripts/*.py 若顶层导入业务包，须先引导 sys.path。"""
+    import_pattern = re.compile(r"(?m)^(?:from|import)\s+(?:src|api|data_provider)\b")
+    bootstrap_pattern = re.compile(r"sys\.path\.(?:insert|append)|PYTHONPATH")
+    offenders = []
+    for path in sorted(SCRIPTS.glob("*.py")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if import_pattern.search(text) and not bootstrap_pattern.search(text):
+            offenders.append(path.name)
+    assert not offenders, f"以下脚本直接运行会报 ModuleNotFoundError: {offenders}"
