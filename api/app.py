@@ -1624,11 +1624,45 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                 media_type=_missing_asset_media_type(asset_path),
             )
 
+        # GET /api/... 未命中任何路由时会被 SPA fallback 捕获，使 Starlette 的
+        # 方法不匹配（Match.PARTIAL）无法自动转成 405。惰性缓存一次 OpenAPI
+        # 路径→允许方法映射，仅当路径命中已注册 API 模板但当前方法不被允许时
+        # 返回标准 405 + Allow；其余仍保持原 404 not_found 语义，不破坏既有契约。
+        _api_allowed_methods_cache: List = []
+
+        def _api_allowed_methods_for(path: str):
+            if not _api_allowed_methods_cache:
+                from starlette.routing import compile_path
+                compiled = []
+                _http_methods = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+                for tpl, ops in app.openapi().get("paths", {}).items():
+                    regex, _, _ = compile_path(tpl)
+                    methods = {m.upper() for m in ops if m.upper() in _http_methods}
+                    if methods:
+                        compiled.append((regex, methods))
+                _api_allowed_methods_cache.append(compiled)
+            target = "/" + path.lstrip("/")
+            allowed = set()
+            for regex, methods in _api_allowed_methods_cache[0]:
+                if regex.match(target):
+                    allowed |= methods
+            return allowed or None
+
         # SPA 路由回退
         @app.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa(request: Request, full_path: str):
             """SPA 路由回退 - 非 API 路由返回 index.html"""
             if full_path == "api" or full_path.startswith("api/"):
+                allowed = _api_allowed_methods_for(full_path)
+                if allowed and request.method.upper() not in allowed:
+                    return JSONResponse(
+                        status_code=405,
+                        content={
+                            "error": "method_not_allowed",
+                            "message": f"Method {request.method} not allowed on /{full_path}",
+                        },
+                        headers={"Allow": ", ".join(sorted(allowed))},
+                    )
                 return JSONResponse(
                     status_code=404,
                     content={"error": "not_found", "message": f"API endpoint /{full_path} not found"}

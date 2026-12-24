@@ -108,3 +108,33 @@ def test_monitor_agents_run_endpoints_are_post_only():
     assert methods_by_path["/agents/{key}/run/{code}"] == {"POST"}
     assert methods_by_path["/agents"] == {"GET"}
     assert methods_by_path["/metrics"] == {"GET"}
+
+
+def test_spa_fallback_returns_405_for_post_only_api_paths():
+    """GET 访问 POST-only 的 /api/... 应返回标准 405 + Allow，而非 404。
+
+    SPA fallback 的 @app.get("/{full_path:path}") 会捕获所有未匹配的 GET
+    /api/... 请求；若不加区分一律 404，会掩盖「路径存在但方法不允许」的
+    语义（例如把 GET /monitor-agents/run/{code} 误报为 not_found）。
+    """
+    from api.app import create_app
+
+    app = create_app()
+    client = TestClient(app)
+
+    for path in (
+        "/api/v1/monitor-agents/run/600519",
+        "/api/v1/monitor-agents/agents/market/run/600519",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 405
+        assert resp.headers.get("allow") == "POST"
+        body = resp.json()
+        assert body["error"] == "method_not_allowed"
+        assert "/api/api/" not in body["message"]
+
+    # 真正不存在的 API 路径仍保持 404 not_found 契约
+    missing = client.get("/api/v1/nonexistent-endpoint-xyz")
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "not_found"
+    assert "allow" not in missing.headers
