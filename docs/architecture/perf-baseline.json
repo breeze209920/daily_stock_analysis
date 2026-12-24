@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "metric": "event_loop_blocking",
+  "measured_at": "2026-12-24",
+  "measured_env": "Windows / Python 3.11.16 / .venv",
+  "reference_offloaded": {
+    "probe_gap_max_ms": 35.5,
+    "probe_gap_p95_ms": 31.7,
+    "probes_during_slow": 11,
+    "slow_wall_s": 0.336
+  },
+  "ratchet": {
+    "probe_gap_max_ms_hard": 150.0,
+    "probe_gap_max_ms_regression_factor": 3.0,
+    "probes_during_slow_hard": 5,
+    "probes_during_slow_tolerance": 2
+  },
+  "note": "棘轮按「与参考基线相比不得显著劣化」判定，同时保留绝对硬阈值；对 CI 与本机平台差异留出 3× 容忍因子。CI 以非阻断观测挂载，结果以 ✅/❌ 输出供趋势观察，连续劣化后再评估转阻断。"
+}
