@@ -11,6 +11,7 @@
 ``data/`` 6.3GB、``logs/`` 1.4GB 持续增长。本脚本**只读**扫描并输出：
 - 大文件 / 大目录 Top N（体积、账龄）；
 - 各保留开关的当前生效值与建议值；
+- 主库 ``schema_migrations`` 版本台账（只读，P1-6 迁移可观测化）；
 - 可安全清理的历史产物候选（只报告，不删除）。
 
 绝不修改或删除任何文件；实际清理由运维按建议显式执行。
@@ -45,7 +46,46 @@ RETENTION_ENVS = (
     ("DSA_TRADING_MONITOR_JOURNAL_DEDUPE", "false", "提醒 JSONL 按 key 去重（生产建议 true）"),
     ("NEWS_INTEL_RETENTION_DAYS", "30", "资讯池保留天数（默认 30）"),
     ("KRONOS_NEXT_DAY_MARKET_RETENTION_ENABLED", "false", "台账按日滚动保留开关"),
+    ("KRONOS_NEXT_DAY_LEDGER_DAYS", "30", "次日预测台账滚动保留天数（默认 30）"),
+    ("LIMIT_UP_PROB_LEDGER_DAYS", "120", "涨停概率台账保留天数（默认 120）"),
+    ("KRONOS_NEXT_DAY_FUSION_LEDGER_DAYS", "14", "次日四价融合台账保留天数（默认 14）"),
+    ("DSA_DISABLE_STARTUP_CLEANUP", "false", "启动期 90 天主库历史清理开关（true=关闭）"),
 )
+
+
+def _schema_migration_status() -> Dict[str, object]:
+    """只读查询主库 ``schema_migrations`` 版本台账（P1-6 迁移可观测化）。
+
+    绝不写库：以 SQLite ``mode=ro`` URI 打开；主库缺失、表不存在或只读受限时
+    优雅降级为 ``available=False``，不阻断容量审计。
+    """
+    import sqlite3
+
+    db_path = Path(os.getenv("DATABASE_PATH", "./data/stock_analysis.db"))
+    if not db_path.is_absolute():
+        db_path = ROOT / db_path
+    if not db_path.is_file():
+        return {"available": False, "reason": "db_not_found", "db_path": str(db_path)}
+    try:
+        uri = f"file:{db_path.resolve()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+        try:
+            rows = conn.execute(
+                "SELECT version, description, applied_at FROM schema_migrations ORDER BY applied_at"
+            ).fetchall()
+        finally:
+            conn.close()
+        return {
+            "available": True,
+            "db_path": str(db_path),
+            "count": len(rows),
+            "versions": [
+                {"version": v, "description": desc, "applied_at": ts}
+                for v, desc, ts in rows
+            ],
+        }
+    except sqlite3.Error as exc:
+        return {"available": False, "reason": f"sqlite_error: {type(exc).__name__}", "db_path": str(db_path)}
 
 
 def _dir_size(path: Path) -> int:
@@ -115,6 +155,7 @@ def build_report(top: int = 15) -> Dict[str, object]:
         "top_files": file_sizes[:top],
         "top_dirs": dir_sizes[:top],
         "retention_envs": retention,
+        "schema_migrations": _schema_migration_status(),
         "note": "只读审计，未修改或删除任何文件；清理动作需运维显式执行。",
     }
 
@@ -139,6 +180,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     print("=== 保留策略开关（当前 / 默认）===")
     for item in report["retention_envs"]:
         print(f"  {item['env']}: {item['current']}  (默认 {item['default']}) — {item['note']}")
+    print("=== Schema 迁移台账（只读）===")
+    mig = report["schema_migrations"]
+    if mig.get("available"):
+        print(f"  {mig['db_path']}：{mig['count']} 条版本记录")
+        for v in mig["versions"]:
+            print(f"    {v['version']}  {v['applied_at']}  {v['description']}")
+    else:
+        print(f"  不可用（{mig.get('reason')}）：{mig.get('db_path')}")
     print(report["note"])
     return 0
 
