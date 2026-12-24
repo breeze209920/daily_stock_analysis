@@ -101,10 +101,19 @@ _EXPORTS: Dict[str, Tuple[str, bool]] = {
     "RPCClient": ("src.agent_core.rpc", True),
 }
 
-__all__ = sorted(_EXPORTS)
+# 子模块门面：外部测试/工具需要整个 managers 模块（如打桩 _probe_all_managers），
+# 通过门面统一导出，避免新增 `from src.agent_core import managers` 破坏契约守卫。
+_SUBMODULES = {"managers": "src.agent_core.managers"}
+
+__all__ = sorted(set(_EXPORTS) | set(_SUBMODULES))
 
 
 def __getattr__(name: str) -> Any:
+    submodule = _SUBMODULES.get(name)
+    if submodule is not None:
+        import importlib
+
+        return importlib.import_module(submodule)
     spec = _EXPORTS.get(name)
     if spec is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

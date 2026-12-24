@@ -42,7 +42,17 @@ deterministic_checks() {
 
 offline_test_suite() {
   echo "==> backend-gate: offline test suite"
-  python3 -m pytest -m "not network"
+  local -a args=(-m "not network")
+  # 并行化 + 单用例超时（依赖 .github/requirements-ci.txt 中的 pytest-xdist /
+  # pytest-timeout；本地未安装时优雅降级为串行，不阻断开发）。
+  # 可用 PYTEST_XDIST_N / PYTEST_TIMEOUT_SEC 覆盖默认值。
+  if python3 -c "import xdist" >/dev/null 2>&1; then
+    args+=(-n "${PYTEST_XDIST_N:-auto}")
+  fi
+  if python3 -c "import pytest_timeout" >/dev/null 2>&1; then
+    args+=(--timeout="${PYTEST_TIMEOUT_SEC:-120}" --timeout-method=thread)
+  fi
+  python3 -m pytest "${args[@]}"
 }
 
 run_all() {

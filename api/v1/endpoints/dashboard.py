@@ -45,6 +45,13 @@ _forecast_lock = threading.Lock()
 # 避免多请求同时穿透到多次日线取数 + 大盘锚取数（cache stampede）。
 _forecast_flight = BatchSingleFlight("dashboard-ohlc-forecast", max_entries=128)
 
+# 精度汇总缓存：stats(days=30) 对 16 万行级台账现算（实测串行 >20s），
+# 精度口径按天更新，60s 内复用同一结果 + 并发合并，避免单接口拖垮健康探针。
+_ACCURACY_TTL_SECONDS = 60.0
+_accuracy_cache: Dict[tuple, tuple] = {}
+_accuracy_lock = threading.Lock()
+_accuracy_flight = BatchSingleFlight("dashboard-ohlc-accuracy", max_entries=64)
+
 
 def _fetch_daily(code: str, days: int):
     """复用 K 线接口的日线通道（含缓存 / fallback / 指数通道）。"""
@@ -238,7 +245,22 @@ async def get_ohlc_accuracy(
     def _load() -> Dict[str, Any]:
         from src.services.kronos.next_day_ledger import stats
 
-        return stats(days=days, code=code or None)
+        key = (days, code or "")
+        now = time.monotonic()
+        with _accuracy_lock:
+            hit = _accuracy_cache.get(key)
+            if hit is not None and now - hit[0] < _ACCURACY_TTL_SECONDS:
+                return hit[1]
+
+        def _compute() -> Dict[str, Any]:
+            result = stats(days=days, code=code or None)
+            with _accuracy_lock:
+                _accuracy_cache[key] = (time.monotonic(), result)
+                if len(_accuracy_cache) > 128:
+                    _accuracy_cache.clear()
+            return result
+
+        return _accuracy_flight.run(key, _compute)
 
     try:
         payload = await run_in_threadpool(_load)

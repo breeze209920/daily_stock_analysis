@@ -152,6 +152,17 @@ def stub_env(monkeypatch):
 
     monkeypatch.setattr(prob_calibration, 'market_prior_up', lambda **k: None)
 
+    # 冻结盘上在线标定文件（data/kronos_horizon_calibration.json 的 band_multiplier）：
+    # 该文件由后台 walk-forward 定期重算，本地与 CI 的标定版本不同，会让
+    # interval_width_pct / upper_bound_95 随盘上文件漂移（实测本地 1.03%/6.61
+    # vs 无标定 CI 基线 1.45%/6.60）。快照测试只看预测口径，不该依赖外部标定产物，
+    # 故返回中性倍率 1.0 让结果在任何环境都可复现。
+    from src.services.kronos import horizon_calibration
+
+    monkeypatch.setattr(
+        horizon_calibration, 'get_correction', lambda *a, **k: {'band_multiplier': 1.0}
+    )
+
     # 冻结「市场当前时间」到合成数据的最后一天收盘后。
     # 否则随着真实日期推进，数据会被判为「今日未覆盖」而进入盘中降级分支：
     # 落库被跳过、区间宽度等口径也会随降级逻辑漂移，快照就不再可复现。

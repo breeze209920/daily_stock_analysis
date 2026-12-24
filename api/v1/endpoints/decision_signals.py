@@ -26,6 +26,7 @@ from api.v1.schemas.decision_signals import (
     DecisionSignalStatusUpdateRequest,
 )
 from src.services.decision_signal_outcome_service import DecisionSignalOutcomeService
+from src.utils.simple_ttl_cache import TTLCache
 from src.services.decision_signal_reassess_service import (
     DecisionSignalReassessService,
     DecisionSignalReassessUnsupportedOperationError,
@@ -42,6 +43,16 @@ from src.services.decision_signal_service import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(require_admin)])
+
+# 后验统计缓存（P1-1）：get_stats 对决策信号全量行做 8 维 breakdown，
+# 压测实测 p50 1.8–2.2s 且并发下反复重算。统计口径按天/写入更新，
+# 30s TTL 内复用，所有会改动信号/反馈/后验的写端点主动失效。
+_OUTCOME_STATS_TTL_SEC = 30.0
+_outcome_stats_cache = TTLCache(_OUTCOME_STATS_TTL_SEC, max_entries=32)
+
+
+def _invalidate_outcome_stats() -> None:
+    _outcome_stats_cache.clear()
 
 AUTH_RESPONSE = {
     401: {
@@ -103,7 +114,9 @@ def create_signal(request: DecisionSignalCreateRequest) -> DecisionSignalMutatio
     service = DecisionSignalService()
     try:
         payload = request.model_dump(exclude_unset=True)
-        return DecisionSignalMutationResponse(**service.create_signal(payload))
+        response = DecisionSignalMutationResponse(**service.create_signal(payload))
+        _invalidate_outcome_stats()
+        return response
     except DecisionSignalStorageError as exc:
         raise _internal_error("Create decision signal failed", exc)
     except ValueError as exc:
@@ -205,7 +218,7 @@ def list_signals(
 def run_outcomes(request: DecisionSignalOutcomeRunRequest) -> DecisionSignalOutcomeRunResponse:
     service = DecisionSignalOutcomeService()
     try:
-        return DecisionSignalOutcomeRunResponse(
+        response = DecisionSignalOutcomeRunResponse(
             **service.run_outcomes(
                 signal_id=request.signal_id,
                 horizons=request.horizons,
@@ -218,6 +231,8 @@ def run_outcomes(request: DecisionSignalOutcomeRunRequest) -> DecisionSignalOutc
                 limit=request.limit,
             )
         )
+        _invalidate_outcome_stats()
+        return response
     except DecisionSignalNotFoundError as exc:
         raise _not_found(exc)
     except ValueError as exc:
@@ -285,15 +300,26 @@ def get_outcome_stats(
     engine_version: Optional[str] = Query(None),
     statuses: Optional[List[str]] = Query(None),
 ) -> DecisionSignalOutcomeStatsResponse:
+    cache_key = (
+        tuple(horizons) if horizons else None,
+        (engine_version or "").strip() or None,
+        tuple(statuses) if statuses else None,
+    )
+    cached = _outcome_stats_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     service = DecisionSignalOutcomeService()
     try:
-        return DecisionSignalOutcomeStatsResponse(
+        response = DecisionSignalOutcomeStatsResponse(
             **service.get_stats(
                 horizons=horizons,
                 engine_version=engine_version,
                 statuses=statuses,
             )
         )
+        _outcome_stats_cache.set(cache_key, response)
+        return response
     except ValueError as exc:
         raise _bad_request(exc)
     except Exception as exc:  # noqa: BLE001 - API 边界转 HTTP 500（审计 H3 第三批）
@@ -472,7 +498,7 @@ def get_feedback(signal_id: int) -> DecisionSignalFeedbackItem:
 def put_feedback(signal_id: int, request: DecisionSignalFeedbackRequest) -> DecisionSignalFeedbackItem:
     service = DecisionSignalOutcomeService()
     try:
-        return DecisionSignalFeedbackItem(
+        response = DecisionSignalFeedbackItem(
             **service.put_feedback(
                 signal_id,
                 feedback_value=request.feedback_value,
@@ -481,6 +507,8 @@ def put_feedback(signal_id: int, request: DecisionSignalFeedbackRequest) -> Deci
                 source=request.source,
             )
         )
+        _invalidate_outcome_stats()
+        return response
     except DecisionSignalNotFoundError as exc:
         raise _not_found(exc)
     except ValueError as exc:
@@ -509,7 +537,7 @@ def put_feedback(signal_id: int, request: DecisionSignalFeedbackRequest) -> Deci
 def update_status(signal_id: int, request: DecisionSignalStatusUpdateRequest) -> DecisionSignalItem:
     service = DecisionSignalService()
     try:
-        return DecisionSignalItem(
+        response = DecisionSignalItem(
             **service.update_status(
                 signal_id,
                 status=request.status,
@@ -517,6 +545,8 @@ def update_status(signal_id: int, request: DecisionSignalStatusUpdateRequest) ->
                 replace_metadata="metadata" in request.model_fields_set,
             )
         )
+        _invalidate_outcome_stats()
+        return response
     except DecisionSignalNotFoundError as exc:
         raise _not_found(exc)
     except DecisionSignalStorageError as exc:
