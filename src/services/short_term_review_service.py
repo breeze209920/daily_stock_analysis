@@ -502,6 +502,27 @@ def _ladder_score(rec: Dict[str, Any], industry_zt: Dict[str, int]) -> Dict[str,
     }
 
 
+def _ladder_hist_prior(n: int, turnover: Any, calib: Dict[str, Any], min_samples: int) -> Optional[Dict[str, Any]]:
+    return select_hist_prior(n, turnover, calib, min_samples=min_samples)
+
+
+def _ladder_factor_multiplier(name: str, stock: Dict[str, Any], heuristic: float, factor_fit: Dict[str, Any]) -> tuple:
+    entry = (factor_fit.get("factors") or {}).get(name)
+    if isinstance(entry, dict) and entry:
+        try:
+            from src.services.limit_up_prob_ledger import factor_bucket
+
+            key = factor_bucket(name, stock)
+        except Exception:  # noqa: BLE001 - 台账不可用时按经验倍率
+            key = None
+        bucket = entry.get(key) if key else None
+        if isinstance(bucket, dict) and bucket.get("applied"):
+            value = bucket.get("multiplier")
+            if isinstance(value, (int, float)) and value > 0:
+                return float(value), "fitted"
+    return float(heuristic), "heuristic"
+
+
 class ShortTermReviewService:
     """七步复盘数据服务（无状态，线程安全）。"""
 
@@ -801,28 +822,9 @@ class ShortTermReviewService:
         _calib = load_promotion_calibration()
         _calib_min_samples = int(os.getenv("LIMIT_UP_PROMOTION_MIN_SAMPLES", "30") or 30)
 
-        def _hist_prior(n: int, turnover: Any = None) -> Optional[Dict[str, Any]]:
-            return select_hist_prior(n, turnover, _calib, min_samples=_calib_min_samples)
-
         # 倍率来源：优先采用台账拟合出的**实测**倍率（只采信样本达标且未过期的档位），
         # 否则回退经验值。这样「证据够了才自动接管」，且每行都能追溯到用了哪一套。
         _factor_fit = load_factor_fit()
-
-        def _factor_multiplier(name: str, stock: Dict[str, Any], heuristic: float) -> tuple:
-            entry = (_factor_fit.get("factors") or {}).get(name)
-            if isinstance(entry, dict) and entry:
-                try:
-                    from src.services.limit_up_prob_ledger import factor_bucket
-
-                    key = factor_bucket(name, stock)
-                except Exception:  # noqa: BLE001 - 台账不可用时按经验倍率
-                    key = None
-                bucket = entry.get(key) if key else None
-                if isinstance(bucket, dict) and bucket.get("applied"):
-                    value = bucket.get("multiplier")
-                    if isinstance(value, (int, float)) and value > 0:
-                        return float(value), "fitted"
-            return float(heuristic), "heuristic"
 
         def _limit_up_prob(stock: Dict[str, Any]) -> Dict[str, Any]:
             n = int(stock.get("board_count") or 1)
@@ -832,7 +834,7 @@ class ShortTermReviewService:
                 # 仅用于 reasons 展示：该高度当日无样本时借低一档
                 stat = _base_rate.get(max(1, n - 1))
                 borrowed = True
-            prior = _hist_prior(n, stock.get("turnover_rate"))
+            prior = _ladder_hist_prior(n, stock.get("turnover_rate"), _calib, _calib_min_samples)
             if prior is None:
                 # 标定表缺失时的降级口径：当日**全池**晋级率（跨高度，样本比单高度大一个量级）。
                 if not _pool_total:
@@ -881,7 +883,7 @@ class ShortTermReviewService:
                     mul = 1.0
                 else:
                     mul = 0.8
-                mul, mul_src = _factor_multiplier("封单强度", stock, mul)
+                mul, mul_src = _ladder_factor_multiplier("封单强度", stock, mul, _factor_fit)
                 mults.append(mul)
                 factors.append({"name": "封单强度", "value": f"{s:.2f}%", "multiplier": mul, "source": mul_src})
                 reasons.append(f"封单强度 {s:.2f}% ×{mul}")
@@ -900,7 +902,7 @@ class ShortTermReviewService:
                     mul = 0.9
                 else:
                     mul = 0.75
-                mul, mul_src = _factor_multiplier("首封时间", stock, mul)
+                mul, mul_src = _ladder_factor_multiplier("首封时间", stock, mul, _factor_fit)
                 mults.append(mul)
                 factors.append({"name": "首封时间", "value": t, "multiplier": mul, "source": mul_src})
                 reasons.append(f"首封 {t} ×{mul}")
@@ -909,7 +911,7 @@ class ShortTermReviewService:
             b = int(stock.get("broken_count") or 0)
             if b > 0:
                 mul = 0.75 if b == 1 else 0.55
-                mul, mul_src = _factor_multiplier("炸板", stock, mul)
+                mul, mul_src = _ladder_factor_multiplier("炸板", stock, mul, _factor_fit)
                 mults.append(mul)
                 factors.append({"name": "炸板", "value": f"{b} 次", "multiplier": mul, "source": mul_src})
                 reasons.append(f"炸板 {b} 次 ×{mul}")
@@ -918,7 +920,7 @@ class ShortTermReviewService:
             sn = int(stock.get("sector_zt_count") or 0)
             mul = 1.25 if sn >= 5 else (1.1 if sn >= 3 else (0.9 if sn <= 1 else 1.0))
             if mul != 1.0:
-                mul, mul_src = _factor_multiplier("板块合力", stock, mul)
+                mul, mul_src = _ladder_factor_multiplier("板块合力", stock, mul, _factor_fit)
                 mults.append(mul)
                 factors.append({"name": "板块合力", "value": f"同板块 {sn} 只", "multiplier": mul, "source": mul_src})
                 reasons.append(f"同板块 {sn} 只涨停 ×{mul}")
