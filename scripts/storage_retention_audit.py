@@ -12,6 +12,7 @@
 - 大文件 / 大目录 Top N（体积、账龄）；
 - 各保留开关的当前生效值与建议值；
 - 主库 ``schema_migrations`` 版本台账（只读，P1-6 迁移可观测化）；
+- 主库 90 天历史清理影响面 dry-run 预估（与 cleanup_old_data 同口径，只统计不删除）；
 - 可安全清理的历史产物候选（只报告，不删除）。
 
 绝不修改或删除任何文件；实际清理由运维按建议显式执行。
@@ -88,6 +89,66 @@ def _schema_migration_status() -> Dict[str, object]:
         return {"available": False, "reason": f"sqlite_error: {type(exc).__name__}", "db_path": str(db_path)}
 
 
+# 与 src/storage.py::cleanup_old_data 保持一致的保留期与列定义，
+# 确保预估影响面与实际清理口径一致（P1-6 dry-run 计划）。
+MAIN_DB_RETENTION_TABLES = (
+    ("analysis_history", "created_at"),
+    ("intelligence_items", "fetched_at"),
+    ("llm_usage", "called_at"),
+)
+MAIN_DB_RETENTION_DAYS = 90
+
+
+def _retention_dry_run_plan() -> Dict[str, object]:
+    """只读预估主库 90 天历史清理的影响面（绝不执行 DELETE）。
+
+    复用 ``cleanup_old_data`` 的表、时间列与 ``datetime('now','localtime','-N days')``
+    阈值，使运维在真正触发清理前可量化将波及的行数。主库缺失、表不存在或只读
+    受限时优雅降级，绝不阻断容量审计、绝不写库。
+    """
+    import sqlite3
+
+    db_path = Path(os.getenv("DATABASE_PATH", "./data/stock_analysis.db"))
+    if not db_path.is_absolute():
+        db_path = ROOT / db_path
+    cutoff = f"datetime('now', 'localtime', '-{MAIN_DB_RETENTION_DAYS} days')"
+    plan: Dict[str, object] = {
+        "dry_run": True,
+        "retention_days": MAIN_DB_RETENTION_DAYS,
+        "cutoff": cutoff,
+        "db_path": str(db_path),
+        "tables": [],
+        "total_expired_rows": 0,
+        "note": "仅只读统计预估，未执行任何 DELETE；实际清理由运维/启动清理显式触发。",
+    }
+    if not db_path.is_file():
+        plan["status"] = "db_not_found"
+        return plan
+    try:
+        conn = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True, timeout=3.0)
+    except sqlite3.Error as exc:
+        plan["status"] = f"sqlite_error: {type(exc).__name__}"
+        return plan
+    try:
+        for table, col in MAIN_DB_RETENTION_TABLES:
+            try:
+                n = conn.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE {col} < {cutoff}"
+                ).fetchone()[0]
+                plan["tables"].append(
+                    {"table": table, "time_col": col, "expired_rows": int(n), "status": "ok"}
+                )
+                plan["total_expired_rows"] += int(n)
+            except sqlite3.Error as exc:
+                plan["tables"].append(
+                    {"table": table, "time_col": col, "expired_rows": None, "status": f"skipped: {type(exc).__name__}"}
+                )
+    finally:
+        conn.close()
+    plan["status"] = "ok"
+    return plan
+
+
 def _dir_size(path: Path) -> int:
     total = 0
     try:
@@ -156,6 +217,7 @@ def build_report(top: int = 15) -> Dict[str, object]:
         "top_dirs": dir_sizes[:top],
         "retention_envs": retention,
         "schema_migrations": _schema_migration_status(),
+        "retention_plan": _retention_dry_run_plan(),
         "note": "只读审计，未修改或删除任何文件；清理动作需运维显式执行。",
     }
 
@@ -188,6 +250,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"    {v['version']}  {v['applied_at']}  {v['description']}")
     else:
         print(f"  不可用（{mig.get('reason')}）：{mig.get('db_path')}")
+    print("=== 主库历史清理影响面预估（dry-run，只读）===")
+    plan = report["retention_plan"]
+    print(f"  保留期：{plan['retention_days']} 天，阈值 {plan['cutoff']}（{plan['status']}）")
+    for t in plan["tables"]:
+        rows = t["expired_rows"] if t["expired_rows"] is not None else "N/A"
+        print(f"    {t['table']}.{t['time_col']}: {rows} 行过期  [{t['status']}]")
+    print(f"  合计过期行：{plan['total_expired_rows']}（未执行任何 DELETE）")
     print(report["note"])
     return 0
 

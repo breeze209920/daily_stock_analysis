@@ -26,6 +26,7 @@ def test_storage_audit_outputs_json_without_modifying_files():
     report = json.loads(proc.stdout)
     assert "top_files" in report and "retention_envs" in report
     assert "schema_migrations" in report
+    assert "retention_plan" in report and report["retention_plan"]["dry_run"] is True
     assert len(report["top_files"]) <= 3
     assert report["note"].startswith("只读审计")
     after = {p.name: p.stat().st_size for p in (ROOT / "data").glob("*.db")}
@@ -70,6 +71,68 @@ def test_schema_migration_status_degrades_when_db_missing(monkeypatch, tmp_path)
     assert status["available"] is False
     assert status["reason"] == "db_not_found"
     assert not (tmp_path / "nonexistent.db").exists()
+
+
+def test_retention_dry_run_plan_counts_expired_rows_readonly(monkeypatch, tmp_path):
+    """构造含过期/未过期行的主库，验证 dry-run 预估准确且绝不删除数据。"""
+    import sqlite3
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import storage_retention_audit as audit
+
+    db = tmp_path / "mini.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE analysis_history (id INTEGER, created_at TEXT)")
+    conn.execute("CREATE TABLE intelligence_items (id INTEGER, fetched_at TEXT)")
+    conn.execute("CREATE TABLE llm_usage (id INTEGER, called_at TEXT)")
+    # 过期行（100 天前）与未过期行（今天）
+    conn.execute("INSERT INTO analysis_history VALUES (1, datetime('now','localtime','-100 days'))")
+    conn.execute("INSERT INTO analysis_history VALUES (2, datetime('now','localtime'))")
+    conn.execute("INSERT INTO intelligence_items VALUES (1, datetime('now','localtime','-200 days'))")
+    conn.execute("INSERT INTO llm_usage VALUES (1, datetime('now','localtime'))")
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("DATABASE_PATH", str(db))
+    plan = audit._retention_dry_run_plan()
+    assert plan["dry_run"] is True
+    assert plan["retention_days"] == 90
+    assert plan["status"] == "ok"
+    assert plan["total_expired_rows"] == 2
+    by_table = {t["table"]: t["expired_rows"] for t in plan["tables"]}
+    assert by_table == {"analysis_history": 1, "intelligence_items": 1, "llm_usage": 0}
+
+    # 只读校验：行数未变
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT COUNT(*) FROM analysis_history").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM intelligence_items").fetchone()[0] == 1
+    conn.close()
+
+
+def test_retention_dry_run_plan_degrades_when_table_missing(monkeypatch, tmp_path):
+    """缺表时逐表降级为 skipped，不影响其他表统计。"""
+    import sqlite3
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import storage_retention_audit as audit
+
+    db = tmp_path / "partial.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE analysis_history (id INTEGER, created_at TEXT)")
+    conn.execute("INSERT INTO analysis_history VALUES (1, datetime('now','localtime','-100 days'))")
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("DATABASE_PATH", str(db))
+    plan = audit._retention_dry_run_plan()
+    assert plan["status"] == "ok"
+    assert plan["total_expired_rows"] == 1
+    by_table = {t["table"]: t for t in plan["tables"]}
+    assert by_table["analysis_history"]["status"] == "ok"
+    assert by_table["intelligence_items"]["status"].startswith("skipped:")
+    assert by_table["intelligence_items"]["expired_rows"] is None
 
 
 def test_retention_envs_cover_key_ledgers():
