@@ -347,6 +347,60 @@ def test_apply_high_low_floor_expands_band(monkeypatch):
     assert widened["next_day_close"] == 10.05
 
 
+def test_final_ohlc_guard_reapplies_target_day_limits_when_floors_disabled(monkeypatch):
+    """最终后处理须按目标日规则重新限幅，覆盖上市豁免到常规限幅的切换。"""
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_FLOOR_PCT", "0")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_FLOOR_PCT", "0")
+    rates = {
+        "2026-10-29": None,  # IPO 豁免日
+        "2026-10-30": 10.0,  # 主板常规交易日
+        "2026-11-02": 20.0,  # 创业板窗口结束后的常规交易日
+    }
+    seen = []
+
+    def _target_rate(code, *, name=None, as_of=None):
+        seen.append((code, name, as_of))
+        return rates[as_of]
+
+    monkeypatch.setattr("src.services.ohlc_forecast.price_limit_pct_for", _target_rate)
+    raw = {
+        "last_close": 10.0,
+        "next_day_open": 12.345,
+        "next_day_high": 13.456,
+        "next_day_low": 6.789,
+        "next_day_close": 12.567,
+    }
+
+    exempt = ledger._apply_high_low_floor(
+        raw, code="300750", name="测试标的", anchor_close=10.0, as_of="2026-10-29"
+    )
+    assert tuple(exempt[key] for key in (
+        "next_day_open", "next_day_high", "next_day_low", "next_day_close"
+    )) == pytest.approx((12.35, 13.46, 6.79, 12.57))
+
+    regular = ledger._apply_high_low_floor(
+        raw, code="600623", name="测试标的", anchor_close=10.0, as_of="2026-10-30"
+    )
+    assert tuple(regular[key] for key in (
+        "next_day_open", "next_day_high", "next_day_low", "next_day_close"
+    )) == pytest.approx((11.0, 11.0, 9.0, 11.0))
+
+    resumed = ledger._apply_high_low_floor(
+        raw, code="300750", name="测试标的", anchor_close=10.0, as_of="2026-11-02"
+    )
+    assert tuple(resumed[key] for key in (
+        "next_day_open", "next_day_high", "next_day_low", "next_day_close"
+    )) == pytest.approx((12.0, 12.0, 8.0, 12.0))
+    assert seen == [
+        ("300750", "测试标的", "2026-10-29"),
+        ("600623", "测试标的", "2026-10-30"),
+        ("300750", "测试标的", "2026-11-02"),
+    ]
+    for result in (exempt, regular, resumed):
+        assert result["next_day_high"] >= max(result["next_day_open"], result["next_day_close"])
+        assert result["next_day_low"] <= min(result["next_day_open"], result["next_day_close"])
+
+
 def test_band_scale_shrinks_v3_multiplier(monkeypatch):
     """``KRONOS_NEXT_DAY_BAND_SCALE`` 只缩放超出 1.0 的倍数部分，默认 1.0 不改口径。"""
     from src.services.quant.jiayi_composite_score import _amplitude_bucket_ks

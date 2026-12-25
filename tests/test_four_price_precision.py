@@ -88,6 +88,34 @@ def test_finalize_clips_beyond_limit_and_keeps_ordering():
     assert high >= max(open_, close) and low <= min(open_, close)
 
 
+def test_finalize_uses_target_day_listing_limit_window(monkeypatch):
+    calls = []
+    rates = {"2026-10-29": None, "2026-11-02": 20.0}
+
+    def _target_rate(code, *, name=None, as_of=None):
+        calls.append((code, name, as_of))
+        return rates[as_of]
+
+    monkeypatch.setattr("src.services.ohlc_forecast.price_limit_pct_for", _target_rate)
+    monkeypatch.setenv("KRONOS_NEXT_DAY_CLOSE_MODE", "model")
+    prices = (12.345, 13.456, 6.789, 12.567)
+    exempt = _finalize_display_prices(
+        "300750", *prices, prev_close=10.0, name="测试标的",
+        as_of="2026-10-29", band_calibration=False,
+    )
+    regular = _finalize_display_prices(
+        "300750", *prices, prev_close=10.0, name="测试标的",
+        as_of="2026-11-02", band_calibration=False,
+    )
+
+    assert exempt == pytest.approx((12.35, 13.46, 6.79, 12.57))
+    assert regular == pytest.approx((12.0, 12.0, 8.0, 12.0))
+    assert calls == [
+        ("300750", "测试标的", "2026-10-29"),
+        ("300750", "测试标的", "2026-11-02"),
+    ]
+
+
 def test_finalize_respects_st_five_percent_band():
     _o, high, low, _c = _finalize_display_prices(
         "600519",

@@ -93,18 +93,23 @@ def _normalize_bars(bars: Optional[Iterable[Any]]) -> List[Dict[str, float]]:
     return normalized
 
 
-def price_limit_pct_for(code: str) -> float:
-    """按代码前缀推断涨跌停幅度：创业板/科创板 20%，北交所 30%，其余 10%。"""
-    bare = str(code or "").strip().upper()
-    for prefix in ("SH", "SZ", "BJ", "."):
-        if bare.startswith(prefix):
-            bare = bare[len(prefix):]
-    bare = bare.split(".")[0]
-    if bare.startswith(("300", "301", "688", "689")):
-        return 20.0
-    if bare.startswith(("4", "8")):
-        return 30.0
-    return 10.0
+def price_limit_pct_for(
+    code: str,
+    name: Optional[str] = None,
+    as_of: Any = None,
+) -> Optional[float]:
+    """复用核心规则返回有效涨跌幅（%）；非 A 股/无涨跌幅窗口返回 None。
+
+    ``as_of`` 是适用涨跌幅规则的目标交易日；名称用于主板 ST 判定。
+    """
+    from src.core.price_limit import board_limit_rate, in_no_limit_window
+
+    rate = board_limit_rate(code, name)
+    if rate is None:
+        return None
+    if as_of is not None and in_no_limit_window(code, as_of):
+        return None
+    return float(rate) * 100.0
 
 
 def _true_range_pct(bars: List[Dict[str, float]], window: int = 20) -> float:

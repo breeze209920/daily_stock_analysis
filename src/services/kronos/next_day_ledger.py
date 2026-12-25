@@ -837,7 +837,12 @@ def _round(value: Any, digits: int = 3) -> Optional[float]:
 
 
 def _compliance_issues(
-    prices: Dict[str, Any], prev_close: Any, code: str
+    prices: Dict[str, Any],
+    prev_close: Any,
+    code: str,
+    *,
+    name: Optional[str] = None,
+    as_of: Any = None,
 ) -> List[str]:
     """入库前的静态合规校验（复用 ``ohlc_forecast.validate_ohlc`` 硬约束）。
 
@@ -850,7 +855,10 @@ def _compliance_issues(
     except Exception:  # noqa: BLE001 - 依赖不可用时不阻断主链路
         return []
     issues = list(
-        validate_ohlc({**prices, "prev_close": prev_close}, price_limit_pct=price_limit_pct_for(code))
+        validate_ohlc(
+            {**prices, "prev_close": prev_close},
+            price_limit_pct=price_limit_pct_for(code, name=name, as_of=as_of),
+        )
     )
     if issues:
         return issues
@@ -864,14 +872,26 @@ def _compliance_issues(
     return issues
 
 
-def _write_validation_status(summary: Dict[str, Any], *, code: str) -> str:
+def _write_validation_status(
+    summary: Dict[str, Any],
+    *,
+    code: str,
+    name: Optional[str] = None,
+    as_of: Any = None,
+) -> str:
     """写入时的静态校验结果：合规 → passed，任一硬约束不满足 → failed。
 
     写入阶段只看「四价本身是否自洽」，不看后期偏离——真实四价还没回填，
     偏离定级由盘后 :func:`validate_ledger` 统一补齐（会覆盖这里的状态）。
     """
     prices = {key: summary.get(f"next_day_{key}") for key in ("open", "high", "low", "close")}
-    issues = _compliance_issues(prices, summary.get("last_close"), code)
+    issues = _compliance_issues(
+        prices,
+        summary.get("last_close"),
+        code,
+        name=name,
+        as_of=as_of,
+    )
     return VALIDATION_FAILED if issues else VALIDATION_PASSED
 
 
@@ -1049,7 +1069,12 @@ def validate_ledger(
 
 
 def _apply_band_calibration(
-    summary: Dict[str, Any], *, code: str, anchor_close: float
+    summary: Dict[str, Any],
+    *,
+    code: str,
+    anchor_close: float,
+    name: Optional[str] = None,
+    as_of: Any = None,
 ) -> Dict[str, Any]:
     """给未走过面板档的引擎四价补「区间分档加宽」，并把口径留痕进 summary。
 
@@ -1097,10 +1122,11 @@ def _apply_band_calibration(
         mode = _band_mode()
 
     tick = _tick_size_for(code)
-    limit = price_limit_pct_for(code) / 100.0
+    limit_pct = price_limit_pct_for(code, name=name, as_of=as_of)
+    limit = limit_pct / 100.0 if limit_pct is not None else None
     widened_high = _snap_to_tick(anchor_close + k_high * (high - anchor_close), tick)
     widened_low = _snap_to_tick(anchor_close + k_low * (low - anchor_close), tick)
-    if limit > 0:
+    if limit is not None and limit > 0:
         widened_high = min(widened_high, _snap_to_tick(anchor_close * (1.0 + limit), tick))
         widened_low = max(
             widened_low, _snap_to_tick(anchor_close * (1.0 - limit), tick), tick
@@ -1178,7 +1204,12 @@ def _apply_close_mode(
 
 
 def _apply_high_low_floor(
-    summary: Dict[str, Any], *, code: str, anchor_close: float
+    summary: Dict[str, Any],
+    *,
+    code: str,
+    anchor_close: float,
+    name: Optional[str] = None,
+    as_of: Any = None,
 ) -> Dict[str, Any]:
     """给引擎四价补「高低振幅地板」（D2），与面板档同源、同配置。
 
@@ -1197,26 +1228,25 @@ def _apply_high_low_floor(
     low_floor_pct = _env_float(
         "KRONOS_NEXT_DAY_LOW_FLOOR_PCT", 0.0, minimum=0.0, maximum=20.0
     )
-    if high_floor_pct <= 0 and low_floor_pct <= 0:
-        return summary
     if anchor_close <= 0:
         return summary
     try:
         from src.services.kronos.service import _snap_to_tick, _tick_size_for
+        from src.services.ohlc_forecast import price_limit_pct_for
     except Exception as exc:  # noqa: BLE001 - 不可用时不改价
         logger.info("[NDL] %s 高低地板不可用，按原四价落库: %s", code, exc)
         return summary
     try:
-        open_px = summary.get("next_day_open")
         high = float(summary.get("next_day_high"))
         low = float(summary.get("next_day_low"))
-        close = summary.get("next_day_close")
     except (TypeError, ValueError):
         return summary
-    if not (high > 0 and low > 0):
+    if not (math.isfinite(high) and math.isfinite(low) and high > 0 and low > 0):
         return summary
 
     tick = _tick_size_for(code)
+    high = _snap_to_tick(high, tick)
+    low = _snap_to_tick(low, tick)
     if high_floor_pct > 0:
         # 向上取整：地板必须真的站在 floor 外侧（与面板档 _finalize_display_prices 一致）
         floor_high = math.ceil(anchor_close * (1.0 + high_floor_pct / 100.0) / tick - 1e-9) * tick
@@ -1224,18 +1254,48 @@ def _apply_high_low_floor(
     if low_floor_pct > 0:
         floor_low = math.floor(anchor_close * (1.0 - low_floor_pct / 100.0) / tick + 1e-9) * tick
         low = min(low, floor_low)
+
+    out = dict(summary)
+    # 最后一层统一重吸附并检查目标日规则：分档/点估计校准会在区间初次限幅后
+    # 再次改写高低点；因此即使高低地板关闭，也必须再次裁剪四价并重建 OHLC 包络。
+    for key in ("next_day_open", "next_day_close"):
+        value = out.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = float(value)
+            if math.isfinite(value) and value > 0:
+                out[key] = _snap_to_tick(value, tick)
+    try:
+        limit_pct = price_limit_pct_for(code, name=name, as_of=as_of)
+    except Exception as exc:  # noqa: BLE001 - 规则解析不可用时保留未裁剪值
+        logger.info("[NDL] %s 目标日涨跌幅规则不可用，保留未裁剪区间: %s", code, exc)
+        limit_pct = None
+
+    if limit_pct is not None and limit_pct > 0:
+        upper = _snap_to_tick(anchor_close * (1.0 + limit_pct / 100.0), tick)
+        lower = _snap_to_tick(anchor_close * (1.0 - limit_pct / 100.0), tick)
+        for key in ("next_day_open", "next_day_close"):
+            value = out.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                value = float(value)
+                if math.isfinite(value) and value > 0:
+                    out[key] = _snap_to_tick(min(max(value, lower), upper), tick)
+        high = min(max(high, lower), upper)
+        low = min(max(low, lower), upper)
+
     refs = [
         float(value)
-        for value in (open_px, close)
-        if isinstance(value, (int, float)) and float(value) > 0
+        for value in (out.get("next_day_open"), out.get("next_day_close"))
+        if isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and float(value) > 0
     ]
     if refs:
         high = max(high, max(refs))
         low = min(low, min(refs))
 
-    out = dict(summary)
     out["next_day_high"] = _snap_to_tick(high, tick)
-    out["next_day_low"] = _snap_to_tick(low, tick)
+    out["next_day_low"] = max(tick, _snap_to_tick(low, tick))
     return out
 
 
@@ -1337,7 +1397,12 @@ def record_forecast(
         pred_direction = "flat"
     # 入库校验状态：写入阶段按四价静态合规性定 passed / failed，
     # 盘后回测与 validate 命令再按偏离定级刷新为 passed / warning / failed。
-    validation_status = _write_validation_status(summary, code=code)
+    validation_status = _write_validation_status(
+        summary,
+        code=code,
+        name=stock_name,
+        as_of=target,
+    )
     # 锚点新鲜度：target 的上一交易日才合法。stale 行标 provisional，可被 fresh 行覆盖。
     freshness = anchor_freshness(anchor_day, target, code, market)
     if freshness == ANCHOR_STALE and _REJECT_STALE_ANCHOR:
@@ -3227,13 +3292,25 @@ def run_market_retention(
         # 这些标定只属于 engine 口径，Kronos / 随机口径不得套用。
         if mode == MODE_ENGINE:
             anchor_close = _round(summary.get("last_close")) or 0.0
-            summary = _apply_band_calibration(summary, code=code, anchor_close=anchor_close)
+            summary = _apply_band_calibration(
+                summary,
+                code=code,
+                anchor_close=anchor_close,
+                name=result.get("stock_name"),
+                as_of=target,
+            )
             # 引擎档补「收盘口径」：同一路径此前也绕过 KRONOS_NEXT_DAY_CLOSE_MODE，
             # 模型收盘 MAPE 2.711% 输给昨收基线 2.649%（VER-1）。
             summary = _apply_close_mode(summary, code=code, anchor_close=anchor_close)
             # 引擎档补「高低振幅地板」：同路径此前也绕过 HIGH/LOW_FLOOR_PCT。
             # 必须排在加宽与收盘口径之后——地板是最终包络下沿，先夹会被加宽结果覆盖。
-            summary = _apply_high_low_floor(summary, code=code, anchor_close=anchor_close)
+            summary = _apply_high_low_floor(
+                summary,
+                code=code,
+                anchor_close=anchor_close,
+                name=result.get("stock_name"),
+                as_of=target,
+            )
         if record_forecast(
             stock_code=code,
             stock_name=result.get("stock_name"),

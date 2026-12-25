@@ -8,7 +8,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from src.services.next_day_live_monitor import build_live_monitor, reference_prediction
+from src.services.next_day_live_monitor import (
+    _dynamic_four_price,
+    build_live_monitor,
+    reference_prediction,
+)
 
 PRED = {
     "open": 7.43, "high": 7.64, "low": 7.30, "close": 7.55,
@@ -59,6 +63,53 @@ def _live(**overrides) -> dict:
     }
     data.update(overrides)
     return data
+
+
+def test_live_monitor_uses_quote_trade_date_and_stock_name_for_limits(monkeypatch):
+    calls = []
+
+    def _limits(code, prev_close, *, as_of=None, name=None):
+        calls.append((code, prev_close, as_of, name))
+        return None, None
+
+    monkeypatch.setattr("src.services.next_day_live_monitor._day_price_limits", _limits)
+    prediction = {**PRED, "stock_name": "预测名称"}
+    live = _live(stock_name="行情名称", trade_date="2026-10-29")
+    build_live_monitor(prediction, live)
+
+    assert calls == [("600519", 7.53, "2026-10-29", "行情名称")]
+
+
+def test_dynamic_drift_is_reclipped_to_daily_limits_and_keeps_ohlc(monkeypatch):
+    monkeypatch.setattr(
+        "src.services.next_day_live_monitor._day_price_limits",
+        lambda code, prev_close, *, as_of=None, name=None: (11.0, 9.0),
+    )
+    dynamic = _dynamic_four_price(
+        pred_open=10.5,
+        pred_high=11.0,
+        pred_low=9.0,
+        live_open=10.8,
+        live_high=11.0,
+        live_low=10.7,
+        last=10.98,
+        est_close=11.0,
+        progress=0.5,
+        is_trading=True,
+        session="intraday",
+        prev_close=10.0,
+        code="600519",
+        as_of="2026-10-16",
+        name="测试标的",
+        adjustment={"close_drift_pct": 0.8},
+    )
+
+    assert 9.0 <= dynamic["open"] <= 11.0
+    assert 9.0 <= dynamic["high"] <= 11.0
+    assert 9.0 <= dynamic["low"] <= 11.0
+    assert 9.0 <= dynamic["close"] <= 11.0
+    assert dynamic["high"] >= max(dynamic["open"], dynamic["close"])
+    assert dynamic["low"] <= min(dynamic["open"], dynamic["close"])
 
 
 def test_comparable_session_yields_offsets_and_range_position():

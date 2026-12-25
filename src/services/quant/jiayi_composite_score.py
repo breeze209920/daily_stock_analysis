@@ -915,6 +915,7 @@ def _finalize_display_prices(
     *,
     prev_close: Optional[float] = None,
     name: str = "",
+    as_of: Any = None,
     band_calibration: bool = True,
     skip_price_limit: bool = False,
     band_meta_out: Optional[Dict[str, Any]] = None,
@@ -940,8 +941,8 @@ def _finalize_display_prices(
     ——按来源分层实测，Kronos 档的最优方向与引擎档相反（high 最优 k=1.2、low 最优 k=1.0），
     把引擎档系数套上去会让它变差（high 4.347→4.499、low 3.979→4.032）。
 
-    ``skip_price_limit=True`` 时跳过涨跌停裁剪：新股上市初期（创业板/科创板前 5 个交易日、
-    北交所首日）本就没有涨跌幅限制，按板块 ±20%/±30% 裁剪会把先验四价压成失真值。
+    ``as_of`` 是规则适用的目标交易日；常规预测应传入它，以便新股豁免窗口按目标日自动切换。
+    ``skip_price_limit=True`` 则无条件跳过涨跌停裁剪，供调用方明确掌握豁免规则时使用。
 
     ``band_meta_out``：可选出参。记录**加宽前**的带宽（占锚点 %）与实际生效的带宽口径
     （``v3``/``legacy``/``v2``/``override``）。为什么必须留痕：加宽倍数会乘进高低点，
@@ -956,8 +957,8 @@ def _finalize_display_prices(
     if any((not math.isfinite(v)) or v <= 0 for v in floats):  # NaN/Inf/非正价
         return open_, high, low, close
 
-    from src.core.price_limit import board_limit_rate
     from src.services.kronos.service import _snap_to_tick, _tick_size_for
+    from src.services.ohlc_forecast import price_limit_pct_for
 
     tick = _tick_size_for(code)
     snapped = [_snap_to_tick(v, tick) for v in floats]
@@ -1053,12 +1054,17 @@ def _finalize_display_prices(
     rate: Optional[float] = None
     if not skip_price_limit and isinstance(prev_close, (int, float)) and float(prev_close) > 0:
         try:
-            rate = board_limit_rate(str(code).strip().upper().split(".")[0], resolved_name)
-        except Exception:  # noqa: BLE001 - 板块未知时不裁剪
+            limit_pct = price_limit_pct_for(
+                str(code).strip().upper().split(".")[0],
+                name=resolved_name,
+                as_of=as_of,
+            )
+            rate = float(limit_pct) / 100.0 if limit_pct is not None else None
+        except Exception:  # noqa: BLE001 - 规则未知时不裁剪
             rate = None
-    if rate:
-        upper = _snap_to_tick(float(prev_close) * (1.0 + float(rate)), tick)
-        lower = _snap_to_tick(float(prev_close) * (1.0 - float(rate)), tick)
+    if rate is not None and rate > 0:
+        upper = _snap_to_tick(float(prev_close) * (1.0 + rate), tick)
+        lower = _snap_to_tick(float(prev_close) * (1.0 - rate), tick)
         snapped = [min(max(v, lower), upper) for v in snapped]
 
     o, h, low_v, c = snapped
@@ -1325,6 +1331,7 @@ def predict_ohlc(
             display_low,
             display_close,
             prev_close=_num("last_close"),
+            as_of=target_day,
             # 幅度收缩只对引擎档生效：面板档最优方向相反；新股先验本身就是样本中位数，
             # 再收缩会把「同阶段真实分布」压成凭空捏造的窄区间。
             band_calibration=(
@@ -1368,6 +1375,7 @@ def predict_ohlc(
                     display_low,
                     display_close,
                     prev_close=prev_close,
+                    as_of=target_day,
                     # 偏置是中心平移，不再二次做幅度收缩
                     band_calibration=False,
                     skip_price_limit=prior_no_limit,

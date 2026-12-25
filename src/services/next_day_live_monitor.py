@@ -274,14 +274,20 @@ def _band_position(
     return "inside"
 
 
-def _day_price_limits(code: str, prev_close: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
-    """当日涨跌停价（拿不到板块规则/昨收时返回 (None, None)，即不做上下界钳制）。"""
+def _day_price_limits(
+    code: str,
+    prev_close: Optional[float],
+    *,
+    as_of: Any = None,
+    name: Optional[str] = None,
+) -> Tuple[Optional[float], Optional[float]]:
+    """按当日目标交易日计算涨跌停价，拿不到规则时不做上下界钳制。"""
     if not code or prev_close is None or float(prev_close) <= 0:
         return None, None
     try:
         from src.core.price_limit import limit_prices
 
-        return limit_prices(code, float(prev_close))
+        return limit_prices(code, float(prev_close), as_of=as_of, name=name)
     except Exception:  # noqa: BLE001 - 拿不到限制就不钳制（fail-open）
         return None, None
 
@@ -326,6 +332,8 @@ def _dynamic_four_price(
     session: str,
     prev_close: Optional[float] = None,
     code: str = "",
+    as_of: Any = None,
+    name: Optional[str] = None,
     change_pct: Optional[float] = None,
     exp: float = DEFAULT_REMAINING_RANGE_EXP,
     adjustment: Optional[Dict[str, Any]] = None,
@@ -368,7 +376,7 @@ def _dynamic_four_price(
         realized_high=realized_high, realized_low=realized_low, progress=progress,
         change_pct=day_move_pct if day_move_pct is not None else change_pct)
     band_position = _band_position(last, pred_high, pred_low)
-    limit_up, limit_down = _day_price_limits(code, prev_close)
+    limit_up, limit_down = _day_price_limits(code, prev_close, as_of=as_of, name=name)
     extent: Optional[float] = None
     method = "last_only"
     if day_closed:
@@ -405,6 +413,26 @@ def _dynamic_four_price(
                 dyn_high = max(float(dyn_high), dyn_close)
             if dyn_low is not None:
                 dyn_low = min(float(dyn_low), dyn_close)
+
+    # 后置漂移和 OHLC 包络校正也不能再次越过当日交易边界。
+    if limit_up is not None and limit_down is not None:
+        def _clamp_day_price(value: Optional[float]) -> Optional[float]:
+            if value is None:
+                return None
+            return min(max(float(value), float(limit_down)), float(limit_up))
+
+        dyn_open = _clamp_day_price(dyn_open)
+        dyn_high = _clamp_day_price(dyn_high)
+        dyn_low = _clamp_day_price(dyn_low)
+        dyn_close = _clamp_day_price(dyn_close)
+    refs = [float(value) for value in (dyn_open, dyn_close) if value is not None]
+    if dyn_high is not None and refs:
+        dyn_high = max(float(dyn_high), max(refs))
+    if dyn_low is not None and refs:
+        dyn_low = min(float(dyn_low), min(refs))
+    if dyn_high is not None and dyn_low is not None and dyn_high < dyn_low:
+        dyn_high, dyn_low = dyn_low, dyn_high
+
     amplitude_text = {
         "intraday": "振幅取自当日已实现振幅按进度外推",
         "intraday_big_move": "当日振幅已明显超过固定区间，按盘中口径外推（大跌/大涨补偿）",
@@ -554,6 +582,8 @@ def build_live_monitor(
         last=live_last, est_close=est_close, progress=progress,
         is_trading=is_trading, session=session,
         prev_close=live_prev_close, code=live_code,
+        as_of=live_trade_date or pred_target,
+        name=(live or {}).get("stock_name") or (prediction or {}).get("stock_name"),
         change_pct=live_change_pct,
         adjustment=(realtime or {}).get("adjustment"),
         stale_seconds=stale,
