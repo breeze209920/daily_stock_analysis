@@ -34,7 +34,7 @@ from .websocket import websocket_router
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     应用生命周期管理
-    
+
     按依赖顺序初始化和关闭管理器。
     """
     # ========== 启动 ==========
@@ -65,7 +65,12 @@ def create_app() -> FastAPI:
     # CORS
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"] if settings.debug else ["http://localhost:5173"],
+        # Keep credentialed development requests confined to local Vite origins;
+        # a wildcard origin with credentials reflects arbitrary web origins.
+        allow_origins=(
+            ["http://localhost:5173", "http://127.0.0.1:5173"]
+            if settings.debug else ["http://localhost:5173"]
+        ),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
