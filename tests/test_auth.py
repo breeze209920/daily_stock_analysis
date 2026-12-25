@@ -5,6 +5,7 @@ import hashlib
 import os
 import secrets
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -183,6 +184,23 @@ class AuthRateLimitTestCase(unittest.TestCase):
         auth.clear_rate_limit(ip)
         self.assertTrue(auth.check_rate_limit(ip))
 
+    def test_concurrent_failures_preserve_rate_limit_count(self) -> None:
+        ip = "10.0.0.101"
+        barrier = threading.Barrier(12)
+
+        def record_failure() -> None:
+            barrier.wait(timeout=5)
+            auth.record_login_failure(ip)
+
+        workers = [threading.Thread(target=record_failure) for _ in range(12)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=5)
+
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertFalse(auth.check_rate_limit(ip))
+
 
 class AuthSetPasswordTestCase(unittest.TestCase):
     """Test set_initial_password, change_password, overwrite_password."""
@@ -281,6 +299,36 @@ class AuthSetPasswordTestCase(unittest.TestCase):
             err = auth.change_password("wrongpass", "newpass456")
             self.assertIsNotNone(err)
             self.assertTrue(auth.verify_password("correctpass"))
+
+        self._run_with_patch(run)
+
+    def test_concurrent_password_changes_only_accept_one_old_password(self) -> None:
+        def run():
+            self.assertIsNone(auth.set_initial_password("oldpass123"))
+            barrier = threading.Barrier(3)
+            outcomes = []
+
+            def update_password(new_password: str) -> None:
+                barrier.wait(timeout=5)
+                outcomes.append((new_password, auth.change_password("oldpass123", new_password)))
+
+            workers = [
+                threading.Thread(target=update_password, args=(new_password,))
+                for new_password in ("newpass456", "newpass789")
+            ]
+            for worker in workers:
+                worker.start()
+            barrier.wait(timeout=5)
+            for worker in workers:
+                worker.join(timeout=10)
+
+            self.assertTrue(all(not worker.is_alive() for worker in workers))
+            successes = [password for password, error in outcomes if error is None]
+            failures = [error for _, error in outcomes if error is not None]
+            self.assertEqual(len(successes), 1)
+            self.assertEqual(failures, ["当前密码错误"])
+            self.assertTrue(auth.verify_password(successes[0]))
+            self.assertFalse(auth.verify_password("oldpass123"))
 
         self._run_with_patch(run)
 

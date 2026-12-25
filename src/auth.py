@@ -16,6 +16,8 @@ import logging
 import os
 import secrets
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Optional, Tuple
@@ -32,6 +34,7 @@ RATE_LIMIT_MAX_FAILURES = 5
 # 导致首页轮询出现 401 风暴；可通过 ADMIN_SESSION_MAX_AGE_HOURS 覆盖。
 SESSION_MAX_AGE_HOURS_DEFAULT = 168
 MIN_PASSWORD_LEN = 6
+INITIAL_PASSWORD_ALREADY_SET = "管理员密码已设置，请使用已设置的密码登录"
 
 # Lazy-loaded state
 _auth_enabled: Optional[bool] = None
@@ -39,15 +42,14 @@ _session_secret: Optional[bytes] = None
 _password_hash_salt: Optional[bytes] = None
 _password_hash_stored: Optional[bytes] = None
 _rate_limit: dict[str, Tuple[int, float]] = {}
-_rate_limit_lock = None
+# Protect credential snapshots and in-process updates from thread-pool requests.
+_credential_lock = threading.RLock()
+# Eager initialization avoids two concurrent first requests creating distinct locks.
+_rate_limit_lock = threading.Lock()
 
 
 def _get_lock():
-    """Lazy init threading lock for rate limit dict."""
-    global _rate_limit_lock
-    if _rate_limit_lock is None:
-        import threading
-        _rate_limit_lock = threading.Lock()
+    """Return the process-wide lock protecting the rate-limit dictionary."""
     return _rate_limit_lock
 
 
@@ -193,12 +195,45 @@ def _load_credential_from_file() -> bool:
         return False
 
 
+def _replace_credential_file(content: str) -> None:
+    """Atomically replace credentials using a unique owner-only temp file."""
+    data_dir = _get_data_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    cred_path = _get_credential_path()
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f"{cred_path.name}.",
+        suffix=".tmp",
+        dir=data_dir,
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        os.chmod(tmp_path, 0o600)
+        tmp_file = os.fdopen(fd, "w", encoding="ascii")
+        fd = -1  # The file object now owns the descriptor.
+        with tmp_file:
+            tmp_file.write(content)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, cred_path)
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Failed to remove temporary credential file: %s", exc)
+
+
 def refresh_auth_state() -> None:
     """Reload auth-related state from disk and env."""
     global _auth_enabled, _session_secret
     _auth_enabled = None
     _session_secret = None
-    _load_credential_from_file()
+    with _credential_lock:
+        _load_credential_from_file()
 
 
 def is_auth_enabled() -> bool:
@@ -212,14 +247,16 @@ def is_auth_enabled() -> bool:
 
 def has_stored_password() -> bool:
     """Return whether a valid stored password hash exists on disk."""
-    return _load_credential_from_file()
+    with _credential_lock:
+        return _load_credential_from_file()
 
 
 def verify_stored_password(password: str) -> bool:
     """Verify password against stored credential even when auth is disabled."""
-    if not has_stored_password():
-        return False
-    return _verify_password_hash(password, _password_hash_salt, _password_hash_stored)
+    with _credential_lock:
+        if not _load_credential_from_file():
+            return False
+        return _verify_password_hash(password, _password_hash_salt, _password_hash_stored)
 
 
 def is_password_set() -> bool:
@@ -274,16 +311,44 @@ def set_initial_password(password: str) -> Optional[str]:
     hash_b64 = base64.standard_b64encode(derived).decode("ascii")
     content = f"{salt_b64}:{hash_b64}"
 
+    tmp_path: Optional[Path] = None
     try:
-        tmp_path = cred_path.with_suffix(".tmp")
-        tmp_path.write_text(content)
-        tmp_path.chmod(0o600)
-        tmp_path.replace(cred_path)
-        _load_credential_from_file()
+        # Publish a fully-written hash atomically without replacing an existing
+        # credential. The hard-link creation is atomic across worker processes.
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".admin_password_hash.",
+            suffix=".tmp",
+            dir=data_dir,
+        )
+        tmp_path = Path(tmp_name)
+        try:
+            os.chmod(tmp_path, 0o600)
+            with os.fdopen(fd, "w", encoding="ascii") as tmp_file:
+                tmp_file.write(content)
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
+        except Exception:
+            # fdopen owns the descriptor after entry; close it if chmod failed.
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        with _credential_lock:
+            os.link(tmp_path, cred_path)
+            _load_credential_from_file()
         return None
+    except FileExistsError:
+        return INITIAL_PASSWORD_ALREADY_SET
     except OSError as e:
         logger.error("Failed to write credential file: %s", e)
         return "密码保存失败"
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning("Failed to remove temporary credential file: %s", e)
 
 
 def verify_password(password: str) -> bool:
@@ -297,21 +362,21 @@ def change_password(current: str, new: str) -> Optional[str]:
     """
     Change password. Verifies current, writes new hash. Returns error message or None on success.
     """
-    if not is_auth_enabled():
-        return "认证功能未启用"
-    if not is_password_set():
-        return "尚未设置密码"
+    with _credential_lock:
+        if not is_auth_enabled():
+            return "认证功能未启用"
+        if not is_password_set():
+            return "尚未设置密码"
 
-    if not current or not current.strip():
-        return "请输入当前密码"
-    if not _verify_password_hash(current, _password_hash_salt, _password_hash_stored):
-        return "当前密码错误"
+        if not current or not current.strip():
+            return "请输入当前密码"
+        if not _verify_password_hash(current, _password_hash_salt, _password_hash_stored):
+            return "当前密码错误"
 
     err = _validate_password(new)
     if err:
         return err
 
-    cred_path = _get_credential_path()
     salt = secrets.token_bytes(32)
     derived = hashlib.pbkdf2_hmac(
         "sha256",
@@ -324,15 +389,19 @@ def change_password(current: str, new: str) -> Optional[str]:
     content = f"{salt_b64}:{hash_b64}"
 
     try:
-        tmp_path = cred_path.with_suffix(".tmp")
-        tmp_path.write_text(content)
-        tmp_path.chmod(0o600)
-        tmp_path.replace(cred_path)
-        # Reload into memory so subsequent verify_password uses new hash
-        _load_credential_from_file()
+        with _credential_lock:
+            # Re-check while holding the update lock. A competing request may
+            # have changed the password after this request's first validation.
+            if not _load_credential_from_file():
+                return "尚未设置密码"
+            if not _verify_password_hash(current, _password_hash_salt, _password_hash_stored):
+                return "当前密码错误"
+            _replace_credential_file(content)
+            # Reload into memory so subsequent verify_password uses new hash.
+            _load_credential_from_file()
         return None
-    except OSError as e:
-        logger.error("Failed to write credential file: %s", e)
+    except OSError as exc:
+        logger.error("Failed to write credential file: %s", exc)
         return "密码保存失败"
 
 
@@ -439,10 +508,6 @@ def overwrite_password(new_password: str) -> Optional[str]:
     if err:
         return err
 
-    data_dir = _get_data_dir()
-    data_dir.mkdir(parents=True, exist_ok=True)
-    cred_path = _get_credential_path()
-
     salt = secrets.token_bytes(32)
     derived = hashlib.pbkdf2_hmac(
         "sha256",
@@ -455,14 +520,12 @@ def overwrite_password(new_password: str) -> Optional[str]:
     content = f"{salt_b64}:{hash_b64}"
 
     try:
-        tmp_path = cred_path.with_suffix(".tmp")
-        tmp_path.write_text(content)
-        tmp_path.chmod(0o600)
-        tmp_path.replace(cred_path)
-        _load_credential_from_file()
+        with _credential_lock:
+            _replace_credential_file(content)
+            _load_credential_from_file()
         return None
-    except OSError as e:
-        logger.error("Failed to write credential file: %s", e)
+    except OSError as exc:
+        logger.error("Failed to write credential file: %s", exc)
         return "密码保存失败"
 
 

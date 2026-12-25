@@ -101,6 +101,62 @@ class AuthApiTestCase(unittest.TestCase):
         self.assertIn("dsa_session=", response.headers["set-cookie"])
         self.assertIn(b'"ok":true', response.body)
 
+    def test_concurrent_first_login_only_sets_one_password(self) -> None:
+        original_pbkdf2 = auth.hashlib.pbkdf2_hmac
+        hash_barrier = threading.Barrier(2)
+
+        def synchronized_pbkdf2(*args, **kwargs):
+            result = original_pbkdf2(*args, **kwargs)
+            hash_barrier.wait(timeout=10)
+            return result
+
+        async def scenario():
+            async def login(password: str):
+                return await auth_endpoint.auth_login(
+                    self._build_request(),
+                    auth_endpoint.LoginRequest(
+                        password=password,
+                        passwordConfirm=password,
+                    ),
+                )
+
+            return await asyncio.gather(login("firstpass1"), login("secondpass2"))
+
+        with patch.object(auth.hashlib, "pbkdf2_hmac", side_effect=synchronized_pbkdf2):
+            responses = asyncio.run(scenario())
+
+        statuses = sorted(response.status_code for response in responses)
+        self.assertEqual(statuses, [200, 409])
+        self.assertEqual(
+            sum(auth.verify_stored_password(password) for password in ("firstpass1", "secondpass2")),
+            1,
+        )
+        conflict = next(response for response in responses if response.status_code == 409)
+        self.assertIn(b'"error":"password_already_set"', conflict.body)
+
+    def test_auth_settings_reports_password_setup_conflict(self) -> None:
+        with (
+            patch.object(auth_endpoint, "has_stored_password", return_value=False),
+            patch.object(
+                auth_endpoint,
+                "set_initial_password",
+                return_value=auth.INITIAL_PASSWORD_ALREADY_SET,
+            ),
+        ):
+            response = asyncio.run(
+                auth_endpoint.auth_update_settings(
+                    self._build_request(),
+                    auth_endpoint.AuthSettingsRequest(
+                        authEnabled=True,
+                        password="newpass123",
+                        passwordConfirm="newpass123",
+                    ),
+                )
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(b'"error":"password_already_set"', response.body)
+
     def test_login_first_time_mismatch_rejected(self) -> None:
         response = asyncio.run(
             auth_endpoint.auth_login(

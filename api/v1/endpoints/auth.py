@@ -9,10 +9,12 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from api.deps import get_system_config_service
 from src.auth import (
     COOKIE_NAME,
+    INITIAL_PASSWORD_ALREADY_SET,
     SESSION_MAX_AGE_HOURS_DEFAULT,
     change_password,
     check_rate_limit,
@@ -201,7 +203,7 @@ def _get_auth_status_dict(request: Request | None = None) -> dict:
 )
 async def auth_status(request: Request):
     """Return authEnabled, loggedIn, passwordSet, passwordChangeable, setupState without requiring auth."""
-    return _get_auth_status_dict(request)
+    return await run_in_threadpool(_get_auth_status_dict, request)
 
 
 @router.post(
@@ -216,8 +218,8 @@ async def auth_status(request: Request):
 async def auth_update_settings(request: Request, body: AuthSettingsRequest):
     """Manage auth enablement from the settings page."""
     target_enabled = body.auth_enabled
-    current_enabled = is_auth_enabled()
-    stored_password_exists = has_stored_password()
+    current_enabled = await run_in_threadpool(is_auth_enabled)
+    stored_password_exists = await run_in_threadpool(has_stored_password)
 
     password = (body.password or "").strip()
     confirm = (body.password_confirm or "").strip()
@@ -243,7 +245,7 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
                     status_code=400,
                     content={"error": "password_mismatch", "message": "两次输入的密码不一致"},
                 )
-            if has_stored_password():
+            if await run_in_threadpool(has_stored_password):
                 return JSONResponse(
                     status_code=400,
                     content={
@@ -251,7 +253,15 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
                         "message": "已存在管理员密码，请启用认证后通过修改密码功能更新",
                     },
                 )
-            err = set_initial_password(password)
+            err = await run_in_threadpool(set_initial_password, password)
+            if err == INITIAL_PASSWORD_ALREADY_SET:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "error": "password_already_set",
+                        "message": "管理员密码已在另一请求中设置，请刷新状态后使用已设置的密码登录",
+                    },
+                )
             if err:
                 return JSONResponse(
                     status_code=400,
@@ -269,7 +279,7 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
             # This triggers whenever trying to enable/keep enabled an existing auth setup.
             cookie_val = request.cookies.get(COOKIE_NAME)
             # if target_enabled is True here, they are requesting to enable or keep auth enabled
-            is_valid_session = cookie_val and verify_session(cookie_val)
+            is_valid_session = cookie_val and await run_in_threadpool(verify_session, cookie_val)
 
             if not is_valid_session:
                 if not current_password:
@@ -286,7 +296,7 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
                             "message": "Too many failed attempts. Please try again later.",
                         },
                     )
-                if not verify_stored_password(current_password):
+                if not await run_in_threadpool(verify_stored_password, current_password):
                     record_login_failure(ip)
                     return JSONResponse(
                         status_code=401,
@@ -296,7 +306,7 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
     else:
         if current_enabled:
             cookie_val = request.cookies.get(COOKIE_NAME)
-            is_valid_session = cookie_val and verify_session(cookie_val)
+            is_valid_session = cookie_val and await run_in_threadpool(verify_session, cookie_val)
 
             if not is_valid_session:
                 if not current_password:
@@ -313,7 +323,7 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
                             "message": "Too many failed attempts. Please try again later.",
                         },
                     )
-                if not verify_stored_password(current_password):
+                if not await run_in_threadpool(verify_stored_password, current_password):
                     record_login_failure(ip)
                     return JSONResponse(
                         status_code=401,
@@ -322,13 +332,13 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
                 clear_rate_limit(ip)
 
     if target_enabled != current_enabled:
-        if not _apply_auth_enabled(target_enabled, request=request):
+        if not await run_in_threadpool(_apply_auth_enabled, target_enabled, request):
             return JSONResponse(
                 status_code=500,
                 content={"error": "internal_error", "message": "Failed to update auth settings"},
             )
-        if not rotate_session_secret():
-            rollback_ok = _apply_auth_enabled(current_enabled, request=request)
+        if not await run_in_threadpool(rotate_session_secret):
+            rollback_ok = await run_in_threadpool(_apply_auth_enabled, current_enabled, request)
             if not rollback_ok:
                 logger.error("Failed to roll back auth state after session secret rotation failure")
             return JSONResponse(
@@ -336,16 +346,16 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
                 content={"error": "internal_error", "message": "Failed to rotate session secret"},
             )
     else:
-        if not _apply_auth_enabled(target_enabled, request=request):
+        if not await run_in_threadpool(_apply_auth_enabled, target_enabled, request):
             return JSONResponse(
                 status_code=500,
                 content={"error": "internal_error", "message": "Failed to update auth settings"},
             )
 
     if target_enabled:
-        session_val = create_session()
+        session_val = await run_in_threadpool(create_session)
         if not session_val:
-            rollback_ok = _apply_auth_enabled(current_enabled, request=request)
+            rollback_ok = await run_in_threadpool(_apply_auth_enabled, current_enabled, request)
             if not rollback_ok:
                 logger.error("Failed to roll back auth state after session creation failure")
             return JSONResponse(
@@ -354,13 +364,14 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
             )
         # We manually set loggedIn=True because the cookie is being set in this response
         # and won't be visible in request.cookies until the NEXT request.
-        content = _get_auth_status_dict(request)
+        content = await run_in_threadpool(_get_auth_status_dict, request)
         content["loggedIn"] = True
         resp = JSONResponse(content=content)
         _set_session_cookie(resp, session_val, request)
         return resp
 
-    resp = JSONResponse(content=_get_auth_status_dict(request))
+    content = await run_in_threadpool(_get_auth_status_dict, request)
+    resp = JSONResponse(content=content)
     resp.delete_cookie(key=COOKIE_NAME, path="/")
     return resp
 
@@ -373,7 +384,7 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
 )
 async def auth_login(request: Request, body: LoginRequest):
     """Verify password or set initial password, set cookie on success. Returns 401 or 429 on failure."""
-    if not is_auth_enabled():
+    if not await run_in_threadpool(is_auth_enabled):
         return JSONResponse(
             status_code=400,
             content={"error": "auth_disabled", "message": "Authentication is not configured"},
@@ -396,7 +407,7 @@ async def auth_login(request: Request, body: LoginRequest):
             },
         )
 
-    password_set = is_password_set()
+    password_set = await run_in_threadpool(is_password_set)
 
     if not password_set:
         # First-time setup: require passwordConfirm
@@ -407,7 +418,15 @@ async def auth_login(request: Request, body: LoginRequest):
                 status_code=400,
                 content={"error": "password_mismatch", "message": "Passwords do not match"},
             )
-        err = set_initial_password(password)
+        err = await run_in_threadpool(set_initial_password, password)
+        if err == INITIAL_PASSWORD_ALREADY_SET:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "password_already_set",
+                    "message": "管理员密码已在另一请求中设置，请刷新状态后使用已设置的密码登录",
+                },
+            )
         if err:
             record_login_failure(ip)
             return JSONResponse(
@@ -415,7 +434,7 @@ async def auth_login(request: Request, body: LoginRequest):
                 content={"error": "invalid_password", "message": err},
             )
     else:
-        if not verify_password(password):
+        if not await run_in_threadpool(verify_password, password):
             record_login_failure(ip)
             return JSONResponse(
                 status_code=401,
@@ -423,7 +442,7 @@ async def auth_login(request: Request, body: LoginRequest):
             )
 
     clear_rate_limit(ip)
-    session_val = create_session()
+    session_val = await run_in_threadpool(create_session)
     if not session_val:
         return JSONResponse(
             status_code=500,
@@ -442,7 +461,7 @@ async def auth_login(request: Request, body: LoginRequest):
 )
 async def auth_change_password(body: ChangePasswordRequest):
     """Change password. Requires login."""
-    if not is_password_changeable():
+    if not await run_in_threadpool(is_password_changeable):
         return JSONResponse(
             status_code=400,
             content={"error": "not_changeable", "message": "Password cannot be changed via web"},
@@ -463,7 +482,7 @@ async def auth_change_password(body: ChangePasswordRequest):
             content={"error": "password_mismatch", "message": "两次输入的新密码不一致"},
         )
 
-    err = change_password(current, new_pwd)
+    err = await run_in_threadpool(change_password, current, new_pwd)
     if err:
         return JSONResponse(
             status_code=400,
@@ -479,6 +498,10 @@ async def auth_change_password(body: ChangePasswordRequest):
 )
 async def auth_logout(request: Request):
     """Clear session cookie."""
+    return await run_in_threadpool(_auth_logout_sync, request)
+
+
+def _auth_logout_sync(request: Request):
     if is_auth_enabled() and not rotate_session_secret():
         return JSONResponse(
             status_code=500,
