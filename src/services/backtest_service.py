@@ -182,6 +182,7 @@ class BacktestService:
                     take_profit=analysis.take_profit,
                     config=eval_config,
                     stock_code=analysis.code,
+                    stock_name=getattr(analysis, "name", None),
                 )
 
                 status = evaluation.get("eval_status")

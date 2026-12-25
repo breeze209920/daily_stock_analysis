@@ -162,19 +162,21 @@ def in_no_limit_window(code: str, as_of=None) -> bool:
     return 0 < int(elapsed) <= int(window)
 
 
-def regular_trading_start_date(code: str) -> Optional[date]:
+def regular_trading_start_date(code: str, as_of=None) -> Optional[date]:
     """该股无涨跌幅窗口结束后的第一个交易日（转常规日）；上市日未知返回 None。
 
-    仅当上市日可能落在回测区间内时才做日历换算：早于 500 个交易日的老股，其无涨跌幅窗口
-    不可能与任何回测区间重叠，直接返回 None（调用方据此不豁免），既省一次日历查询，
-    也避免对 2006 年之前上市的老股触发 exchange_calendars 的越界告警。
+    仅当上市日可能落在回测区间内时才做日历换算：锚点日期（默认今天）距上市日超过
+    600 个自然日时，窗口不可能仍有效，直接返回 None。历史回测须传入其首个数据日期，
+    否则当前日期的快速跳过逻辑会误把「当前已上市很久、但历史区间正好覆盖 IPO」当成无豁免。
+    该快速跳过也避免对 2006 年之前上市的老股触发 exchange_calendars 越界告警。
     """
     _ensure_cache()
     listing = (_LISTING_DATES or {}).get(_bare(code))
     if listing is None:
         return None
 
-    if (date.today() - listing).days > _WINDOW_RELEVANT_CALENDAR_DAYS:
+    reference_date = _as_date(as_of) or date.today()
+    if (reference_date - listing).days > _WINDOW_RELEVANT_CALENDAR_DAYS:
         return None
 
     from src.core.trading_calendar import nth_trading_day
@@ -268,10 +270,17 @@ def clip_interval_to_price_limits(
     horizon = max(1, int(days_ahead or 1))
     upper_cap = float(prev_close) * ((1.0 + effective) ** horizon)
     lower_cap = max(0.01, float(prev_close) * ((1.0 - effective) ** horizon))
-    clipped_lower = max(float(lower), lower_cap)
-    clipped_upper = min(float(upper), upper_cap)
+    raw_lower = float(lower)
+    raw_upper = float(upper)
+    if raw_lower > raw_upper:
+        raw_lower, raw_upper = raw_upper, raw_lower
+    clipped_lower = max(raw_lower, lower_cap)
+    clipped_upper = min(raw_upper, upper_cap)
     if clipped_lower > clipped_upper:
-        clipped_lower, clipped_upper = clipped_upper, clipped_lower
+        # If the forecast interval is wholly outside the legal envelope, collapse
+        # to the nearest valid edge; swapping endpoints would leak an illegal price.
+        edge = lower_cap if raw_upper < lower_cap else upper_cap
+        return edge, edge
     return clipped_lower, clipped_upper
 
 

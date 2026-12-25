@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from src.agent_common.enums import TradeDirection
-from src.core.price_limit import board_limit_rate, regular_trading_start_date
+from src.core import price_limit
 from src.core.trading_costs import (
     COMMISSION_RATE,
     DEFAULT_INITIAL_CASH,
@@ -226,6 +226,7 @@ class VectorizedBacktester:
                 score_series,
                 factor_data.price_data,
                 symbol=str(getattr(factor_data, "ts_code", "") or ""),
+                stock_name=str(getattr(factor_data, "stock_name", "") or ""),
             )
 
             # 4. 执行模拟交易
@@ -250,6 +251,7 @@ class VectorizedBacktester:
         score_series: pd.Series,
         price_data: pd.DataFrame,
         symbol: str = "",
+        stock_name: str = "",
     ) -> pd.DataFrame:
         """
         生成交易信号
@@ -274,14 +276,40 @@ class VectorizedBacktester:
         # 窗口内的 bar 逐条豁免（转常规日之前不做限制）。
         # 此前依赖 up_limit / down_limit 两列，但仓内没有任何代码产出它们（factors.py 标注为
         # 可选、node.py 仅在已存在时改名），条件恒为 False → 涨跌停检查静默失效，等价于无限涨跌。
-        rate = board_limit_rate(symbol) if symbol else None
+        name_column = next(
+            (column for column in ("stock_name", "name") if column in price_data.columns),
+            None,
+        )
+        if name_column is not None and symbol:
+            resolved_rates: dict[str, float | None] = {}
+
+            def rate_for_bar_name(value) -> float | None:
+                name = "" if pd.isna(value) else str(value).strip()
+                effective_name = name or stock_name
+                if effective_name not in resolved_rates:
+                    resolved_rates[effective_name] = price_limit.board_limit_rate(
+                        symbol,
+                        effective_name or None,
+                    )
+                return resolved_rates[effective_name]
+
+            rates = price_data[name_column].map(rate_for_bar_name).astype(float)
+        else:
+            rate = price_limit.board_limit_rate(symbol, stock_name) if symbol else None
+            rates = pd.Series(rate, index=price_data.index, dtype=float)
+
         prev_close = price_data["close"].shift(1)
-        if self.config.enable_limit_check and rate is not None and prev_close.notna().any():
-            up_limit = prev_close * (1.0 + rate)
-            down_limit = prev_close * (1.0 - rate)
+        if self.config.enable_limit_check and rates.notna().any() and prev_close.notna().any():
+            up_limit = prev_close * (1.0 + rates)
+            down_limit = prev_close * (1.0 - rates)
 
             exempt = pd.Series(False, index=price_data.index)
-            regular_start = regular_trading_start_date(symbol) if symbol else None
+            reference_date = price_data.index.min() if not price_data.empty else None
+            regular_start = (
+                price_limit.regular_trading_start_date(symbol, as_of=reference_date)
+                if symbol
+                else None
+            )
             if regular_start is not None:
                 try:
                     exempt = pd.Series(
@@ -438,6 +466,7 @@ class VectorizedBacktester:
         price_data: pd.DataFrame,
         score_series: pd.Series,
         ts_code: str = "000000.XX",
+        stock_name: str = "",
     ) -> BacktestResult:
         """
         直接使用评分序列运行回测
@@ -456,6 +485,7 @@ class VectorizedBacktester:
             start_date=price_data.index[0].strftime("%Y%m%d"),
             end_date=price_data.index[-1].strftime("%Y%m%d"),
             price_data=price_data,
+            stock_name=stock_name,
         )
 
         # 临时存储评分

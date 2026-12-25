@@ -27,7 +27,14 @@ def _elapsed(monkeypatch, n: int) -> None:
     monkeypatch.setattr(price_limit, "listing_elapsed_days", lambda code, as_of=None: n)
 
 
-def _entry_price(monkeypatch, code: str, open_pct: float, *, elapsed: int | None = None):
+def _entry_price(
+    monkeypatch,
+    code: str,
+    open_pct: float,
+    *,
+    elapsed: int | None = None,
+    stock_name: str | None = None,
+):
     """跑真实的 evaluate_single，返回 T+1 模拟入场价（None = 判定为一字涨停买不进）。"""
     from src.core.backtest_engine import BacktestEngine, EvaluationConfig
 
@@ -47,6 +54,7 @@ def _entry_price(monkeypatch, code: str, open_pct: float, *, elapsed: int | None
         take_profit=None,
         config=EvaluationConfig(eval_window_days=1),
         stock_code=code,
+        stock_name=stock_name,
     )
     return result.get("simulated_entry_price")
 
@@ -120,6 +128,18 @@ def test_prediction_interval_compounds_multiday_limit() -> None:
     assert high == pytest.approx(10.0 * 1.1 ** 3)
 
 
+def test_prediction_interval_disjoint_from_limit_collapses_to_legal_edge() -> None:
+    below = price_limit.clip_interval_to_price_limits(
+        1.0, 20.0, prev_close=100.0, days_ahead=1, limit_rate=0.10
+    )
+    above = price_limit.clip_interval_to_price_limits(
+        130.0, 150.0, prev_close=100.0, days_ahead=1, limit_rate=0.10
+    )
+
+    assert below == pytest.approx((90.0, 90.0))
+    assert above == pytest.approx((110.0, 110.0))
+
+
 # ----------------------------------------------------------------------
 # 二、T+1 入场过滤：按板块真实涨停价，不再固定 9.8%
 # ----------------------------------------------------------------------
@@ -146,6 +166,11 @@ def test_entry_uses_board_limit(monkeypatch, code: str, open_pct: float, expecte
         assert got == pytest.approx(expected)
 
 
+def test_entry_uses_analysis_stock_name_for_main_board_st_limit(monkeypatch) -> None:
+    assert _entry_price(monkeypatch, "600519", 5.0) == pytest.approx(105.0)
+    assert _entry_price(monkeypatch, "600519", 5.0, stock_name="ST贵州茅台") is None
+
+
 def test_entry_day6_in_window_does_not_filter(monkeypatch) -> None:
     """第 6 个交易日转常规后按 ±20%；而仍处窗口内（第 5 天）时不做涨停过滤。"""
     assert _entry_price(monkeypatch, "300750", 15.0, elapsed=6) == pytest.approx(115.0)  # 第 6 天：±20% 内可买
@@ -156,19 +181,28 @@ def test_entry_day6_in_window_does_not_filter(monkeypatch) -> None:
 # ----------------------------------------------------------------------
 # 三、向量化回测：涨跌停检查不再因缺 up_limit 列而失效
 # ----------------------------------------------------------------------
-def _signals(symbol: str, bars: list[dict]) -> pd.DataFrame:
+def _signals(
+    symbol: str,
+    bars: list[dict],
+    *,
+    stock_name: str = "",
+    index=None,
+) -> pd.DataFrame:
     from src.nodes.backtest_engine.backtester import BacktestConfig, VectorizedBacktester
 
-    index = pd.to_datetime([f"2026-09-{i + 1:02d}" for i in range(len(bars))])
+    if index is None:
+        index = pd.to_datetime([f"2026-09-{i + 1:02d}" for i in range(len(bars))])
     price = pd.DataFrame(bars, index=index)
     score = pd.Series([0.9] * len(bars), index=index)
-    return VectorizedBacktester(BacktestConfig())._generate_signals(score, price, symbol=symbol)
+    return VectorizedBacktester(BacktestConfig())._generate_signals(
+        score, price, symbol=symbol, stock_name=stock_name
+    )
 
 
 def test_backtester_blocks_yizi_limit_up_buy(monkeypatch) -> None:
     """主板一字涨停（开=低=涨停价）当日不可买入。"""
     monkeypatch.setattr(price_limit, "in_no_limit_window", lambda code, as_of=None: False)
-    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code: None)
+    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code, as_of=None: None)
 
     signals = _signals(
         "600519",
@@ -184,7 +218,7 @@ def test_backtester_blocks_yizi_limit_up_buy(monkeypatch) -> None:
 def test_backtester_allows_non_limit_up_move_on_gem(monkeypatch) -> None:
     """创业板 +12% 未到 ±20% 涨停 → 可买入（修复前该分支根本不执行）。"""
     monkeypatch.setattr(price_limit, "in_no_limit_window", lambda code, as_of=None: False)
-    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code: None)
+    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code, as_of=None: None)
 
     signals = _signals(
         "300750",
@@ -199,7 +233,7 @@ def test_backtester_allows_non_limit_up_move_on_gem(monkeypatch) -> None:
 def test_backtester_blocks_sell_at_limit_down(monkeypatch) -> None:
     """跌停（收盘 <= 跌停价）当日不可卖出。"""
     monkeypatch.setattr(price_limit, "in_no_limit_window", lambda code, as_of=None: False)
-    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code: None)
+    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code, as_of=None: None)
 
     signals = _signals(
         "600519",
@@ -210,6 +244,155 @@ def test_backtester_blocks_sell_at_limit_down(monkeypatch) -> None:
     )
     assert bool(signals["can_sell"].iloc[0]) is True
     assert bool(signals["can_sell"].iloc[1]) is False
+
+
+def test_backtester_passes_stock_name_for_st_limit(monkeypatch) -> None:
+    """向量化回测须把股票身份传到主板 ST 涨跌幅规则。"""
+    monkeypatch.setattr(price_limit, "in_no_limit_window", lambda code, as_of=None: False)
+    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code, as_of=None: None)
+
+    signals = _signals(
+        "600519",
+        [
+            {"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0},
+            {"open": 105.0, "high": 105.0, "low": 105.0, "close": 105.0},
+        ],
+        stock_name="ST贵州茅台",
+    )
+
+    assert bool(signals["can_buy"].iloc[1]) is False
+
+
+def test_backtester_uses_each_bar_name_for_historical_st_limit(monkeypatch) -> None:
+    """行情含历史名称时，应按目标 bar 的 ST 身份计算主板涨跌幅。"""
+    monkeypatch.setattr(price_limit, "in_no_limit_window", lambda code, as_of=None: False)
+    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code, as_of=None: None)
+
+    signals = _signals(
+        "600519",
+        [
+            {"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "name": "贵州茅台"},
+            {"open": 105.0, "high": 105.0, "low": 105.0, "close": 105.0, "name": "ST贵州茅台"},
+        ],
+    )
+
+    assert bool(signals["can_buy"].iloc[1]) is False
+
+
+def test_backtest_node_resolves_stock_name_from_task_or_stock_basic(monkeypatch) -> None:
+    import asyncio
+    import logging
+
+    from src.nodes.backtest_engine.node import BacktestNode, mongo_manager
+
+    calls = []
+
+    async def find_one(collection, query, projection=None):
+        calls.append((collection, query, projection))
+        return {"name": "ST贵州茅台"}
+
+    monkeypatch.setattr(mongo_manager, "find_one", find_one)
+    node = SimpleNamespace(logger=logging.getLogger(__name__))
+
+    from_task = asyncio.run(
+        BacktestNode._resolve_stock_name(node, "600519.SH", {"stock_name": "ST任务名称"})
+    )
+    from_database = asyncio.run(BacktestNode._resolve_stock_name(node, "600519.SH", {}))
+
+    assert from_task == "ST任务名称"
+    assert from_database == "ST贵州茅台"
+    assert calls == [("stock_basic", {"ts_code": "600519.SH"}, {"name": 1, "stock_name": 1})]
+
+
+def test_backtest_node_passes_resolved_name_into_factor_data(monkeypatch) -> None:
+    import asyncio
+    import logging
+
+    from src.nodes.backtest_engine import node as backtest_node_module
+
+    async def update_one(*args, **kwargs):
+        return None
+
+    async def find_one(*args, **kwargs):
+        return {"name": "ST贵州茅台"}
+
+    async def fetch_price_data(*args, **kwargs):
+        return pd.DataFrame(
+            {
+                "open": [100.0],
+                "high": [100.0],
+                "low": [100.0],
+                "close": [100.0],
+                "volume": [1_000.0],
+            },
+            index=pd.to_datetime(["2026-09-01"]),
+        )
+
+    monkeypatch.setattr(backtest_node_module.mongo_manager, "update_one", update_one)
+    monkeypatch.setattr(backtest_node_module.mongo_manager, "find_one", find_one)
+    node = object.__new__(backtest_node_module.BacktestNode)
+    node.logger = logging.getLogger(__name__)
+    node._fetch_price_data = fetch_price_data
+
+    captured = {}
+
+    class FakeBacktester:
+        def __init__(self, config):
+            pass
+
+        def run(self, factor_data):
+            captured["stock_name"] = factor_data.stock_name
+            return SimpleNamespace(success=True, error_message=None)
+
+    class FakeAnalyzer:
+        def analyze(self, result):
+            return SimpleNamespace(total_return_pct=0.0, sharpe_ratio=0.0, max_drawdown_pct=0.0)
+
+        def generate_report(self, result, metrics):
+            return {"success": True}
+
+    monkeypatch.setattr(backtest_node_module, "VectorizedBacktester", FakeBacktester)
+    monkeypatch.setattr(backtest_node_module, "PerformanceAnalyzer", FakeAnalyzer)
+
+    report = asyncio.run(
+        node._execute_backtest(
+            {
+                "task_id": "st-name-backtest",
+                "ts_code": "600519.SH",
+                "start_date": "20260901",
+                "end_date": "20260901",
+                "auto_technical": False,
+            }
+        )
+    )
+
+    assert captured["stock_name"] == "ST贵州茅台"
+    assert report["success"] is True
+
+
+def test_backtester_applies_ipo_exemption_by_historical_target_date(monkeypatch) -> None:
+    """回测期覆盖历史 IPO 时，按回测日期计算豁免，不能用当前日期跳过上市规则。"""
+    requested_dates = []
+
+    def regular_start(code, as_of=None):
+        requested_dates.append(as_of)
+        return date(2024, 1, 4)
+
+    monkeypatch.setattr(price_limit, "regular_trading_start_date", regular_start)
+    dates = pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"])
+    signals = _signals(
+        "600519",
+        [
+            {"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0},
+            {"open": 150.0, "high": 150.0, "low": 150.0, "close": 150.0},
+            {"open": 165.0, "high": 165.0, "low": 165.0, "close": 165.0},
+        ],
+        index=dates,
+    )
+
+    assert requested_dates == [dates[0]]
+    assert bool(signals["can_buy"].iloc[1]) is True  # IPO 豁免期
+    assert bool(signals["can_buy"].iloc[2]) is False  # 转常规日 +10% 一字涨停
 
 
 # ----------------------------------------------------------------------
@@ -267,7 +450,7 @@ def test_board_precedes_st() -> None:
 def test_backtester_limit_check_works_with_suffixed_symbol(monkeypatch) -> None:
     """回归：回测链路传带后缀 ts_code（600519.SH）时涨跌停检查必须仍然生效。"""
     monkeypatch.setattr(price_limit, "in_no_limit_window", lambda code, as_of=None: False)
-    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code: None)
+    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code, as_of=None: None)
 
     signals = _signals(
         "600519.SH",
@@ -282,7 +465,7 @@ def test_backtester_limit_check_works_with_suffixed_symbol(monkeypatch) -> None:
 def test_gem_suffixed_12pct_open_is_buyable(monkeypatch) -> None:
     """回归同类：创业板带后缀代码 +12% 开盘（未到 ±20%）应可买入。"""
     monkeypatch.setattr(price_limit, "in_no_limit_window", lambda code, as_of=None: False)
-    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code: None)
+    monkeypatch.setattr(price_limit, "regular_trading_start_date", lambda code, as_of=None: None)
 
     signals = _signals(
         "300750.SZ",
@@ -314,6 +497,28 @@ def test_listing_cache_reloads_across_days(monkeypatch) -> None:
         assert calls["n"] == 2
     finally:
         price_limit.reset_cache()
+
+
+def test_regular_start_date_uses_historical_backtest_anchor(monkeypatch) -> None:
+    """当前已是老股、历史区间却覆盖 IPO 时，锚定回测日期仍应计算豁免终点。"""
+    from src.core import trading_calendar
+
+    listing = date(2024, 1, 2)
+    expected_regular_start = date(2024, 1, 10)
+    calls = []
+    monkeypatch.setattr(price_limit, "_ELAPSED_DAYS", {"300750": 700})
+    monkeypatch.setattr(price_limit, "_LISTING_DATES", {"300750": listing})
+    monkeypatch.setattr(price_limit, "_CACHE_DATE", date.today())
+
+    def nth_trading_day(market, start, ordinal):
+        calls.append((market, start, ordinal))
+        return expected_regular_start
+
+    monkeypatch.setattr(trading_calendar, "nth_trading_day", nth_trading_day)
+
+    assert price_limit.regular_trading_start_date("300750") is None
+    assert price_limit.regular_trading_start_date("300750", as_of=listing) == expected_regular_start
+    assert calls == [("cn", listing, 6)]
 
 
 # ----------------------------------------------------------------------

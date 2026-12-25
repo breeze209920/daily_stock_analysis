@@ -283,6 +283,50 @@ class BacktestEngineTestCase(unittest.TestCase):
         self.assertEqual(res["first_hit"], "ambiguous")
         self.assertEqual(res["simulated_exit_reason"], "ambiguous_stop_loss")
 
+    def test_trailing_stop_only_uses_prior_day_high(self):
+        bars = self._bars(
+            date(2024, 1, 1),
+            [119, 110],
+            highs=[120, 121],
+            lows=[115, 107],
+        )
+        result = BacktestEngine._evaluate_targets(
+            position="long",
+            stop_loss=None,
+            take_profit=None,
+            trailing_stop_pct=0.1,
+            start_price=100,
+            window_bars=bars,
+            end_close=110,
+        )
+
+        self.assertTrue(result[0])
+        self.assertEqual(result[2], "stop_loss")
+        self.assertEqual(result[5], 108.0)
+        self.assertEqual(result[6], "trailing_stop_loss")
+
+    def test_trailing_stop_does_not_use_same_day_high_for_same_day_low(self):
+        bars = self._bars(
+            date(2024, 1, 1),
+            [110],
+            highs=[120],
+            lows=[105],
+        )
+        result = BacktestEngine._evaluate_targets(
+            position="long",
+            stop_loss=None,
+            take_profit=None,
+            trailing_stop_pct=0.1,
+            start_price=100,
+            window_bars=bars,
+            end_close=110,
+        )
+
+        self.assertFalse(result[0])
+        self.assertEqual(result[2], "neither")
+        self.assertEqual(result[5], 110)
+        self.assertEqual(result[6], "window_end")
+
     def test_buy_loss_when_down(self):
         cfg = EvaluationConfig(eval_window_days=3, neutral_band_pct=2.0)
         bars = self._bars(date(2024, 1, 1), [98, 96, 95], highs=[99, 97, 96], lows=[97, 95, 94])

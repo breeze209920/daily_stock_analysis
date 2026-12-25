@@ -200,6 +200,7 @@ class BacktestEngine:
         take_profit: Optional[float],
         config: EvaluationConfig,
         stock_code: Optional[str] = None,
+        stock_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Evaluate one historical analysis against forward daily bars.
 
@@ -284,7 +285,12 @@ class BacktestEngine:
             # 北交所（±30%）会把远未涨停的开盘误判成「一字涨停买不进」——当日池内 43.2%
             # 的标的涨跌幅上限 > 10%，且创业板新股第 6 个交易日转 ±20% 后行为与窗口内完全相同。
             entry_day = getattr(first_bar, "date", None) or analysis_date
-            up_limit, _down_limit = limit_prices(stock_code or "", start_price, as_of=entry_day)
+            up_limit, _down_limit = limit_prices(
+                stock_code or "",
+                start_price,
+                as_of=entry_day,
+                name=stock_name,
+            )
             if up_limit is not None and simulated_entry_price >= up_limit - 1e-6:
                 simulated_entry_price = None
         simulated_return_pct: Optional[float]
@@ -780,7 +786,11 @@ class BacktestEngine:
                 "cash",
             )
 
-        has_any_target = stop_loss is not None or take_profit is not None
+        has_any_target = (
+            stop_loss is not None
+            or take_profit is not None
+            or trailing_stop_pct is not None
+        )
         if not has_any_target:
             return (
                 None,
@@ -806,9 +816,9 @@ class BacktestEngine:
             low = bar.low
             high = bar.high
 
-            if high is not None and high > highest_seen:
-                highest_seen = high
-
+            # Daily OHLC does not reveal whether today's high came before its low.
+            # Use only the trailing level known before this bar; today's high can
+            # tighten the stop for the next bar, never retroactively for this one.
             current_stop_loss = stop_loss
             if trailing_stop_pct is not None and highest_seen > 0:
                 ts_level = highest_seen * (1.0 - trailing_stop_pct)
@@ -824,6 +834,8 @@ class BacktestEngine:
                 hit_tp = True
 
             if not stop_hit and not tp_hit:
+                if high is not None and high > highest_seen:
+                    highest_seen = high
                 continue
 
             first_hit_date = bar.date

@@ -17,7 +17,7 @@ import pandas as pd
 
 from data_provider.base import normalize_stock_code
 from src.config import Config
-from src.core.backtest_engine import OVERALL_SENTINEL_CODE
+from src.core.backtest_engine import OVERALL_SENTINEL_CODE, BacktestEngine
 from src.repositories.backtest_repo import BacktestRepository
 from src.services.backtest_service import BacktestService
 from src.storage import AnalysisHistory, BacktestResult, BacktestSummary, DatabaseManager, StockDaily
@@ -200,6 +200,25 @@ class BacktestServiceTestCase(unittest.TestCase):
             outcome="win",
             simulated_return_pct=1.0,
         )
+
+    def test_run_backtest_passes_analysis_stock_name_to_engine(self) -> None:
+        service = BacktestService(self.db)
+        original_evaluate_single = BacktestEngine.evaluate_single
+
+        with patch(
+            "src.services.backtest_service.BacktestEngine.evaluate_single",
+            side_effect=original_evaluate_single,
+        ) as evaluate_single:
+            stats = service.run_backtest(
+                code="600519",
+                force=True,
+                eval_window_days=3,
+                min_age_days=0,
+                limit=10,
+            )
+
+        self.assertEqual(stats["completed"], 1)
+        self.assertEqual(evaluate_single.call_args.kwargs["stock_name"], "贵州茅台")
 
     def test_force_semantics(self) -> None:
         service = BacktestService(self.db)

@@ -160,6 +160,7 @@ class BacktestNode(BaseNode):
             params: 回测参数
                 - task_id: 任务ID
                 - ts_code: 股票代码
+                - stock_name: 股票名称（可选；缺省时从 stock_basic 补充）
                 - start_date: 开始日期
                 - end_date: 结束日期
                 - initial_cash: 初始资金
@@ -335,6 +336,36 @@ class BacktestNode(BaseNode):
 
         return result
 
+    async def _resolve_stock_name(
+        self,
+        ts_code: str,
+        params: dict,
+    ) -> str:
+        """优先使用任务携带的名称，其次读取本地股票基础信息。"""
+        for key in ("stock_name", "name"):
+            value = str(params.get(key) or "").strip()
+            if value:
+                return value
+
+        try:
+            stock_info = await mongo_manager.find_one(
+                "stock_basic",
+                {"ts_code": ts_code},
+                projection={"name": 1, "stock_name": 1},
+            )
+        except Exception as exc:  # noqa: BLE001 - 元数据缺失不阻断历史行情回测
+            self.logger.warning(
+                "[%s] Unable to resolve stock name for %s: %s",
+                params.get("task_id", "unknown"),
+                ts_code,
+                exc,
+            )
+            return ""
+
+        if not stock_info:
+            return ""
+        return str(stock_info.get("stock_name") or stock_info.get("name") or "").strip()
+
     async def _execute_backtest(self, params: dict) -> dict:
         """
         执行单股回测
@@ -366,6 +397,7 @@ class BacktestNode(BaseNode):
             raise ValueError(f"No price data found for {ts_code}")
 
         self.logger.info(f"[{task_id}] Loaded {len(price_data)} days of price data")
+        stock_name = await self._resolve_stock_name(ts_code, params)
 
         # 2. 构建因子数据
         factor_data = FactorData(
@@ -373,6 +405,7 @@ class BacktestNode(BaseNode):
             start_date=start_date,
             end_date=end_date,
             price_data=price_data,
+            stock_name=stock_name,
         )
 
         # 3. 自动计算技术指标
