@@ -136,7 +136,7 @@ async def get_playbook_status() -> Dict[str, Any]:
 
 
 @router.post("/run", summary="手动执行/刷新指定时段作战指引")
-async def run_playbook(req: PlaybookRunRequest) -> Dict[str, Any]:
+def run_playbook(req: PlaybookRunRequest) -> Dict[str, Any]:
     """手动执行或重跑作战指引生成"""
     try:
         phase = req.phase or "all"

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import random
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -59,6 +60,19 @@ class TencentSnapshotProvider:
         self.chunk_size = max(1, int(chunk_size))
         self.max_workers = max(1, int(max_workers))
         self.timeout_s = max(0.2, float(timeout_s))
+        # 每线程复用一条 HTTP 长连接：全市场 5000+ 只 = 18 个分片，1s 一轮；
+        # 逐片新建 TCP 连接（requests.get 默认一次性 Session）会白白多付握手时间。
+        self._local = threading.local()
+
+    def _session(self):
+        session = getattr(self._local, "session", None)
+        if session is None:
+            import requests
+
+            session = requests.Session()
+            session.headers.update({"Referer": "http://finance.qq.com"})
+            self._local.session = session
+        return session
 
     def fetch(self, codes: Iterable[str]) -> MarketSnapshot:
         started = time.time()
@@ -112,14 +126,9 @@ class TencentSnapshotProvider:
 
         symbol_to_code = {_to_sina_tx_symbol(code): code for code in codes}
         url = f"http://{self.ENDPOINT}={','.join(symbol_to_code)}"
-        headers = {
-            "Referer": "http://finance.qq.com",
-            "User-Agent": random.choice(USER_AGENTS),
-        }
         try:
-            import requests
-
-            response = requests.get(url, headers=headers, timeout=self.timeout_s)
+            headers = {"User-Agent": random.choice(USER_AGENTS)}
+            response = self._session().get(url, headers=headers, timeout=self.timeout_s)
             response.encoding = "gbk"
             if response.status_code != 200:
                 return {}, f"http_{response.status_code}"

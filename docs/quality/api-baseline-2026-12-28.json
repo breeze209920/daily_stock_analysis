@@ -1,0 +1,387 @@
+{
+  "generated_at": "2026-12-28T23:44:49",
+  "levels": [
+    {
+      "base_url": "http://127.0.0.1:8000",
+      "concurrency": 1,
+      "repeat": 1,
+      "timeout_sec": 8.0,
+      "hang_threshold_sec": 10.0,
+      "wall_sec": 4.55,
+      "total_requests": 15,
+      "endpoints": {
+        "/health": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "/api/v1/health": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "/api/v1/health/dependencies": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 31.0,
+          "p95_ms": 31.0,
+          "max_ms": 31.0,
+          "mean_ms": 31.0
+        },
+        "/api/v1/system/version": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "/api/v1/system/config": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 47.0,
+          "p95_ms": 47.0,
+          "max_ms": 47.0,
+          "mean_ms": 47.0
+        },
+        "/api/v1/system/scheduler/status": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 188.0,
+          "p95_ms": 188.0,
+          "max_ms": 188.0,
+          "mean_ms": 188.0
+        },
+        "/api/v1/stocks/600519/quote": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 141.0,
+          "p95_ms": 141.0,
+          "max_ms": 141.0,
+          "mean_ms": 141.0
+        },
+        "/api/v1/history": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 31.0,
+          "p95_ms": 31.0,
+          "max_ms": 31.0,
+          "mean_ms": 31.0
+        },
+        "/api/v1/decision-signals": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 16.0,
+          "p95_ms": 16.0,
+          "max_ms": 16.0,
+          "mean_ms": 16.0
+        },
+        "/api/v1/decision-signals/outcomes/stats": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 15.0,
+          "p95_ms": 15.0,
+          "max_ms": 15.0,
+          "mean_ms": 15.0
+        },
+        "/api/v1/market-review/latest": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 16.0,
+          "p95_ms": 16.0,
+          "max_ms": 16.0,
+          "mean_ms": 16.0
+        },
+        "/api/v1/acceptance/status": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "/api/v1/dashboard/ohlc-accuracy?days=7": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 3859.0,
+          "p95_ms": 3859.0,
+          "max_ms": 3859.0,
+          "mean_ms": 3859.0
+        },
+        "/api/v1/stocks/value-assessments": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 16.0,
+          "p95_ms": 16.0,
+          "max_ms": 16.0,
+          "mean_ms": 16.0
+        },
+        "/docs": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        }
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:8000",
+      "concurrency": 4,
+      "repeat": 1,
+      "timeout_sec": 8.0,
+      "hang_threshold_sec": 10.0,
+      "wall_sec": 0.19,
+      "total_requests": 15,
+      "endpoints": {
+        "/health": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "/api/v1/health": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 16.0,
+          "p95_ms": 16.0,
+          "max_ms": 16.0,
+          "mean_ms": 16.0
+        },
+        "/api/v1/system/version": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 31.0,
+          "p95_ms": 31.0,
+          "max_ms": 31.0,
+          "mean_ms": 31.0
+        },
+        "/api/v1/system/scheduler/status": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 31.0,
+          "p95_ms": 31.0,
+          "max_ms": 31.0,
+          "mean_ms": 31.0
+        },
+        "/api/v1/health/dependencies": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 47.0,
+          "p95_ms": 47.0,
+          "max_ms": 47.0,
+          "mean_ms": 47.0
+        },
+        "/api/v1/system/config": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 78.0,
+          "p95_ms": 78.0,
+          "max_ms": 78.0,
+          "mean_ms": 78.0
+        },
+        "/api/v1/decision-signals/outcomes/stats": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 16.0,
+          "p95_ms": 16.0,
+          "max_ms": 16.0,
+          "mean_ms": 16.0
+        },
+        "/api/v1/stocks/600519/quote": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 63.0,
+          "p95_ms": 63.0,
+          "max_ms": 63.0,
+          "mean_ms": 63.0
+        },
+        "/api/v1/decision-signals": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 62.0,
+          "p95_ms": 62.0,
+          "max_ms": 62.0,
+          "mean_ms": 62.0
+        },
+        "/api/v1/market-review/latest": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 31.0,
+          "p95_ms": 31.0,
+          "max_ms": 31.0,
+          "mean_ms": 31.0
+        },
+        "/api/v1/history": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 78.0,
+          "p95_ms": 78.0,
+          "max_ms": 78.0,
+          "mean_ms": 78.0
+        },
+        "/api/v1/acceptance/status": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 47.0,
+          "p95_ms": 47.0,
+          "max_ms": 47.0,
+          "mean_ms": 47.0
+        },
+        "/api/v1/dashboard/ohlc-accuracy?days=7": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 32.0,
+          "p95_ms": 32.0,
+          "max_ms": 32.0,
+          "mean_ms": 32.0
+        },
+        "/docs": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 16.0,
+          "p95_ms": 16.0,
+          "max_ms": 16.0,
+          "mean_ms": 16.0
+        },
+        "/api/v1/stocks/value-assessments": {
+          "count": 1,
+          "statuses": {
+            "200": 1
+          },
+          "errors": 0,
+          "hangs": 0,
+          "p50_ms": 16.0,
+          "p95_ms": 16.0,
+          "max_ms": 16.0,
+          "mean_ms": 16.0
+        }
+      }
+    }
+  ]
+}

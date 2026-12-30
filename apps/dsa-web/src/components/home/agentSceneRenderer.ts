@@ -1,4 +1,5 @@
 import type { HubStatus } from '../../contexts/ReasoningHubContext';
+import { palette } from '../../theme/tokens';
 import {
   HUB_ROUTES,
   HUB_ROUTE_GROUPS,
@@ -41,15 +42,15 @@ const MONO = '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", m
 // ─── 语义色板 ────────────────────────────────────────────────────────────────
 
 const DARK_PALETTE = {
-  up: '#ff4d5e', down: '#22e0a1', accent: '#38e1ff', violet: '#8b7cff',
-  amber: '#ffc861', danger: '#f87171',
+  up: palette('red-23'), down: palette('green-13'), accent: palette('cyan-13'), violet: palette('blue-37'),
+  amber: palette('orange-18'), danger: palette('red-15'),
   text: 'rgba(226,238,255,0.92)', muted: 'rgba(148,170,200,0.72)',
   grid: 'rgba(90,140,200,0.13)', panelBorder: 'rgba(90,140,200,0.18)',
 };
 
 const LIGHT_PALETTE = {
-  up: '#c81e33', down: '#0a8f5f', accent: '#0a7f9c', violet: '#5647cf',
-  amber: '#a96300', danger: '#b91c1c',
+  up: palette('red-02'), down: palette('green-03'), accent: palette('cyan-07'), violet: palette('blue-29'),
+  amber: palette('orange-01'), danger: palette('red-01'),
   text: 'rgba(17,30,48,0.92)', muted: 'rgba(64,88,120,0.78)',
   grid: 'rgba(120,150,190,0.22)', panelBorder: 'rgba(120,150,190,0.3)',
 };
@@ -59,18 +60,18 @@ const LIGHT_PALETTE = {
  * 反相会把暗面板变成接近纯白的浅灰，叠在白底上对比度几乎为零。
  */
 const DARK_SURFACE = {
-  bgA: '#060c18', bgB: '#07101d', bgC: '#040810',
-  roomA: '#0d1626', roomB: '#0a1220', roomC: '#05080f',
+  bgA: palette('blue-05'), bgB: palette('blue-07'), bgC: palette('blue-02'),
+  roomA: palette('blue-13'), roomB: palette('blue-11'), roomC: palette('black-01'),
   panel: 'rgba(8,14,26,0.55)', panelSolid: 'rgba(10,18,32,0.92)',
   cardHead: 'rgba(8,14,26,0.55)', chip: 'rgba(10,18,32,0.86)',
   coreA: 'rgba(28,44,78,0.95)', coreB: 'rgba(16,26,48,0.95)',
-  screenBg: '#050b14', screenHeadA: 'rgba(17,29,48,0.98)', screenHeadB: 'rgba(8,15,26,0.98)',
-  bezel: '#0b1119', stand: '#080d15',
+  screenBg: palette('blue-04'), screenHeadA: 'rgba(17,29,48,0.98)', screenHeadB: 'rgba(8,15,26,0.98)',
+  bezel: palette('blue-12'), stand: palette('blue-08'),
   deskA: 'rgba(20,28,42,0.95)', deskB: 'rgba(4,7,12,1)',
   keyboard: 'rgba(12,18,28,0.95)', keyCap: 'rgba(120,170,220,0.25)',
-  chair: '#070c14', silhouette: 'rgba(34,52,80,0.98)',
+  chair: palette('blue-06'), silhouette: 'rgba(34,52,80,0.98)',
   badgeA: 'rgba(18,32,52,0.96)', badgeB: 'rgba(6,12,22,0.96)',
-  onColor: '#08101c', wall: 'rgba(90,130,180,0.08)',
+  onColor: palette('blue-09'), wall: 'rgba(90,130,180,0.08)',
   topGlow0: 'rgba(56,225,255,0.16)', topGlow1: 'rgba(56,225,255,0.04)', topGlow2: 'rgba(56,225,255,0)',
   coreGlow0: 'rgba(139,124,255,0.42)', coreGlow1: 'rgba(56,225,255,0.12)', coreGlow2: 'rgba(56,225,255,0)',
   screenGlow0: 'rgba(96,190,255,0.30)', screenGlow1: 'rgba(56,160,230,0.10)', screenGlow2: 'rgba(56,160,230,0)',
@@ -108,7 +109,7 @@ const DARK_SURFACE = {
   glassA: 'rgba(190,225,255,0.055)',
   glassB: 'rgba(190,225,255,0)',
   glassEdge: 'rgba(0,0,0,0.28)',
-  led: '#4de1a0',
+  led: palette('green-15'),
   chairHi: 'rgba(120,180,235,0.14)',
   chairMesh: 'rgba(120,180,235,0.06)',
   fabricA: 'rgba(44,64,94,0.98)',
@@ -124,18 +125,18 @@ const DARK_SURFACE = {
 type SurfaceKey = keyof typeof DARK_SURFACE;
 
 const LIGHT_SURFACE: Record<SurfaceKey, string> = {
-  bgA: '#f7fafd', bgB: '#eef4fa', bgC: '#e4ecf6',
-  roomA: '#eef4fa', roomB: '#e6eef8', roomC: '#dde7f3',
+  bgA: palette('white-03'), bgB: palette('blue-52'), bgC: palette('blue-50'),
+  roomA: palette('blue-52'), roomB: palette('blue-51'), roomC: palette('blue-48'),
   panel: 'rgba(255,255,255,0.9)', panelSolid: 'rgba(255,255,255,0.97)',
   cardHead: 'rgba(238,245,252,0.95)', chip: 'rgba(255,255,255,0.94)',
   coreA: 'rgba(255,255,255,0.98)', coreB: 'rgba(234,242,252,0.98)',
-  screenBg: '#fbfdff', screenHeadA: 'rgba(238,245,252,0.99)', screenHeadB: 'rgba(226,238,250,0.99)',
-  bezel: '#c3d0e0', stand: '#b4c3d5',
+  screenBg: palette('white-06'), screenHeadA: 'rgba(238,245,252,0.99)', screenHeadB: 'rgba(226,238,250,0.99)',
+  bezel: palette('blue-42'), stand: palette('blue-41'),
   deskA: 'rgba(222,231,242,0.98)', deskB: 'rgba(198,212,229,1)',
   keyboard: 'rgba(235,242,250,0.98)', keyCap: 'rgba(110,140,175,0.35)',
-  chair: '#cbd8e8', silhouette: '#44546b',
+  chair: palette('blue-46'), silhouette: palette('blue-26'),
   badgeA: 'rgba(255,255,255,0.97)', badgeB: 'rgba(240,246,253,0.97)',
-  onColor: '#ffffff', wall: 'rgba(110,140,180,0.12)',
+  onColor: palette('white-08'), wall: 'rgba(110,140,180,0.12)',
   topGlow0: 'rgba(56,170,210,0.10)', topGlow1: 'rgba(56,170,210,0.03)', topGlow2: 'rgba(56,170,210,0)',
   coreGlow0: 'rgba(120,110,220,0.20)', coreGlow1: 'rgba(56,170,210,0.08)', coreGlow2: 'rgba(56,170,210,0)',
   screenGlow0: 'rgba(96,170,230,0.16)', screenGlow1: 'rgba(56,160,230,0.06)', screenGlow2: 'rgba(56,160,230,0)',
@@ -172,7 +173,7 @@ const LIGHT_SURFACE: Record<SurfaceKey, string> = {
   glassA: 'rgba(255,255,255,0.16)',
   glassB: 'rgba(255,255,255,0)',
   glassEdge: 'rgba(120,145,175,0.18)',
-  led: '#0a9f66',
+  led: palette('green-04'),
   chairHi: 'rgba(255,255,255,0.8)',
   chairMesh: 'rgba(110,140,175,0.12)',
   fabricA: 'rgba(74,92,118,0.98)',
@@ -298,7 +299,9 @@ export interface SceneData {
   code: string;
   name: string;
   subtitle: string;
-  live: boolean;
+  /** Whether candles come from a real market-data response, not whether they are intraday. */
+  realData: boolean;
+  asOfDate?: string;
   sourceLabel: string;
   candles: SceneCandle[];
   forecast: SceneCandle | null;
@@ -1233,7 +1236,7 @@ function drawCoreColumn(ctx: CanvasRenderingContext2D, grads: Gradients, input: 
       input.ambient.link === 'online' ? DOWN : AMBER],
     ['Agent 单元', counts ? `${counts.ok}/${counts.ok + counts.skipped + counts.insufficient + counts.error}` : '待结果',
       counts && counts.error > 0 ? DANGER : DOWN],
-    ['行情数据', input.data.live ? '实时' : '演示', input.data.live ? DOWN : MUTED],
+    ['行情数据', input.data.realData ? '日线' : '演示', input.data.realData ? DOWN : MUTED],
     ['共识分数', input.agents?.consensus?.score != null ? String(Math.round(input.agents.consensus.score)) : '—', VIOLET],
   ];
   ctx.font = `500 9px ${FONT}`;
@@ -1262,17 +1265,19 @@ function drawCoreColumn(ctx: CanvasRenderingContext2D, grads: Gradients, input: 
   if (sparkH > 20) {
     const all = input.data.candles;
     const list = all.slice(-Math.min(28, all.length));
-    if (list.length > 1) {
-      const { min, max } = priceRange(list);
+    const forecast = input.data.realData ? input.data.forecast : null;
+    if (list.length > 1 || (list.length > 0 && forecast)) {
+      const chartCandles = forecast ? [...list, forecast] : list;
+      const { min, max } = priceRange(chartCandles);
       const range = max - min || 1;
       const yOf = (value: number) => sparkTop + sparkH - ((value - min) / range) * sparkH;
-      const barW = sparkW / list.length;
+      const barW = sparkW / chartCandles.length;
       // 收盘能量带
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(sparkX, sparkTop + sparkH);
       list.forEach((candle, index) => ctx.lineTo(sparkX + barW * (index + 0.5), yOf(candle.c)));
-      ctx.lineTo(sparkX + sparkW, sparkTop + sparkH);
+      ctx.lineTo(sparkX + barW * list.length, sparkTop + sparkH);
       ctx.closePath();
       ctx.fillStyle = grads.plotFill;
       ctx.fill();
@@ -1291,12 +1296,30 @@ function drawCoreColumn(ctx: CanvasRenderingContext2D, grads: Gradients, input: 
         ctx.fillRect(cx - bodyW / 2, yOf(Math.max(candle.o, candle.c)), bodyW,
           Math.max(1, Math.abs(yOf(candle.o) - yOf(candle.c))));
       });
+      if (forecast) {
+        const cx = sparkX + barW * (list.length + 0.5);
+        const bodyW = Math.max(1.5, barW * 0.5);
+        const bodyTop = yOf(Math.max(forecast.o, forecast.c));
+        const bodyHeight = Math.max(2, Math.abs(yOf(forecast.o) - yOf(forecast.c)));
+        ctx.save();
+        ctx.strokeStyle = ACCENT;
+        ctx.fillStyle = tint(ACCENT, 0.16);
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(cx, yOf(forecast.h));
+        ctx.lineTo(cx, yOf(forecast.l));
+        ctx.stroke();
+        ctx.fillRect(cx - bodyW / 2, bodyTop, bodyW, bodyHeight);
+        ctx.strokeRect(cx - bodyW / 2, bodyTop, bodyW, bodyHeight);
+        ctx.restore();
+      }
       const last = list[list.length - 1];
       ctx.save();
       ctx.globalAlpha = 0.25 + 0.15 * Math.sin(input.t * 3.2);
       ctx.fillStyle = last.c >= last.o ? UP : DOWN;
       ctx.beginPath();
-      ctx.arc(sparkX + sparkW - 2, yOf(last.c), 5, 0, Math.PI * 2);
+      ctx.arc(sparkX + barW * (list.length - 0.5), yOf(last.c), 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -1889,7 +1912,7 @@ function drawOperatorBadge(ctx: CanvasRenderingContext2D, ambient: SceneAmbient,
   ctx.beginPath();
   ctx.arc(ax, ay, avatarR, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = wh('#04101c');
+  ctx.fillStyle = wh(palette('blue-03'));
   ctx.font = `700 11px ${MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

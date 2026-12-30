@@ -101,6 +101,29 @@ class JournalTest(unittest.TestCase):
             rows = journal.tail(path, 10)
             self.assertEqual([row["stock_code"] for row in rows], ["600519", "000001"])
 
+    def test_append_many_writes_all_lines_in_one_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "alerts.jsonl"
+            records = [{"n": i, "code": f"{i:06d}"} for i in range(25)]
+            written = journal.append_many(path, records)
+            self.assertEqual(written, 25)
+            lines = path.read_text(encoding="utf-8").strip().split("\n")
+            self.assertEqual(len(lines), 25)
+            self.assertEqual(json.loads(lines[-1])["n"], 24)
+            # 空输入不创建/改写文件
+            self.assertEqual(journal.append_many(path, []), 0)
+            self.assertEqual(len(path.read_text(encoding="utf-8").strip().split("\n")), 25)
+
+    def test_tail_reads_only_file_end_across_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "alerts.jsonl"
+            # 每行 ~1KB、共 300 行 → 超过 64KB 读取块，验证从尾部跨块回读
+            pad = "x" * 1000
+            journal.append_many(path, [{"n": i, "pad": pad} for i in range(300)])
+            rows = journal.tail(path, 50)
+            self.assertEqual(len(rows), 50)
+            self.assertEqual([row["n"] for row in rows], list(range(250, 300)))
+
 
 class _FakeNotifier:
     def __init__(self):
@@ -153,6 +176,7 @@ class ServiceTest(unittest.TestCase):
             now_provider=lambda: now,
             predictions_loader=lambda: ("2026-12-10", {"600519": dict(PREDICTION)}, False, "gen"),
             notifier=_FakeNotifier(),
+            session_checker=lambda: True,
         )
         return service, provider, config
 
@@ -231,6 +255,7 @@ class ServiceTest(unittest.TestCase):
                 now_provider=lambda: clock["now"],
                 predictions_loader=lambda: ("2026-12-10", predictions, False, "gen"),
                 notifier=_FakeNotifier(),
+                session_checker=lambda: True,
             )
 
             result = service.all_market_strong_signals()
@@ -256,6 +281,41 @@ class ServiceTest(unittest.TestCase):
             service.all_market_strong_signals(refresh=True)
             self.assertEqual(provider.calls, 2)
 
+    def test_all_market_non_trading_session_skips_stale_quote_signals(self):
+        """休市时行情价只是上一交易日收盘，不得据此生成实时强信号。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            config = _config(
+                alert_log_path=Path(tmp) / "alerts.jsonl",
+                all_strong_cache_s=15.0,
+            )
+            provider = _FakeProvider({
+                "600519": {"name": "贵州茅台", "open": 10.0, "high": 10.9, "low": 9.8, "price": 10.65},
+            })
+            service = TradingMonitorService(
+                config=config,
+                provider=provider,
+                now_provider=lambda: 1000.0,
+                predictions_loader=lambda: ("2026-12-21", {"600519": dict(PREDICTION)}, False, "gen"),
+                notifier=_FakeNotifier(),
+                session_checker=lambda: False,
+            )
+
+            result = service.all_market_strong_signals()
+            self.assertFalse(result["session_active"])
+            self.assertEqual(result["strong_total"], 0)
+            self.assertEqual(result["signals"], [])
+            self.assertEqual(result["quoted"], 0)
+            self.assertEqual(result["evaluated"], 0)
+            self.assertIn("非交易时段", result["note"])
+            self.assertEqual(provider.calls, 0, "休市不应抓取上一交易日收盘价冒充实时价")
+
+            # 盘中缓存也必须作废：不能让收盘后 TTL 内的旧强信号继续展示。
+            service._all_strong_cache = {"signals": [{"stock_code": "600519"}]}
+            service._all_strong_cache_at = 1000.0
+            cached = service.all_market_strong_signals()
+            self.assertFalse(cached["cache_hit"])
+            self.assertEqual(cached["signals"], [])
+
     def test_stale_cache_invalidated_when_predictions_unavailable(self):
         """强制重扫发现预测不可用时必须作废旧缓存，避免下一轮继续展示陈旧强信号。"""
         with tempfile.TemporaryDirectory() as tmp:
@@ -276,6 +336,7 @@ class ServiceTest(unittest.TestCase):
                 now_provider=lambda: clock["now"],
                 predictions_loader=loader,
                 notifier=_FakeNotifier(),
+                session_checker=lambda: True,
             )
 
             # 1) 首次成功写入缓存（1 个强信号）。
@@ -333,6 +394,7 @@ class ServiceTest(unittest.TestCase):
                 now_provider=lambda: clock["now"],
                 predictions_loader=lambda: ("2026-12-10", predictions, False, "gen"),
                 notifier=_FakeNotifier(),
+                session_checker=lambda: True,
             )
             # 1) 首次成功：写入全市场专用缓存，2 只都被引用。
             first = service.all_market_strong_signals()
@@ -369,6 +431,7 @@ class ServiceTest(unittest.TestCase):
                 now_provider=lambda: clock["now"],
                 predictions_loader=lambda: ("2026-12-10", predictions, False, "gen"),
                 notifier=_FakeNotifier(),
+                session_checker=lambda: True,
             )
             fresh._last_snapshot = focus_snapshot
             no_fallback = fresh.all_market_strong_signals()

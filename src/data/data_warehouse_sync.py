@@ -7,6 +7,7 @@
 
 import logging
 import os
+from pathlib import Path
 
 from src.utils.duckdb_read import open_duckdb_readonly
 
@@ -64,7 +65,13 @@ class DataWarehouseSyncEngine:
             # DuckDB 原生支持直接挂载 SQLite 数据库
             conn.execute("INSTALL sqlite;")
             conn.execute("LOAD sqlite;")
-            conn.execute(f"ATTACH '{sqlite_path}' AS sqlite_db (TYPE SQLITE);")
+            # ATTACH 不接受绑定参数：路径必须限定在项目 data/ 内并转义单引号（C-09）。
+            resolved = Path(sqlite_path).resolve()
+            allowed_root = (Path(__file__).resolve().parent.parent.parent / "data").resolve()
+            if resolved != allowed_root and allowed_root not in resolved.parents:
+                raise ValueError("SQLite 同步路径必须位于项目 data/ 目录内")
+            safe_sqlite = str(resolved).replace("'", "''")
+            conn.execute(f"ATTACH '{safe_sqlite}' AS sqlite_db (TYPE SQLITE);")
             
             logger.info("开始从 SQLite 向 DuckDB 数据仓库同步日线行情...")
             # 增量插入 (简化演示，实际应使用 INSERT OR IGNORE 逻辑或增量时间戳)

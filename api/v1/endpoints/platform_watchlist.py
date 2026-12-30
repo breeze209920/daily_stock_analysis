@@ -22,7 +22,7 @@ router = APIRouter()
 
 
 @router.get("", response_model=PlatformWatchlistListResponse)
-async def list_user_watchlist(
+def list_user_watchlist(
     actor=Depends(require_platform_user),
 ) -> PlatformWatchlistListResponse:
     """返回当前登录用户的监控列表及版本戳。"""
@@ -38,7 +38,7 @@ async def list_user_watchlist(
 
 
 @router.post("", response_model=PlatformWatchlistItem)
-async def upsert_user_watchlist(
+def upsert_user_watchlist(
     body: PlatformWatchlistUpsertRequest,
     actor=Depends(require_platform_user),
 ) -> PlatformWatchlistItem:
@@ -61,7 +61,7 @@ async def upsert_user_watchlist(
 
 
 @router.patch("/{symbol}", response_model=PlatformWatchlistItem)
-async def patch_user_watchlist(
+def patch_user_watchlist(
     symbol: str = Path(..., min_length=1, max_length=32),
     body: PlatformWatchlistPatchRequest = PlatformWatchlistPatchRequest(),
     actor=Depends(require_platform_user),
@@ -85,7 +85,7 @@ async def patch_user_watchlist(
 
 
 @router.delete("/{symbol}", response_model=PlatformWatchlistDeleteResponse)
-async def delete_user_watchlist(
+def delete_user_watchlist(
     symbol: str = Path(..., min_length=1, max_length=32),
     actor=Depends(require_platform_user),
 ) -> PlatformWatchlistDeleteResponse:

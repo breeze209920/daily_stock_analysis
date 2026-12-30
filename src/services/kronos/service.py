@@ -249,51 +249,98 @@ def _recent_intraday_amplitude_pct(df: pd.DataFrame, window: int = 20) -> Option
         return None
 
 
+def _effective_prediction_limit_rate_for_date(
+    *,
+    stock_code: Optional[str],
+    stock_name: Optional[str],
+    target_date: Any,
+    fallback_limit_rate: Optional[float],
+    dynamic_limit: Optional[float],
+) -> Optional[float]:
+    """Resolve the effective per-day clipping rate without conflating model and exchange caps."""
+    rule_limit = fallback_limit_rate
+    model_guard_allowed = False
+    if stock_code:
+        try:
+            from src.core.price_limit import board_limit_rate
+            from src.services.ohlc_forecast import price_limit_pct_for
+
+            limit_pct = price_limit_pct_for(
+                stock_code, name=stock_name, as_of=target_date
+            )
+            if limit_pct is not None:
+                rule_limit = float(limit_pct) / 100.0
+            else:
+                rule_limit = None
+                model_guard_allowed = board_limit_rate(stock_code, stock_name) is not None
+        except Exception:  # noqa: BLE001 - retain known static rule if lookup fails
+            pass
+
+    if rule_limit is not None:
+        return min(rule_limit, dynamic_limit) if dynamic_limit is not None else rule_limit
+    if model_guard_allowed:
+        return dynamic_limit
+    return None
+
+
 def _apply_price_limit(
     pred_df: pd.DataFrame,
     last_close: float,
-    limit_rate: float = 0.1,
+    limit_rate: Optional[float] = 0.1,
     ewma_vol: Optional[float] = None,
+    stock_code: Optional[str] = None,
+    stock_name: Optional[str] = None,
 ) -> pd.DataFrame:
-    """
-    对预测结果逐行应用涨跌停限制。
+    """逐根应用目标交易日适用的涨跌幅规则，并维持 OHLC 物理自洽。
 
-    - limit_rate: 板块固定上限（默认 ±10%，符合 A 股规则；ST 5% / 创业板 20% / 北交所 30%）
-    - ewma_vol: 可选历史 EWMA 日波动率。传入时采用「波动率自适应」单日上限：
-      dynamic = max(ewma_vol * 3.0, 0.03)（约 3σ 正常波动范围），
-      实际生效上限 = min(板块固定上限, dynamic)。
-      目的：高波动标的（20cm 板）路径发散时不再直接冲到板块极值，
-      低波动标的也不会给出不现实的大阳/大阴线；3σ 之外视为噪声裁剪。
+    ``limit_rate`` 是无代码/静态调用方的兼容兜底值。传入 ``stock_code`` 时，优先
+    按每根预测 bar 的日期重新解析交易所规则，避免上市初期豁免期与恢复限幅日被
+    同一个固定比例覆盖。
+
+    EWMA 3σ 是模型风险护栏，不是交易所涨跌停边界：有常规交易所限制时可收紧模型上限；
+    已知 A 股上市无涨跌幅窗口时可单独作为模型护栏，非 A 股不因缺少交易所限制而套用。
     """
-    pred_df = pred_df.reset_index(drop=False)  # 保留原有 DatetimeIndex 成一列
+    original_index = pred_df.index.copy()
+    forecast_dates = list(original_index)
+    # 只重置为位置索引，供 .at[i, col] 按位置更新；不把 index 暴露成额外业务列。
+    pred_df = pred_df.reset_index(drop=True).copy()
     price_cols = ["open", "high", "low", "close"]
     pred_df[price_cols] = pred_df[price_cols].astype("float64")
 
-    effective_limit = limit_rate
+    dynamic_limit = None
     if ewma_vol is not None and np.isfinite(ewma_vol) and ewma_vol > 0:
         dynamic_limit = max(float(ewma_vol) * 3.0, 0.03)
-        effective_limit = min(limit_rate, dynamic_limit)
 
     ref_close = last_close
     for i in range(len(pred_df)):
-        upper = ref_close * (1 + effective_limit)
-        lower = ref_close * (1 - effective_limit)
-        for col in price_cols:
-            val = pred_df.at[i, col]
-            if pd.notna(val):
-                pred_df.at[i, col] = float(max(min(val, upper), lower))
-        # 修复 #16 P2：逐列裁剪后校验 OHLC 物理约束，避免产生 high < close 等非物理 K 线
+        target_date = forecast_dates[i] if i < len(forecast_dates) else None
+        effective_limit = _effective_prediction_limit_rate_for_date(
+            stock_code=stock_code,
+            stock_name=stock_name,
+            target_date=target_date,
+            fallback_limit_rate=limit_rate,
+            dynamic_limit=dynamic_limit,
+        )
+
+        if effective_limit is not None and effective_limit > 0:
+            upper = ref_close * (1 + effective_limit)
+            lower = ref_close * (1 - effective_limit)
+            for col in price_cols:
+                val = pred_df.at[i, col]
+                if pd.notna(val):
+                    pred_df.at[i, col] = float(max(min(val, upper), lower))
+
+        # 无交易所限制的 bar 也必须维持 OHLC 包络自洽。
         o = pred_df.at[i, "open"]
         c = pred_df.at[i, "close"]
         h = pred_df.at[i, "high"]
         low_v = pred_df.at[i, "low"]
-        pred_df.at[i, "high"]  = float(max(h, o, c))
-        pred_df.at[i, "low"]   = float(min(low_v, o, c))
+        pred_df.at[i, "high"] = float(max(h, o, c))
+        pred_df.at[i, "low"] = float(min(low_v, o, c))
         ref_close = float(pred_df.at[i, "close"])
 
-    # 还原 index
-    if "index" in pred_df.columns:
-        pred_df = pred_df.set_index("index")
+    # reset_index 可能生成名为 index/timestamps 等不同的日期列；保留原索引契约。
+    pred_df.index = original_index
     return pred_df
 
 
@@ -707,11 +754,24 @@ def _resolve_preprocessing_context(
     except Exception as _calib_exc:  # noqa: BLE001
         logger.debug("[Kronos] 区间标定读取失败，按中性值处理: %s", _calib_exc)
     if apply_price_limit:
-        limit_rate = resolve_price_limit_rate(stock_code, stock_name)
-        if limit_rate is not None:
-            pred_df = _apply_price_limit(
-                pred_df, last_close, limit_rate=limit_rate, ewma_vol=ewma_volatility
-            )
+        regular_limit_rate = resolve_price_limit_rate(stock_code, stock_name)
+        try:
+            from src.services.ohlc_forecast import price_limit_pct_for
+
+            target_date = pred_df.index[0] if not pred_df.empty else None
+            limit_pct = price_limit_pct_for(stock_code, name=stock_name, as_of=target_date)
+            limit_rate = limit_pct / 100.0 if limit_pct is not None else None
+        except Exception:  # noqa: BLE001 - retain the known board fallback on lookup failure
+            logger.debug("[Kronos] 首日涨跌幅规则解析失败，沿用板块回退值", exc_info=True)
+            limit_rate = regular_limit_rate
+        pred_df = _apply_price_limit(
+            pred_df,
+            last_close,
+            limit_rate=limit_rate,
+            ewma_vol=ewma_volatility,
+            stock_code=stock_code,
+            stock_name=stock_name,
+        )
     return _PreprocessingContext(
         pred_df=pred_df,
         last_close=last_close,
@@ -823,6 +883,8 @@ def _build_predicted_data(
     stock_code: str,
     up_ratio: float,
     reliable_horizon: int,
+    stock_name: Optional[str] = None,
+    apply_price_limit: bool = True,
 ) -> List[Dict[str, Any]]:
     """§9：把预测路径逐根格式化，并生成置信区间 + 逐根概率 / 拐点 / 可靠期限。
 
@@ -832,8 +894,8 @@ def _build_predicted_data(
       · 区间优先用**模型样本经验分位数**（``sample_count >= 3`` 时由
         ``_build_confidence_bands`` 走样本分支），否则退回「历史 EWMA 波动率 + 样本离散度」
         的理论合成边界；
-      · 区间先按涨跌停裁剪，再吸附到报价网格，并把包含关系重新固定为
-        ``95% 界 ⊇ 86% 界 ⊇ 点估计 ⊇ 下界``，避免吸附造成跨界；
+      · 区间按每根目标交易日的有效护栏逐日复合裁剪，再吸附到报价网格，并把包含关系
+        重新固定为 ``95% 界 ⊇ 86% 界 ⊇ 点估计 ⊇ 下界``，避免吸附造成跨界；
       · 逐根概率与次日汇总同口径（无采样样本时 ``Φ(本根涨跌 / σ)``，σ 取首根）。
 
     注：``_tick_size_for`` 目前逐根调用（纯函数，无副作用）；后续要提速可在循环外取一次，
@@ -852,6 +914,36 @@ def _build_predicted_data(
             (first_bar_dispersion_pct / 100.0) if first_bar_dispersion_pct else None,
         ),
     )
+
+    dynamic_limit = (
+        max(float(ewma_volatility) * 3.0, 0.03)
+        if np.isfinite(ewma_volatility) and ewma_volatility > 0
+        else None
+    )
+    cumulative_envelopes: List[Optional[tuple[float, float]]] = []
+    cumulative_lower = last_close
+    cumulative_upper = last_close
+    envelope_is_bounded = True
+    for ts in pred_df.index:
+        daily_rate = (
+            _effective_prediction_limit_rate_for_date(
+                stock_code=stock_code,
+                stock_name=stock_name,
+                target_date=ts,
+                fallback_limit_rate=limit_rate,
+                dynamic_limit=dynamic_limit,
+            )
+            if apply_price_limit
+            else None
+        )
+        if daily_rate is None:
+            envelope_is_bounded = False
+        elif envelope_is_bounded:
+            cumulative_lower *= 1.0 - daily_rate
+            cumulative_upper *= 1.0 + daily_rate
+        cumulative_envelopes.append(
+            (cumulative_lower, cumulative_upper) if envelope_is_bounded else None
+        )
 
     predicted_data: List[Dict[str, Any]] = []
     for idx, (ts, row) in enumerate(pred_df.iterrows()):
@@ -877,22 +969,13 @@ def _build_predicted_data(
             samples_close=samples_close_at_h,
             width_multiplier=band_multiplier,
         )
-        lower_bound, upper_bound = clip_interval_to_price_limits(
-            lower_bound,
-            upper_bound,
-            prev_close=last_close,
-            days_ahead=idx + 1,
-            limit_rate=limit_rate,
-            ewma_vol=ewma_volatility,
-        )
-        lower_bound_95, upper_bound_95 = clip_interval_to_price_limits(
-            lower_bound_95,
-            upper_bound_95,
-            prev_close=last_close,
-            days_ahead=idx + 1,
-            limit_rate=limit_rate,
-            ewma_vol=ewma_volatility,
-        )
+        envelope = cumulative_envelopes[idx] if idx < len(cumulative_envelopes) else None
+        if envelope is not None:
+            envelope_lower, envelope_upper = envelope
+            lower_bound = max(lower_bound, envelope_lower)
+            upper_bound = min(upper_bound, envelope_upper)
+            lower_bound_95 = max(lower_bound_95, envelope_lower)
+            upper_bound_95 = min(upper_bound_95, envelope_upper)
         # 区间同样吸附到报价网格，并把吸附后的包含关系重新固定为
         # 95% 界 ⊇ 86% 界 ⊇ 点估计 ⊇ 下界，避免吸附造成跨界。
         _tick = _tick_size_for(stock_code)
@@ -1658,6 +1741,34 @@ def _align_pred_path_to_next_day(
             pred_df.iloc[1:][price_columns].to_numpy(dtype=float) + delta
         )
     return aligned
+
+
+def _reclip_future_bars_after_next_day_alignment(
+    pred_df: Optional[pd.DataFrame],
+    *,
+    ewma_vol: Optional[float],
+    limit_rate: Optional[float],
+    stock_code: str,
+    stock_name: Optional[str],
+) -> Optional[pd.DataFrame]:
+    """Reapply per-target-day OHLC caps after shifting the path to the next-day card.
+
+    The aligned first bar is the card's already-validated OHLC. Later bars are anchored
+    to that final close and must be reclipped because the alignment shift can change their
+    percentage move relative to the previous close.
+    """
+    if pred_df is None or len(pred_df) <= 1:
+        return pred_df
+    first_bar = pred_df.iloc[:1].copy()
+    tail = _apply_price_limit(
+        pred_df.iloc[1:].copy(),
+        last_close=float(first_bar["close"].iloc[0]),
+        limit_rate=limit_rate,
+        ewma_vol=ewma_vol,
+        stock_code=stock_code,
+        stock_name=stock_name,
+    )
+    return pd.concat([first_bar, tail], axis=0).reindex(columns=pred_df.columns)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2790,8 +2901,10 @@ class ForecastService:
                     as_of_date=last_ts,
                     market=market,
                     stock_code=stock_code,
+                    stock_name=stock_name,
                     volatility_pct=ewma_volatility * 100.0,
                     limit_rate=limit_rate,
+                    apply_price_limit=apply_price_limit,
                 )
                 if quality is not None:
                     quality["raw_adjusted_confidence"] = quality.get("adjusted_confidence")
@@ -2908,6 +3021,14 @@ class ForecastService:
             # 8.6 对齐 K 线图口径：首根 = 卡片四个价，其余整体平移保持路径连续
             # （见 _align_pred_path_to_next_day 的说明）。
             pred_df = _align_pred_path_to_next_day(pred_df, next_day_summary)
+            if apply_price_limit and pred_df is not None:
+                pred_df = _reclip_future_bars_after_next_day_alignment(
+                    pred_df,
+                    ewma_vol=ewma_volatility,
+                    limit_rate=limit_rate,
+                    stock_code=stock_code,
+                    stock_name=stock_name,
+                )
 
             # Reuse the already-prepared daily history for the independent engine
             # signal. This removes a second 120-day market-data fetch from the
@@ -2938,6 +3059,8 @@ class ForecastService:
                 stock_code=stock_code,
                 up_ratio=float(summary.get("up_ratio", 50.0)),
                 reliable_horizon=reliable_horizon,
+                stock_name=stock_name,
+                apply_price_limit=apply_price_limit,
             )
 
             # 10. 摘要扩展：预测极值位置 / 可靠期限 / 期望盈亏比 ─────────────

@@ -1,8 +1,17 @@
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { Maximize2, Pause, Play } from 'lucide-react';
 import type { IndustryFlowData, IndustryFlowNode, IndustryFlowPeriod } from '../../api/industryFlow';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
+import { DataFreshnessBadge } from '../common/DataFreshnessBadge';
 
 const TAU = Math.PI * 2;
 const PERIODS: Array<{ value: IndustryFlowPeriod; label: string }> = [
@@ -159,6 +168,9 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
   const [filter, setFilter] = useState<FlowFilter>('all');
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const [fps, setFps] = useState(60);
+  /** 键盘导航当前所在行业代码与读屏播报文案 */
+  const keyboardCodeRef = useRef<string | null>(null);
+  const [keyboardMessage, setKeyboardMessage] = useState('');
 
   const filterRef = useRef<FlowFilter>('all');
   filterRef.current = filter;
@@ -626,6 +638,75 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
     setPaused(pausedRef.current);
   }, []);
 
+  /** 键盘等价入口：把第 index 个可见行业设为当前选中节点（等价于点击节点）。 */
+  const focusNodeAt = useCallback((index: number) => {
+    const nodes = nodesRef.current.filter((node) => node.alphaTarget > 0.05);
+    if (nodes.length === 0) return;
+    const wrapped = ((index % nodes.length) + nodes.length) % nodes.length;
+    const node = nodes[wrapped];
+    keyboardCodeRef.current = node.code;
+    selectedRef.current = node.code;
+    hoverRef.current = { kind: 'node', key: node.code };
+    setSelectedLabel(node.name);
+    const { pos } = layout();
+    const point = pos.get(node.code);
+    if (point) {
+      setTooltip({ kind: 'node', x: point.x, y: point.y, node });
+    }
+    setKeyboardMessage(
+      `行业 ${wrapped + 1}/${nodes.length}：${node.name}，净流入 ${fmtYi(node.netFlow)}，涨跌 ${fmtPct(node.change)}`,
+    );
+  }, [layout]);
+
+  const clearKeyboardFocus = useCallback(() => {
+    keyboardCodeRef.current = null;
+    selectedRef.current = null;
+    hoverRef.current = null;
+    setSelectedLabel(null);
+    setTooltip(null);
+    setKeyboardMessage('');
+  }, []);
+
+  const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    const nodes = nodesRef.current.filter((node) => node.alphaTarget > 0.05);
+    if (nodes.length === 0) return;
+    const currentIndex = keyboardCodeRef.current
+      ? nodes.findIndex((node) => node.code === keyboardCodeRef.current)
+      : -1;
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        event.preventDefault();
+        focusNodeAt(currentIndex < 0 ? 0 : currentIndex + 1);
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        event.preventDefault();
+        focusNodeAt(currentIndex < 0 ? nodes.length - 1 : currentIndex - 1);
+        break;
+      case 'Home':
+        event.preventDefault();
+        focusNodeAt(0);
+        break;
+      case 'End':
+        event.preventDefault();
+        focusNodeAt(nodes.length - 1);
+        break;
+      case 'Enter':
+      case ' ':
+        event.preventDefault();
+        if (currentIndex >= 0) focusNodeAt(currentIndex);
+        else focusNodeAt(0);
+        break;
+      case 'Escape':
+        event.preventDefault();
+        clearKeyboardFocus();
+        break;
+      default:
+        break;
+    }
+  }, [clearKeyboardFocus, focusNodeAt]);
+
   const stamp = useMemo(() => {
     if (!data.tradeDate) return '--';
     return `${data.tradeDate} · ${data.methodNote}`;
@@ -701,7 +782,19 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
         <canvas
           ref={canvasRef}
           data-testid="industry-flow-canvas"
-          className="block h-full w-full touch-none"
+          className="block h-full w-full touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          tabIndex={0}
+          role="application"
+          aria-label={`行业资金流向图谱，${data.industries?.length ?? 0} 个行业。方向键切换行业节点，Esc 取消选中。`}
+          onKeyDown={handleKeyDown}
+          onBlur={() => {
+            if (keyboardCodeRef.current) {
+              keyboardCodeRef.current = null;
+              hoverRef.current = null;
+              setTooltip(null);
+              setKeyboardMessage('');
+            }
+          }}
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}
@@ -713,6 +806,14 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
           onWheel={handleWheel}
           onDoubleClick={resetView}
         />
+        <span
+          className="sr-only"
+          role="status"
+          aria-live="polite"
+          data-testid="industry-flow-keyboard-status"
+        >
+          {keyboardMessage}
+        </span>
         {tooltip ? (
           <div
             data-testid="industry-flow-tooltip"
@@ -726,14 +827,14 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
               <div className="space-y-1">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-xs font-bold text-foreground">{tooltip.node.name}</span>
-                  <span className="font-mono" style={{ color: tooltip.node.change >= 0 ? '#f87171' : '#34d399' }}>
+                  <span className="font-mono" style={{ color: tooltip.node.change >= 0 ? palette('red-15') : palette('green-14') }}>
                     {fmtPct(tooltip.node.change)}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-muted-text">
                   <span>{uiText('auto.components.696')}</span><span className="text-right font-mono">{fmtYi(tooltip.node.amountYi)}</span>
                   <span>{uiText('auto.components.789')}</span>
-                  <span className="text-right font-mono" style={{ color: tooltip.node.netFlow >= 0 ? '#f87171' : '#34d399' }}>
+                  <span className="text-right font-mono" style={{ color: tooltip.node.netFlow >= 0 ? palette('red-15') : palette('green-14') }}>
                     {tooltip.node.netFlow >= 0 ? '+' : ''}{fmtYi(tooltip.node.netFlow)}
                   </span>
                   <span>{uiText('auto.components.790')}</span>
@@ -767,6 +868,7 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
         <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />{uiText('auto.components.782')}</span>
         <span>{uiText('auto.components.797')}</span>
         <span className="ml-auto font-mono">{stamp}</span>
+        <DataFreshnessBadge date={data.tradeDate} testId="industry-flow-stale-badge" />
       </div>
     </div>
   );

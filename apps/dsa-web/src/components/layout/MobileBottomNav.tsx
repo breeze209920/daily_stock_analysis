@@ -16,7 +16,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
   const completionBadge = useAgentChatStore((state) => state.completionBadge);
 
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 flex h-[calc(4rem+env(safe-area-inset-bottom))] items-start justify-around border-t border-border/50 bg-background/85 px-2 pt-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg lg:hidden shadow-[0_-4px_24px_rgba(0,0,0,0.04)] dark:shadow-[0_-4px_24px_rgba(0,0,0,0.2)]">
+    <nav className="fixed inset-x-0 bottom-0 z-dock flex h-[calc(4rem+env(safe-area-inset-bottom))] items-start justify-around border-t border-border/60 bg-background px-2 pt-1 pb-[env(safe-area-inset-bottom)] lg:hidden">
       {MOBILE_NAV_ITEMS.map(({ key, labelKey, to, icon: Icon, exact, badge }) => (
         <NavLink
           key={key}
@@ -26,15 +26,15 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
           onFocus={() => prefetchNavRoute(to)}
           className={({ isActive }) =>
             cn(
-              'group relative flex flex-col items-center justify-center gap-1 w-16 h-14 transition-colors',
-              isActive ? 'text-[hsl(var(--primary))]' : 'text-secondary-text hover:text-foreground'
+              'group relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 transition-colors',
+              isActive ? 'text-primary' : 'text-secondary-text hover:text-foreground'
             )
           }
         >
           {({ isActive }) => (
             <>
-              <div className={cn('relative flex items-center justify-center p-1 rounded-xl transition-all duration-300', isActive ? 'bg-primary/10' : '')}>
-                <Icon className={cn('h-5 w-5 transition-transform duration-300', isActive ? 'scale-110' : 'scale-100')} />
+              <div className={cn('relative flex items-center justify-center p-1 rounded-lg transition-colors', isActive ? 'bg-primary/10' : '')}>
+                <Icon className="h-5 w-5" />
                 {badge === 'completion' && completionBadge ? (
                   <StatusDot
                     tone="info"
@@ -52,9 +52,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
         type="button"
         onClick={onOpenMenu}
         aria-label={t('layout.navMenu')}
-        className="group relative flex flex-col items-center justify-center gap-1 w-16 h-14 text-secondary-text hover:text-foreground transition-colors"
+        className="group relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-secondary-text transition-colors hover:text-foreground"
       >
-        <div className="relative flex items-center justify-center p-1 rounded-xl">
+        <div className="relative flex items-center justify-center p-1 rounded-lg">
           <Menu className="h-5 w-5" />
         </div>
         <span className="text-caption font-medium leading-none">{t('layout.navMenu')}</span>

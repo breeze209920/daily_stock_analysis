@@ -52,7 +52,7 @@ class ActivityClearResponse(BaseModel):
 
 
 @router.get("", response_model=ActivityListResponse)
-async def list_user_activity(
+def list_user_activity(
     limit: int = Query(100, ge=1, le=500),
     activity_type: Optional[str] = Query(None, max_length=32),
     actor=Depends(require_platform_user),
@@ -65,7 +65,7 @@ async def list_user_activity(
 
 
 @router.post("", response_model=ActivityItem)
-async def create_user_activity(
+def create_user_activity(
     body: ActivityCreateRequest,
     actor=Depends(require_platform_user),
 ) -> ActivityItem:
@@ -84,7 +84,7 @@ async def create_user_activity(
 
 
 @router.post("/batch", response_model=ActivityBatchCreateResponse)
-async def batch_create_user_activity(
+def batch_create_user_activity(
     body: ActivityBatchCreateRequest,
     actor=Depends(require_platform_user),
 ) -> ActivityBatchCreateResponse:
@@ -95,7 +95,7 @@ async def batch_create_user_activity(
 
 
 @router.delete("", response_model=ActivityClearResponse)
-async def clear_user_activity(
+def clear_user_activity(
     activity_type: Optional[str] = Query(None, max_length=32),
     actor=Depends(require_platform_user),
 ) -> ActivityClearResponse:

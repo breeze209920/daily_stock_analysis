@@ -57,6 +57,8 @@ docker-compose -f ./docker/docker-compose.yml ps
 
 启动成功后，在浏览器输入 `http://服务器公网IP:8000` 即可打开 Web 管理界面。如果打不开，记得先在云服务器控制台的「安全组」里放行 8000 端口。
 
+> ClickHouse 安全要求：启动前必须在 `.env` 中为 `CLICKHOUSE_PASSWORD` 设置强密码（建议至少 16 位随机字符），并同步供 `analyzer` / `server` 容器读取；仓库 compose 已将 ClickHouse 的 8123 / 9000 端口仅绑定宿主机 `127.0.0.1`，且 `clickhouse_users.xml` 只允许本机与私网网段访问。
+
 > 不知道怎么访问？→ [云服务器 Web 界面访问指南](deploy-webui-cloud.md)
 
 ### 3.1 资源建议

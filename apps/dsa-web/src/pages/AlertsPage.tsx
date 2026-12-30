@@ -141,7 +141,7 @@ function NotificationRows({ items, dense = false }: NotificationRowsProps) {
   );
 }
 
-const AlertsPage: React.FC = () => {
+const AlertsPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   useEffect(() => {
     document.title = '告警中心 - DSA';
   }, []);
@@ -327,9 +327,9 @@ const AlertsPage: React.FC = () => {
   };
 
   return (
-    <AppPage className="space-y-3">
+    <AppPage className="space-y-3" embedded={embedded}>
       <PageHeader
-        eyebrow="Alert Center"
+        compact={embedded}
         title={uiText('auto.pages.134')}
         description={uiText('auto.pages.135')}
       />

@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -181,7 +182,9 @@ def normalize_daily_frame(frame: Any) -> pd.DataFrame:
     )
     price_columns = ["open", "high", "low", "close"]
     normalized = normalized.dropna(subset=["date", *price_columns])
-    normalized = normalized[(normalized[price_columns] > 0).all(axis=1)]
+    prices = normalized[price_columns]
+    # 非有限值（inf）在 ``> 0`` 判断里为真，必须显式用 isfinite 拦截，否则会污染预测与回放。
+    normalized = normalized[np.isfinite(prices).all(axis=1) & (prices > 0).all(axis=1)]
     normalized = normalized[
         (normalized["high"] >= normalized[["open", "close"]].max(axis=1))
         & (normalized["low"] <= normalized[["open", "close"]].min(axis=1))

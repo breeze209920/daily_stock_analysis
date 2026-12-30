@@ -49,7 +49,7 @@ export const ServerFilesPage: React.FC<{ embedded?: boolean }> = ({ embedded = f
       className={
         embedded
           ? 'text-foreground'
-          : 'min-h-screen bg-background text-foreground p-4 md:p-6 max-w-5xl mx-auto'
+          : 'min-h-full bg-background text-foreground p-4 md:p-6 max-w-5xl mx-auto'
       }
     >
       <div className="flex items-center justify-between gap-3 mb-3">
@@ -128,8 +128,8 @@ export const ServerFilesPage: React.FC<{ embedded?: boolean }> = ({ embedded = f
           </div>
         </div>
       ) : (
-        <div className="rounded-xl border border-border/40 overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="overflow-x-auto rounded-xl border border-border/40">
+          <table className="w-full table-min-w-md text-sm">
             <thead>
               <tr className="bg-surface/80 text-xs text-muted-text">
                 <th className="text-left px-3 py-2 font-medium">{uiText('auto.components.1847')}</th>

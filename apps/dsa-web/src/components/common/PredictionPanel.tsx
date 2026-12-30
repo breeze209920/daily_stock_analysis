@@ -77,6 +77,7 @@ export {
 } from './predict/consoleBalance';
 export type { ConsoleBalanceInput, ConsoleBalanceStep, ConsoleCompactLevel } from './predict/consoleBalance';
 export { forecastCacheSession } from './predict/forecastSession';
+import { palette } from '../../theme/tokens';
 
 /**
  * 窄屏「更多」浮层内的菜单项排版。
@@ -1951,7 +1952,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
         {/* 主力吸筹早期信号浮窗（与做T浮窗错开位置，8 秒自动消失） */}
         {accumToast && (
-          <div className="fixed bottom-40 right-3 z-[95] max-w-[300px] rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 px-3 py-2 text-fuchsia-300 shadow-lg backdrop-blur-sm">
+          <div className="fixed bottom-40 right-3 z-floating max-w-[300px] rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 px-3 py-2 text-fuchsia-300 shadow-lg backdrop-blur-sm">
             <div className="flex items-center gap-1.5 text-xs font-bold">
               <TrendingUp className="h-3.5 w-3.5" />
               <span>主力吸筹预警</span>
@@ -1974,7 +1975,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         {/* 做T到价提醒浮窗（不遮挡K线图，6秒自动消失） */}
         {t0Toast && (
           <div
-            className={`fixed bottom-20 right-3 z-[95] max-w-[280px] rounded-xl border px-3 py-2 shadow-lg backdrop-blur-sm ${
+            className={`fixed bottom-20 right-3 z-floating max-w-[280px] rounded-xl border px-3 py-2 shadow-lg backdrop-blur-sm ${
               t0Toast.type === 'B'
                 ? 'border-green-500/40 bg-green-500/10 text-green-400'
                 : 'border-red-500/40 bg-red-500/10 text-red-400'
@@ -2013,7 +2014,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   const renderFullscreenPortal = () => {
     if (!isFullscreen) return null;
     return createPortal(
-      <div className="fixed inset-0 z-[100] bg-card flex flex-col overflow-hidden">
+      <div className="fixed inset-0 z-drawer bg-card flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card/90 backdrop-blur-sm">
           <div className="font-semibold text-foreground tracking-wide">
             {uiText('auto.components.419')}
@@ -2859,7 +2860,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         <div className="flex items-center gap-3 text-caption text-muted-text mt-1">
           <span className="font-medium">{uiText('auto.components.502')}</span>
           <div className="flex items-center gap-1">
-            <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: '#F5A623' }}></span>
+            <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: palette('orange-09') }}></span>
             <span>{uiText('auto.components.503')}</span>
           </div>
           <div className="flex items-center gap-1">
@@ -2885,7 +2886,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       </div>
 
       {buyPrepDone ? (
-        <div className="fixed bottom-4 left-1/2 z-[120] -translate-x-1/2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-400 shadow-lg">
+        <div className="fixed bottom-4 left-1/2 z-toast -translate-x-1/2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-400 shadow-lg">
           {buyPrepDone}
         </div>
       ) : null}

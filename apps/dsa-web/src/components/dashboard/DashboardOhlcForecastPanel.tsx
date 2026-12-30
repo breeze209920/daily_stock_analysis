@@ -6,6 +6,7 @@ import { dashboardApi, type OhlcForecast } from '../../api/dashboard';
 import { cn } from '../../utils/cn';
 import { uiText } from '../../i18n/translate';
 import { DirectionSignalStrip } from '../common/predict/DirectionSignalStrip';
+import { Tooltip } from '../common/Tooltip';
 import { ForecastAccuracySummary } from '../common/predict/ForecastAccuracySummary';
 import { ForecastResultHeadline } from '../common/predict/ForecastResultHeadline';
 import { OhlcFactorStrip } from '../common/predict/OhlcFactorStrip';
@@ -209,8 +210,16 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
               {formatSignedPercentFixed(view.changePct)}
             </span>
             <span className="whitespace-nowrap">{uiText('auto.components.591')} {formatSignedPercentFixed(view.rangePct)}</span>
-            <span className="whitespace-nowrap">{uiText('auto.components.452')} {formatFixedPrice(view.band.low)} ~ {formatFixedPrice(view.band.high)}</span>
-            <span className="whitespace-nowrap">{uiText('auto.components.592')}{formatFixedPrice(view.limitPct)}%</span>
+            <span className="whitespace-nowrap">
+              {uiText('auto.components.452')} {view.band
+                ? `${formatFixedPrice(view.band.low)} ~ ${formatFixedPrice(view.band.high)}`
+                : '不适用（无涨跌幅限制）'}
+            </span>
+            <Tooltip content={view.limitAsOf ? `适用交易日 ${view.limitAsOf}` : ''}>
+              <span className="whitespace-nowrap">
+                {uiText('auto.components.592')}{view.limitPct == null ? '不适用' : `${view.limitPct.toFixed(2)}%`}
+              </span>
+            </Tooltip>
             <span className="whitespace-nowrap rounded border border-border/50 px-1.5 py-px">
               {uiText('auto.components.593')} {view.confidence.level} {Math.round(view.confidence.score * 100)}%
             </span>

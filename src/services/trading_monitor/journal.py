@@ -13,7 +13,7 @@ import logging
 import os
 import threading
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List
 
 logger = logging.getLogger(__name__)
 
@@ -76,28 +76,59 @@ def _rotate_if_needed(path: Path, max_lines: int, keep_files: int) -> None:
         logger.warning("[TradingMonitor] 留痕主文件轮转失败: %s", exc)
 
 
-def append(path: Path, record: Dict[str, Any]) -> bool:
+def append_many(path: Path, records: Iterable[Dict[str, Any]]) -> int:
+    """批量追加写：一次 mkdir / 一次轮转检查 / 一次 open，返回成功写入行数。
+
+    全市场模式一轮可产出数千条提醒，逐条 ``append`` 每次都要开关文件
+    （Windows 实测 ~4.7ms/条 → 5000 条 25s），必须合并成单次写入。
+    """
+    lines: List[str] = []
+    for record in records:
+        try:
+            lines.append(json.dumps(record, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001 - 单条序列化失败不影响其余
+            logger.warning("[TradingMonitor] 提醒序列化失败: %s", exc)
+    if not lines:
+        return 0
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(record, ensure_ascii=False)
         max_lines, keep_files = _retention_limits()
         with _WRITE_LOCK:
             _rotate_if_needed(path, max_lines, keep_files)
             with path.open("a", encoding="utf-8") as handle:
-                handle.write(line + "\n")
-        return True
+                handle.write("\n".join(lines) + "\n")
+        return len(lines)
     except Exception as exc:  # noqa: BLE001 - 留痕失败不能影响监控
         logger.warning("[TradingMonitor] 提醒写入失败: %s", exc)
-        return False
+        return 0
+
+
+def append(path: Path, record: Dict[str, Any]) -> bool:
+    return append_many(path, (record,)) == 1
 
 
 def tail(path: Path, limit: int = 50) -> List[Dict[str, Any]]:
-    """读取文件末尾 ``limit`` 条；损坏行直接跳过。"""
+    """读取文件末尾 ``limit`` 条；损坏行直接跳过。
+
+    从文件尾部按块回读，只解码末尾若干 KB；避免全市场留痕文件达 GB 级时
+    ``readlines()`` 整文件读入内存。
+    """
     if limit <= 0 or not path.exists():
         return []
     try:
-        with path.open("r", encoding="utf-8") as handle:
-            lines = handle.readlines()
+        size = path.stat().st_size
+        if size <= 0:
+            return []
+        block = 64 * 1024
+        with path.open("rb") as handle:
+            data = b""
+            pos = size
+            while pos > 0 and data.count(b"\n") < limit + 1:
+                read_size = min(block, pos)
+                pos -= read_size
+                handle.seek(pos)
+                data = handle.read(read_size) + data
+        lines = data.decode("utf-8", errors="replace").splitlines()
     except Exception as exc:  # noqa: BLE001
         logger.warning("[TradingMonitor] 读取提醒日志失败: %s", exc)
         return []

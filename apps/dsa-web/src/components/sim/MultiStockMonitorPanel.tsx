@@ -41,6 +41,7 @@ import {
 import { klineApi, type KLineBar } from '../../api/kline';
 import type { RealtimeQuote } from '../../api/kline';
 import { cn } from '../../utils/cn';
+import { AnchoredPortal } from '../common/AnchoredPortal';
 import type { SimPosition } from '../../types/sim';
 import { useRealtimeQuotesBatch } from '../../hooks';
 import { useHoldingsOverview } from '../../hooks/useHoldingsOverview';
@@ -106,6 +107,7 @@ import {
   type MonitorForecastMetrics,
 } from '../../utils/monitorMarketView';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 const CompactKronosChart = lazy(() =>
   import('./CompactKronosChart').then((module) => ({
@@ -203,12 +205,12 @@ const accumulationToneClass = {
 } as const;
 
 const MONITOR_CARD_ACCENTS = [
-  { color: '#22d3ee', soft: 'rgba(34, 211, 238, 0.14)' },
-  { color: '#f59e0b', soft: 'rgba(245, 158, 11, 0.14)' },
-  { color: '#a78bfa', soft: 'rgba(167, 139, 250, 0.14)' },
-  { color: '#34d399', soft: 'rgba(52, 211, 153, 0.14)' },
-  { color: '#fb7185', soft: 'rgba(251, 113, 133, 0.14)' },
-  { color: '#60a5fa', soft: 'rgba(96, 165, 250, 0.14)' },
+  { color: palette('cyan-10'), soft: 'rgba(34, 211, 238, 0.14)' },
+  { color: palette('orange-05'), soft: 'rgba(245, 158, 11, 0.14)' },
+  { color: palette('violet-06'), soft: 'rgba(167, 139, 250, 0.14)' },
+  { color: palette('green-14'), soft: 'rgba(52, 211, 153, 0.14)' },
+  { color: palette('red-18'), soft: 'rgba(251, 113, 133, 0.14)' },
+  { color: palette('blue-31'), soft: 'rgba(96, 165, 250, 0.14)' },
 ] as const;
 
 function monitorCardAccent(code: string) {
@@ -948,6 +950,8 @@ const MonitorCard = React.memo(function MonitorCard({
 });
 
 export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ accountId }) => {
+  const [fieldsMenuOpen, setFieldsMenuOpen] = useState(false);
+  const fieldsSummaryRef = useRef<HTMLButtonElement | null>(null);
   const items = useMultiStockMonitorStore((state) => state.items);
   const layoutLocked = useMultiStockMonitorStore((state) => state.layoutLocked);
   const layoutMode = useMultiStockMonitorStore((state) => state.layoutMode);
@@ -1522,12 +1526,26 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                     <option value="custom">{uiText('auto.components.2100')}</option>
                   </select>
                 </label>
-                <details className="relative shrink-0">
-                  <summary className="flex h-7 cursor-pointer list-none items-center gap-1 rounded border border-border/50 px-2 text-caption text-muted-text hover:bg-hover hover:text-foreground [&::-webkit-details-marker]:hidden">
+                <div className="relative shrink-0">
+                  <button
+                    ref={fieldsSummaryRef}
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={fieldsMenuOpen}
+                    onClick={() => setFieldsMenuOpen((open) => !open)}
+                    className="flex h-7 cursor-pointer list-none items-center gap-1 rounded border border-border/50 px-2 text-caption text-muted-text hover:bg-hover hover:text-foreground"
+                  >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     {uiText('auto.components.2101')}
-                  </summary>
-                  <div className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-border/60 bg-elevated p-2 shadow-xl">
+                  </button>
+                  {/* portal 到 body：卡片 overflow:hidden 会裁剪绝对定位菜单 */}
+                  <AnchoredPortal
+                    open={fieldsMenuOpen}
+                    anchorRef={fieldsSummaryRef}
+                    align="right"
+                    offset={4}
+                    className="z-dropdown w-40 rounded-lg border border-border/60 bg-elevated p-2 shadow-xl"
+                  >
                     {MONITOR_DISPLAY_FIELDS.map((field) => (
                       <label key={field} className="flex items-center gap-2 rounded px-1 py-1 text-caption text-secondary-text hover:bg-hover">
                         <input
@@ -1539,8 +1557,8 @@ export const MultiStockMonitorPanel: React.FC<MultiStockMonitorPanelProps> = ({ 
                         {MONITOR_FIELD_META[field].label}
                       </label>
                     ))}
-                  </div>
-                </details>
+                  </AnchoredPortal>
+                </div>
                 <span className="ml-auto text-microToken text-muted-text">
                   {items.length} {uiText('auto.components.2102')} {pinnedCount}
                   {groupMode === 'custom' ? ' ' + uiText('auto.components.2103') : ''}

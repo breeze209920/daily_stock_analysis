@@ -39,6 +39,12 @@ export interface SelectedReportWorkspaceProps {
   consoleStockCode: string;
   consoleStockPrice?: number | null;
   consoleStockChangePct?: number | null;
+  /**
+   * 当前激活的中控台页签名称。
+   * 报告区在非「大盘复盘」页签下常驻显示，传入后顶部会标注「报告区独立于页签」，
+   * 避免用户切到其它页签后误以为报告属于当前页签。
+   */
+  activeTabLabel?: string;
   isMarketReviewHistoryReport: boolean;
   isAnalyzing: boolean;
   isMarketReviewRunning: boolean;
@@ -153,6 +159,7 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
   consoleStockCode,
   consoleStockPrice,
   consoleStockChangePct,
+  activeTabLabel,
   isMarketReviewHistoryReport,
   isAnalyzing,
   isMarketReviewRunning,
@@ -183,6 +190,24 @@ export const SelectedReportWorkspace: React.FC<SelectedReportWorkspaceProps> = (
     data-testid="console-section"
     className={`relative isolate ${isHistoryTrendOpen ? 'max-w-none space-y-3 pb-0 transition-all' : 'space-y-2 pb-0 transition-all'}`}
   >
+    {activeTabLabel ? (
+      <div
+        data-testid="console-report-context"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border/60 bg-surface/40 px-2.5 py-1 text-caption text-muted-text"
+      >
+        <span className="font-semibold text-foreground">
+          当前报告：{isMarketReviewHistoryReport
+            ? '大盘复盘（历史）'
+            : consoleStockName || consoleStockCode
+              ? `${consoleStockName || consoleStockCode} 个股报告`
+              : '已选报告'}
+        </span>
+        <span>
+          报告区独立于页签常驻显示，下方为「{activeTabLabel}」模块
+        </span>
+      </div>
+    ) : null}
+
     {poolReport ? (
       <div
         data-testid="console-pool-hint"

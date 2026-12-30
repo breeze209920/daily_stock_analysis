@@ -36,21 +36,21 @@ export const PredictionGuidePanel: React.FC = () => {
               </h4>
               <ul className="space-y-2.5 text-muted-text">
                 <li className="flex items-start gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#F5A623] shrink-0 mt-1"></span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-[var(--palette-orange-09)] shrink-0 mt-1"></span>
                   <div>
                     <span className="font-semibold text-foreground">{uiText('auto.components.379')}</span>
                     {uiText('auto.components.380')}
                   </div>
                 </li>
                 <li className="flex items-start gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#00B8D9] shrink-0 mt-1"></span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-[var(--palette-cyan-03)] shrink-0 mt-1"></span>
                   <div>
                     <span className="font-semibold text-foreground">{uiText('auto.components.381')}</span>
                     {uiText('auto.components.382')}
                   </div>
                 </li>
                 <li className="flex items-start gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#8A2BE2] shrink-0 mt-1"></span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-[var(--palette-violet-03)] shrink-0 mt-1"></span>
                   <div>
                     <span className="font-semibold text-foreground">{uiText('auto.components.383')}</span>
                     {uiText('auto.components.384')}

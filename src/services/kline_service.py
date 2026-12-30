@@ -149,8 +149,11 @@ def _unavailable_quote(code: str, cache_key: Optional[str] = None) -> RealtimeQu
         price=None,
         market_phase=market_phase,
         is_trading=is_trading,
-        trade_date=_get_trade_date(),
-        updated_at=datetime.now().isoformat(),
+        # 不可用占位不是行情快照：不得伪造今日归属日与 now 时间戳，
+        # 否则下游新鲜度/对齐守卫会把它当「今日新鲜行情」（C-05）。
+        trade_date=None,
+        updated_at="",
+        quote_date_source="unavailable",
         data_source="unavailable",
     )
 
@@ -239,6 +242,74 @@ def _get_trade_date() -> str:
     return now.strftime("%Y-%m-%d")
 
 
+def _now_shanghai() -> datetime:
+    return datetime.now(_SHANGHAI_TZ) if _SHANGHAI_TZ is not None else datetime.now()
+
+
+def _pre_open_now() -> bool:
+    """是否处于当日 00:00~09:00（隔夜 / 开盘前，不可能有当日收盘价）。"""
+    now = _now_shanghai()
+    return now.weekday() < 5 and (now.hour * 60 + now.minute) < 9 * 60
+
+
+def _parse_quote_datetime(value: Any) -> Optional[datetime]:
+    """解析行情时间戳；裸时间按上海时区解释，带时区则换算到上海时区。"""
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=_SHANGHAI_TZ)
+    return parsed.astimezone(_SHANGHAI_TZ) if _SHANGHAI_TZ is not None else parsed.replace(tzinfo=None)
+
+
+def _snapshot_date_and_stamp(
+    unified_quote: Any, market_phase: str,
+) -> Tuple[str, str, Optional[str], str]:
+    """解析快照的**真实归属交易日**与时间戳，返回 (trade_date, updated_at, provider_timestamp, source)。
+
+    2026-12-30 盘前事故根因：旧实现无条件把 `trade_date=_get_trade_date()`、
+    `updated_at=datetime.now()`，于是上游隔夜返回的 12-29 收盘快照被盖成 12-30 的
+    「已收盘」实时行情，4 条 0930 动态四价台账把昨日 OHLC 当成今日终值。
+    现在的优先级：
+      1. 上游 provider_timestamp（真实行情时间）→ 归属日与时间都取上游；
+      2. 盘中阶段 → 归属进行中的当日；
+      3. 盘前/盘后/非交易日 → 交易日历的「最近已收盘交易日」。
+    """
+    provider = getattr(unified_quote, "provider_timestamp", None)
+    provider_dt = _parse_quote_datetime(provider)
+    if provider_dt is not None:
+        stamp = provider_dt.replace(tzinfo=None).isoformat(timespec="seconds")
+        return provider_dt.strftime("%Y-%m-%d"), stamp, str(provider), "provider_timestamp"
+
+    fetched_dt = _parse_quote_datetime(getattr(unified_quote, "fetched_at", None))
+    # 归属日按**快照产生时刻**推导，而不是当前时钟：凌晨取到的昨收快照，
+    # 即便在收盘后才被回读，也必须归属上一交易日。
+    ref = fetched_dt or _now_shanghai()
+    stamp = ref.replace(tzinfo=None).isoformat(timespec="seconds")
+    if market_phase in ("intraday", "lunch_break", "closing_auction"):
+        return ref.strftime("%Y-%m-%d"), stamp, None, "intraday_clock"
+    try:
+        from src.core.trading_calendar import get_effective_trading_date
+
+        effective = get_effective_trading_date("cn", current_time=ref)
+        if effective is not None:
+            return effective.isoformat(), stamp, None, "effective_trading_date"
+    except Exception as exc:  # noqa: BLE001 - 交易日历异常时回退自然日
+        logger.debug("[Realtime] 交易日历不可用，回退自然日: %s", exc)
+    return _get_trade_date(), stamp, None, "clock"
+
+
 def _get_market_phase(code: str) -> Tuple[str, bool]:
     """简化版市场阶段判断，强制使用上海时区避免服务器时区差异导致误判。"""
     try:
@@ -246,22 +317,27 @@ def _get_market_phase(code: str) -> Tuple[str, bool]:
 
         summary = extract_market_phase_summary(code)
         if summary:
-            phase = getattr(summary, "phase", "unknown")
+            phase = str(getattr(summary, "phase", "unknown") or "unknown")
+            # 缓存 summary 可能是昨日收盘时写的 postmarket；凌晨 00:00~09:00
+            # 不可能产生当日收盘价，必须纠偏为 premarket，避免下游误判 day_closed。
+            if phase == "postmarket" and _pre_open_now():
+                return "premarket", False
             is_trading = phase == "intraday"
-            return str(phase), is_trading
+            return phase, is_trading
     except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
         logger.debug("缓存清理失败（跳过）")
         pass
 
-    if _SHANGHAI_TZ is not None:
-        now = datetime.now(_SHANGHAI_TZ)
-    else:
-        now = datetime.now()
+    now = _now_shanghai()
     hour_min = now.hour * 60 + now.minute
     weekday = now.weekday()
 
     if weekday >= 5:  # 周末
         return "non_trading", False
+    # 隔夜 / 凌晨（00:00~09:00）：开盘前不可能有当日收盘价，上一交易日的收盘快照
+    # 不能再落成 postmarket（2026-12-30 0930 错行根因之一）。
+    if hour_min < 9 * 60:
+        return "premarket", False
     # A 股交易时间
     if 9 * 60 + 30 <= hour_min < 11 * 60 + 30:
         return "intraday", True
@@ -294,8 +370,21 @@ def _pooled_quote(code: str) -> Optional[RealtimeQuote]:
             # 与单只行情端点共用同一套判定，避免两处窗口各写各的。
             _pooled_ok, _pooled_age = _pool_read.pooled_quote_usable(_payload, _stamp)
             if _stamp and _pooled_price is not None and _pooled_ok:
+                from types import SimpleNamespace
+
                 from src.schemas.realtime_quote import RealtimeQuote as _RQ
 
+                # 池 payload 的 market_phase / trade_date 可能是写入时残留的昨夜值
+                # （2026-12-30 盘前错日事故可经此分支复现，C-01）。归属日、时段与时间戳
+                # 一律按当前时钟 + 交易日历重新推导，不直接透传 payload 里的旧标签。
+                _phase, _is_trading = _get_market_phase(code)
+                _date, _stamp_text, _provider_ts, _date_source = _snapshot_date_and_stamp(
+                    SimpleNamespace(
+                        provider_timestamp=_payload.get("provider_timestamp"),
+                        fetched_at=_stamp,
+                    ),
+                    _phase,
+                )
                 # 数据源标记：优先用 payload 里的**行情来源**（tencent/em…），
                 # 前缀 `pool:` 让人一眼看出这次是吃池子（命中率核验用）；池的 source 列是写入方，不冒充行情源。
                 _provider = _payload.get("data_source")
@@ -314,9 +403,12 @@ def _pooled_quote(code: str) -> Optional[RealtimeQuote]:
                     # ↓ 必填/对齐字段：`updated_at` 是 RealtimeQuote 的**必填**项，
                     # 此前这条池优先分支没传它 → 每次都在外层 except 里被静默吞掉、
                     # 白白回落抓上游（2026-10-16 全链路盘查发现的「秒回从未生效」根因）。
-                    updated_at=str(_stamp),
-                    market_phase=_payload.get("market_phase"),
-                    trade_date=_payload.get("trade_date"),
+                    updated_at=_stamp_text,
+                    market_phase=_phase,
+                    is_trading=_is_trading,
+                    trade_date=_date,
+                    provider_timestamp=_provider_ts,
+                    quote_date_source="pool:" + _date_source,
                     turnover_rate=_payload.get("turnover_rate"),
                     volume_ratio=_payload.get("volume_ratio"),
                     data_source=("pool:" + str(_provider)) if _provider else "pool",
@@ -345,10 +437,12 @@ def _build_quote(code: str, unified_quote: Any) -> RealtimeQuote:
         if pooled is not None:
             return pooled
 
-    updated_at = datetime.now().isoformat()
     market_phase, is_trading = _get_market_phase(code)
+    trade_date, updated_at, provider_timestamp, date_source = _snapshot_date_and_stamp(
+        unified_quote, market_phase)
     return RealtimeQuote(
-        trade_date=_get_trade_date(),
+        trade_date=trade_date,
+        quote_date_source=date_source,
         stock_code=code,
         stock_name=getattr(unified_quote, "name", None),
         price=getattr(unified_quote, "price", None),
@@ -365,6 +459,7 @@ def _build_quote(code: str, unified_quote: Any) -> RealtimeQuote:
         market_phase=market_phase,
         is_trading=is_trading,
         updated_at=updated_at,
+        provider_timestamp=provider_timestamp,
         data_source=(
             unified_quote.source.value
             if hasattr(unified_quote, "source") and hasattr(unified_quote.source, "value")

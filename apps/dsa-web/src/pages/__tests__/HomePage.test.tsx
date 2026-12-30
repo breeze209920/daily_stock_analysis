@@ -1298,7 +1298,7 @@ describe('HomePage', () => {
     expect(container.querySelector('.page-drawer-overlay')).toBeTruthy();
     expect(container.querySelector('.dashboard-card')).toBeTruthy();
 
-    fireEvent.click(container.querySelector('.fixed.inset-0.z-40') as HTMLElement);
+    fireEvent.click(container.querySelector('[data-testid="home-stock-sidebar-overlay"]') as HTMLElement);
 
     await waitFor(() => {
       expect(container.querySelector('.page-drawer-overlay')).toBeFalsy();
@@ -1716,7 +1716,7 @@ describe('HomePage', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('clears live market review output when switching to a history report', async () => {
+  it('点击「当前查看」置顶卡：离开大盘复盘页签回到个股中控台，且不重新拉取报告', async () => {
     vi.mocked(historyApi.getList).mockImplementation((params: { reportType?: string } = {}) => {
       if (params.reportType === 'market_review') {
         return Promise.resolve({
@@ -1803,16 +1803,18 @@ describe('HomePage', () => {
 
     // 大盘复盘完成会触发个股栏刷新，此刻列表处于加载态且页签暂未渲染，需等待回填。
     fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
-    // 当前选中的个股会被抽到个股栏顶部固定卡，点它即切回该条历史报告。
+    // 当前选中的个股会固定显示在个股栏顶部置顶卡（「当前查看」）。
     const pinnedSlot = await screen.findByTestId('stock-bar-pinned-slot');
+    const detailCallsBefore = vi.mocked(historyApi.getDetail).mock.calls.length;
     fireEvent.click(within(pinnedSlot).getByText('贵州茅台'));
 
-    // 切回任意一条历史报告（大盘复盘已不在个股栏）都应清空屏上的实时复盘输出。
+    // 点击置顶卡 = 一键回到中控台：大盘复盘页签卸载，已加载的个股报告重新可见；
+    // 不重新请求报告详情（与"重新点一次搜索/个股栏"相比省掉一次加载与闪烁）。
     await waitFor(() => {
       expect(screen.queryByText('市场复盘报告示例文本')).not.toBeInTheDocument();
-      expect(screen.queryByText('大盘复盘已完成')).not.toBeInTheDocument();
     });
-    expect(vi.mocked(historyApi.getDetail)).toHaveBeenCalledWith(historyItem.id);
+    expect(await screen.findByTestId('console-current-stock')).toHaveTextContent('贵州茅台');
+    expect(vi.mocked(historyApi.getDetail).mock.calls.length).toBe(detailCallsBefore);
   });
   it('enables native notifications when the browser grants permission', async () => {
     vi.mocked(requestNotificationPermission).mockResolvedValue(true);
@@ -2156,6 +2158,55 @@ describe('HomePage', () => {
     expect(weather).toHaveAttribute('data-visible', 'true');
   });
 
+  it('默认页签 aria-controls 指向真实 tabpanel 面板', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const tab = await screen.findByRole('tab', { name: /四价强弱榜/ });
+    const panelId = tab.getAttribute('aria-controls');
+    expect(panelId).toBe('console-tabpanel-four-price-rank');
+    const panel = document.getElementById(panelId as string);
+    expect(panel).not.toBeNull();
+    expect(panel).toHaveAttribute('role', 'tabpanel');
+    expect(panel).toHaveAttribute('aria-labelledby', 'console-tabpanel-tab-four-price-rank');
+  });
+
+  it('点「任务预警」概览卡直接打开任务抽屉，而不是落到不存在的 tasks 模块', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByTestId('console-tab-bar');
+    fireEvent.click(screen.getByTestId('home-overview-card-tasks'));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    // 页签条不应进入无选中状态
+    expect(document.querySelectorAll('[data-testid="console-tab-bar"] [aria-selected="true"]').length).toBe(1);
+  });
+
+  it('从概览卡进入隐藏模块时显示上下文标签，并可一键返回默认页签', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByTestId('console-tab-bar');
+    fireEvent.click(screen.getByTestId('home-overview-card-review'));
+    const chip = await screen.findByTestId('console-tab-context');
+    expect(chip).toHaveTextContent('当前：大盘复盘');
+
+    fireEvent.click(screen.getByTestId('console-tab-context-back'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('console-tab-context')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('tab', { name: /四价强弱榜/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('中控台 TAB 卡片条吸顶固定，便于长页面随时切换模块', async () => {
     render(
       <MemoryRouter>
@@ -2195,11 +2246,12 @@ describe('HomePage', () => {
 
     const recoverButton = await screen.findByRole('button', { name: /开盘前研判 · 点击恢复/ });
     const bar = recoverButton.closest('div.sticky') as HTMLElement;
-    // TAB 条吸顶盒 46px + 外层 sticky 盒上内边距（base 4px / md 6px）→ 恢复条吸顶偏移 50px / 52px。
-    // 早先只写 46px 漏掉了内边距，恢复条吸顶时会压住 TAB 条 6px（2026-10-14 修复）。
-    expect(bar.style.top).toBe('');
-    expect(bar.className).toContain('top-[50px]');
-    expect(bar.className).toContain('md:top-[52px]');
+    // 吸顶偏移不再写死 50px/52px 魔法数字：HomeConsoleToolbar 用 ResizeObserver 测量 TAB 条真实高度
+    // 写入 style.top。jsdom 无布局（测得 0）→ 走 48px 兜底；真实浏览器会同步为实测高度，
+    // 因此 44px 热区 / 字号变化撑高 TAB 条时恢复条也不会再与 TAB 条重叠。
+    expect(bar.style.top).toBe('48px');
+    expect(bar.className).not.toContain('top-[50px]');
+    expect(bar.className).not.toContain('md:top-[52px]');
   });
 
   it('快速恢复条在 TAB 条之后、模块内容之前（放页面最后就只会在滚到底时才看得见）', async () => {

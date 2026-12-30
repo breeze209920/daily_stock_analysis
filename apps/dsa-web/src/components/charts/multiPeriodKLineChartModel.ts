@@ -4,6 +4,7 @@ import type { HistogramData } from 'lightweight-charts';
 import type { KLineData } from '../../utils/quantCalculations';
 import { computeVwapSeries } from '../../utils/klineChartShared';
 import { normalizeKLineTime } from '../../utils/klineNormalize';
+import { palette } from '../../theme/tokens';
 
 export const PERIOD_LABELS: Record<string, string> = {
   day: '日线',
@@ -18,44 +19,44 @@ export const PERIOD_LABELS: Record<string, string> = {
 
 /** A 股配色：红 = 上涨，绿 = 下跌 */
 export const CN_COLORS = {
-  up: '#E53935',
-  down: '#00897B',
-  predUp: '#EF9A9A',
-  predDown: '#80CBC4',
-  volume: '#546E7A',
-  predVolume: '#8CA0AB',
+  up: palette('red-07'),
+  down: palette('cyan-01'),
+  predUp: palette('red-14'),
+  predDown: palette('cyan-15'),
+  volume: palette('cyan-14'),
+  predVolume: palette('blue-38'),
 };
 
 /** 国际配色（保留备用） */
 export const INTL_COLORS = {
-  up: '#26A69A',
-  down: '#EF5350',
-  predUp: '#A5D6A7',
-  predDown: '#FFAB91',
-  volume: '#546E7A',
-  predVolume: '#8CA0AB',
+  up: palette('cyan-11'),
+  down: palette('red-13'),
+  predUp: palette('green-18'),
+  predDown: palette('red-25'),
+  volume: palette('cyan-14'),
+  predVolume: palette('blue-38'),
 };
 
 export const DARK_CHART = {
-  bg: '#161B26',
-  text: '#C9CDD6',
-  grid: '#1F2636',
-  border: '#2A3344',
-  crosshair: '#4A5568',
+  bg: palette('blue-16'),
+  text: palette('blue-44'),
+  grid: palette('blue-17'),
+  border: palette('blue-21'),
+  crosshair: palette('blue-28'),
 };
 
 export const LIGHT_CHART = {
-  bg: '#FAFBFC',
-  text: '#374151',
-  grid: '#EAECF0',
-  border: '#D1D5DB',
-  crosshair: '#9CA3AF',
+  bg: palette('white-05'),
+  text: palette('blue-22'),
+  grid: palette('white-01'),
+  border: palette('slate-07'),
+  crosshair: palette('blue-40'),
 };
 
 export const MA_CONFIG = [
-  { period: 5, color: '#F5A623' },
-  { period: 10, color: '#8B5CF6' },
-  { period: 20, color: '#06B6D4' },
+  { period: 5, color: palette('orange-09') },
+  { period: 10, color: palette('violet-04') },
+  { period: 20, color: palette('cyan-05') },
 ];
 
 type FunnelRecord = KLineData & {

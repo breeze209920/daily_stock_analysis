@@ -420,7 +420,6 @@ class DecisionSignalService:
             )
 
     @staticmethod
-    @staticmethod
     def _history_action_fields(
         *,
         raw: Dict[str, Any],

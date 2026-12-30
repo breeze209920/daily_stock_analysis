@@ -26,6 +26,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.db.sqlite_connect import connect_sqlite
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_LIMIT = 5
@@ -130,9 +132,7 @@ def _ledger_path() -> Path:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return connect_sqlite(path, readonly=True, row_factory=True)
 
 
 #: 台账不可用时的语义码：调用方据此区分「还没生成」/「文件坏了」/「读不动」，

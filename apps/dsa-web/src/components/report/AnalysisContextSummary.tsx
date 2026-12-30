@@ -280,7 +280,7 @@ export const AnalysisContextSummary: React.FC<AnalysisContextSummaryProps> = ({
               <span className="mt-0.5 block truncate text-base font-semibold text-foreground">
                 {text.title}
               </span>
-              <span className="mt-0.5 block text-xs leading-[1.15rem] text-muted-text">
+              <span className="mt-0.5 block text-xs leading-snug text-muted-text">
                 {text.evidenceScope}
               </span>
             </span>

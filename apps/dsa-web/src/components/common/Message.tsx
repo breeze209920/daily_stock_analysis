@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { uiText } from '../../i18n/translate';
+import { readAlertPopupEnabled } from '../../utils/persistedFlag';
 
 type NoticeType = 'success' | 'error' | 'info' | 'warning';
 
@@ -32,6 +33,11 @@ type NoticeConfig = {
   groupTitle?: React.ReactNode;
   /** 本条在分组卡片内的摘要说明（如「闪崩 -6.0%」） */
   groupDetail?: React.ReactNode;
+  /**
+   * 预警类浮窗标记：页眉「预警弹窗」总开关关闭时由 pushNotice 统一拦截，不弹出也不入队；
+   * 调用方写入的预警日志不受影响。操作反馈类提示不要设置该标记。
+   */
+  alert?: boolean;
   [key: string]: any;
 };
 
@@ -49,10 +55,50 @@ const dismissTimers = new Map<string, number>();
 
 /** 同时存在的卡片上限：超出时丢弃最旧的，避免移动端铺满整屏 */
 const MAX_VISIBLE_CARDS = 6;
-/** 分组卡片折叠时展示的条数 */
-const GROUP_COLLAPSED_COUNT = 2;
+/** 分组卡片折叠时展示的条数：默认只露最严重的一条，其余折叠，减少浮层遮挡 */
+const GROUP_COLLAPSED_COUNT = 1;
 /** 单个分组最多保留的条目数 */
 const MAX_GROUP_ITEMS = 20;
+
+/** 严重度权重：分组内按严重度降序展示，error 永远排最前，同级保持新条目在前 */
+const TONE_SEVERITY: Record<NoticeType, number> = {
+  error: 3,
+  warning: 2,
+  info: 1,
+  success: 0,
+};
+
+/** 分组静音本地存储前缀：值为上海时区的 YYYY-MM-DD，仅当天生效 */
+const GROUP_MUTE_STORAGE_PREFIX = 'dsa:notice-group-muted:';
+
+function todayShanghaiDate(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+}
+
+function isGroupMutedToday(groupKey?: string): boolean {
+  if (!groupKey || typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(`${GROUP_MUTE_STORAGE_PREFIX}${groupKey}`) === todayShanghaiDate();
+  } catch {
+    return false;
+  }
+}
+
+function muteGroupToday(groupKey: string): void {
+  try {
+    window.localStorage.setItem(`${GROUP_MUTE_STORAGE_PREFIX}${groupKey}`, todayShanghaiDate());
+  } catch {
+    /* 本地存储不可用时仅不持久化静音标记 */
+  }
+}
+
+/** 分组内条目按严重度稳定排序（error > warning > info > success，同级新在前） */
+function sortGroupItems(items: NoticeGroupItem[]): NoticeGroupItem[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => (TONE_SEVERITY[b.item.tone] - TONE_SEVERITY[a.item.tone]) || (a.index - b.index))
+    .map(({ item }) => item);
+}
 
 /**
  * 提示浮窗配色：跟随深浅主题。
@@ -80,8 +126,11 @@ function ensureHost(): HTMLElement | null {
 
   host = document.createElement('div');
   host.setAttribute('data-global-message-host', 'true');
-  // 移动端兜底：限制总高度并允许滚动，任何情况下都不遮挡整屏
-  host.className = 'fixed right-4 top-4 z-[10000] flex w-[min(24rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)] flex-col gap-2 overflow-y-auto';
+  // 移动端兜底：限制总高度并允许滚动，任何情况下都不遮挡整屏。
+  // 2026-12-29：从右上角改到左下角（移动端抬到底部导航之上、左右留边），避免固定浮层
+  // 覆盖页头按钮、吸顶中控台页签条（含右侧隐藏页签）与面板右上角关键数字；
+  // 桌面端宽度限制在 24rem 内，落在左侧个股栏区域，不压住主内容区的页签条。
+  host.className = 'fixed left-3 right-3 bottom-20 z-toast flex w-auto max-h-[min(50dvh,30rem)] flex-col gap-2 overflow-y-auto md:left-4 md:right-auto md:bottom-4 md:w-[24rem]';
   document.body.appendChild(host);
   root = createRoot(host);
   return host;
@@ -139,8 +188,21 @@ const NoticeGroupCard: React.FC<{ notice: Notice; onClose: () => void }> = ({ no
 
         <button
           type="button"
+          data-testid="notice-group-mute-today"
+          aria-label="该组提醒今日不再提示"
+          className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-labelToken font-semibold opacity-80 transition-opacity hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+          onClick={() => {
+            if (notice.groupKey) muteGroupToday(notice.groupKey);
+            if (notice.groupKey) destroyGroup(notice.groupKey);
+            else onClose();
+          }}
+        >
+          今日不再提示
+        </button>
+        <button
+          type="button"
           aria-label={uiText('auto.components.294')}
-          className="shrink-0 text-lg leading-none opacity-70 hover:opacity-100"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-lg leading-none opacity-70 transition-opacity hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
           onClick={onClose}
         >
           ×
@@ -206,7 +268,7 @@ function destroyNotice(id: React.Key) {
   removeNotice(id);
 }
 
-/** 按分组键移除聚合卡片（如关闭 LH 预警浮窗开关时立即清掉现存卡片）。 */
+/** 按分组键移除聚合卡片（如关闭预警弹窗开关时立即清掉现存卡片）。 */
 function destroyGroup(groupKey: string) {
   const matched = notices.filter((notice) => notice.groupKey === groupKey);
   if (matched.length === 0) return;
@@ -218,6 +280,21 @@ function destroyGroup(groupKey: string) {
     }
   });
   notices = notices.filter((notice) => notice.groupKey !== groupKey);
+  renderNotices();
+}
+
+/** 移除全部带 alert 标记的预警浮窗（分组卡与单条卡都清），操作反馈类提示保留。 */
+function destroyAlerts() {
+  const matched = notices.filter((notice) => notice.alert);
+  if (matched.length === 0) return;
+  matched.forEach((notice) => {
+    const timer = dismissTimers.get(notice.id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      dismissTimers.delete(notice.id);
+    }
+  });
+  notices = notices.filter((notice) => !notice.alert);
   renderNotices();
 }
 
@@ -257,8 +334,18 @@ function appendNotice(notice: Notice) {
 function pushNotice(type: NoticeType, args: string | NoticeConfig) {
   const config: NoticeConfig = typeof args === 'string' ? { message: args } : args;
 
+  // ── 全局「预警弹窗」总开关：关闭时静默丢弃所有带 alert 标记的预警浮窗 ──
+  // 调用方（如 StockBar）在 notify 之前/之后照常写入预警日志，不受此处拦截影响。
+  if (config.alert && !readAlertPopupEnabled()) {
+    return () => {};
+  }
+
   // ── 同类合并：相同 groupKey 的提醒叠加进同一张卡片 ──
   if (config.groupKey) {
+    // 当日已静音的分组：不再弹出（「今日不再提示」按钮写入的标记）
+    if (isGroupMutedToday(config.groupKey)) {
+      return () => {};
+    }
     const existing = notices.find((notice) => notice.groupKey === config.groupKey);
     const item: NoticeGroupItem = {
       id: String(config.key ?? `group-item-${Date.now()}-${noticeSequence++}`),
@@ -269,8 +356,10 @@ function pushNotice(type: NoticeType, args: string | NoticeConfig) {
     };
 
     if (existing) {
-      existing.groupItems = [item, ...(existing.groupItems ?? [])].slice(0, MAX_GROUP_ITEMS);
-      existing.type = type;
+      const nextItems = sortGroupItems([item, ...(existing.groupItems ?? [])]).slice(0, MAX_GROUP_ITEMS);
+      existing.groupItems = nextItems;
+      // 卡片整体配色取组内最高严重度，避免后到的 info 把 error 卡片降级
+      existing.type = nextItems[0]?.tone ?? type;
       existing.className = config.className;
       renderNotices();
       scheduleDismiss(existing, config.duration);
@@ -316,6 +405,8 @@ export const AppMessage = {
     },
     /** 按 groupKey 移除整组聚合浮窗（如 'lh'），用于开关关闭时即时清除。 */
     destroyGroup,
+    /** 移除全部带 alert 标记的预警浮窗，操作反馈类提示保留；用于关闭「预警弹窗」总开关时即时清除。 */
+    destroyAlerts,
 };
 
 export const notification = AppMessage;

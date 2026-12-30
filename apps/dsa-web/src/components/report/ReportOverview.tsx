@@ -519,7 +519,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               </svg>
             </div>
             <div className="flex-1 space-y-1.5">
-              <h4 className="home-insight-title text-caption font-medium uppercase tracking-[0.16em]">{uiText('auto.components.1938')}</h4>
+              <h4 className="home-insight-title text-caption font-medium uppercase tracking-label">{uiText('auto.components.1938')}</h4>
               <div className="home-insight-body mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
                 {Object.entries((details!.rawResult!.risk_controls || details!.rawResult!.riskControls) as Record<string, string>).map(([key, value]) => (
                   <div key={key} className="flex items-center gap-2">

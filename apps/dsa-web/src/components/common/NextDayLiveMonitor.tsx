@@ -261,6 +261,17 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
   const prediction = item?.prediction ?? null;
   /** 当日四价的实时预测（后端算；缺字段时整块退化，不影响其它展示） */
   const dynForecast = monitor?.dynamicForecast ?? null;
+  /** 9:25 盘面重判段（可选）：开盘价为已实现事实，H/L/C 为条件估计 */
+  const rejudge = monitor?.rejudge ?? null;
+  const rejudgeAvailable = rejudge?.available !== false && asNumber(rejudge?.open) !== null;
+  const rejudgeGateStatus = String(rejudge?.gate?.status ?? 'unavailable');
+  const rejudgeGateWeight = asNumber(rejudge?.gate?.weight) ?? 0;
+  const rejudgeConfidencePct = (() => {
+    const raw = asNumber(rejudge?.confidence);
+    if (raw === null) return null;
+    return Math.round((raw <= 1 ? raw * 100 : raw) * 10) / 10;
+  })();
+  const rejudgeEvidence = Array.isArray(rejudge?.evidence) ? rejudge!.evidence! : [];
   const technicalContext = monitor?.technicalContext ?? null;
   const forecastContext = monitor?.forecastContext ?? null;
   const ensemble = forecastContext?.ensemble ?? null;
@@ -348,6 +359,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
     intraday_big_move: '盘中已实现振幅外推（大波动补偿）',
     fixed_band: '固定区间量级',
     change_only: '净涨跌幅兜底',
+    rejudge: '9:25 盘面重判口径',
     none: '振幅不可得',
   }[String(dynForecast?.amplitudeSource ?? 'none')] ?? '振幅口径待定';
   const biasLabelText = closedSession
@@ -686,6 +698,100 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 </div>
               ))}
             </div>
+            {/* 9:25 盘面重判：开盘价经行情确认后为已实现事实，H/L/C 以开盘价为锚重估；
+                先验门控不通过时固定预测只作对照。后端未接入时不渲染，布局与旧版一致。 */}
+            {rejudgeAvailable ? (
+              <div
+                data-testid="next-day-live-rejudge"
+                className="mt-1.5 rounded-md border border-amber-500/25 bg-amber-500/[0.05] px-2 py-1.5"
+              >
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                  <span className="text-caption font-bold tracking-wider text-amber-400">9:25 盘面重判</span>
+                  <span
+                    data-testid="next-day-live-rejudge-gate"
+                    className={`rounded border px-1 py-px text-microToken font-bold ${
+                      rejudgeGateStatus === 'failed'
+                        ? 'border-danger/35 bg-danger/10 text-danger'
+                        : rejudgeGateStatus === 'passed'
+                          ? 'border-success/35 bg-success/10 text-success'
+                          : 'border-border/40 bg-background/40 text-muted-text'
+                    }`}
+                  >
+                    {rejudgeGateStatus === 'failed'
+                      ? `先验失准·仅对照${asNumber(rejudge?.gate?.gapErrPct) !== null ? `（开盘偏差 ${rejudge?.gate?.gapErrPct}%）` : ''}`
+                      : rejudgeGateStatus === 'passed'
+                        ? `先验通过·权重 ${rejudgeGateWeight.toFixed(2)}`
+                        : '先验不可评估'}
+                  </span>
+                  <span className="text-microToken text-muted-text">
+                    {rejudge?.closed
+                      ? '已收盘定型'
+                      : rejudge?.method === 'rejudge_roll'
+                        ? `盘中滚动 ${Math.round((asNumber(rejudge?.progress) ?? 0) * 100)}%`
+                        : '开盘定格 v1'}
+                  </span>
+                  {rejudgeConfidencePct !== null ? (
+                    <span className="ml-auto font-mono text-microToken text-muted-text">
+                      置信度 {rejudgeConfidencePct}%
+                    </span>
+                  ) : null}
+                </div>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {([
+                    { key: 'open', label: '开', value: rejudge?.open, hint: '已实现' },
+                    { key: 'high', label: '高', value: rejudge?.high, hint: '条件估计' },
+                    { key: 'low', label: '低', value: rejudge?.low, hint: '条件估计' },
+                    { key: 'close', label: '收', value: rejudge?.close, hint: '条件估计' },
+                  ] as const).map((cell) => (
+                    <div
+                      key={cell.key}
+                      data-testid={`next-day-live-rejudge-${cell.key}`}
+                      className="min-w-0 rounded-md border border-border/40 bg-background/40 px-2 py-1"
+                    >
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-caption font-bold tracking-wider text-muted-text">{cell.label}</span>
+                        <span className="text-nanoToken text-muted-text/80">{cell.hint}</span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-base font-extrabold leading-none tabular-nums text-foreground">
+                        {formatPrice(cell.value)}
+                      </div>
+                      {cell.key === 'close' && !compact && Array.isArray(rejudge?.closeRangeP80) && rejudge?.closeRangeP80?.length === 2 ? (
+                        <div className="mt-1 text-nanoToken leading-tight text-muted-text">
+                          80% 区间 {formatPrice(rejudge.closeRangeP80[0])}–{formatPrice(rejudge.closeRangeP80[1])}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+                {!compact && rejudgeEvidence.length > 0 ? (
+                  <div
+                    data-testid="next-day-live-rejudge-evidence"
+                    className="mt-1.5 space-y-0.5 border-t border-border/30 pt-1"
+                  >
+                    {rejudgeEvidence.slice(0, 9).map((ev) => (
+                      <div
+                        key={String(ev.key ?? ev.label)}
+                        className="flex flex-wrap items-baseline gap-x-1 text-microToken leading-snug text-muted-text"
+                      >
+                        <span className="font-bold text-foreground/80">{ev.label}</span>
+                        <span
+                          className={`rounded border px-1 py-px text-nanoToken ${
+                            ev.level === '真实'
+                              ? 'border-success/30 bg-success/10 text-success'
+                              : ev.level === '代理'
+                                ? 'border-amber-500/30 bg-amber-500/10 text-amber-500'
+                                : 'border-border/40 bg-background/40 text-muted-text'
+                          }`}
+                        >
+                          {ev.level ?? '缺失'}
+                        </span>
+                        <span className="min-w-0 break-words">{ev.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {ensemble?.available ? (
               <div
                 data-testid="next-day-live-forecast-context"
@@ -875,6 +981,15 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
           <span className="cursor-help underline decoration-dotted underline-offset-2">{uiText('auto.components.220')}</span>
         </Tooltip>
         {dynamic?.dataSource ? <span className="font-mono">{dynamic.dataSource}</span> : null}
+        {dynamic?.quoteAligned === false ? (
+          <span
+            data-testid="next-day-live-unaligned"
+            className="rounded bg-amber-500/10 px-1 text-amber-500"
+            data-tooltip={`对齐异常：${(dynamic.alignmentFlags ?? []).join('、') || '行情归属日或前收不一致'}`}
+          >
+            行情未对齐
+          </span>
+        ) : null}
       </div>}
     </div>
   );

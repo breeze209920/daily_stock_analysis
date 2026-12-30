@@ -150,7 +150,7 @@ export const DataTooltipProvider: React.FC = () => {
         left: coords.left,
         opacity: coords.top === 0 ? 0 : 1,
       }}
-      className="pointer-events-none z-[130] min-w-max max-w-[18rem] rounded-xl border border-border/70 bg-elevated/95 px-3 py-1.5 text-xs leading-5 text-foreground shadow-[0_16px_40px_rgba(3,8,20,0.18)] backdrop-blur-xl"
+      className="pointer-events-none z-tooltip w-max tooltip-bubble-max rounded-xl border border-border/70 bg-elevated/95 px-3 py-1.5 text-xs leading-5 text-foreground shadow-[0_16px_40px_rgba(3,8,20,0.18)] backdrop-blur-xl"
     >
       {anchor.text}
     </span>,

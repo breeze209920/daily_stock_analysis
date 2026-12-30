@@ -54,7 +54,14 @@ from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
-from src.utils.indicators import atr, macd, rolling_mean, rolling_std
+from src.utils.indicators import (
+    atr_array,
+    kdj_arrays,
+    macd_arrays,
+    rolling_mean,
+    rolling_std,
+    wilder_rsi_array,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -164,9 +171,7 @@ def shared_atr(high, low, close, period: int = 14) -> np.ndarray:
     h = np.asarray(high, dtype=float)
     lows = np.asarray(low, dtype=float)
     c = np.asarray(close, dtype=float)
-    return _shared(
-        "atr", (period,), (h, lows, c), lambda: np.asarray(atr(h, lows, c, period), dtype=float)
-    )
+    return _shared("atr", (period,), (h, lows, c), lambda: atr_array(h, lows, c, period))
 
 
 def shared_macd(
@@ -175,12 +180,25 @@ def shared_macd(
     """``macd`` 的共享版，返回 ``(dif, dea, hist)`` 三个 ndarray。"""
 
     def _compute() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        dif, dea, hist = macd(c, fast=fast, slow=slow, signal=signal)
-        return (
-            np.asarray(dif, dtype=float),
-            np.asarray(dea, dtype=float),
-            np.asarray(hist, dtype=float),
-        )
+        return macd_arrays(c, fast=fast, slow=slow, signal=signal)
 
     c = np.asarray(close, dtype=float)
     return _shared("macd", (fast, slow, signal), (c,), _compute)
+
+
+def shared_wilder_rsi(close, period: int = 14) -> np.ndarray:
+    """``wilder_rsi`` 的共享版，返回 ndarray。"""
+    c = np.asarray(close, dtype=float)
+    return _shared("rsi", (period,), (c,), lambda: wilder_rsi_array(c, period))
+
+
+def shared_kdj(
+    high, low, close, window: int = 9, min_periods: int = 9
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``kdj_arrays`` 的共享版，返回 ``(k, d, j, rsv)``。"""
+    h = np.asarray(high, dtype=float)
+    lows = np.asarray(low, dtype=float)
+    c = np.asarray(close, dtype=float)
+    return _shared(
+        "kdj", (window, min_periods), (h, lows, c), lambda: kdj_arrays(h, lows, c, window, min_periods)
+    )

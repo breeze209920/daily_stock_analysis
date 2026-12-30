@@ -240,7 +240,7 @@ const LoginPage: React.FC = () => {
 
           <div className="mt-4 flex w-full flex-col items-center gap-2 px-1 sm:mt-8">
             <div className="flex w-full items-center justify-center gap-3">
-              <h2 className="flex items-baseline gap-x-2 whitespace-nowrap text-[clamp(1.15rem,5.6vw,2.85rem)] font-extrabold leading-none tracking-normal text-[var(--login-text-primary)]">
+              <h2 className="flex items-baseline gap-x-2 whitespace-nowrap text-[clamp(1.15rem,5.6vw,2.85rem)] font-extrabold leading-none tracking-normal text-login-text-primary">
                 <span className="bg-gradient-to-r from-[var(--login-text-primary)] via-[var(--login-text-primary)] to-[var(--login-text-secondary)] bg-clip-text text-transparent">JIAYI</span>
                 <span className="bg-gradient-to-r from-[var(--login-brand-start)] to-[var(--login-brand-end)] bg-clip-text text-transparent drop-shadow-[0_0_20px_var(--login-accent-glow)]">DAILY STOCK</span>
               </h2>
@@ -251,11 +251,11 @@ const LoginPage: React.FC = () => {
               transition={{ delay: 0.3 }}
               className="flex flex-nowrap items-center justify-center gap-2.5 whitespace-nowrap"
             >
-              <h3 className="text-caption font-bold uppercase tracking-[0.24em] text-[var(--login-text-muted)] sm:text-xs">
+              <h3 className="text-caption font-bold uppercase tracking-display text-login-text-muted sm:text-xs">
                 Analysis Engine
               </h3>
               <span className="h-3 w-px shrink-0 bg-[var(--login-accent-border)]" aria-hidden="true" />
-              <span className="flex items-center gap-1.5 rounded-full border border-[var(--login-accent-border)] bg-[var(--login-accent-soft)] px-2.5 py-1 text-microToken font-medium text-[var(--login-accent-text)] backdrop-blur-sm sm:text-caption">
+              <span className="flex items-center gap-1.5 rounded-full border border-[var(--login-accent-border)] bg-[var(--login-accent-soft)] px-2.5 py-1 text-microToken font-medium text-login-accent-text backdrop-blur-sm sm:text-caption">
                 <Network className="h-3 w-3" />
                 <span>V3.X QUANTITATIVE SYSTEM</span>
               </span>
@@ -278,7 +278,7 @@ const LoginPage: React.FC = () => {
             <div className="absolute -bottom-20 -left-20 h-40 w-40 rounded-full bg-blue-600/10 blur-[50px]" />
 
             <div className="mb-4 sm:mb-6">
-              <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-[var(--login-text-primary)]">
+              <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-login-text-primary">
                 {platformEnabled ? (
                   <>
                     <ShieldCheck className="h-6 w-6 text-emerald-400" />
@@ -297,12 +297,12 @@ const LoginPage: React.FC = () => {
                   </>
                 ) : (
                   <>
-                    <Lock className="h-5 w-5 text-[var(--login-accent-text)]" />
+                    <Lock className="h-5 w-5 text-login-accent-text" />
                     <span>{t('login.adminLogin')}</span>
                   </>
                 )}
               </h1>
-              <p className="mt-2 text-sm text-[var(--login-text-secondary)]">
+              <p className="mt-2 text-sm text-login-text-secondary">
                 {platformEnabled
                   ? platformMode === 'activate'
                     ? t('login.activationDescription')
@@ -330,7 +330,7 @@ const LoginPage: React.FC = () => {
                       className={`h-9 rounded-lg text-sm font-medium transition-colors ${
                         platformMode === 'account'
                           ? 'bg-[var(--login-brand-button-start)] text-white'
-                          : 'text-[var(--login-text-secondary)]'
+                          : 'text-login-text-secondary'
                       }`}
                     >
                       {t('login.accountLoginTab')}
@@ -344,7 +344,7 @@ const LoginPage: React.FC = () => {
                       className={`h-9 rounded-lg text-sm font-medium transition-colors ${
                         platformMode === 'activate'
                           ? 'bg-[var(--login-brand-button-start)] text-white'
-                          : 'text-[var(--login-text-secondary)]'
+                          : 'text-login-text-secondary'
                       }`}
                     >
                       {t('login.activationTab')}
@@ -358,7 +358,7 @@ const LoginPage: React.FC = () => {
                       className={`h-9 rounded-lg text-sm font-medium transition-colors ${
                         platformMode === 'register'
                           ? 'bg-[var(--login-brand-button-start)] text-white'
-                          : 'text-[var(--login-text-secondary)]'
+                          : 'text-login-text-secondary'
                       }`}
                     >
                       {t('login.selfRegisterTab')}
@@ -374,7 +374,7 @@ const LoginPage: React.FC = () => {
                       trailingAction={(
                         <button
                           type="button"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--login-input-toggle-border)] bg-[var(--login-input-toggle-bg)] text-[var(--login-input-toggle-text)]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--login-input-toggle-border)] bg-[var(--login-input-toggle-bg)] text-login-input-toggle-text"
                           onClick={() => {
                             void navigator.clipboard.writeText(machineCode);
                             setMachineCodeCopied(true);
@@ -483,13 +483,13 @@ const LoginPage: React.FC = () => {
                   <div className="flex items-center justify-between gap-3">
                     <label
                       htmlFor="registrationCode"
-                      className="text-sm font-medium text-[var(--login-label-text)]"
+                      className="text-sm font-medium text-login-label-text"
                     >
                       {t('login.registrationCode')}
                     </label>
                     <button
                       type="button"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--login-input-toggle-border)] bg-[var(--login-input-toggle-bg)] px-2.5 text-xs text-[var(--login-input-toggle-text)]"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--login-input-toggle-border)] bg-[var(--login-input-toggle-bg)] px-2.5 text-xs text-login-input-toggle-text"
                       onClick={() => void pasteRegistrationCode()}
                       disabled={isSubmitting}
                       title={t('login.pasteRegistrationCode')}
@@ -505,7 +505,7 @@ const LoginPage: React.FC = () => {
                     disabled={isSubmitting}
                     spellCheck={false}
                     autoFocus
-                    className="h-16 w-full resize-none overflow-y-auto rounded-xl border border-[var(--login-border-card)] bg-[var(--login-input-toggle-bg)] px-3 py-2.5 font-mono text-sm text-[var(--login-text-primary)] outline-none"
+                    className="h-16 w-full resize-none overflow-y-auto rounded-xl border border-[var(--login-border-card)] bg-[var(--login-input-toggle-bg)] px-3 py-2.5 font-mono text-sm text-login-text-primary outline-none"
                   />
                       <div className="grid grid-cols-2 gap-2 sm:gap-3">
                         <Input
@@ -600,7 +600,7 @@ const LoginPage: React.FC = () => {
                       : isRegistration ? t('login.setupFailed') : t('login.validationFailed')}
                     message={isParsedApiError(error) ? error.message : error}
                     variant="error"
-                    className="!border-[var(--login-error-border)] !bg-[var(--login-error-bg)] !text-[var(--login-error-text)]"
+                    className="!border-[var(--login-error-border)] !bg-[var(--login-error-bg)] !text-login-error-text"
                   />
                 </motion.div>
               )}
@@ -610,7 +610,7 @@ const LoginPage: React.FC = () => {
                   type="submit"
                   variant="primary"
                   size="lg"
-                  className="group/btn relative h-12 w-full overflow-hidden whitespace-nowrap rounded-xl border-0 bg-gradient-to-r from-[var(--login-brand-button-start)] to-[var(--login-brand-button-end)] px-3 font-medium text-[var(--login-button-text)] shadow-lg shadow-[0_18px_36px_hsl(214_100%_8%_/_0.24)] hover:from-[var(--login-brand-button-start-hover)] hover:to-[var(--login-brand-button-end-hover)]"
+                  className="group/btn relative h-12 w-full overflow-hidden whitespace-nowrap rounded-xl border-0 bg-gradient-to-r from-[var(--login-brand-button-start)] to-[var(--login-brand-button-end)] px-3 font-medium text-login-button-text shadow-lg shadow-[0_18px_36px_hsl(214_100%_8%_/_0.24)] hover:from-[var(--login-brand-button-start-hover)] hover:to-[var(--login-brand-button-end-hover)]"
                   disabled={
                     isSubmitting
                     || (
@@ -671,16 +671,16 @@ const LoginPage: React.FC = () => {
           transition={{ delay: 0.6 }}
           className="mt-7 flex flex-col items-center gap-3 text-center"
         >
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-labelToken text-[var(--login-text-secondary)] sm:text-xs">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-labelToken text-login-text-secondary sm:text-xs">
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <MessageCircle className="h-3.5 w-3.5 text-[var(--login-accent-text)]" aria-hidden="true" />
+              <MessageCircle className="h-3.5 w-3.5 text-login-accent-text" aria-hidden="true" />
               {uiText('auto.pages.227')}
             </span>
             <a
               href="https://www.jiayiai.vip/"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[var(--login-accent-text)]"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-login-accent-text"
             >
               <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
               https://www.jiayiai.vip/
@@ -689,7 +689,7 @@ const LoginPage: React.FC = () => {
               href="https://stock.jiayiai.vip/"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[var(--login-accent-text)]"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-login-accent-text"
             >
               <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
               https://stock.jiayiai.vip/
@@ -698,7 +698,7 @@ const LoginPage: React.FC = () => {
               href="https://github.com/breeze209920/daily_stock_analysis"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[var(--login-accent-text)]"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-login-accent-text"
             >
               <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
               github.com/breeze209920/daily_stock_analysis

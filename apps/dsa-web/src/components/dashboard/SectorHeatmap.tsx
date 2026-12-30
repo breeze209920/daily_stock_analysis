@@ -17,10 +17,10 @@ export const SectorHeatmap: React.FC<SectorHeatmapProps> = ({
     const intensity = Math.min(Math.abs(change) / 5, 1); // Normalize 0-5%
     const opacity = 0.4 + 0.6 * intensity;
     if (change > 0) {
-      // 中国红: #E53935 (229, 57, 53)
+      // 中国红: 色板 red-07 (229, 57, 53)
       return cnColorMode ? `rgba(229, 57, 53, ${opacity})` : `rgba(38, 166, 154, ${opacity})`;
     } else if (change < 0) {
-      // 绿: #00897B (0, 137, 123)
+      // 绿: 色板 cyan-01 (0, 137, 123)
       return cnColorMode ? `rgba(0, 137, 123, ${opacity})` : `rgba(239, 83, 80, ${opacity})`;
     }
     return 'rgba(128, 128, 128, 0.2)'; // Neutral

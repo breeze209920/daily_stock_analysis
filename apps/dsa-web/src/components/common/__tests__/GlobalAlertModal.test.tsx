@@ -79,7 +79,9 @@ describe('GlobalAlertModal', () => {
 
     // 弱网抖动不应再用全屏遮罩打断浏览
     expect(document.body.querySelector('.fixed.inset-0')).toBeNull();
-    expect(document.body.querySelector('.pointer-events-none.fixed.bottom-4')).not.toBeNull();
+    const toast = document.body.querySelector('.pointer-events-none.fixed');
+    expect(toast).not.toBeNull();
+    expect(toast).toHaveClass('z-toast');
     expect(screen.getByText('网络连接异常')).toBeInTheDocument();
   });
 

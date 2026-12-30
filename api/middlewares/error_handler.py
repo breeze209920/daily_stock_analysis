@@ -22,10 +22,12 @@ from starlette.middleware.base import BaseHTTPMiddleware
 logger = logging.getLogger(__name__)
 
 # 计费/额度关键词 → 402 的重映射规则。
-# 必须排除 rebalance 这类金融领域词：它含有子串 "balance"，但语义与计费无关
-# （参数校验、调仓频率等消息里都会出现 rebalance_freq），
-# 纯子串匹配会把普通 400 误报成 402 Payment Required。
-_BILLING_KEYWORDS_PATTERN = re.compile(r"quota|insufficient balance|billing|(?<!re)balance")
+# 必须用词边界：金融领域词 imbalance / rebalance 含子串 "balance"，却与计费无关
+# （order_book_imbalance、rebalance_freq 等消息都会出现），
+# 纯子串匹配会把普通 400/500 误报成 402 Payment Required（C-07）。
+_BILLING_KEYWORDS_PATTERN = re.compile(
+    r"\bquota\b|\bbalance\b|\bbilling\b|insufficient balance"
+)
 
 
 class ErrorHandlerMiddleware(BaseHTTPMiddleware):
@@ -106,8 +108,8 @@ def add_error_handlers(app) -> None:
             if _BILLING_KEYWORDS_PATTERN.search(detail_msg):
                 status_code = 402
 
-        # 上游代理与网关异常映射为 502
-        if status_code in (400, 500, 424):
+        # 上游代理与网关异常映射为 502：仅覆盖服务端/上游失败，不改写 400 参数校验错误
+        if status_code in (500, 424):
             if any(token in detail_msg for token in ("bad gateway", "proxy", "timeout", "econnrefused", "alphasift_screen_failed", "alphasift_unavailable")):
                 status_code = 502
 

@@ -98,6 +98,7 @@ _ALPHASIFT_LITELLM_COMPLETION_LOCK = threading.Lock()
 _HOTSPOT_CACHE_FILE = DSA_ALPHASIFT_DATA_DIR / "llm_cache.json"
 _HOTSPOT_LLM_CACHE: Dict[str, Any] = {}
 _HOTSPOT_CACHE_TTL_SECONDS = 7 * 24 * 3600  # 7 天
+_HOTSPOT_CACHE_MAX_ENTRIES = 5000  # Q-05：长运行进程内存上界，超出按最旧 ts 淘汰
 _HOTSPOT_CACHE_DIRTY = False
 _HOTSPOT_CACHE_LOCK = threading.Lock()
 
@@ -116,6 +117,10 @@ def _load_hotspot_cache() -> None:
             k: v for k, v in raw.items()
             if isinstance(v, dict) and now - v.get("ts", 0) < _HOTSPOT_CACHE_TTL_SECONDS
         }
+        if len(valid) > _HOTSPOT_CACHE_MAX_ENTRIES:
+            old_keys = sorted(valid, key=lambda k: valid[k].get("ts", 0))[:len(valid) - _HOTSPOT_CACHE_MAX_ENTRIES]
+            for k in old_keys:
+                valid.pop(k, None)
         with _HOTSPOT_CACHE_LOCK:
             _HOTSPOT_LLM_CACHE = valid
         logger.info("AlphaSift LLM cache loaded: %d entries (filtered from %d)", len(valid), len(raw))
@@ -615,6 +620,12 @@ def _summarize_hotspot_news_event_with_llm(*, topic: str, text: str, config: Con
         if summary:
             with _HOTSPOT_CACHE_LOCK:
                 _HOTSPOT_LLM_CACHE[cache_key] = {"summary": summary, "ts": time.time()}
+                if len(_HOTSPOT_LLM_CACHE) > _HOTSPOT_CACHE_MAX_ENTRIES:
+                    excess = len(_HOTSPOT_LLM_CACHE) - _HOTSPOT_CACHE_MAX_ENTRIES
+                    oldest = sorted(_HOTSPOT_LLM_CACHE,
+                                    key=lambda k: (_HOTSPOT_LLM_CACHE[k] or {}).get("ts", 0))[:excess]
+                    for k in oldest:
+                        _HOTSPOT_LLM_CACHE.pop(k, None)
             # 异步落盘，不阻塞主流程
             threading.Thread(target=_save_hotspot_cache, daemon=True).start()
         return summary

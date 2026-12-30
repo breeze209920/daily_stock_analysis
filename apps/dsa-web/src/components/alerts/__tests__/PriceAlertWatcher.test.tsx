@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ALERT_POPUP_ENABLED_KEY, ALERT_POPUPS_CLEARED_EVENT } from '../../../utils/persistedFlag';
 import { PriceAlertWatcher } from '../PriceAlertWatcher';
 
 const { listTriggersMock } = vi.hoisted(() => ({ listTriggersMock: vi.fn() }));
@@ -102,5 +103,28 @@ describe('PriceAlertWatcher 智能提醒弹窗', () => {
     });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(popup).toBeTruthy();
+  });
+
+  it('预警弹窗总开关关闭时不弹新提醒，广播关闭事件立即收起已展示卡片', async () => {
+    respond([]);
+    render(<PriceAlertWatcher pollMs={20} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    respond([trigger({ id: 31 })]);
+    await screen.findByTestId('price-alert-popup');
+
+    window.localStorage.setItem(ALERT_POPUP_ENABLED_KEY, 'false');
+    act(() => {
+      window.dispatchEvent(new Event(ALERT_POPUPS_CLEARED_EVENT));
+    });
+    await waitFor(() => expect(screen.queryByTestId('price-alert-popup')).toBeNull());
+
+    respond([trigger({ id: 31 }), trigger({ id: 32 })]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('price-alert-popup')).toBeNull();
   });
 });

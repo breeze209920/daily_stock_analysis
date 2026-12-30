@@ -1,15 +1,18 @@
 import type React from 'react';
-import type { ComponentProps } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { ConsoleTabBar } from '../../components/dashboard/ConsoleTabBar';
 import { HomeOverviewCards } from '../../components/dashboard/HomeOverviewCards';
 import type { TaskInfo } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 import { uiText } from '../../i18n/translate';
+import { cn } from '../../utils/cn';
 
 type VisibilityState = ReturnType<typeof useSmartVisibility>;
 type OverviewProps = ComponentProps<typeof HomeOverviewCards>;
 
-const CONSOLE_TAB_BAR_STICKY_TOP = 'top-[50px] md:top-[52px]';
+// 恢复条吸顶偏移由 TAB 条实际高度测量得出（原 50px/52px 魔法数字在移动端 44px 热区撑高后会重叠）
+const CONSOLE_TAB_BAR_FALLBACK_TOP = 48;
 
 export interface HomeConsoleToolbarProps {
   weatherVis: VisibilityState;
@@ -36,7 +39,28 @@ export interface HomeConsoleToolbarProps {
   onOpenTopPick: OverviewProps['onOpenTopPick'];
   signalsLoading: boolean;
   tasks: TaskInfo[];
+  /** 「任务预警」卡片点击：打开任务管理抽屉 */
+  onOpenTaskDrawer?: () => void;
+  /** 隐藏模块（大盘复盘 / 开盘前研判等）激活时，上下文标签的返回动作 */
+  onBackToDefaultTab?: () => void;
+  /**
+   * 全局刷新（清系统缓存 + 刷新天气 / 复盘 / 个股）。
+   * 原先只在折叠工作台的 SystemControlCenter 里，默认收起后用户找不到；
+   * 这里常驻到页签条右侧，不依赖工作台展开。
+   */
+  onRefreshAll?: () => void | Promise<void>;
+  /** 全局刷新进行中（按钮禁用并旋转） */
+  refreshing?: boolean;
+  /** 最近一次全局刷新完成的时间戳（毫秒），用于在工具栏展示「更新 HH:mm」 */
+  lastRefreshedAt?: number | null;
 }
+
+/** 不在页签条内、但可由概览卡或系统控制中心打开的模块名称 */
+const HIDDEN_CONSOLE_TAB_LABELS: Record<string, string> = {
+  review: '大盘复盘',
+  'pre-market': '开盘前研判',
+  tasks: '任务',
+};
 
 /**
  * Sticky console navigation, module recovery controls, and first-screen
@@ -69,7 +93,41 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
   onOpenTopPick,
   signalsLoading,
   tasks,
-}) => (
+  onOpenTaskDrawer,
+  onBackToDefaultTab,
+  onRefreshAll,
+  refreshing = false,
+  lastRefreshedAt = null,
+}) => {
+  const [tabBarHeight, setTabBarHeight] = useState(0);
+  const hiddenTabLabel = consoleTabs.some((tab) => tab.id === activeConsoleTab)
+    ? null
+    : (HIDDEN_CONSOLE_TAB_LABELS[activeConsoleTab] ?? activeConsoleTab);
+  const lastRefreshedLabel = lastRefreshedAt
+    ? new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(new Date(lastRefreshedAt))
+    : null;
+
+  // 用 ResizeObserver 跟踪吸顶 TAB 条真实高度（含 pt 内边距与 44px 热区），避免魔法数字漂移
+  useEffect(() => {
+    const el = tabBarStickyRef.current;
+    if (!el) return undefined;
+    const sync = () => {
+      const next = Math.round(el.getBoundingClientRect().height);
+      setTabBarHeight((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tabBarStickyRef]);
+
+  return (
   <>
     <div className="shrink-0 pt-0">
       {/* 预测速览：保持在大屏顶部区、TAB 条之前。
@@ -83,6 +141,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
           onLoadSignals={onLoadSignals}
           onOpenTopPick={onOpenTopPick}
           signalsLoading={signalsLoading}
+          onOpenTaskDrawer={onOpenTaskDrawer}
           tasks={{
             running: tasks.length,
             failed: tasks.filter((task) => task.status === 'failed').length,
@@ -106,13 +165,65 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
         activeId={activeConsoleTab}
         onChange={onOpenConsoleTab}
         onPrefetch={onPrefetchConsoleTab}
+        trailing={hiddenTabLabel || onRefreshAll ? (
+          <span className="flex items-center gap-1.5">
+            {hiddenTabLabel ? (
+              <span
+                data-testid="console-tab-context"
+                className="flex items-center gap-1 rounded-lg border border-primary/50 bg-hover px-2 py-1 text-xs font-semibold text-primary"
+              >
+                <span className="whitespace-nowrap">当前：{hiddenTabLabel}</span>
+                {onBackToDefaultTab ? (
+                  <button
+                    type="button"
+                    data-testid="console-tab-context-back"
+                    aria-label="返回默认页签"
+                    onClick={onBackToDefaultTab}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-md text-sm leading-none transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </span>
+            ) : null}
+            {onRefreshAll ? (
+              <span className="flex items-center gap-1">
+                {lastRefreshedLabel ? (
+                  <span
+                    data-testid="console-last-refreshed"
+                    className="hidden whitespace-nowrap font-mono text-caption text-muted-text sm:inline"
+                  >
+                    更新 {lastRefreshedLabel}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  data-testid="console-global-refresh"
+                  onClick={() => void onRefreshAll()}
+                  disabled={refreshing}
+                  aria-label={lastRefreshedLabel
+                    ? `一键清理缓存并全量刷新，上次更新 ${lastRefreshedLabel}`
+                    : '一键清理缓存并全量刷新'}
+                  title="一键清理缓存并全量刷新"
+                  className={cn(
+                    'inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border/60 bg-background/60 text-muted-text transition-colors',
+                    'hover:border-primary/40 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
+                  )}
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
+                </button>
+              </span>
+            ) : null}
+          </span>
+        ) : undefined}
       />
     </div>
 
     {hasCollapsedModule ? (
       <div
         ref={restoreBarRef}
-        className={`sticky ${CONSOLE_TAB_BAR_STICKY_TOP} z-30 mb-1.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/25 bg-background/95 backdrop-blur-md px-2.5 py-1.5 text-labelToken text-muted-text shadow-sm`}
+        style={{ top: tabBarHeight || CONSOLE_TAB_BAR_FALLBACK_TOP }}
+        className="sticky z-30 mb-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-500/25 bg-background px-2.5 py-1.5 text-labelToken text-muted-text"
       >
         <>
             <span className="text-amber-400 font-medium shrink-0">{uiText('auto.pages.668')}</span>
@@ -156,4 +267,5 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
       </div>
     ) : null}
   </>
-);
+  );
+};

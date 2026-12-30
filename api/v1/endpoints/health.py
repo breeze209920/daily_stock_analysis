@@ -13,6 +13,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException
+from starlette.concurrency import run_in_threadpool
 
 from api.v1.schemas.common import HealthResponse
 
@@ -78,11 +79,12 @@ async def health_dependencies() -> dict:
         # 公共池「行情秒回」的现场：窗口 + 池容量 + 命中/未命中计数。
         # 为什么放在依赖探针里：用户反复问的就是「查看个股到底有没有读公共池」，
         # 这里给出可读数字（进程内计数、一次 COUNT，不碰外部依赖）。
-        "shared_pool": _shared_pool_diagnostics(),
+        # COUNT 是同步 SQLite 读，放线程池，避免探测接口自己卡事件循环。
+        "shared_pool": await run_in_threadpool(_shared_pool_diagnostics),
         # P07：Kronos 标定过期会在服务内部整体失效并静默回落到中性倍数，
         # 过去没有任何可观测出口。这里只读地暴露两端标定的新鲜度，运维盯着
         # /health/dependencies 即可发现「标定已停更」，而不用等预测精度悄悄退化。
-        "kronos_calibration": _kronos_calibration_diagnostics(),
+        "kronos_calibration": await run_in_threadpool(_kronos_calibration_diagnostics),
     }
 
 

@@ -610,6 +610,14 @@ const settingsHelpZhCN: SettingsHelpMap = {
     impact: ['只影响预测最高/最低价及其区间表达，不改变收盘涨跌与收盘 MAPE，仍受涨跌停与 OHLC 大小关系约束。'],
     notes: ['该值只作用于本地技术因子四价预测，不影响 Kronos 面板的既有分带校准。'],
   },
+  'settings.system.OHLC_PRICE_CALIBRATION': {
+    title: 'OHLC 四价点估计校准',
+    summary: '对本地四价预测的收盘漂移与开盘缺口做点估计校准，默认开启。',
+    usage: '开启后收盘漂移收缩为 0.15 倍、开盘缺口只保留漂移项的 0.05 倍方向性位移；关闭则回到校准前口径。',
+    valueNotes: ['8 标的 5080 步 walk-forward 训练/验证两段同向：开盘 MAPE 0.654→0.582 / 0.631→0.528，最高 1.179→1.138 / 1.034→0.987，最低 1.023→0.966 / 0.957→0.910，收盘 1.458→1.400 / 1.331→1.282。', '关闭后逐字段回到校准前的四价数值，用于 A/B 对照与回滚。'],
+    impact: ['只影响本地技术因子四价预测的开高低收点估计与方向信号的方向回退，不改变涨跌停、OHLC 自洽约束与方向信号层的状态校准规则。'],
+    notes: ['样本为 8 只大盘蓝筹，未在全市场大样本复核；该开关不影响 Kronos 面板的分带校准。'],
+  },
   'settings.system.FORECAST_ENGINE_MODE': {
     title: '次日预测口径',
     summary: '决定详情页预测、全量四价和次日台账统一使用哪一种预测口径。',
@@ -622,6 +630,18 @@ const settingsHelpZhCN: SettingsHelpMap = {
     ],
     impact: ['影响详情页预测卡、四价强弱榜、次日预测台账和全量四价产物。'],
     notes: ['随机游走仅用于基线对照，不构成交易依据。'],
+  },
+  'settings.system.FORECAST_AUTO_ROUTE': {
+    title: '动态预测路由',
+    summary: '按行情状态、用户层级与各引擎在途负载选择预测口径，并在目标引擎失败时按候选链降级。',
+    usage: '默认关闭，保持单选严格口径；开启后详情页预测会动态选路，并在响应中返回路由决策快照。',
+    valueNotes: [
+      '关闭时行为完全不变：选中口径失败直接报错，不静默切换。',
+      '开启时浏览态快速预览不会使用 Kronos；管理员/交易员在趋势行情中可优先使用 Kronos。',
+      '连续失败 3 次会熔断 30 秒；冷却期内不绕过熔断，冷却结束后仅允许一个半开探测；并发达到上限时改选其他引擎。',
+    ],
+    impact: ['仅影响详情页 /forecast 请求，不改变批量四价与夜间留存的单选口径。'],
+    notes: ['该开关是运维灰度能力，不等于提高预测胜率。'],
   },
   'settings.system.WEBUI_HOST': {
     title: 'WebUI 监听地址',
@@ -1834,6 +1854,14 @@ const settingsHelpEnUS: SettingsHelpMap = {
     impact: ['Affects only predicted high/low and their band expression, never close change or close MAPE; price limits and OHLC ordering still apply.'],
     notes: ['Applies only to the local technical-factor four-price forecast, not the Kronos panel band calibration.'],
   },
+  'settings.system.OHLC_PRICE_CALIBRATION': {
+    title: 'OHLC Price Point Calibration',
+    summary: 'Calibrates the close drift and opening gap of the local four-price forecast; on by default.',
+    usage: 'When on, the close drift is shrunk to 0.15x and the opening gap keeps only 0.05x of the drift term; turn it off to restore the pre-calibration four prices.',
+    valueNotes: ['8-symbol 5080-step walk-forward improved in both train and validation segments: open MAPE 0.654→0.582 / 0.631→0.528, high 1.179→1.138 / 1.034→0.987, low 1.023→0.966 / 0.957→0.910, close 1.458→1.400 / 1.331→1.282.', 'Turning it off restores the legacy four prices field by field for A/B comparison and rollback.'],
+    impact: ['Affects only the open/high/low/close point estimates and the direction fallback when the rounded close is flat; price limits, OHLC ordering, and direction state calibration rules are unchanged.'],
+    notes: ['Sample covers 8 large-cap symbols, not a full-market validation; the switch does not affect Kronos panel band calibration.'],
+  },
   'settings.system.FORECAST_ENGINE_MODE': {
     title: 'Next-day Forecast Engine',
     summary: 'Chooses the single forecast engine used by the detail page, full four-price build, and next-day ledger.',
@@ -1846,6 +1874,18 @@ const settingsHelpEnUS: SettingsHelpMap = {
     ],
     impact: ['Affects the detail prediction card, four-price ranking, next-day ledger, and full four-price artifacts.'],
     notes: ['The random walk is a baseline only and is not trading advice.'],
+  },
+  'settings.system.FORECAST_AUTO_ROUTE': {
+    title: 'Dynamic Forecast Routing',
+    summary: 'Select a forecast engine by market regime, user role and in-flight load, with failover across candidates.',
+    usage: 'Disabled by default to preserve strict single-engine behavior. When enabled, /forecast returns a routing decision snapshot.',
+    valueNotes: [
+      'When disabled, behavior is unchanged: a failing selected engine is reported, never silently replaced.',
+      'When enabled, quick previews never use Kronos; traders and admins may get Kronos priority in bull regimes.',
+      'Three consecutive failures open a circuit for 30 seconds; no requests bypass the cooldown, then only one half-open probe is admitted; saturated engines yield to other candidates.',
+    ],
+    impact: ['Affects detail-page /forecast only; batch four-price and nightly retention keep the strict engine contract.'],
+    notes: ['This is an operations rollout control, not a claim of higher predictive accuracy.'],
   },
   'settings.system.WEBUI_HOST': {
     title: 'WebUI Host',

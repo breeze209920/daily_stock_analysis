@@ -38,6 +38,7 @@ import { StockBarPeopleSignal } from './StockBarPeopleSignal';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { normalizeT0Code, useT0Store } from '../../stores/t0Store';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 /** 五维评估因子说明：评分 = 五维加权（趋势25%/动量20%/位置20%/量能15%/市场20%） */
 const FACTOR_KEYS = ['trend', 'momentum', 'position', 'volume', 'market'] as const;
@@ -260,6 +261,9 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   ];
   const hasDayOhlc = dayOhlc.hasAny;
   const dayLcPct = lowToClosePct(dayOhlc.low, dayOhlc.close);
+  // 只有盘中 isTrading=true 时 quote.price 才是现价；盘前/休市/收盘后它是最近交易日收盘价。
+  const isLiveQuote = quote?.isTrading === true;
+  const snapshotHint = `非交易时段最近交易日快照（收=${quote?.tradeDate || '最近交易日'} 收盘价，不是现价）；LC = 当日最低 → 收盘`;
   // 预测与实时各占一组两行：OHLC 独占一行，下一行是「预/实 + LC」；
   // 两行都展示，便于上下对照预测价与实时价。
   const ohlcRows = [
@@ -280,9 +284,9 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     },
     {
       key: 'day',
-      label: uiText('stockBar.ohlcDay'),
+      label: isLiveQuote ? uiText('stockBar.ohlcDay') : '近',
       hint: [
-        uiText('stockBar.ohlcDayHint'),
+        isLiveQuote ? uiText('stockBar.ohlcDayHint') : snapshotHint,
         describeOhlcIssues(dayOhlc.issues),
       ].filter(Boolean).join('；'),
       points: dayOhlcPoints,
@@ -553,7 +557,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       size="sm"
       className="shrink-0 whitespace-nowrap text-caption font-semibold leading-none shadow-none"
       style={{
-        color: '#f59e0b',
+        color: palette('orange-05'),
         borderColor: 'rgba(245,158,11,0.3)',
         backgroundColor: 'rgba(245,158,11,0.1)',
       }}
@@ -604,7 +608,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               }}
               disabled={isDeleting}
               className={`h-4 w-4 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isPinned ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
-              style={isPinned ? { color: '#60a5fa', filter: 'drop-shadow(0 0 6px rgba(59,130,246,0.8))' } : undefined}
+              style={isPinned ? { color: palette('blue-31'), filter: 'drop-shadow(0 0 6px rgba(59,130,246,0.8))' } : undefined}
               aria-label={isPinned ? uiText('auto.components.2064') : uiText('auto.components.2555')}
             >
               <svg className="h-3 w-3" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24">
@@ -647,7 +651,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               }}
               disabled={isDeleting}
               className={`h-4 w-4 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isLocked ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
-              style={isLocked ? { color: '#f59e0b', filter: 'drop-shadow(0 0 6px rgba(245,158,11,0.8))' } : undefined}
+              style={isLocked ? { color: palette('orange-05'), filter: 'drop-shadow(0 0 6px rgba(245,158,11,0.8))' } : undefined}
               aria-label={`标记买入 ${item.stockName || item.stockCode}`}
             >
               <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -807,8 +811,20 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                       ? { color: quoteChangePct > 0 ? 'var(--home-price-up)' : 'var(--home-price-down)' }
                       : { color: 'hsl(var(--foreground))' }
                   }
-                  data-tooltip={quotePriceInvalid ? '行情价格缺失或非法，暂不可用' : undefined}
+                  data-tooltip={quotePriceInvalid
+                    ? '行情价格缺失或非法，暂不可用'
+                    : !isLiveQuote
+                      ? `非交易时段无现价，显示 ${quote?.tradeDate || '最近交易日'} 收盘价`
+                      : undefined}
                 >
+                  {!isLiveQuote ? (
+                    <span
+                      className="text-microToken font-medium text-muted-text"
+                      data-testid="stock-bar-quote-basis"
+                    >
+                      收
+                    </span>
+                  ) : null}
                   <span data-testid="stock-bar-quote-price">{quotePrice !== null ? quotePrice.toFixed(2) : '--'}</span>
                   <span className="text-smToken" data-testid="stock-bar-quote-change">
                     ({quoteChangePct !== null ? `${quoteChangePct > 0 ? '+' : ''}${quoteChangePct.toFixed(2)}%` : '--'})
@@ -849,7 +865,11 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             <div className="flex flex-col gap-1" data-testid="stock-bar-ohlc">
               {ohlcRows.filter((row) => row.visible).map((row) => (
                 <Tooltip key={row.key} content={row.hint} className="w-full">
-                  <div className="flex w-full min-w-0 flex-col gap-1" data-testid={`stock-bar-${row.key}-ohlc`}>
+                  <div
+                    className="flex w-full min-w-0 flex-col gap-1"
+                    data-testid={`stock-bar-${row.key}-ohlc`}
+                    data-quote-state={row.key === 'day' ? (isLiveQuote ? 'live' : 'snapshot') : undefined}
+                  >
                     <div className="flex w-full min-w-0 items-center gap-1 font-mono text-caption leading-none tabular-nums">
                       {row.anomalous && (
                         <span

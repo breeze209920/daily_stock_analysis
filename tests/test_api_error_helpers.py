@@ -60,3 +60,36 @@ def test_billing_remap_does_not_match_rebalance() -> None:
     assert client.get("/plain").status_code == 400
     assert client.get("/billing").status_code == 402
     assert client.get("/billing-standalone").status_code == 402
+
+
+def test_billing_regex_does_not_misclassify_imbalance():
+    """C-07：金融术语 imbalance / rebalance 不得被误映射为 402 Payment Required。"""
+    from api.middlewares.error_handler import _BILLING_KEYWORDS_PATTERN
+
+    for text in ("order_book_imbalance 过大", "rebalance_freq 参数无效"):
+        assert _BILLING_KEYWORDS_PATTERN.search(text.lower()) is None
+    for text in ("insufficient balance", "quota exceeded", "billing failed"):
+        assert _BILLING_KEYWORDS_PATTERN.search(text.lower()) is not None
+
+
+def test_bad_request_timeout_message_stays_400() -> None:
+    """C-07：400 参数校验消息含 timeout 时不得被误映射为 502。"""
+    app = FastAPI()
+    add_error_handlers(app)
+
+    @app.get("/bad-timeout")
+    async def bad_timeout() -> None:
+        raise HTTPException(status_code=400, detail="timeout 参数必须在 1-60 之间")
+
+    @app.get("/upstream-timeout")
+    async def upstream_timeout() -> None:
+        raise HTTPException(status_code=500, detail="upstream timeout")
+
+    @app.get("/upstream-424")
+    async def upstream_424() -> None:
+        raise HTTPException(status_code=424, detail="proxy unavailable")
+
+    client = TestClient(app)
+    assert client.get("/bad-timeout").status_code == 400
+    assert client.get("/upstream-timeout").status_code == 502
+    assert client.get("/upstream-424").status_code == 502

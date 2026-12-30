@@ -25,7 +25,7 @@ from src.services.monitor_agents.base import (
     bias_from_score,
     clamp,
 )
-from src.services.ohlc_forecast import build_ohlc_forecast, price_limit_pct_for
+from src.services.ohlc_forecast import build_ohlc_forecast
 
 # 收盘价漂移中「推理倾向」通道的占比；与 ohlc_forecast.raw_drift 的 0.65 系数一致。
 _DRIFT_TILT_SHARE = 0.65
@@ -133,7 +133,7 @@ class OhlcAgent(MonitorAgent):
             ctx.bars,
             reasoning,
             code=ctx.code,
-            price_limit_pct=price_limit_pct_for(ctx.code),
+            name=ctx.name,
             market_bars=ctx.market_bars if ctx.market_code and ctx.market_code != ctx.code else None,
             market_code=ctx.market_code,
             reference_change_pct=kronos.get("change_pct") if kronos.get("applied") else None,

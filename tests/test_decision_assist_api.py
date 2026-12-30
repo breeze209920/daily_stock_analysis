@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -58,9 +59,27 @@ class DecisionAssistApiTestCase(unittest.TestCase):
         ja._DECISION_ASSIST_CACHE._items.clear()
 
     def _get(self, **params):
+        # 把「最新已完成交易日」对齐到夹具末根 2026-11-30，避免真实时钟触发断档守卫
         with patch("api.v1.endpoints.kline._fetch_daily_bars", return_value=(_frame(), "unit-test")), \
-             patch("api.v1.endpoints.dashboard._df_to_rows", side_effect=_df_to_rows):
+             patch("api.v1.endpoints.dashboard._df_to_rows", side_effect=_df_to_rows), \
+             patch("src.core.trading_calendar.get_effective_trading_date",
+                   return_value=date(2026, 11, 30)):
             return self.client.get("/api/v1/jiayi-score/decision-assist", params=params)
+
+    def test_missing_latest_session_degrades_to_insufficient(self):
+        """日线末根滞后于最新已完成交易日 → 不给方向结论，显式列出缺失交易日。"""
+        with patch("api.v1.endpoints.kline._fetch_daily_bars", return_value=(_frame(), "unit-test")), \
+             patch("api.v1.endpoints.dashboard._df_to_rows", side_effect=_df_to_rows), \
+             patch("src.core.trading_calendar.get_effective_trading_date",
+                   return_value=date(2026, 12, 2)):
+            resp = self.client.get("/api/v1/jiayi-score/decision-assist", params={"code": "600519"})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()["data"]
+        self.assertFalse(data["available"])
+        self.assertFalse(data["actionable"])
+        self.assertEqual(data["feasibility"], "insufficient")
+        self.assertTrue(data["data_gaps"]["missing_latest"])
+        self.assertIn("2026-12-01", data["data_gaps"]["missing_latest"])
 
     def test_success_payload_full_shape(self):
         resp = self._get(code="600519", mode="short")

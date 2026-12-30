@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FundManagementPanel } from '../FundManagementPanel';
 import { HeaderAlertTicker } from '../../../pages/home/HeaderAlertTicker';
 import { useAlertLogStore } from '../../../stores/alertLogStore';
+import { HEADER_LOG_VISIBLE_KEY } from '../../../utils/persistedFlag';
 
 const {
   getAccountMock,
@@ -361,6 +362,8 @@ describe('资金管理（模拟盘）集成 · 持仓与自动/人工对齐', ()
     codesRef.value = [];
     calcSignalMock.mockReturnValue(null);
     useAlertLogStore.setState({ logs: [] });
+    // 页眉预警条默认折叠为摘要；跨模块用例校验日志条目文案，显式展开滚动条
+    window.localStorage.setItem(HEADER_LOG_VISIBLE_KEY, 'true');
     capturedMutate = undefined;
     getAccountMock.mockResolvedValue(account);
     listPositionsMock.mockResolvedValue([]);
@@ -370,6 +373,7 @@ describe('资金管理（模拟盘）集成 · 持仓与自动/人工对齐', ()
 
   afterEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.removeItem(HEADER_LOG_VISIBLE_KEY);
   });
 
   it('自动候选也订阅实时行情：候选行显示实时价而非快照收盘价', async () => {

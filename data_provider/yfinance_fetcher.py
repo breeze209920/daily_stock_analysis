@@ -426,6 +426,15 @@ class YfinanceFetcher(BaseFetcher):
                 high = float(today_row.get('High', price))
                 low = float(today_row.get('Low', price))
                 amplitude = ((high - low) / prev_close * 100) if prev_close else 0.0
+                try:
+                    last_index = hist.index[-1]
+                    as_of = (
+                        last_index.strftime('%Y-%m-%d')
+                        if hasattr(last_index, 'strftime')
+                        else str(last_index)[:10]
+                    )
+                except Exception:  # noqa: BLE001 - 日期元数据缺失不阻塞行情
+                    as_of = ''
 
                 return {
                     'code': return_code,
@@ -440,6 +449,8 @@ class YfinanceFetcher(BaseFetcher):
                     'volume': float(today_row.get('Volume', 0.0)),
                     'amount': 0.0,  # Yahoo Finance 不提供准确成交额
                     'amplitude': amplitude,
+                    'as_of': as_of,
+                    'source': 'yfinance',
                 }
             except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第四批）
                 logger.debug(f"[Yfinance] 尝试符号 {sym} 获取 {name} 失败: {e}")

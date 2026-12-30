@@ -30,10 +30,14 @@ export const HomeSidebarLayout: React.FC<HomeSidebarLayoutProps> = ({
     </div>
 
     {mobileOpen ? (
-      <div className="fixed inset-0 z-40 lg:hidden" onClick={onCloseMobile}>
+      <div
+        data-testid="home-stock-sidebar-overlay"
+        className="fixed inset-0 z-drawer lg:hidden"
+        onClick={onCloseMobile}
+      >
         <div className="page-drawer-overlay absolute inset-0" />
         <div
-          className="dashboard-card absolute bottom-0 left-0 top-0 h-full flex w-72 flex-col overflow-hidden min-h-0 !rounded-none !rounded-r-xl p-3 shadow-2xl"
+          className="dashboard-card absolute bottom-0 left-0 top-0 flex h-full w-72 flex-col overflow-hidden min-h-0 !rounded-none !rounded-r-xl p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-2xl"
           onClick={(event) => event.stopPropagation()}
         >
           {children}

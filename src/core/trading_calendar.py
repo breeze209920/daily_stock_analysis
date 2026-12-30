@@ -298,7 +298,10 @@ def count_trading_days(market: str, start_date: date, end_date: date) -> int:
     days = 0
     cursor = start_date
     while cursor <= end_date:
-        if cursor.weekday() < 5:
+        # 与 is_market_open / nth_trading_day 共用同一判定口径：周末先排除，
+        # 再交给 is_market_open 处理越界年的固定公历假日降级，避免把元旦等
+        # 固定假日计入交易日数。
+        if cursor.weekday() < 5 and is_market_open(market, cursor):
             days += 1
         cursor += timedelta(days=1)
     return days

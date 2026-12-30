@@ -55,7 +55,7 @@ def _raise(exc: Exception) -> None:
     "/accounts/{account_id}/execution-comparison",
     response_model=ExecutionComparisonResponse,
 )
-async def execution_comparison(
+def execution_comparison(
     account_id: int,
     days: int = 0,
     limit: int = 5000,
@@ -75,7 +75,7 @@ async def execution_comparison(
 
 
 @router.post("/accounts/{account_id}/order-advice")
-async def order_advice(
+def order_advice(
     account_id: int,
     body: OrderAdviceRequest,
     actor=Depends(require_platform_user),

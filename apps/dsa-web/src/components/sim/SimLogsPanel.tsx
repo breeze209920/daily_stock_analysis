@@ -30,6 +30,7 @@ import { Tag } from '../common/Tag';
 import { Cell, DataTable, Row, SimMetricStrip, SimSection } from './shared';
 import { SymbolLink } from './SymbolLink';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 interface SimLogsPanelProps {
   accountId: number | null;
@@ -272,10 +273,10 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                     return [Number(value), labels[String(name)] ?? String(name)];
                   }}
                 />
-                <Bar dataKey="candidates" fill="#38bdf8" opacity={0.65} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="signals" fill="#f59e0b" opacity={0.72} radius={[3, 3, 0, 0]} />
-                <Line type="monotone" dataKey="filled" stroke="#ef4444" strokeWidth={2} dot={false} />
-                <Line type="monotone" dataKey="errors" stroke="#10b981" strokeWidth={1.5} dot={false} />
+                <Bar dataKey="candidates" fill={palette('cyan-12')} opacity={0.65} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="signals" fill={palette('orange-05')} opacity={0.72} radius={[3, 3, 0, 0]} />
+                <Line type="monotone" dataKey="filled" stroke={palette('red-09')} strokeWidth={2} dot={false} />
+                <Line type="monotone" dataKey="errors" stroke={palette('green-05')} strokeWidth={1.5} dot={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>

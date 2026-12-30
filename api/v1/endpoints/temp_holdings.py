@@ -16,6 +16,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from api.deps import require_platform_user
 from src.stock_platform.temp_holdings import PlatformUserTempHoldingsService
@@ -30,6 +31,10 @@ class ConfirmRequest(BaseModel):
 
 @router.get("/candidate/{code}", summary="按代码取候选详情（个股中控详情页）")
 async def get_candidate(code: str, actor=Depends(require_platform_user)) -> Dict[str, Any]:
+    return await run_in_threadpool(_get_candidate_sync, code, actor)
+
+
+def _get_candidate_sync(code: str, actor) -> Dict[str, Any]:
     service = PlatformUserTempHoldingsService()
     item = service.get_by_code(int(actor.id), code)
     if item is None:
@@ -39,6 +44,10 @@ async def get_candidate(code: str, actor=Depends(require_platform_user)) -> Dict
 
 @router.get("", summary="当日强度前5临时持仓（自动失效+生成）")
 async def get_today(actor=Depends(require_platform_user)) -> Dict[str, Any]:
+    return await run_in_threadpool(_get_today_sync, actor)
+
+
+def _get_today_sync(actor) -> Dict[str, Any]:
     service = PlatformUserTempHoldingsService()
     return {"success": True, **service.ensure_today(int(actor.id))}
 
@@ -48,6 +57,10 @@ async def get_confirmed(
     limit: int = Query(100, ge=1, le=500),
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
+    return await run_in_threadpool(_get_confirmed_sync, limit, actor)
+
+
+def _get_confirmed_sync(limit: int, actor) -> Dict[str, Any]:
     service = PlatformUserTempHoldingsService()
     return {"success": True, "items": service.confirmed_holdings(int(actor.id), limit=limit)}
 
@@ -57,6 +70,10 @@ async def get_history(
     limit: int = Query(50, ge=1, le=500),
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
+    return await run_in_threadpool(_get_history_sync, limit, actor)
+
+
+def _get_history_sync(limit: int, actor) -> Dict[str, Any]:
     service = PlatformUserTempHoldingsService()
     return {"success": True, "items": service.history(int(actor.id), limit=limit)}
 
@@ -67,6 +84,10 @@ async def confirm_candidate(
     body: ConfirmRequest,
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
+    return await run_in_threadpool(_confirm_candidate_sync, code, body, actor)
+
+
+def _confirm_candidate_sync(code: str, body: ConfirmRequest, actor) -> Dict[str, Any]:
     service = PlatformUserTempHoldingsService()
     try:
         item = service.confirm(int(actor.id), code, body.amount, body.quantity)
@@ -82,6 +103,10 @@ async def undo_candidate(
     code: str,
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
+    return await run_in_threadpool(_undo_candidate_sync, code, actor)
+
+
+def _undo_candidate_sync(code: str, actor) -> Dict[str, Any]:
     service = PlatformUserTempHoldingsService()
     item = service.undo_confirm(int(actor.id), code)
     if item is None:
@@ -94,6 +119,10 @@ async def ignore_candidate(
     code: str,
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
+    return await run_in_threadpool(_ignore_candidate_sync, code, actor)
+
+
+def _ignore_candidate_sync(code: str, actor) -> Dict[str, Any]:
     service = PlatformUserTempHoldingsService()
     item = service.ignore(int(actor.id), code)
     if item is None:

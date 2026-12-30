@@ -56,6 +56,35 @@ export interface ConsoleTarget {
   startedAt: number;
 }
 
+/**
+ * 「最近查看」个股条目（个股栏置顶区）。
+ *
+ * 队列按浏览时间倒序排列，最多保留 CONSOLE_HISTORY_LIMIT 只：
+ * 第 1 条显示完整卡片（即「当前查看」），第 2~5 条只显示标题行 + 关闭按钮。
+ */
+export interface ConsoleHistoryEntry {
+  code: string;
+  name?: string;
+}
+
+export const CONSOLE_HISTORY_LIMIT = 5;
+
+/** 把一只股票移动到浏览队列最前；重复代码去重，超出上限时自动挤掉最旧的一条。 */
+function pushConsoleHistory(
+  history: ConsoleHistoryEntry[],
+  entry: { code?: string; name?: string },
+): ConsoleHistoryEntry[] {
+  const code = (entry.code || '').trim();
+  if (!code || code.toUpperCase() === 'MARKET') return history;
+  const existing = history.find((item) => areStockCodesEquivalent(item.code, code));
+  const nextEntry: ConsoleHistoryEntry = {
+    code: existing?.code || code,
+    name: entry.name?.trim() || existing?.name || '',
+  };
+  const rest = history.filter((item) => !areStockCodesEquivalent(item.code, code));
+  return [nextEntry, ...rest].slice(0, CONSOLE_HISTORY_LIMIT);
+}
+
 /** 报告详情缓存条目：同一只股票反复点开不再重复请求（点过就秒开） */
 type CachedReportDetail = { report: AnalysisReport; cachedAt: number };
 
@@ -421,6 +450,16 @@ export interface StockPoolState {
   consumeT0Nav: () => void;
   /** 控制台正在准备的标的（乐观态：点击瞬间就有，报告到达后清空） */
   consoleTarget: ConsoleTarget | null;
+  /** 「当前查看 + 最近查看」队列（最多 5 只，最新在前） */
+  consoleHistory: ConsoleHistoryEntry[];
+  /** 把一只股票记入最近查看队列（移动到最前、去重、超 5 顶掉最旧） */
+  recordConsoleHistory: (entry: { code?: string; name?: string }) => void;
+  /** 从最近查看队列移除一只股票（用户点 X 关闭） */
+  removeConsoleHistory: (code: string) => void;
+  /** 用户点 X 强关「当前查看」后记住的代码：阻止兜底补录立刻加回，下次打开个股时清除 */
+  dismissedConsoleCode: string | null;
+  /** 关闭「当前查看」：移出队列并打上强关标记 */
+  dismissConsoleHistory: (code: string) => void;
   /** 点击个股的瞬间调用：立刻把控制台切到"该股正在加载/正在分析"，并请求滚动定位 */
   openConsoleForStock: (target: { code: string; name?: string; recordId?: number; analyzing?: boolean }) => void;
   /** 报告已就位（或用户离开该标的）后清空乐观态 */
@@ -527,6 +566,8 @@ const initialState = {
   consoleNavSeq: 0,
   t0NavSeq: 0,
   consoleTarget: null as ConsoleTarget | null,
+  consoleHistory: [] as ConsoleHistoryEntry[],
+  dismissedConsoleCode: null as string | null,
 };
 
 /** 报告详情缓存（模块级：不进 state，避免每次 set 都新建 Map 触发订阅者重渲染） */
@@ -1078,10 +1119,34 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
       },
       // 与个股点击同一条滚动链路：立刻把控制台滚进视野（不等报告 / 不等分析任务）
       consoleNavSeq: state.consoleNavSeq + 1,
+      consoleHistory: pushConsoleHistory(state.consoleHistory, { code, name: target.name }),
+      dismissedConsoleCode: null,
     }));
   },
 
   clearConsoleTarget: () => set({ consoleTarget: null }),
+
+  recordConsoleHistory: (entry) => {
+    set((state) => {
+      const next = pushConsoleHistory(state.consoleHistory, entry);
+      return next === state.consoleHistory ? {} : { consoleHistory: next };
+    });
+  },
+
+  removeConsoleHistory: (code) => {
+    if (!(code || '').trim()) return;
+    set((state) => ({
+      consoleHistory: state.consoleHistory.filter((item) => !areStockCodesEquivalent(item.code, code)),
+    }));
+  },
+
+  dismissConsoleHistory: (code) => {
+    if (!(code || '').trim()) return;
+    set((state) => ({
+      consoleHistory: state.consoleHistory.filter((item) => !areStockCodesEquivalent(item.code, code)),
+      dismissedConsoleCode: normalizeStockCode(code).toUpperCase(),
+    }));
+  },
 
   prefetchHistoryDetail: (recordId) => {
     if (recordId === undefined || recordId === null) return;
@@ -1251,9 +1316,14 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     set((state) => ({
       selectedReport: report,
       poolReport: poolMeta,
+      consoleTarget: null,
+      consoleHistory: pushConsoleHistory(state.consoleHistory, {
+        code: report.meta.stockCode,
+        name: report.meta.stockName,
+      }),
+      dismissedConsoleCode: null,
       error: null,
       isLoadingReport: false,
-      consoleTarget: null,
       ...(poolItem
         ? {
             poolBarItems: upsertPoolBarItem(state.poolBarItems, poolItem),
@@ -1537,6 +1607,11 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
         startedAt: Date.now(),
       },
       consoleNavSeq: prev.consoleNavSeq + 1,
+      consoleHistory: pushConsoleHistory(prev.consoleHistory, {
+        code: normalizedStockCode,
+        name: stockName,
+      }),
+      dismissedConsoleCode: null,
     }));
 
     const requestId = ++analyzeRequestSeq;

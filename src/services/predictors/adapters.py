@@ -16,7 +16,10 @@ def _normalize_bar(row: Any) -> dict[str, Any]:
         return dict(row)
     return {
         key: getattr(row, key, None)
-        for key in ("date", "trade_date", "open", "high", "low", "close", "volume")
+        for key in (
+            "date", "trade_date", "open", "high", "low", "close", "volume",
+            "name", "stock_name",
+        )
     }
 
 
@@ -29,19 +32,26 @@ class DecisionAssistPredictor:
         from src.services.trading_decision_assist import build_decision_assist
 
         bars = [_normalize_bar(row) for row in context.bars]
+        extras = context.extras or {}
+        stock_name = context.stock_name or extras.get("stock_name") or extras.get("name")
         raw = build_decision_assist(
             bars,
             context.code,
             mode=context.mode,
             horizon=context.horizon,
-            latest_price=(context.extras or {}).get("latest_price"),
+            latest_price=extras.get("latest_price"),
+            name=stock_name,
         )
         prediction_id = build_prediction_id(
             predictor=self.name,
             code=context.code,
             target_date=context.target_date,
             bars=bars,
-            payload={"mode": context.mode, "horizon": context.horizon},
+            payload={
+                "mode": context.mode,
+                "horizon": context.horizon,
+                "stock_name": stock_name,
+            },
         )
         confidence = None
         conf = raw.get("confidence") or {}

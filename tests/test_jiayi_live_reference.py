@@ -28,7 +28,8 @@ SNAPSHOT = {
 
 QUOTE = {
     "price": 8.34, "open": 8.34, "high": 8.34, "low": 8.34, "prev_close": 8.27,
-    "market_phase": "premarket", "is_trading": False, "trade_date": "2026-10-16",
+    "market_phase": "non_trading", "is_trading": False, "trade_date": "2026-10-16",
+    "updated_at": "2026-10-16T15:00:00+08:00",
 }
 
 #: 调用方（卡片）交给后端的四价
@@ -117,6 +118,20 @@ def test_without_reference_keeps_snapshot_caliber():
     assert item["prediction_trade_date"] == "2026-10-16"
     # 实时 8.34 vs 快照 8.16 = +2.21%（线上截图里动态行给出的那个偏差）
     assert item["monitor"]["compare"]["last_pct"] == pytest.approx(2.21, abs=0.02)
+
+
+def test_premarket_quote_is_not_comparable_and_reports_guard(monkeypatch):
+    """盘前快照不得当作当日收盘口径：对照不可比并给出 quote_not_closed 提示。"""
+    import src.services.kline_service as kline_service
+
+    premarket_quote = dict(QUOTE)
+    premarket_quote.update({"market_phase": "premarket", "is_trading": False})
+    monkeypatch.setattr(kline_service, "fetch_realtime_quote", lambda code: dict(premarket_quote))
+
+    item = _item(_call())
+
+    assert item["monitor"]["compare"]["comparable"] is False
+    assert "quote_not_closed" in [w["code"] for w in item["monitor"]["warnings"]]
 
 
 def test_partial_reference_does_not_borrow_snapshot_values():

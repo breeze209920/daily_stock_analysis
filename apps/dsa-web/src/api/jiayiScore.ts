@@ -58,6 +58,14 @@ export interface JiayiLiveDynamic {
   updatedAt: string | null;
   staleSeconds: number | null;
   dataSource: string | null;
+  /** 市场阶段：premarket/intraday/lunch_break/postmarket/non_trading */
+  session?: string | null;
+  /** 快照与固定预测是否同交易日、同前收尺度；false 时不得当当日终值 */
+  quoteAligned?: boolean | null;
+  /** 对齐守卫标记：date_mismatch / anchor_mismatch / quote_date_unknown / premarket_closed_claim / stale */
+  alignmentFlags?: string[];
+  /** trade_date 推导来源：provider_timestamp / intraday_clock / effective_trading_date / clock */
+  quoteDateSource?: string | null;
 }
 
 /** 当天涨跌预判（以动态预估收盘对昨收的偏离为准；不是固定预测） */
@@ -581,6 +589,77 @@ export interface JiayiLiveWarning {
   text: string;
 }
 
+/** 9:25 盘面重判（Open-anchored Rejudge）：开盘价为已实现事实，H/L/C 为条件估计 */
+export interface JiayiRejudge {
+  available?: boolean;
+  version?: string;
+  /** 9:25 / progress_25 / closed 等检查点标识 */
+  checkpoint?: string | null;
+  /** rejudge_v1 / rejudge_roll / closed */
+  method?: string;
+  progress?: number;
+  openRealized?: boolean;
+  closed?: boolean;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  prevClose?: number | null;
+  gapPct?: number | null;
+  expectedAmplitudePct?: number | null;
+  amplitudePrice?: number | null;
+  remainingExtent?: number | null;
+  sigmaRemaining?: number | null;
+  /** 先验失准门控：passed / failed / unavailable；weight ∈ {0, 0.25, 0.5} */
+  gate?: {
+    status?: string;
+    weight?: number;
+    gapErrPct?: number | null;
+    recentMapePct?: number | null;
+    reasons?: string[];
+    note?: string | null;
+  } | null;
+  prior?: {
+    used?: boolean;
+    weight?: number;
+    predOpen?: number | null;
+    predHigh?: number | null;
+    predLow?: number | null;
+    predClose?: number | null;
+  } | null;
+  archetype?: {
+    key?: string;
+    label?: string;
+    upFrac?: number;
+    dnFrac?: number;
+    driftFrac?: number;
+    basis?: string;
+  } | null;
+  closeRangeP50?: [number, number] | null;
+  closeRangeP80?: [number, number] | null;
+  /** 重判置信度 0~1（证据等级与门控决定上限，代理竞价封顶 0.60） */
+  confidence?: number | null;
+  limitUp?: number | null;
+  limitDown?: number | null;
+  dataQuality?: {
+    auction?: 'real' | 'proxy' | 'missing' | string;
+    quoteFresh?: boolean;
+    bidAskAvailable?: boolean;
+    fundFlowAvailable?: boolean;
+  } | null;
+  caliber?: Record<string, string> | null;
+  contributions?: Array<{ factor?: string; effect?: string; detail?: string }>;
+  evidence?: Array<{
+    key?: string;
+    label?: string;
+    level?: string;
+    direction?: string;
+    value?: string;
+    text?: string;
+  }>;
+  notes?: string[];
+}
+
 export interface JiayiLiveMonitor {
   predictionStatus: 'ok' | 'unavailable';
   predictionTargetDate: string | null;
@@ -594,6 +673,8 @@ export interface JiayiLiveMonitor {
   dynamicForecast?: JiayiDynamicForecast;
   /** 动态预测四价 vs 固定预测的偏离 */
   dynamicCompare?: JiayiDynamicCompare;
+  /** 9:25 盘面重判段（可选）：未接入时为空，前端自动隐藏 */
+  rejudge?: JiayiRejudge | null;
   /** 实时层使用的历史技术面上下文；不可用时不影响固定预测 */
   technicalContext?: JiayiTechnicalContext | null;
   /** 大盘、行业、个股技术与盘中路径的五层证据链 */
@@ -710,6 +791,15 @@ export interface DecisionAssist {
   disclaimer: string;
   source?: string;
   reason?: string;
+  /** 日线断档检测明细：缺失最新交易日或相邻 K 线跳日时随降级回执返回 */
+  dataGaps?: {
+    ok?: boolean;
+    stale?: boolean;
+    missing_latest?: string[];
+    internal_gaps?: string[];
+    last_date?: string | null;
+    expected_latest_date?: string | null;
+  } | null;
 }
 
 /** 次日预测四价（甲乙K线分析口径；open/high/low/close 为融合后展示值，已按涨跌停裁剪） */

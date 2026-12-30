@@ -108,6 +108,65 @@ def test_format_output_includes_next_trading_date():
     assert nd.weekday() < 5
 
 
+def test_format_output_uses_each_targets_cap_for_multiday_bands():
+    n = 6
+    hist_dates = pd.date_range("2026-07-27", periods=n, freq="B")
+    df = pd.DataFrame(
+        {
+            "timestamps": hist_dates,
+            "open": [100.0] * n,
+            "high": [107.0] * n,
+            "low": [99.0] * n,
+            "close": [106.5] * n,
+            "volume": [1000] * n,
+        }
+    )
+    base_df = pd.DataFrame(
+        {
+            "open": [106.5] * 3,
+            "high": [107.0] * 3,
+            "low": [106.0] * 3,
+            "close": [106.5] * 3,
+            "volume": [1000] * 3,
+        }
+    )
+    helpers = _stub_helpers()
+    helpers["bands"] = lambda point_close, days_ahead, ewma_vol, sample_std_pct, **kwargs: (
+        point_close * 20.0,
+        point_close * 0.01,
+        point_close * 30.0,
+        point_close * 0.005,
+    )
+
+    result = _format_output(
+        stock_code="301686",
+        stock_name="测试股票",
+        df=df,
+        base_df=base_df,
+        upper_df=None,
+        lower_df=None,
+        data_source="stub",
+        model_type="engine-v3",
+        engine_tier="engine",
+        degraded_reason="",
+        ai_judgment="",
+        helpers=helpers,
+        pred_len=3,
+        apply_price_limit=False,
+        daily_max_pcts=[30.0, 20.0, 20.0],
+    )
+
+    lower_envelope = 106.5
+    upper_envelope = 106.5
+    for idx, bar in enumerate(result["predicted_data"]):
+        cap = [30.0, 20.0, 20.0][idx] / 100.0
+        lower_envelope *= 1.0 - cap
+        upper_envelope *= 1.0 + cap
+        assert bar["lower_bound_95"] >= lower_envelope - 1e-6
+        assert bar["upper_bound_95"] <= upper_envelope + 1e-6
+        assert bar["lower_bound_95"] <= bar["close"] <= bar["upper_bound_95"]
+
+
 def test_forecast_response_schema_accepts_next_trading_date():
     resp = ForecastResponse(
         success=True,

@@ -284,7 +284,7 @@ export const JiayiFourPriceCompare: React.FC<{
   return (
     <div
       data-testid="jiayi-kronos-compare"
-      className={cn('mt-1 overflow-hidden rounded-md border border-border/40', className)}
+      className={cn('mt-1 overflow-x-auto rounded-md border border-border/40', className)}
     >
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border/40 bg-background/50 px-2 py-1 text-caption text-muted-text">
         <span className="font-medium text-foreground/80">{uiText('auto.components.218')}</span>
@@ -295,7 +295,7 @@ export const JiayiFourPriceCompare: React.FC<{
           </span>
         </Tooltip>
       </div>
-      <table className="w-full border-collapse text-labelToken tabular-nums">
+      <table className="w-full table-min-w-sm border-collapse text-labelToken tabular-nums">
         <thead>
           <tr className="text-caption text-muted-text">
             <th scope="col" className="px-2 py-1 text-left font-medium">{uiText('auto.components.220')}</th>

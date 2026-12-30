@@ -393,3 +393,66 @@ def test_transmission_channels_and_open_forecast(db_manager):
     assert "playbook_points" in forecast
     assert len(forecast["playbook_points"]) >= 3
 
+
+
+def test_collect_indices_stamps_source_and_fetched_at(monkeypatch):
+    from data_provider import base as dp_base
+
+    class _FakeManager:
+        def get_main_indices(self, region="cn"):
+            if region == "us":
+                return [{"code": "SPX", "name": "标普500", "change_pct": 1.0}]
+            if region == "hk":
+                return [{
+                    "code": "HSI", "name": "恒生指数", "change_pct": 0.5,
+                    "source": "snapshot", "fetched_at": "2026-12-29T09:00:00",
+                }]
+            return []
+
+    monkeypatch.setattr(dp_base, "DataFetcherManager", _FakeManager)
+    service = PreMarketAnalysisService.__new__(PreMarketAnalysisService)
+    monkeypatch.setattr(service, "_fetch_european_indices", lambda: [])
+
+    collected = service._collect_indices()
+
+    spx = collected["us"][0]
+    assert spx["source"] == "live"
+    assert spx["fetched_at"]
+    hsi = collected["hk"][0]
+    assert hsi["source"] == "snapshot"
+    assert hsi["fetched_at"] == "2026-12-29T09:00:00"
+
+
+def test_yf_snapshot_records_as_of_and_source(monkeypatch):
+    import sys
+    import types
+
+    import pandas as pd
+
+    hist = pd.DataFrame(
+        {
+            "Close": [100.0, 101.0],
+            "High": [101.0, 102.0],
+            "Low": [99.0, 100.0],
+            "Open": [100.0, 100.5],
+            "Volume": [1.0, 2.0],
+        },
+        index=pd.to_datetime(["2026-12-28", "2026-12-29"]),
+    )
+
+    class _FakeTicker:
+        def __init__(self, sym):
+            self.sym = sym
+
+        def history(self, period="10d"):
+            return hist
+
+    fake_module = types.SimpleNamespace(Ticker=_FakeTicker)
+    monkeypatch.setitem(sys.modules, "yfinance", fake_module)
+
+    snap = pre_market_service._yf_snapshot("^GSPC", "标普500")
+
+    assert snap is not None
+    assert snap["source"] == "yfinance"
+    assert snap["as_of"] == "2026-12-29"
+    assert snap["change_pct"] == pytest.approx(1.0)

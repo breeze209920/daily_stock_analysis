@@ -51,6 +51,7 @@ export function useNewStockAlerts(): UseNewStockAlertsResult {
         const showToast = notice.severity === 'warning' ? notification.warning : notification.info;
         showToast({
           message: notice.title,
+          alert: true,
           description: notice.message,
           duration: 12,
         });

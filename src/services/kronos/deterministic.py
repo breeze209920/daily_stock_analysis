@@ -11,9 +11,9 @@ Kronos 降级预测（确定性引擎为主链路，兼作系统默认兜底）
 - `engine_forecast`    → Tier 2，model_type="engine-v3"，engine_tier="engine"
 - `deterministic_forecast` 只用 Tier 2；引擎失败即返回失败，不再向下降级
 
-> 2026-10-30：原 Tier 3「最简兜底」（EWMA 随机游走）已从业务链路移除，
-> 本地引擎（Tier 2）成为系统默认兜底。`fallback_forecast` 保留实现仅供历史 A/B
-> 对比与回滚，**业务链路不得调用**。
+> 2026-10-30：原 Tier 3「最简兜底」（EWMA 随机游走）不再作为隐式失败回退，
+> 本地引擎（Tier 2）成为系统默认兜底。`fallback_forecast` 仍作为显式 `random`
+> 基线可选；只有显式配置随机口径或启用动态路由时才进入预测链路，不代表默认引擎降级。
 
 输出与 ForecastService.forecast_klines 的响应契约对齐，并新增
 engine_tier / degraded_reason 字段供前端标注预测来源。
@@ -31,7 +31,6 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from src.core.price_limit import clip_interval_to_price_limits
 from src.utils.data_processing import safe_float
 
 logger = logging.getLogger(__name__)
@@ -185,6 +184,7 @@ def _format_output(
     helpers: Dict[str, Any],
     pred_len: int,
     apply_price_limit: bool = True,
+    daily_max_pcts: Optional[List[float]] = None,
 ) -> Dict[str, Any]:
     """将引擎/兜底路径格式化为与 Kronos 一致的响应结构。"""
     last_close = float(df["close"].iloc[-1])
@@ -271,6 +271,33 @@ def _format_output(
     # 时间戳 + 置信区间 + 路径增强
     market = helpers["market"](stock_code)
     timestamps = helpers["timestamps"](df["timestamps"].iloc[-1], pred_len, market=market)
+    if daily_max_pcts is None or len(daily_max_pcts) != len(timestamps):
+        try:
+            from src.core.kline_predictor import KLinePredictor
+
+            daily_max_pcts = KLinePredictor._daily_price_limit_caps(
+                stock_code=stock_code,
+                stock_name=stock_name,
+                target_dates=timestamps,
+                ewma_vol=ewma_volatility,
+                apply_price_limit=apply_price_limit,
+            )
+        except Exception:  # noqa: BLE001 - use model-only guardrail if calendar/rule lookup fails
+            logger.debug("[deterministic] 逐日区间护栏解析失败", exc_info=True)
+            daily_max_pcts = [max(3.0, ewma_volatility * 300.0)] * len(timestamps)
+
+    # enrich_summary / 次日台账只接收首个目标日的真实交易所规则；无涨跌幅限制时为 None。
+    if apply_price_limit and len(timestamps) > 0:
+        try:
+            from src.services.ohlc_forecast import price_limit_pct_for
+
+            first_limit_pct = price_limit_pct_for(
+                stock_code, name=stock_name, as_of=timestamps[0]
+            )
+            limit_rate = first_limit_pct / 100.0 if first_limit_pct is not None else None
+        except Exception:  # noqa: BLE001 - retain the known board fallback on lookup failure
+            logger.debug("[deterministic] 首日交易所规则解析失败，沿用板块回退值", exc_info=True)
+
     pred_closes_arr = base_df["close"].to_numpy(dtype=float)
     turn_points = helpers["turn_points"](pred_closes_arr, last_close)
     prob_up_list = helpers["prob_up"](
@@ -283,9 +310,14 @@ def _format_output(
     )
 
     predicted_data: List[Dict[str, Any]] = []
+    cumulative_lower = last_close
+    cumulative_upper = last_close
     for idx, ts in enumerate(timestamps):
         date_str = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)
         close_price = float(base_df["close"].iloc[idx])
+        cap_pct = max(0.0, float(daily_max_pcts[idx])) if idx < len(daily_max_pcts) else 30.0
+        cumulative_lower *= max(0.0, 1.0 - cap_pct / 100.0)
+        cumulative_upper *= 1.0 + cap_pct / 100.0
 
         def _bands(**kwargs):
             """兼容旧测试替身与旧调用方：不支持 width_multiplier 时自动退化。"""
@@ -316,22 +348,11 @@ def _format_output(
             sample_std_pct=dispersion_pct / 100.0,
             width_multiplier=band_multiplier,
         )
-        lower_bound, upper_bound = clip_interval_to_price_limits(
-            lower_bound,
-            upper_bound,
-            prev_close=last_close,
-            days_ahead=idx + 1,
-            limit_rate=limit_rate,
-            ewma_vol=ewma_volatility,
-        )
-        lower_bound_95, upper_bound_95 = clip_interval_to_price_limits(
-            lower_bound_95,
-            upper_bound_95,
-            prev_close=last_close,
-            days_ahead=idx + 1,
-            limit_rate=limit_rate,
-            ewma_vol=ewma_volatility,
-        )
+        # 累乘每个目标日的实际交易所规则/模型护栏，不把首日规则错误套用到整条路径。
+        lower_bound = max(lower_bound, cumulative_lower)
+        upper_bound = min(upper_bound, cumulative_upper)
+        lower_bound_95 = max(lower_bound_95, cumulative_lower)
+        upper_bound_95 = min(upper_bound_95, cumulative_upper)
         upper_bound = max(upper_bound, close_price)
         upper_bound_95 = max(upper_bound_95, upper_bound)
         lower_bound = min(lower_bound, close_price)
@@ -373,8 +394,10 @@ def _format_output(
             as_of_date=df["timestamps"].iloc[-1],
             market=market,
             stock_code=stock_code,
+            stock_name=stock_name,
             volatility_pct=ewma_volatility * 100.0,
             limit_rate=limit_rate,
+            apply_price_limit=apply_price_limit,
         )
         if quality is not None:
             quality["raw_adjusted_confidence"] = quality.get("adjusted_confidence")
@@ -480,12 +503,18 @@ def engine_forecast(
             }
 
         predictor = KLinePredictor(rr_threshold=1.5)
+        target_dates = helpers["timestamps"](
+            df["timestamps"].iloc[-1],
+            pred_len,
+            market=helpers["market"](stock_code),
+        )
         paths = predictor.project_paths(
             df,
             pred_len=pred_len,
             apply_price_limit=apply_price_limit,
             stock_code=stock_code,
             stock_name=stock_name,
+            target_dates=target_dates,
         )
         base_df = paths["base"]
         if base_df is None or base_df.empty:
@@ -540,6 +569,7 @@ def engine_forecast(
             helpers=helpers,
             pred_len=pred_len,
             apply_price_limit=apply_price_limit,
+            daily_max_pcts=paths.get("daily_max_pcts"),
         )
     except Exception as exc:
         logger.error("[engine] 预测异常 %s: %s", stock_code, exc, exc_info=True)
@@ -553,8 +583,8 @@ def engine_forecast(
 # ─────────────────────────────────────────────────────────────────────────────
 # 已停用的 Tier 3：最简兜底（EWMA 波动率随机游走）
 #
-# 2026-10-30 起业务链路不再调用：本地引擎（Tier 2）是系统默认兜底。
-# 保留实现仅用于历史 A/B 对比与回滚，勿在预测链路中引用。
+# 2026-10-30 起不再作为隐式 Tier 3 失败回退：本地引擎（Tier 2）是系统默认兜底。
+# 仍可作为显式 random 基线使用；动态路由也是 opt-in，默认不会选择此档。
 # ─────────────────────────────────────────────────────────────────────────────
 def fallback_forecast(
     stock_code: str,
@@ -564,10 +594,10 @@ def fallback_forecast(
     fallback_reason: str = "Kronos 模型依赖缺失（未安装 requirements-ml）。",
 ) -> Dict[str, Any]:
     """
-    Tier 3 兜底预测（已停用）：EWMA 波动率随机游走。
+    EWMA 波动率随机游走基线（非隐式回退）。
 
-    原逻辑仅在 Tier 2 引擎不可用时启用；现由本地引擎直接承担兜底，
-    本函数仅供历史对比/回滚，业务链路不得调用。
+    默认链路由本地引擎承担 Kronos 失败后的兜底；本函数只在显式选择
+    ``FORECAST_ENGINE_MODE=random`` 或开启动态预测路由后被选中时使用。
     需要至少 20 条历史数据；无漂移假设（中性），波动率来自 EWMA。
 
     涨跌停：``apply_price_limit`` 为真时按板块上限（主板 ±10% / 创业板·科创板 ±20% /
@@ -605,20 +635,20 @@ def fallback_forecast(
         recent_ret = (last_close / float(df["close"].iloc[-6])) - 1.0 if len(df) >= 6 else 0.0
         drift_pct = max(-0.8, min(0.8, recent_ret * 100.0 / 5.0))
 
-        # 涨跌停上限（板块感知）：``resolve_price_limit_rate`` 返回**比例**（0.30 = ±30%），
-        # 而本函数的 ``ret_pct`` 是**百分数**，必须换算，否则北交所（±30%）会被压成 ±0.3%。
-        # ``apply_price_limit=False`` 时退化为 30%（A 股最大板块上限），与
-        # ``KLinePredictor.project_paths`` 的兜底语义保持一致。
-        limit_rate = None
-        if apply_price_limit:
-            try:
-                from src.services.kronos.service import resolve_price_limit_rate
+        # 按每根未来 bar 的目标交易日应用涨跌幅规则；无交易所限制时只保留
+        # 独立模型护栏，不把固定板块比例误套到上市豁免期或非 A 股路径。
+        target_dates = helpers["timestamps"](
+            df["timestamps"].iloc[-1], pred_len, market=helpers["market"](stock_code)
+        )
+        from src.core.kline_predictor import KLinePredictor
 
-                limit_rate = resolve_price_limit_rate(stock_code, stock_name)
-            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第五批）
-                logger.debug("涨跌停上限获取失败（按 None 处理）")
-                limit_rate = None
-        daily_max_pct = limit_rate * 100.0 if limit_rate is not None else 30.0
+        daily_max_pcts = KLinePredictor._daily_price_limit_caps(
+            stock_code=stock_code,
+            stock_name=stock_name,
+            target_dates=target_dates,
+            ewma_vol=ewma_volatility,
+            apply_price_limit=apply_price_limit,
+        )
 
         import hashlib
 
@@ -632,7 +662,8 @@ def fallback_forecast(
         lows: List[float] = []
         volumes: List[float] = []
         prev_close = last_close
-        for _ in range(pred_len):
+        for step_idx in range(pred_len):
+            daily_max_pct = daily_max_pcts[step_idx] if step_idx < len(daily_max_pcts) else 30.0
             step_pct = drift_pct + float(rng.normal(0.0, noise_pct))
             ret_pct = max(-daily_max_pct, min(daily_max_pct, step_pct))
             close = prev_close * (1.0 + ret_pct / 100.0)
@@ -685,6 +716,7 @@ def fallback_forecast(
             helpers=helpers,
             pred_len=pred_len,
             apply_price_limit=apply_price_limit,
+            daily_max_pcts=daily_max_pcts,
         )
     except Exception as exc:
         logger.error("[fallback] 预测异常 %s: %s", stock_code, exc, exc_info=True)

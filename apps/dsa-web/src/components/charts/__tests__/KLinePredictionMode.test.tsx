@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MultiPeriodKLineChart } from '../MultiPeriodKLineChart';
 import type { KLineData } from '../../../utils/quantCalculations';
 import { MA5_MARKER_COLORS } from '../../../utils/klineChartShared';
+import { MA_CONFIG } from '../multiPeriodKLineChartModel';
 
 const { createChartMock, createSeriesMarkersMock } = vi.hoisted(() => ({
   createChartMock: vi.fn(),
@@ -159,14 +160,16 @@ describe('MultiPeriodKLineChart 预测模式（KLineChart 合并）', () => {
     renderPred();
     await flush();
 
+    // 色值统一来自色板令牌（MA_CONFIG），断言不再绑定具体 hex 字面量
+    const maColors = MA_CONFIG.map((item) => item.color);
     const maSeriesOptions = charts[0].addSeries.mock.calls
       .map((call: any[]) => call[1])
-      .filter((options: any) => options && ['#F5A623', '#8B5CF6', '#06B6D4'].includes(options.color));
+      .filter((options: any) => options && maColors.includes(options.color));
 
     expect(maSeriesOptions).toHaveLength(3);
-    expect(maSeriesOptions.find((options: any) => options.color === '#F5A623')?.lineWidth).toBe(2);
-    expect(maSeriesOptions.find((options: any) => options.color === '#8B5CF6')?.lineWidth).toBe(1);
-    expect(maSeriesOptions.find((options: any) => options.color === '#06B6D4')?.lineWidth).toBe(1);
+    expect(maSeriesOptions.find((options: any) => options.color === MA_CONFIG[0].color)?.lineWidth).toBe(2);
+    expect(maSeriesOptions.find((options: any) => options.color === MA_CONFIG[1].color)?.lineWidth).toBe(1);
+    expect(maSeriesOptions.find((options: any) => options.color === MA_CONFIG[2].color)?.lineWidth).toBe(1);
     expect(maSeriesOptions.every((options: any) => options.title === undefined)).toBe(true);
   });
 

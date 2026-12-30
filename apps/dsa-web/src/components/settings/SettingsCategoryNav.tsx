@@ -21,9 +21,9 @@ export const SettingsCategoryNav: React.FC<SettingsCategoryNavProps> = ({
   const { language, t } = useUiLanguage();
 
   return (
-    <div className="h-full rounded-[1.5rem] border settings-border bg-card/94 p-4 shadow-soft-card-strong backdrop-blur-sm">
+    <div className="h-full rounded-3xl border settings-border bg-card p-4 shadow-soft-card">
       <div className="mb-4">
-        <p className="settings-accent-text text-xs font-semibold uppercase tracking-[0.3em]">{t('settings.categoryNavTitle')}</p>
+        <p className="settings-accent-text text-xs font-semibold uppercase tracking-display">{t('settings.categoryNavTitle')}</p>
         <p className="mt-1 text-labelToken leading-relaxed text-muted-text">{t('settings.categoryNavDescription')}</p>
       </div>
 
@@ -39,7 +39,7 @@ export const SettingsCategoryNav: React.FC<SettingsCategoryNavProps> = ({
               key={category.category}
               type="button"
               className={cn(
-                'w-full rounded-[1.1rem] border px-3 py-3 text-left transition-[background-color,border-color,box-shadow,transform] duration-200',
+                'w-full rounded-2xl border px-3 py-3 text-left transition-[background-color,border-color,box-shadow,transform] duration-200',
                 isActive
                   ? 'settings-nav-item-active'
                   : 'border-[var(--settings-border)] bg-[var(--settings-surface)] hover:border-[hsl(var(--primary)/0.32)] hover:bg-[hsl(var(--primary)/0.045)]',

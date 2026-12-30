@@ -51,6 +51,19 @@ def test_insufficient_history_returns_neutral_score():
     assert result["reason"] == "insufficient_history"
 
 
+def test_gap_payload_exposes_quality_flags_and_prev_close_source():
+    bars = _bars(40)
+    bars[-1]["open"] = round(bars[-2]["close"] * 0.94, 4)
+    result = score_candidate(bars, code="600519")
+    gap = result["gap"]
+    assert gap is not None
+    assert isinstance(gap["quality_flags"], list)
+    assert gap["prev_close_source"] in (
+        "pre_close", "ref_prev_close", "prev_close", "prev_bar_close")
+    assert "limit_open_up" not in gap["quality_flags"]
+    assert "limit_open_down" not in gap["quality_flags"]
+
+
 def test_evaluate_selection_reports_excess_and_splits():
     records = []
     for day_index in range(6):

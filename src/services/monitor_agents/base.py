@@ -184,6 +184,8 @@ class AgentContext:
     as_of: str = ""
     extras: Dict[str, Any] = field(default_factory=dict)
     upstream: Dict[str, "AgentOutput"] = field(default_factory=dict)
+    # Trailing optional field preserves the historical positional constructor order.
+    name: Optional[str] = None
 
     @property
     def last_close(self) -> Optional[float]:

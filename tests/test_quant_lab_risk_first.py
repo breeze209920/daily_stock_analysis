@@ -8,7 +8,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from src.quant_lab.portfolio_backtest import run_portfolio_backtest
+from src.quant_lab.portfolio_backtest import _limit_blocked, run_portfolio_backtest
 from src.quant_lab.risk_gate import (
     PortfolioSnapshot,
     Position,
@@ -165,6 +165,57 @@ class TestRiskGate:
         assert both_touched.exit_now is True
         assert both_touched.price == 9.5
         assert any("止损" in reason for reason in both_touched.reasons)
+
+
+class TestPriceLimitExecution:
+    def test_limit_filter_uses_shared_rules_and_order_direction(self, monkeypatch):
+        import src.core.price_limit as price_limit
+
+        monkeypatch.setattr(price_limit, "in_no_limit_window", lambda code, as_of=None: False)
+
+        def bar(open_price, prev_close=100.0, *, name="", date_value="2026-01-05"):
+            return pd.Series({
+                "date": date_value,
+                "open": open_price,
+                "close": open_price,
+                "prev_close": prev_close,
+                "name": name,
+            })
+
+        assert _limit_blocked(bar(110.0), "buy", "600519.SH") is True
+        assert _limit_blocked(bar(90.0), "buy", "600519.SH") is False
+        assert _limit_blocked(bar(90.0), "sell", "600519.SH") is True
+        assert _limit_blocked(bar(110.0), "sell", "600519.SH") is False
+        assert _limit_blocked(bar(120.0), "buy", "300750.SZ") is True
+        assert _limit_blocked(bar(112.0), "buy", "300750.SZ") is False
+        assert _limit_blocked(bar(105.0, name="ST样本"), "buy", "600519.SH") is True
+        assert _limit_blocked(bar(110.0), "buy", "AAPL") is False
+
+    def test_limit_filter_forwards_trade_date_for_listing_window(self, monkeypatch):
+        import src.core.price_limit as price_limit
+
+        observed = {}
+
+        def fake_limit_prices(code, prev_close, as_of=None, name=None):
+            observed.update(code=code, prev_close=prev_close, as_of=as_of, name=name)
+            return None, None  # IPO no-limit window
+
+        monkeypatch.setattr(price_limit, "limit_prices", fake_limit_prices)
+        row = pd.Series({
+            "date": "2026-01-05",
+            "open": 120.0,
+            "close": 120.0,
+            "prev_close": 100.0,
+            "name": "新股",
+        })
+
+        assert _limit_blocked(row, "buy", "300750") is False
+        assert observed == {
+            "code": "300750",
+            "prev_close": 100.0,
+            "as_of": "2026-01-05",
+            "name": "新股",
+        }
 
 
 class TestBacktestIntegrity:

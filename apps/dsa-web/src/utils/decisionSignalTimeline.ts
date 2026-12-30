@@ -1,6 +1,7 @@
 import type { DecisionAction } from '../types/analysis';
 import type { DecisionSignalItem, DecisionSignalStatus } from '../types/decisionSignals';
 import { parseDecisionSignalDate } from './decisionSignalTime';
+import { palette } from '../theme/tokens';
 
 const TERMINAL_STATUSES = new Set<DecisionSignalStatus>(['expired', 'invalidated', 'closed', 'archived']);
 const DEFAULT_RADIUS = 6;
@@ -60,10 +61,10 @@ function getActionFamily(action: DecisionAction): ActionFamily {
 }
 
 function getPointColor(family: ActionFamily, terminal: boolean): string {
-  if (terminal) return '#8a9099';
-  if (family === 'bullish') return '#16a34a';
-  if (family === 'defensive') return '#dc2626';
-  return '#0891b2';
+  if (terminal) return palette('blue-36');
+  if (family === 'bullish') return palette('green-09');
+  if (family === 'defensive') return palette('red-05');
+  return palette('cyan-06');
 }
 
 export function getTimelinePointStyle(item: DecisionSignalItem): TimelinePointStyle {

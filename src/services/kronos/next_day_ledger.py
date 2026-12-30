@@ -50,7 +50,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Mapping, Optional
 from zoneinfo import ZoneInfo
 
 from src.db.sqlite_connect import connect_sqlite
@@ -297,6 +297,17 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     model_version TEXT,               -- 生成侧版本标识（panel / engine / 具体模型名）
     params_json   TEXT,               -- 生成时参数快照（JSON），供日后复现
     source_path   TEXT,               -- 产物来源（api / fourprice-all / panel / ...）
+    -- 9:25 盘面重判留痕（2026-12-30）：竞价数据等级与重判四价，只更新既有预测行，
+    -- 不新建预测行；用于按 auction_level 分层评估固定预测与重判的开盘精度。
+    auction_level     TEXT,           -- real / proxy / missing
+    auction_source    TEXT,           -- 竞价数据来源（auction_data / realtime_quote / ...）
+    rejudge_method    TEXT,           -- rejudge_v1 / closed
+    rejudge_checkpoint TEXT,          -- 9:25 / closed
+    rejudge_open      REAL, rejudge_high REAL, rejudge_low REAL, rejudge_close REAL,
+    rejudge_confidence REAL,
+    rejudge_gap_pct   REAL,
+    rejudge_overnight TEXT,           -- real / proxy / missing
+    rejudge_at        TEXT,           -- 留痕写入时间（ISO）
     actual_open   REAL, actual_high REAL, actual_low REAL, actual_close REAL,
     dev_open_pct  REAL, dev_high_pct REAL, dev_low_pct REAL, dev_close_pct REAL,
     dev_close_abs REAL,
@@ -416,6 +427,19 @@ _MIGRATION_COLUMNS = {
     "model_version": "TEXT",
     "params_json": "TEXT",
     "source_path": "TEXT",
+    # 2026-12-30：9:25 重判结果与竞价等级留痕
+    "auction_level": "TEXT",
+    "auction_source": "TEXT",
+    "rejudge_method": "TEXT",
+    "rejudge_checkpoint": "TEXT",
+    "rejudge_open": "REAL",
+    "rejudge_high": "REAL",
+    "rejudge_low": "REAL",
+    "rejudge_close": "REAL",
+    "rejudge_confidence": "REAL",
+    "rejudge_gap_pct": "REAL",
+    "rejudge_overnight": "TEXT",
+    "rejudge_at": "TEXT",
 }
 
 
@@ -1546,6 +1570,99 @@ def record_forecast(
         except Exception as exc:  # noqa: BLE001 - 补核失败不影响本次留存
             logger.info("[NDL] 落库时回填锚点日实际值失败 %s %s: %s", code, anchor_day, exc)
     return inserted
+
+
+_REJUDGE_COLUMNS = (
+    "auction_level", "auction_source", "rejudge_method", "rejudge_checkpoint",
+    "rejudge_open", "rejudge_high", "rejudge_low", "rejudge_close",
+    "rejudge_confidence", "rejudge_gap_pct", "rejudge_overnight", "rejudge_at",
+)
+_REJUDGE_LEVELS = ("real", "proxy", "missing")
+
+
+def record_rejudge(
+    *,
+    stock_code: str,
+    target_date: Any,
+    rejudge: Optional[Mapping[str, Any]],
+    auction: Optional[Mapping[str, Any]] = None,
+    now: Any = None,
+) -> bool:
+    """把 9:25 盘面重判结果（含竞价等级）回写到既有预测行，返回是否实际更新。
+
+    口径契约：
+    - 只更新 ``(stock_code, target_date)`` 已存在的固定预测行，绝不新建预测行，
+      也不触碰 ``pred_*`` / ``actual_*`` / ``dev_*`` 等既有字段；
+    - 幂等：值未变化时不写库，避免前端轮询造成高频 SQLite 写；
+    - 单调：``closed`` 检查点不被盘中的 ``9:25`` 结果覆盖，较早的 ``rejudge_at``
+      也不覆盖较晚的留痕。
+    """
+    if is_write_disabled():
+        return False
+    code = _canonical_code(stock_code)
+    target = _iso_day(target_date)
+    if not code or not target or not isinstance(rejudge, Mapping) or not rejudge.get("available"):
+        return False
+
+    dq = rejudge.get("data_quality") if isinstance(rejudge.get("data_quality"), Mapping) else {}
+    level = str(dq.get("auction") or "").strip().lower()
+    if level not in _REJUDGE_LEVELS and isinstance(auction, Mapping):
+        source = str(auction.get("data_source") or "")
+        level = "proxy" if (auction.get("is_fallback") or source in ("", "realtime_quote", "unavailable")) else "real"
+    if level not in _REJUDGE_LEVELS:
+        level = None
+    overnight = str(dq.get("overnight") or "").strip().lower()
+    if overnight not in _REJUDGE_LEVELS:
+        overnight = None
+    auction_source = (
+        str(auction.get("data_source") or "").strip() or None
+        if isinstance(auction, Mapping) else None
+    )
+    checkpoint = str(rejudge.get("checkpoint") or "").strip() or None
+    method = str(rejudge.get("method") or "").strip() or None
+    at = _record_time(now).isoformat(timespec="seconds")
+    values = (
+        level,
+        auction_source,
+        method,
+        checkpoint,
+        _round(rejudge.get("open")),
+        _round(rejudge.get("high")),
+        _round(rejudge.get("low")),
+        _round(rejudge.get("close")),
+        _round(rejudge.get("confidence"), 3),
+        _round(rejudge.get("gap_pct"), 2),
+        overnight,
+        at,
+    )
+
+    conn = _connect()
+    try:
+        existing = conn.execute(
+            "SELECT " + ", ".join(_REJUDGE_COLUMNS) +
+            " FROM next_day_forecasts WHERE stock_code = ? AND target_date = ?",
+            (code, target),
+        ).fetchone()
+        if existing is None:
+            return False
+        if existing["rejudge_checkpoint"] == "closed" and checkpoint != "closed":
+            return False
+        if existing["rejudge_at"] and str(existing["rejudge_at"]) > at:
+            return False
+        if tuple(existing[col] for col in _REJUDGE_COLUMNS[:-1]) == values[:-1]:
+            return False
+        assignments = ", ".join(f"{col} = ?" for col in _REJUDGE_COLUMNS)
+        cur = conn.execute(
+            f"UPDATE next_day_forecasts SET {assignments} "
+            "WHERE stock_code = ? AND target_date = ? "
+            "AND (rejudge_checkpoint IS NULL OR rejudge_checkpoint != 'closed' OR ? = 'closed') "
+            "AND (rejudge_at IS NULL OR rejudge_at <= ?)",
+            (*values, code, target, checkpoint, at),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
 
 
 def _load_actual_from_warehouse(code: str, target_day: str) -> Optional[Dict[str, float]]:
@@ -2712,6 +2829,311 @@ def _direction_diagnostics(
     }
 
 
+#: 缺口专项评估口径（P2-1）：样本需覆盖的目标日下限、方向死区与分档边界。
+_GAP_MIN_TARGET_DAYS = 20
+_GAP_DIRECTION_MIN_MOVE_PCT = 0.2
+_GAP_PRED_ZERO_BAND_PCT = 0.05
+_GAP_OUTLIER_PCT = 30.0
+_GAP_LIMIT_TOLERANCE = 0.0051
+_GAP_BUCKETS = (
+    ("flat", "平开", 0.0, 0.5),
+    ("small", "小缺口", 0.5, 2.0),
+    ("medium", "中缺口", 2.0, 5.0),
+    ("large", "大缺口", 5.0, None),
+)
+
+
+def _num(value: Any) -> Optional[float]:
+    """宽松数值解析：非数值/非有限值返回 None。"""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _mean_or_none(values: List[float]) -> Optional[float]:
+    return round(sum(values) / len(values), 3) if values else None
+
+
+def _median_or_none(values: List[float]) -> Optional[float]:
+    if not values:
+        return None
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return round(ordered[mid], 3)
+    return round((ordered[mid - 1] + ordered[mid]) / 2.0, 3)
+
+
+def _gap_limit_rate(code: str, name: str, cache: Dict[tuple, Optional[float]]) -> Optional[float]:
+    """按统一板块口径取涨跌幅上限（带进程内缓存，避免全市场逐行重复判定）。"""
+    key = (code, name)
+    if key in cache:
+        return cache[key]
+    rate: Optional[float] = None
+    if code:
+        try:
+            from src.core.price_limit import board_limit_rate
+
+            rate = board_limit_rate(code, name or None)
+        except Exception as exc:  # noqa: BLE001 - 规则不可用时不做限价标记
+            logger.debug("[NDL] 涨跌停率解析失败 %s: %s", code, exc)
+            rate = None
+    cache[key] = rate
+    return rate
+
+
+def _gap_sample(row: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    """把一行台账换算成缺口口径的误差样本；缺任一价格时返回 None。"""
+    anchor = _num(row.get("anchor_close"))
+    actual = _num(row.get("actual_open"))
+    pred = _num(_baseline_price(row, "open"))
+    if not anchor or anchor <= 0 or not actual or actual <= 0 or not pred or pred <= 0:
+        return None
+    pred_gap = (pred / anchor - 1.0) * 100.0
+    actual_gap = (actual / anchor - 1.0) * 100.0
+    raw = _num(row.get("model_raw_open"))
+    return {
+        "code": _canonical_code(row.get("stock_code")),
+        "name": str(row.get("stock_name") or ""),
+        "anchor": anchor,
+        "actual": actual,
+        "pred": pred,
+        "pred_gap": pred_gap,
+        "actual_gap": actual_gap,
+        # 与 ohlc_rejudge.prior_gate 同名同义：|实际开盘 − 预测开盘| / 预测开盘 × 100
+        "gap_err_pct": abs(actual - pred) / pred * 100.0,
+        # 缺口本身的误差（百分点）：|预测缺口% − 实际缺口%|
+        "gap_err_pp": abs(pred_gap - actual_gap),
+        "open_err_pct": abs(pred - actual) / actual * 100.0,
+        "baseline_open_err_pct": abs(anchor - actual) / actual * 100.0,
+        "raw_err_pct": (abs(float(raw) - actual) / actual * 100.0) if raw else None,
+        # 9:25 重判留痕（按竞价等级分层评估用）
+        "auction_level": str(row.get("auction_level") or "unknown").strip().lower(),
+        "checkpoint": str(row.get("rejudge_checkpoint") or "").strip(),
+        "actual_close": _num(row.get("actual_close")),
+        "_fixed_close": _num(_baseline_price(row, "close")),
+        "rejudge_open": _num(row.get("rejudge_open")),
+        "rejudge_close": _num(row.get("rejudge_close")),
+        "rejudge_gap_pct": _num(row.get("rejudge_gap_pct")),
+        "rejudge_confidence": _num(row.get("rejudge_confidence")),
+    }
+
+
+def _gap_subset_summary(samples: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """一组缺口样本的汇总：开盘误差、缺口误差、对零缺口基线的胜率与方向命中。"""
+    n = len(samples)
+    if not n:
+        return {
+            "n": 0,
+            "open_mape_pct": None,
+            "baseline_open_mape_pct": None,
+            "gap_err_pct_mean": None,
+            "gap_err_pp_mean": None,
+            "beat_zero_gap_baseline_pct": None,
+            "gap_direction_n": 0,
+            "gap_direction_hit_rate_pct": None,
+        }
+    dir_samples = [
+        s for s in samples
+        if abs(s["actual_gap"]) >= _GAP_DIRECTION_MIN_MOVE_PCT
+        and abs(s["pred_gap"]) >= _GAP_PRED_ZERO_BAND_PCT
+    ]
+    dir_ok = sum(1 for s in dir_samples if (s["pred_gap"] > 0) == (s["actual_gap"] > 0))
+    beat = sum(1 for s in samples if s["open_err_pct"] < s["baseline_open_err_pct"])
+    return {
+        "n": n,
+        "open_mape_pct": _mean_or_none([s["open_err_pct"] for s in samples]),
+        "baseline_open_mape_pct": _mean_or_none([s["baseline_open_err_pct"] for s in samples]),
+        "gap_err_pct_mean": _mean_or_none([s["gap_err_pct"] for s in samples]),
+        "gap_err_pp_mean": _mean_or_none([s["gap_err_pp"] for s in samples]),
+        "beat_zero_gap_baseline_pct": round(beat / n * 100.0, 2),
+        "gap_direction_n": len(dir_samples),
+        "gap_direction_hit_rate_pct": round(dir_ok / len(dir_samples) * 100.0, 2) if dir_samples else None,
+    }
+
+
+def _gap_stats(
+    rows: List[Dict[str, Any]],
+    *,
+    excluded_quality: int = 0,
+    min_target_days: int = _GAP_MIN_TARGET_DAYS,
+) -> Dict[str, Any]:
+    """缺口专项评估 + A/B 对照（P2-1）。
+
+    同一批已核对样本上并列三个开盘口径：
+    - ``final``：台账最终口径（面板优先的 ``base_open``，退回 ``pred_open``）；
+    - ``zero_gap_baseline``：零缺口基线，即直接用锚点收盘当开盘价；
+    - ``raw_model``：模型原始开盘价 ``model_raw_open``（若有），用于观察校准前后差异。
+
+    ``gap_err_pct`` 沿用 ``ohlc_rejudge.prior_gate`` 的定义（|实际−预测|/预测×100），
+    ``gap_err_pp`` 是缺口百分点误差；``buckets`` 按**实际**缺口绝对值分档；
+    ``quality_flags`` 中 ``limit_open_up`` / ``limit_open_down`` 用板块统一涨跌停率
+    （``src.core.price_limit.board_limit_rate``）对实际开盘价判定，``gap_outlier``
+    为 |实际缺口| > 30%，``ex_rights`` 取台账已标记的除权/行情错位行数（不进入样本）。
+    ``prev_close_source`` 记录 ``anchor_source`` 分布；台账没有单独保存交易所
+    ``pre_close``，这是前收来源可核对的替代口径。
+    """
+    samples: List[Dict[str, Any]] = []
+    flag_counts = {"limit_open_up": 0, "limit_open_down": 0, "gap_outlier": 0}
+    source_counts: Dict[str, int] = {}
+    target_days = set()
+    rate_cache: Dict[tuple, Optional[float]] = {}
+    for row in rows:
+        sample = _gap_sample(row)
+        if sample is None:
+            continue
+        source = str(row.get("anchor_source") or "unknown").strip() or "unknown"
+        source_counts[source] = source_counts.get(source, 0) + 1
+        rate = _gap_limit_rate(sample["code"], sample["name"], rate_cache)
+        if rate is not None:
+            limit_up = round(sample["anchor"] * (1.0 + rate), 4)
+            limit_down = round(sample["anchor"] * (1.0 - rate), 4)
+            if abs(sample["actual"] - limit_up) <= _GAP_LIMIT_TOLERANCE:
+                flag_counts["limit_open_up"] += 1
+            if abs(sample["actual"] - limit_down) <= _GAP_LIMIT_TOLERANCE:
+                flag_counts["limit_open_down"] += 1
+        if abs(sample["actual_gap"]) > _GAP_OUTLIER_PCT:
+            flag_counts["gap_outlier"] += 1
+        day = str(row.get("target_date") or "")[:10]
+        if day:
+            target_days.add(day)
+        samples.append(sample)
+
+    overall = _gap_subset_summary(samples)
+    buckets: List[Dict[str, Any]] = []
+    for key, label, lower, upper in _GAP_BUCKETS:
+        subset = [
+            s for s in samples
+            if abs(s["actual_gap"]) >= lower and (upper is None or abs(s["actual_gap"]) < upper)
+        ]
+        entry: Dict[str, Any] = {
+            "key": key, "label": label,
+            "min_abs_gap_pct": lower, "max_abs_gap_pct": upper,
+        }
+        entry.update(_gap_subset_summary(subset))
+        buckets.append(entry)
+
+    raw_err = [s["raw_err_pct"] for s in samples if s["raw_err_pct"] is not None]
+    raw_beat = sum(
+        1 for s in samples
+        if s["raw_err_pct"] is not None and s["open_err_pct"] < s["raw_err_pct"]
+    )
+    beat = overall.get("beat_zero_gap_baseline_pct")
+
+    # 按竞价数据等级分层：观察真实竞价 / 代理竞价 / 无竞价下的固定预测开盘误差。
+    auction_counts: Dict[str, int] = {}
+    by_auction_level: Dict[str, Dict[str, Any]] = {}
+    for level in ("real", "proxy", "missing", "unknown"):
+        subset = [s for s in samples if s["auction_level"] == level]
+        if subset:
+            auction_counts[level] = len(subset)
+            by_auction_level[level] = _gap_subset_summary(subset)
+
+    # 9:25 重判留痕对照：同一批样本上并列固定预测与重判的开盘/收盘误差。
+    rejudge_samples = [s for s in samples if s["rejudge_open"]]
+    rj_open_err = [
+        abs(s["rejudge_open"] - s["actual"]) / s["actual"] * 100.0
+        for s in rejudge_samples
+    ]
+    fixed_open_err = [s["open_err_pct"] for s in rejudge_samples]
+    rj_beat = sum(1 for a, b in zip(rj_open_err, fixed_open_err) if a < b)
+    rj_close_pairs = [
+        (s, abs(s["rejudge_close"] - s["actual_close"]) / s["actual_close"] * 100.0)
+        for s in rejudge_samples
+        if s["rejudge_close"] and s["actual_close"]
+    ]
+    checkpoint_counts: Dict[str, int] = {}
+    for s in rejudge_samples:
+        key = s["checkpoint"] or "unknown"
+        checkpoint_counts[key] = checkpoint_counts.get(key, 0) + 1
+    by_rj_auction: Dict[str, Dict[str, Any]] = {}
+    for level in ("real", "proxy", "missing", "unknown"):
+        subset = [s for s in rejudge_samples if s["auction_level"] == level]
+        if subset:
+            by_rj_auction[level] = {
+                "n": len(subset),
+                "rejudge_open_mape_pct": _mean_or_none([
+                    abs(s["rejudge_open"] - s["actual"]) / s["actual"] * 100.0
+                    for s in subset
+                ]),
+                "fixed_open_mape_pct": _mean_or_none([s["open_err_pct"] for s in subset]),
+            }
+    rejudge_summary = {
+        "n": len(rejudge_samples),
+        "coverage_pct": round(len(rejudge_samples) / len(samples) * 100.0, 2) if samples else None,
+        "auction_level": {
+            level: sum(1 for s in rejudge_samples if s["auction_level"] == level)
+            for level in ("real", "proxy", "missing", "unknown")
+            if any(s["auction_level"] == level for s in rejudge_samples)
+        },
+        "checkpoints": checkpoint_counts,
+        "rejudge_open_mape_pct": _mean_or_none(rj_open_err),
+        "fixed_open_mape_pct": _mean_or_none(fixed_open_err),
+        "rejudge_beat_fixed_pct": round(rj_beat / len(rj_open_err) * 100.0, 2) if rj_open_err else None,
+        "rejudge_close_mape_pct": _mean_or_none([v for _, v in rj_close_pairs]),
+        "fixed_close_mape_pct": _mean_or_none([
+            abs(s["_fixed_close"] - s["actual_close"]) / s["actual_close"] * 100.0
+            for s, _ in rj_close_pairs
+            if s.get("_fixed_close")
+        ]),
+        "by_auction_level": by_rj_auction,
+    }
+
+    if not samples:
+        verdict = "无可用缺口样本"
+    elif len(target_days) < int(min_target_days):
+        verdict = "样本目标日 %d < %d，仅作参考" % (len(target_days), int(min_target_days))
+    elif beat is not None and beat > 55.0:
+        verdict = "最终开盘预测优于零缺口基线（缺口信息有效）"
+    elif beat is not None and beat >= 45.0:
+        verdict = "与零缺口基线基本持平（缺口预测未显示稳定增益）"
+    else:
+        verdict = "弱于零缺口基线（缺口预测可能引入噪声）"
+
+    return {
+        "n": overall["n"],
+        "target_days": len(target_days),
+        "min_target_days": int(min_target_days),
+        "sufficient": len(target_days) >= int(min_target_days),
+        "gap_err_pct_mean": overall["gap_err_pct_mean"],
+        "gap_err_pct_median": _median_or_none([s["gap_err_pct"] for s in samples]),
+        "gap_err_pp_mean": overall["gap_err_pp_mean"],
+        "open_mape_pct": overall["open_mape_pct"],
+        "baseline_open_mape_pct": overall["baseline_open_mape_pct"],
+        "beat_zero_gap_baseline_pct": beat,
+        "gap_direction_n": overall["gap_direction_n"],
+        "gap_direction_hit_rate_pct": overall["gap_direction_hit_rate_pct"],
+        "buckets": buckets,
+        "quality_flags": {"ex_rights": int(excluded_quality), **flag_counts},
+        "prev_close_source": source_counts,
+        "auction_level": auction_counts,
+        "by_auction_level": by_auction_level,
+        "rejudge": rejudge_summary,
+        "variants": {
+            "final": {
+                "n": overall["n"],
+                "open_mape_pct": overall["open_mape_pct"],
+                "gap_err_pp_mean": overall["gap_err_pp_mean"],
+            },
+            "zero_gap_baseline": {
+                "n": overall["n"],
+                "open_mape_pct": overall["baseline_open_mape_pct"],
+                "gap_err_pp_mean": _mean_or_none([abs(s["actual_gap"]) for s in samples]),
+            },
+            "raw_model": {
+                "n": len(raw_err),
+                "open_mape_pct": _mean_or_none(raw_err),
+                "calibration_beat_raw_pct": round(raw_beat / len(raw_err) * 100.0, 2) if raw_err else None,
+            },
+        },
+        "verdict": verdict,
+    }
+
+
 def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str, Any]:
     """已核对记录的精度汇总：MAPE / 命中率 / 方向 / 区间覆盖 / 四档定级分布。
 
@@ -2736,6 +3158,7 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
             "grades": {},
             "field_thresholds_pct": {"hit_1pct": 1.0, "hit_25pct": 2.5},
             "fields": _field_stats([]),
+            "gap": _gap_stats([], excluded_quality=excluded),
             "direction_diagnostics": _empty_direction_diagnostics(),
         }
     import numpy as np
@@ -2796,6 +3219,7 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
         },
         "field_thresholds_pct": {"hit_1pct": 1.0, "hit_25pct": 2.5},
         "fields": _field_stats(rows),
+        "gap": _gap_stats(rows, excluded_quality=excluded),
     }
     markets = sorted({str(r.get("market") or "unknown") for r in rows})
     if len(markets) > 1:

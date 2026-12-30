@@ -515,10 +515,11 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(within(selfCheckRow).getByTestId('four-price-basis-menu')).toBeInTheDocument();
     expect(within(selfCheckRow).queryByText('同时全部')).not.toBeInTheDocument();
     expect(within(selfCheckRow).queryByText('引擎+面板')).not.toBeInTheDocument();
-    expect(within(selfCheckRow).getByText('综合 全口径')).toBeInTheDocument();
-    expect(within(selfCheckRow).getByText('日内 开→收')).toBeInTheDocument();
-    expect(within(selfCheckRow).getByText('日内 低→收（预LC）')).toBeInTheDocument();
-    expect(within(selfCheckRow).getByText('持仓 前收→收盘')).toBeInTheDocument();
+    // 菜单内容 portal 到 body（避免被 dashboard-card 的 overflow:hidden 裁剪），故在文档范围断言
+    expect(screen.getByText('综合 全口径')).toBeInTheDocument();
+    expect(screen.getByText('日内 开→收')).toBeInTheDocument();
+    expect(screen.getByText('日内 低→收（预LC）')).toBeInTheDocument();
+    expect(screen.getByText('持仓 前收→收盘')).toBeInTheDocument();
   });
 
   it('显示样本 / 台账自检结果：全通过给摘要，告警/未通过把明细铺在行内', async () => {

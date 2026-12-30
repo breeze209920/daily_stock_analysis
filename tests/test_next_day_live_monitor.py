@@ -609,3 +609,68 @@ def test_dynamic_forecast_amplitude_never_below_day_change():
     forecast = out["dynamic_forecast"]
     assert forecast["amplitude_source"] in ("change_only", "intraday", "intraday_big_move")
     assert forecast["amplitude"] >= 4.38, forecast
+
+
+# ── P2-2 实时缺口异常检查接入 ──
+
+def test_gap_check_is_attached_without_anomaly_for_normal_open():
+    out = build_live_monitor(PRED, _live())
+
+    gap = out["gap_check"]
+    assert gap is not None and gap["available"] is True
+    assert gap["flags"] == []
+    assert not [w for w in out["warnings"] if w["code"].startswith("gap_")]
+
+
+def test_gap_check_warns_on_ex_rights_anchor_mismatch():
+    """实时前收 7.00 与预测基准前收 7.53 相差 7.6% → 疑似除权除息，必须提示。"""
+    out = build_live_monitor(
+        PRED, _live(open=7.10, price=7.10, low=7.05, high=7.15, prev_close=7.00))
+
+    assert "gap_ex_rights" in [w["code"] for w in out["warnings"]]
+    assert "ex_rights" in out["gap_check"]["flags"]
+    text = next(w["text"] for w in out["warnings"] if w["code"] == "gap_ex_rights")
+    assert "7.00" in text and "7.53" in text
+
+
+def test_gap_check_warns_on_limit_open():
+    out = build_live_monitor(
+        PRED, _live(open=8.28, price=8.28, high=8.28, low=8.28, prev_close=7.53))
+
+    assert "gap_limit_open" in [w["code"] for w in out["warnings"]]
+    assert "limit_open_up" in out["gap_check"]["flags"]
+    assert out["gap_check"]["limit_up"] == 8.283
+
+
+def test_gap_check_is_none_without_live_open():
+    out = build_live_monitor(PRED, _live(open=None))
+
+    assert out["gap_check"] is None
+
+
+def test_gap_check_reports_missing_prev_close():
+    out = build_live_monitor(PRED, _live(prev_close=None))
+
+    assert out["gap_check"]["available"] is False
+    assert "gap_unverified" in [w["code"] for w in out["warnings"]]
+
+
+def test_gap_check_uses_corporate_action_calendar(tmp_path, monkeypatch):
+    """实时前收与预测锚点一致时，公司行为日历仍能把当日标成除权并提示。"""
+    from src.services import corporate_action_calendar as cal
+
+    path = tmp_path / "calendar.json"
+    monkeypatch.setenv(cal.ENV_PATH_KEY, str(path))
+    cal.upsert_events(
+        [{"code": "600519", "ex_date": "2026-10-16", "action_type": "cash_dividend",
+          "cash_dividend_per_share": 0.5, "source": "manual"}],
+        path=path,
+    )
+
+    out = build_live_monitor(PRED, _live())
+
+    assert "ex_rights" in out["gap_check"]["flags"]
+    assert out["gap_check"]["anchor_diff_pct"] is None
+    assert out["gap_check"]["corporate_action"]["ex_date"] == "2026-10-16"
+    warning = next(w for w in out["warnings"] if w["code"] == "gap_ex_rights")
+    assert "公司行为日历" in warning["text"] and "除权" in warning["text"]

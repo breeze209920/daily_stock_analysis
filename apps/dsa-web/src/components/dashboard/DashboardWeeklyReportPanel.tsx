@@ -168,8 +168,8 @@ export const DashboardWeeklyReportPanel: React.FC<DashboardWeeklyReportPanelProp
             <span>{uiText('auto.components.20')} <b className="text-foreground/80">{report.source || '--'}</b></span>
           </div>
 
-          <div className="overflow-hidden rounded-lg border border-border/40">
-            <table className="w-full text-caption">
+          <div className="overflow-x-auto rounded-lg border border-border/40">
+            <table className="w-full table-min-w-sm text-caption">
               <thead className="bg-background/40 text-muted-foreground">
                 <tr>
                   <th className="px-2 py-1 text-left font-medium">{uiText('auto.components.638')}</th>

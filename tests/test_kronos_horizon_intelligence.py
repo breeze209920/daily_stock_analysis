@@ -166,6 +166,129 @@ def test_horizon_forecasts_respect_compounded_price_limit_boundary() -> None:
     assert forecasts["3d"]["interval_high"] == pytest.approx(27.0 * 1.1 ** 3, abs=1e-4)
 
 
+def test_horizon_forecasts_compound_each_target_dates_effective_rule(monkeypatch) -> None:
+    pred = _pred_df(7)
+    dates = pd.date_range("2026-12-28", periods=7, freq="B")
+    pred.index = dates
+    samples = np.vstack(
+        [pred["close"].to_numpy(dtype=float) * factor for factor in (0.05, 0.8, 1.0, 1.4, 8.0)]
+    )
+    daily_rates = {
+        dates[0]: 0.10,
+        dates[1]: 0.20,
+        dates[2]: 0.20,
+        dates[3]: 0.15,
+        dates[4]: 0.15,
+        dates[5]: 0.15,
+        dates[6]: 0.15,
+    }
+    calls = []
+    from src.services.kronos import horizon_calibration
+
+    monkeypatch.setattr(
+        horizon_calibration,
+        "get_correction",
+        lambda *args, **kwargs: {
+            "band_multiplier": 2.0,
+            "bias_correction_pct": 0.0,
+            "confidence_factor": 1.0,
+        },
+    )
+
+    def resolve_daily_rate(**kwargs):
+        calls.append(kwargs)
+        return daily_rates[pd.Timestamp(kwargs["target_date"])]
+
+    monkeypatch.setattr(
+        "src.services.kronos.service._effective_prediction_limit_rate_for_date",
+        resolve_daily_rate,
+    )
+
+    forecasts = build_horizon_forecasts(
+        last_close=27.0,
+        pred_df=pred,
+        samples_close=samples,
+        base_confidence=70,
+        stock_code="600000",
+        stock_name="ST 测试股",
+        limit_rate=0.10,
+        volatility_pct=0.0,
+    )
+
+    assert forecasts["3d"]["interval_low"] == pytest.approx(27.0 * 0.9 * 0.8 * 0.8, abs=1e-4)
+    assert forecasts["3d"]["interval_high"] == pytest.approx(27.0 * 1.1 * 1.2 * 1.2, abs=1e-4)
+    assert {call["target_date"] for call in calls} == set(dates)
+    assert all(call["stock_name"] == "ST 测试股" for call in calls)
+
+
+def test_horizon_forecast_ohlc_contains_bias_corrected_limited_close(monkeypatch) -> None:
+    from src.services.kronos import horizon_calibration
+
+    pred = pd.DataFrame(
+        {
+            "open": [100.2],
+            "high": [101.0],
+            "low": [99.5],
+            "close": [100.8],
+            "volume": [1000.0],
+        },
+        index=pd.to_datetime(["2026-12-28"]),
+    )
+    monkeypatch.setattr(
+        horizon_calibration,
+        "get_correction",
+        lambda *args, **kwargs: {
+            "band_multiplier": 1.0,
+            "bias_correction_pct": 10.0,
+            "confidence_factor": 1.0,
+        },
+    )
+    monkeypatch.setattr(
+        "src.services.kronos.service._effective_prediction_limit_rate_for_date",
+        lambda **kwargs: 0.05,
+    )
+
+    forecast = build_horizon_forecasts(
+        last_close=100.0,
+        pred_df=pred,
+        samples_close=None,
+        base_confidence=60.0,
+        stock_code="600000",
+        limit_rate=0.10,
+    )["1d"]
+    legacy_forecast = build_horizon_forecasts(
+        last_close=100.0,
+        pred_df=pred,
+        samples_close=None,
+        base_confidence=60.0,
+        limit_rate=0.05,
+    )["1d"]
+
+    for result in (forecast, legacy_forecast):
+        assert result["pred_close"] == pytest.approx(105.0)
+        assert result["pred_high"] >= max(result["pred_close"], pred["open"].max())
+        assert result["pred_low"] <= min(result["pred_close"], pred["open"].min())
+        assert result["pred_high"] <= 105.0
+
+    invalid_date_pred = pred.copy()
+    invalid_date_pred.index = ["not-a-date"]
+    monkeypatch.setattr(
+        "src.services.kronos.service._effective_prediction_limit_rate_for_date",
+        lambda **kwargs: pytest.fail("invalid target date must not resolve a guessed rate"),
+    )
+    invalid_date_forecast = build_horizon_forecasts(
+        last_close=100.0,
+        pred_df=invalid_date_pred,
+        samples_close=None,
+        base_confidence=60.0,
+        stock_code="600000",
+        limit_rate=0.05,
+        volatility_pct=0.0,
+    )["1d"]
+    assert invalid_date_forecast["pred_close"] == pytest.approx(110.88)
+    assert invalid_date_forecast["pred_high"] >= invalid_date_forecast["pred_close"]
+
+
 def test_data_freshness_reports_lag_and_switching(monkeypatch) -> None:
     monkeypatch.setattr(
         "src.core.trading_calendar.get_effective_trading_date",

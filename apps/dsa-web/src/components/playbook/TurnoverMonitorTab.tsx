@@ -65,11 +65,11 @@ export const TurnoverMonitorTab: React.FC = () => {
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-2 text-sm font-bold">
           <div className="p-1.5 rounded-lg bg-[hsl(var(--primary))]/10">
-            <TrendingUp className="h-5 w-5 text-[hsl(var(--primary))]" />
+            <TrendingUp className="h-5 w-5 text-primary" />
           </div>
           {uiText('auto.components.1799')}
         </div>
-        <span className="text-xs text-[hsl(var(--muted-foreground))]">
+        <span className="text-xs text-muted-foreground">
           {uiText('auto.components.320')} {total} {uiText('auto.components.1800')} {covered} {uiText('auto.components.1801')} {ultraHigh} {uiText('auto.components.292')}
         </span>
         {ultraHigh > 0 && (
@@ -86,7 +86,7 @@ export const TurnoverMonitorTab: React.FC = () => {
           <button
             type="button"
             onClick={() => setMuteAlerts(!muteAlerts)}
-            className="px-2 py-1 rounded-md text-labelToken text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] border border-[hsl(var(--border))]"
+            className="px-2 py-1 rounded-md text-labelToken text-muted-foreground hover:text-foreground border border-[hsl(var(--border))]"
           >
             {uiText('auto.components.1804')}{muteAlerts ? uiText('auto.components.1805') : uiText('auto.components.111')}
           </button>
@@ -101,7 +101,7 @@ export const TurnoverMonitorTab: React.FC = () => {
       </div>
 
       {total === 0 && (
-        <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/40 p-10 text-center text-sm text-[hsl(var(--muted-foreground))]">
+        <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/40 p-10 text-center text-sm text-muted-foreground">
           {uiText('auto.components.1806')}
         </div>
       )}
@@ -118,7 +118,7 @@ export const TurnoverMonitorTab: React.FC = () => {
               </div>
               <div className="flex-1 bg-[hsl(var(--card))]/30 p-2 min-h-[240px] space-y-1.5">
                 {list.length === 0 ? (
-                  <div className="text-center text-labelToken text-[hsl(var(--muted-foreground))] mt-6">{uiText('auto.components.668')}</div>
+                  <div className="text-center text-labelToken text-muted-foreground mt-6">{uiText('auto.components.668')}</div>
                 ) : (
                   list.map((q) => (
                     <div
@@ -127,7 +127,7 @@ export const TurnoverMonitorTab: React.FC = () => {
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-xs font-semibold truncate">{q.stockName || q.stockCode}</span>
-                        <span className="text-caption text-[hsl(var(--muted-foreground))] font-mono shrink-0">{q.stockCode}</span>
+                        <span className="text-caption text-muted-foreground font-mono shrink-0">{q.stockCode}</span>
                       </div>
                       <div className="flex items-center justify-between gap-1 mt-1">
                         <span className="text-labelToken font-mono">
@@ -136,11 +136,11 @@ export const TurnoverMonitorTab: React.FC = () => {
                             {(q.changePct ?? 0) >= 0 ? '+' : ''}{fmt(q.changePct)}%
                           </span>
                         </span>
-                        <span className="text-labelToken font-bold text-[hsl(var(--primary))] font-mono">
+                        <span className="text-labelToken font-bold text-primary font-mono">
                           {fmt(q.turnoverRate)}%
                         </span>
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-caption text-[hsl(var(--muted-foreground))]">
+                      <div className="mt-1 flex items-center gap-2 text-caption text-muted-foreground">
                         <span>{uiText('auto.components.136')} {fmt(q.volumeRatio, 1)}</span>
                         <span>{uiText('auto.components.591')} {fmt(q.high && q.low && q.prevClose ? ((q.high - q.low) / q.prevClose) * 100 : null, 2)}%</span>
                       </div>
@@ -154,8 +154,8 @@ export const TurnoverMonitorTab: React.FC = () => {
       </div>
 
       {/* 使用说明 */}
-      <div className="p-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/40 text-xs text-[hsl(var(--muted-foreground))] leading-relaxed flex items-start gap-2">
-        <Activity className="h-4 w-4 shrink-0 mt-0.5 text-[hsl(var(--primary))]" />
+      <div className="p-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))]/40 text-xs text-muted-foreground leading-relaxed flex items-start gap-2">
+        <Activity className="h-4 w-4 shrink-0 mt-0.5 text-primary" />
         <span>
           {uiText('auto.components.1807')}
         </span>

@@ -239,6 +239,53 @@ describe('StockBarItemComponent', () => {
     expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent(/LC\s*\+6\.86%/);
   });
 
+  it('非交易时段把行情四价和价格标成收盘快照，不把 C 当现价', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        quote={{
+          ...tradingQuote,
+          isTrading: false,
+          marketPhase: 'non_trading',
+          tradeDate: '2026-12-18',
+          price: 17.97,
+          open: 18.64,
+          high: 18.85,
+          low: 17.87,
+          prevClose: 18.44,
+          changePct: -2.55,
+        }}
+        prediction={{
+          open: 18.22,
+          high: 18.54,
+          low: 17.87,
+          close: 17.87,
+          prevClose: 17.97,
+          confidence: 0.6,
+          probUp: 0.312,
+          changePct: -0.56,
+          source: 'panel',
+          targetDate: '2026-12-21',
+          rawOpen: 18.22,
+          rawHigh: 18.54,
+          rawLow: 17.87,
+          rawClose: 17.87,
+          note: '',
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId('stock-bar-quote-basis')).toHaveTextContent('收');
+    const dayRow = screen.getByTestId('stock-bar-day-ohlc');
+    expect(dayRow.getAttribute('data-quote-state')).toBe('snapshot');
+    expect(screen.getByTestId('stock-bar-day-lc')).toHaveTextContent(/近\s*LC/);
+    expect(within(dayRow).getByText('17.97')).toBeInTheDocument();
+    const predRow = screen.getByTestId('stock-bar-pred-ohlc');
+    expect(within(predRow).getAllByText('17.87').length).toBeGreaterThan(0);
+  });
+
   it('行情或预测四价非法时降级为 --，不渲染 NaN / Infinity', () => {
     render(
       <StockBarItemComponent

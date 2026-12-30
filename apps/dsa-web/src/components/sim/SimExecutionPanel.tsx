@@ -25,6 +25,7 @@ import { EmptyState } from '../common/EmptyState';
 import { InlineAlert } from '../common/InlineAlert';
 import { DataTable, Row, Cell, SimSection, SimSegmentedControl } from './shared';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 type WindowKey = '7' | '30' | '0';
 
@@ -323,8 +324,8 @@ export const SimExecutionPanel: React.FC<{
                       <YAxis fontSize={11} width={48} />
                       <Tooltip />
                       <Legend />
-                      <Line type="monotone" dataKey="manual" name="人工" stroke="#22d3ee" dot={false} strokeWidth={2} />
-                      <Line type="monotone" dataKey="auto" name="自动" stroke="#a78bfa" dot={false} strokeWidth={2} />
+                      <Line type="monotone" dataKey="manual" name="人工" stroke={palette('cyan-10')} dot={false} strokeWidth={2} />
+                      <Line type="monotone" dataKey="auto" name="自动" stroke={palette('violet-06')} dot={false} strokeWidth={2} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>

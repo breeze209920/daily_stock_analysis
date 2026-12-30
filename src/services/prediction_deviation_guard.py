@@ -52,6 +52,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.db.sqlite_connect import connect_sqlite
 from src.utils.numbers import loose_float as _num
 
 logger = logging.getLogger(__name__)
@@ -215,13 +216,14 @@ def _migrate_alert_user_scope(conn: sqlite3.Connection) -> None:
 
 def _connect() -> sqlite3.Connection:
     path = _db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.Error:  # noqa: BLE001
-        pass
+    conn = connect_sqlite(
+        path,
+        timeout=10,
+        row_factory=True,
+        ensure_parent=True,
+        pragmas=("PRAGMA journal_mode=WAL",),
+        ignore_pragma_errors=True,
+    )
     key = str(path)
     if key not in _schema_ready_paths:
         with _schema_lock:
@@ -392,8 +394,12 @@ def evaluate_deviation(
         from src.core.price_limit import limit_prices
 
         if prev_close:
-            _, limit_down = limit_prices(str(prediction.get("stock_code") or live.get("stock_code") or ""),
-                                         float(prev_close))
+            _, limit_down = limit_prices(
+                str(prediction.get("stock_code") or live.get("stock_code") or ""),
+                float(prev_close),
+                as_of=live.get("trade_date") or prediction.get("target_date"),
+                name=prediction.get("stock_name") or live.get("stock_name"),
+            )
     except Exception:  # noqa: BLE001 - 涨跌停规则取不到就不做该判定
         limit_down = None
     if limit_down is not None:
@@ -577,7 +583,12 @@ def build_secondary_forecast(
         change_pct=_num(live.get("change_pct")))
     volume_factor, volume_ratio = _volume_factor(live)
     flow_bias_pct, flow_info = _capital_flow_bias_pct(capital_flow)
-    limit_up, limit_down = _day_price_limits(str(stock_code), prev_close)
+    limit_up, limit_down = _day_price_limits(
+        str(stock_code),
+        prev_close,
+        as_of=live.get("trade_date") or prediction.get("target_date"),
+        name=live.get("stock_name") or prediction.get("stock_name"),
+    )
 
     remaining = max(0.0, 1.0 - progress)
     close_est = est_close
@@ -1063,7 +1074,12 @@ def _prior_limit_down_days(code: str, today: str) -> int:
         if not anchor or not actual:
             continue
         try:
-            _, limit_down = limit_prices(code, float(anchor))
+            _, limit_down = limit_prices(
+                code,
+                float(anchor),
+                as_of=target,
+                name=row.get("stock_name"),
+            )
         except Exception:  # noqa: BLE001
             limit_down = None
         if limit_down is not None and actual <= float(limit_down) * 1.0001:

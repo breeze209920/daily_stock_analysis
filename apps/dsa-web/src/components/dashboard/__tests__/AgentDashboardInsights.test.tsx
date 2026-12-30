@@ -189,6 +189,27 @@ describe('AgentDashboardInsights', () => {
     expect(within(details).getByTestId('dashboard-ohlc-market')).toBeInTheDocument();
   });
 
+  it('labels forecasts without an exchange price limit instead of showing a fake band', async () => {
+    getOhlcForecastMock.mockResolvedValue({
+      ...FORECAST,
+      limitPct: null,
+      limitAsOf: '2026-10-27',
+      band: null,
+    });
+    render(<AgentDashboardInsights />);
+
+    openTab('forecast');
+    const forecast = await screen.findByTestId('dashboard-ohlc-forecast');
+    fireEvent.click(within(forecast).getByTestId('dashboard-ohlc-details-toggle'));
+    const details = await within(forecast).findByTestId('dashboard-ohlc-details');
+
+    expect(within(details).getByText(/无涨跌幅限制/)).toBeInTheDocument();
+    const limitLabel = within(details).getByText(/涨跌停/);
+    expect(limitLabel).toHaveTextContent('不适用');
+    fireEvent.mouseEnter(limitLabel.parentElement as HTMLElement);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('适用交易日 2026-10-27');
+  });
+
   it('honours capability switches and explains disabled modules', async () => {
     viewport.inView = false;
     getCapabilitiesMock.mockResolvedValue({

@@ -18,6 +18,7 @@ from src.services.kronos.service import (
     _apply_inference_profile_floor,
     _apply_price_limit,
     _build_next_day_forecast,
+    _build_predicted_data,
     _build_summary,
     _calibrate_prediction_path,
     _ewma_volatility,
@@ -27,6 +28,7 @@ from src.services.kronos.service import (
     _make_trading_timestamps,
     _prepare_history_df,
     _recent_intraday_amplitude_pct,
+    _reclip_future_bars_after_next_day_alignment,
     resolve_price_limit_rate,
 )
 
@@ -269,6 +271,124 @@ class TestApplyPriceLimit:
         )
         out = _apply_price_limit(pred, last_close=100.0, limit_rate=0.20)
         assert out["close"].iloc[0] == pytest.approx(120.0)
+
+    def test_resolves_limit_per_predicted_trading_day(self, monkeypatch) -> None:
+        from src.services import ohlc_forecast
+
+        monkeypatch.setattr(
+            ohlc_forecast,
+            "price_limit_pct_for",
+            lambda code, name=None, as_of=None: None if pd.Timestamp(as_of).day == 3 else 20.0,
+        )
+        pred = pd.DataFrame(
+            {
+                "open": [145.0, 250.0],
+                "high": [160.0, 260.0],
+                "low": [140.0, 200.0],
+                "close": [150.0, 250.0],
+            },
+            index=pd.date_range("2026-08-03", periods=2),
+        )
+
+        out = _apply_price_limit(
+            pred,
+            last_close=100.0,
+            limit_rate=None,
+            stock_code="301686",
+        )
+
+        assert out["close"].iloc[0] == pytest.approx(150.0)  # IPO 豁免日不套常规限幅
+        assert out["close"].iloc[1] == pytest.approx(180.0)  # 下一预测交易日按 ±20% 恢复
+        assert out["high"].iloc[1] == pytest.approx(180.0)
+        assert out.index.equals(pred.index)
+        assert out.columns.equals(pred.columns)
+
+
+def test_reclip_after_alignment_preserves_first_bar_and_limits_future_bars(monkeypatch) -> None:
+    from src.services import ohlc_forecast
+
+    monkeypatch.setattr(
+        ohlc_forecast,
+        "price_limit_pct_for",
+        lambda code, name=None, as_of=None: None if pd.Timestamp(as_of).day == 3 else 20.0,
+    )
+    pred = pd.DataFrame(
+        {
+            "open": [129.0, 260.0, 320.0],
+            "high": [130.0, 280.0, 340.0],
+            "low": [128.0, 250.0, 300.0],
+            "close": [130.0, 270.0, 330.0],
+        },
+        index=pd.date_range("2026-08-03", periods=3),
+    )
+
+    output = _reclip_future_bars_after_next_day_alignment(
+        pred,
+        ewma_vol=0.10,
+        limit_rate=None,
+        stock_code="301686",
+        stock_name="测试股票",
+    )
+
+    assert output is not None
+    assert output.iloc[0].equals(pred.iloc[0])
+    previous_close = float(output["close"].iloc[0])
+    for _, row in output.iloc[1:].iterrows():
+        upper = previous_close * 1.20
+        lower = previous_close * 0.80
+        for column in ("open", "high", "low", "close"):
+            assert lower - 1e-9 <= float(row[column]) <= upper + 1e-9
+        assert float(row["high"]) >= max(float(row["open"]), float(row["close"]))
+        assert float(row["low"]) <= min(float(row["open"]), float(row["close"]))
+        previous_close = float(row["close"])
+
+
+def test_kronos_confidence_bands_follow_mixed_daily_limit_rules(monkeypatch) -> None:
+    """置信区间按逐个目标日复合规则，不把首日 IPO 豁免套给整段路径。"""
+    import src.services.kronos.service as service
+    from src.services import ohlc_forecast
+
+    monkeypatch.setattr(
+        ohlc_forecast,
+        "price_limit_pct_for",
+        lambda code, name=None, as_of=None: None if pd.Timestamp(as_of).day == 3 else 20.0,
+    )
+    monkeypatch.setattr(
+        service,
+        "_build_confidence_bands",
+        lambda **kwargs: (1000.0, 0.01, 2000.0, 0.005),
+    )
+    pred = pd.DataFrame(
+        {
+            "open": [129.0, 155.0],
+            "high": [130.0, 156.0],
+            "low": [128.0, 154.0],
+            "close": [130.0, 156.0],
+        },
+        index=pd.date_range("2026-08-03", periods=2),
+    )
+
+    output = _build_predicted_data(
+        pred_df=pred,
+        samples_close=None,
+        last_close=100.0,
+        ewma_volatility=0.10,
+        first_bar_dispersion_pct=None,
+        sample_std_pct_series=None,
+        band_multiplier=1.0,
+        limit_rate=None,
+        stock_code="301686",
+        up_ratio=50.0,
+        reliable_horizon=2,
+        stock_name="测试股票",
+        apply_price_limit=True,
+    )
+
+    expected_bounds = [(70.0, 130.0), (56.0, 156.0)]
+    for bar, (lower, upper) in zip(output, expected_bounds, strict=True):
+        assert bar["lower_bound_95"] == pytest.approx(lower)
+        assert bar["upper_bound_95"] == pytest.approx(upper)
+        assert bar["lower_bound_95"] <= bar["close"] <= bar["upper_bound_95"]
 
 
 class TestBuildSummary:

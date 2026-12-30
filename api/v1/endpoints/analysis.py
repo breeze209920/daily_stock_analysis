@@ -26,8 +26,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from api.deps import get_config_dep, get_platform_actor_optional
 from api.v1.errors import api_error
@@ -1843,6 +1844,9 @@ def _today_prediction_for(stock_code: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+# Forecast executor deadline; kept at module scope so timeout/capacity behavior is testable.
+_FORECAST_TIMEOUT_S = 240
+
 # AI 综合趋势判定：总时限（含多模型回退与重试）。必须在工作线程执行，
 # 否则 LLM 网关异常（如 403 遍历全部模型）会阻塞事件循环拖垮健康检查。
 # 25s 足够正常调用（秒级返回）；LLM 网关不稳时快速降级，避免拖长 forecast 响应。
@@ -2124,6 +2128,7 @@ def _generate_ai_judgment(
     ),
 )
 async def forecast_klines(
+    http_request: Request,
     request: ForecastRequest = Body(...),
 ):
     """
@@ -2144,43 +2149,43 @@ async def forecast_klines(
     # · 首次加载 model 约 30-60s
     # · CPU 推理 120 根 K 线约 60-180s
     # 后端设 240s 硬上限，前端 axios 设 180s，保证后端先超时并返回友好报错。
-    _FORECAST_TIMEOUT_S = 240
     try:
         from api.v1.schemas.analysis import ForecastSummary
+        from src.services.forecast_router import (
+            auto_route_enabled,
+            request_role,
+            resolve_route_regime,
+            router,
+        )
         from src.services.kronos.forecast_mode import (
             MODE_ENGINE,
+            MODE_KRONOS,
             MODE_RANDOM,
             get_forecast_mode,
         )
         from src.services.kronos.service import forecast_service
 
         loop = asyncio.get_event_loop()
-        mode = get_forecast_mode()
-        if mode in (MODE_ENGINE, MODE_RANDOM):
-            # 系统设置单选口径：直接走本地引擎 / 随机游走，不再先跑 Kronos。
-            if mode == MODE_ENGINE:
-                from src.services.kronos.deterministic import deterministic_forecast as forecast_fn
-            else:
-                from src.services.kronos.deterministic import fallback_forecast as forecast_fn
-            result = await asyncio.wait_for(
-                loop.run_in_executor(
-                    None,
-                    functools.partial(
-                        forecast_fn,
-                        stock_code=request.stock_code,
-                        lookback=request.lookback,
-                        pred_len=request.pred_len,
-                        apply_price_limit=request.apply_price_limit,
-                    ),
-                ),
-                timeout=_FORECAST_TIMEOUT_S,
+        configured_mode = get_forecast_mode()
+        auto_enabled = auto_route_enabled()
+        route_decision = None
+        if auto_enabled:
+            regime = await run_in_threadpool(resolve_route_regime, request.stock_code)
+            route_decision = router.select(
+                configured_mode,
+                regime=regime,
+                role=request_role(http_request),
+                allow_kronos=not request.fast_only,
             )
-            if not result.get("success"):
-                # 严格单选：选中口径失败直接返回错误，不降级到其他口径。
-                return ForecastResponse(**result, summary=None)
+            mode = route_decision.mode
+            logger.info(
+                "[forecast] 动态路由 stock=%s mode=%s regime=%s role=%s",
+                request.stock_code, mode, route_decision.regime, route_decision.role,
+            )
         else:
-            if request.fast_only:
-                # 浏览态快速预览不会静默换成引擎口径：直接提示需要完整预测。
+            mode = configured_mode
+            if mode == MODE_KRONOS and request.fast_only:
+                # 严格单选模式：浏览态不静默换成引擎口径。
                 logger.info(
                     "[forecast] 口径=kronos，浏览态快速预览跳过推理 stock=%s",
                     request.stock_code,
@@ -2190,41 +2195,131 @@ async def forecast_klines(
                     stock_code=request.stock_code,
                     error="当前预测口径为 Kronos，浏览态快速预览已跳过；请打开详情页等待完整预测。",
                 )
+
+        def _call_for(mode_name: str):
+            if mode_name == MODE_ENGINE or mode_name == MODE_RANDOM:
+                from src.services.kronos.deterministic import (
+                    deterministic_forecast,
+                    fallback_forecast,
+                )
+                fn = deterministic_forecast if mode_name == MODE_ENGINE else fallback_forecast
+                return functools.partial(
+                    fn,
+                    stock_code=request.stock_code,
+                    lookback=request.lookback,
+                    pred_len=request.pred_len,
+                    apply_price_limit=request.apply_price_limit,
+                )
+            return functools.partial(
+                forecast_service.forecast_klines,
+                stock_code=request.stock_code,
+                lookback=request.lookback,
+                pred_len=request.pred_len,
+                model_type=request.model_type,
+                temperature=request.temperature,
+                top_p=request.top_p,
+                sample_count=request.sample_count,
+                apply_price_limit=request.apply_price_limit,
+            )
+
+        def _release_router_slot_when_done(future: asyncio.Future, mode_name: str) -> None:
+            """Keep timed-out/cancelled work counted until its executor task exits."""
+            def _release(completed: asyncio.Future) -> None:
+                try:
+                    late_result = completed.result()
+                    succeeded = bool(late_result.get("success")) if isinstance(late_result, dict) else False
+                except Exception as exc:  # noqa: BLE001 - the request has already timed out/cancelled
+                    logger.debug("[forecast] 超时任务结束时失败 mode=%s: %s", mode_name, exc)
+                    succeeded = False
+                router.release(mode_name, succeeded)
+
+            future.add_done_callback(_release)
+
+        deadline = loop.time() + _FORECAST_TIMEOUT_S
+        attempt_modes = [mode]
+        if auto_enabled and route_decision is not None:
+            attempt_modes.extend(m for m in route_decision.candidates if m != mode)
+        attempts = []
+        result = None
+        for attempt_mode in attempt_modes:
+            acquired = router.acquire(attempt_mode) if auto_enabled else True
+            if not acquired:
+                attempts.append({"mode": attempt_mode, "status": "saturated"})
+                continue
+            attempt_future = None
+            release_deferred = False
             try:
+                remaining = max(1.0, deadline - loop.time())
+                attempt_future = loop.run_in_executor(None, _call_for(attempt_mode))
                 result = await asyncio.wait_for(
-                    loop.run_in_executor(
-                        None,
-                        functools.partial(
-                            forecast_service.forecast_klines,
-                            stock_code=request.stock_code,
-                            lookback=request.lookback,
-                            pred_len=request.pred_len,
-                            model_type=request.model_type,
-                            temperature=request.temperature,
-                            top_p=request.top_p,
-                            sample_count=request.sample_count,
-                            apply_price_limit=request.apply_price_limit,
-                        ),
-                    ),
-                    timeout=_FORECAST_TIMEOUT_S,
+                    asyncio.shield(attempt_future),
+                    timeout=remaining,
                 )
             except asyncio.TimeoutError:
+                if auto_enabled and attempt_future is not None:
+                    _release_router_slot_when_done(attempt_future, attempt_mode)
+                    release_deferred = True
                 logger.error(
-                    "[forecast] 推理超时 stock=%s timeout=%ds",
-                    request.stock_code, _FORECAST_TIMEOUT_S,
+                    "[forecast] 推理超时 stock=%s mode=%s timeout=%ds",
+                    request.stock_code, attempt_mode, _FORECAST_TIMEOUT_S,
                 )
-                return ForecastResponse(
-                    success=False,
-                    stock_code=request.stock_code,
-                    error=(
+                result = {
+                    "success": False,
+                    "stock_code": request.stock_code,
+                    "error": (
                         f"K 线预测超时（>{_FORECAST_TIMEOUT_S}s）。"
                         "首次运行需加载模型，请稍候 1-2 分钟后重试；"
                         "或切换为 kronos-mini 模型以加快速度。"
                     ),
+                }
+            except asyncio.CancelledError:
+                if auto_enabled and attempt_future is not None:
+                    _release_router_slot_when_done(attempt_future, attempt_mode)
+                    release_deferred = True
+                raise
+            except ImportError as exc:
+                logger.warning("[forecast] %s 依赖缺失: %s", attempt_mode, exc)
+                result = {
+                    "success": False,
+                    "stock_code": request.stock_code,
+                    "error": f"{attempt_mode} 预测依赖缺失：{exc}",
+                }
+            except Exception as exc:  # noqa: BLE001 - 路由故障降级需要记录原因
+                logger.error(
+                    "[forecast] 推理失败 stock=%s mode=%s: %s",
+                    request.stock_code, attempt_mode, exc, exc_info=True,
                 )
-            if not result.get("success"):
-                # 严格单选：Kronos 失败不再降级到引擎/随机口径。
+                result = {
+                    "success": False,
+                    "stock_code": request.stock_code,
+                    "error": str(exc),
+                }
+            finally:
+                if auto_enabled and not release_deferred:
+                    router.release(attempt_mode, bool(result and result.get("success")))
+            attempts.append({
+                "mode": attempt_mode,
+                "status": "success" if result.get("success") else "failed",
+            })
+            if result.get("success"):
+                mode = attempt_mode
+                break
+            if not auto_enabled:
+                # 严格单选：选中口径失败直接返回错误，不降级到其他口径。
                 return ForecastResponse(**result, summary=None)
+
+        if result is None:
+            return ForecastResponse(
+                success=False,
+                stock_code=request.stock_code,
+                error="所有预测引擎当前不可用（熔断冷却或并发已满），请稍后重试。",
+                routing=route_decision.to_dict() if route_decision else None,
+            )
+        route_info = None
+        if route_decision is not None:
+            route_decision.failover = len(attempts) > 1
+            route_info = route_decision.to_dict()
+            route_info["attempts"] = attempts
 
         # 将嵌套 summary dict 转为 Pydantic 模型
         summary_raw = result.pop("summary", None)
@@ -2233,7 +2328,12 @@ async def forecast_klines(
         # 任何异常都不影响预测响应（池同步失败只记 debug）。
         if result.get("success") and request.stock_code:
             try:
-                _sync_forecast_to_pool(request.stock_code, summary_raw, result)
+                await run_in_threadpool(
+                    _sync_forecast_to_pool,
+                    request.stock_code,
+                    summary_raw,
+                    result,
+                )
             except Exception as exc:  # noqa: BLE001 - 池同步失败绝不影响预测响应
                 logger.debug("[forecast] 池同步跳过 %s: %s", request.stock_code, exc)
         summary = ForecastSummary(**summary_raw) if summary_raw else None
@@ -2310,7 +2410,10 @@ async def forecast_klines(
         today_prediction = None
         if result.get("success") and request.stock_code:
             try:
-                today_prediction = _today_prediction_for(request.stock_code)
+                today_prediction = await run_in_threadpool(
+                    _today_prediction_for,
+                    request.stock_code,
+                )
             except Exception as exc:  # noqa: BLE001 - 兜底失败绝不影响主预测响应
                 logger.debug("[forecast] 今日预测兜底失败 %s: %s", request.stock_code, exc)
 
@@ -2320,6 +2423,7 @@ async def forecast_klines(
             ai_judgment=ai_judgment,
             evaluation=evaluation,
             today_prediction=today_prediction,
+            routing=route_info,
         )
 
     except ImportError:
@@ -2330,7 +2434,8 @@ async def forecast_klines(
         try:
             from src.services.kronos.deterministic import deterministic_forecast
 
-            result = deterministic_forecast(
+            result = await run_in_threadpool(
+                deterministic_forecast,
                 stock_code=request.stock_code,
                 lookback=request.lookback,
                 pred_len=request.pred_len,
@@ -2358,7 +2463,7 @@ async def forecast_klines(
     summary="Kronos 模型状态",
     description="查询 Kronos 预测模型的当前加载状态及可用模型列表。",
 )
-async def forecast_status():
+def forecast_status():
     """返回 ForecastService 的模型加载状态，前端可据此显示加载提示。"""
     try:
         from src.services.kronos.service import forecast_service

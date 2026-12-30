@@ -58,8 +58,11 @@ class SentimentAgent(MonitorAgent):
         current_atr = atr_pct(bars)
         long_atr = atr_pct(bars, window=20)
         volatility_heat = current_atr / long_atr if long_atr > 0 else 1.0
-        limit_pct = price_limit_pct_for(ctx.code)
-        extreme_days = sum(1 for change in changes if abs(change) >= limit_pct * 0.8)
+        limit_pct = price_limit_pct_for(ctx.code, name=ctx.name, as_of=ctx.as_of or None)
+        extreme_days = (
+            sum(1 for change in changes if abs(change) >= limit_pct * 0.8)
+            if limit_pct is not None else 0
+        )
         extreme_ratio = extreme_days / len(changes) if changes else 0.0
 
         score = clamp(

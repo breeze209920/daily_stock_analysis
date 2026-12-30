@@ -66,6 +66,7 @@ const strongSignal = (code: string, name: string, lc: number) => ({
 
 const allStrong = {
   enabled: true,
+  sessionActive: true,
   scope: 'all',
   targetDate: '2026-12-17',
   universeTotal: 5411,
@@ -151,6 +152,54 @@ describe('TradingMonitorPanel - 关注池 / 全量所有个股', () => {
     await waitFor(() =>
       expect(getAllStrongMock.mock.calls.some((args) => args[1] === true)).toBe(true),
     );
+  });
+
+  it('非交易时段不展示上一交易日收盘价生成的强信号', async () => {
+    getAllStrongMock.mockResolvedValue({
+      ...allStrong,
+      sessionActive: false,
+      strongTotal: 0,
+      shown: 0,
+      signals: [],
+      quoted: 0,
+      evaluated: 0,
+      note: '非交易时段无实时现价，已跳过强信号评测',
+    });
+    renderPanel(<TradingMonitorPanel />);
+    await waitFor(() => expect(screen.getByText('星徽股份')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('tm-scope-all'));
+
+    await waitFor(() => expect(screen.getByTestId('tm-non-trading-banner')).toBeTruthy());
+    expect(screen.getByTestId('tm-non-trading-note')).toHaveTextContent('无实时现价');
+    expect(screen.queryByText('全量已扫描')).toBeNull();
+    expect(screen.queryByText('慧为智能')).toBeNull();
+    expect(screen.getByText('非交易时段不生成实时强信号')).toBeTruthy();
+  });
+
+  it('后端旧快照带回 signals 且缺 sessionActive 时，非交易时段也不能展示强信号', async () => {
+    // 复现截图问题：后端进程跑旧逻辑，all-strong 返回带 112 只强信号的旧快照，
+    // 且不含 sessionActive 字段；只有 focused 快照标了 non-trading。
+    // 旧实现 banner 条件用 allData?.sessionActive === false → 字段缺失导致条件不成立，
+    // 走入「全量已扫描」分支把旧信号全部渲染出来。
+    getSnapshotMock.mockResolvedValue({ ...focusSnapshot, sessionActive: false });
+    const staleAll = { ...allStrong };
+    delete (staleAll as Record<string, unknown>).sessionActive;
+    getAllStrongMock.mockResolvedValue(staleAll);
+
+    renderPanel(<TradingMonitorPanel />);
+    await waitFor(() => expect(screen.getByTestId('tm-scope-focus')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('tm-scope-all'));
+
+    await waitFor(() => expect(getAllStrongMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId('tm-non-trading-banner')).toBeTruthy());
+    // 旧信号、旧统计、限流开关都不应出现
+    expect(screen.queryByText('全量已扫描')).toBeNull();
+    expect(screen.queryByText('慧为智能')).toBeNull();
+    expect(screen.queryByText('西安饮食')).toBeNull();
+    expect(screen.queryByTestId('tm-strong-limit-switch')).toBeNull();
+    expect(screen.getByText('非交易时段不生成实时强信号')).toBeTruthy();
+    // 徽标仍是「非交易时段」
+    expect(screen.getByText('非交易时段')).toBeTruthy();
   });
 
   it('强制重扫是一次性的：不应让后续轮询长期绕过 TTL 缓存', async () => {

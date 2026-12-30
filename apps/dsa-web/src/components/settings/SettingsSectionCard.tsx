@@ -73,7 +73,7 @@ export const SettingsSectionCard: React.FC<SettingsSectionCardProps> = ({
   }, [collapsible, title]);
 
   return (
-    <div className={cn('rounded-[1.5rem] border settings-border bg-card/94 p-5 shadow-soft-card-strong backdrop-blur-sm', className)}>
+    <div className={cn('rounded-3xl border settings-border bg-card p-5 shadow-soft-card', className)}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
           <h2 className="text-sm font-semibold tracking-tight text-foreground uppercase tracking-wider">{title}</h2>

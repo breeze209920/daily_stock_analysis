@@ -72,7 +72,8 @@ layer 3                          validator
    输出 `score`、`bias`、`agreement`、`participation`、逐票 `contribution` 与 `risk_flags`；
    `tilt_pct` 上限 `CONSENSUS_MAX_TILT_PCT=2.4`，与四价预测的推理倾向上限对齐。
 2. **OHLC**：把共识折算成 `build_ohlc_forecast` 的 reasoning（`score` / `action` / `weekly_trend`），
-   走既有链路（ATR 振幅 → 大盘锚 → 涨跌停裁剪 → 四价物理自洽 → 置信度定级）。
+   走既有链路（ATR 振幅 → 大盘锚 → 适用时按核心规则裁剪涨跌幅 → 四价物理自洽 → 置信度定级）。
+   市场类型、板块、可用的股票名称及目标交易日共同决定限制：非 A 股和上市初期豁免窗口不生成虚假的涨跌停区间；主板 ST 只有在名称信息可用时才按 ±5% 识别，不能仅凭代码猜测。
 3. **精度阻尼**：读取 Kronos 次日台账近 30 天 MAE / MAPE 统计（至少 10 条已验证样本），
    按 `damping = max(0.6, min(1.0, 1 - (mape_mean_pct - 1) * 0.08))` 收缩相对 50 的偏移：
    `score' = 50 + (score - 50) × damping`。历史偏差越大，倾向越向中性收敛，避免连续同向误判放大抖动。

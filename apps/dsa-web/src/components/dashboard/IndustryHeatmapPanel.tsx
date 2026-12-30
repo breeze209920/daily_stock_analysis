@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LayoutGrid, Network, RefreshCw, X } from 'lucide-react';
 
 import { Tooltip } from '../common/Tooltip';
+import { DataFreshnessBadge } from '../common/DataFreshnessBadge';
 import { IndustryCapitalFlowGraph } from './IndustryCapitalFlowGraph';
 
 import {
@@ -244,7 +245,10 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
                 {badgeText}
               </span>
               {activeTradeDate ? (
-                <span className="text-microToken text-muted-text">{uiText('auto.components.811')} {activeTradeDate}</span>
+                <>
+                  <span className="text-microToken text-muted-text">{uiText('auto.components.811')} {activeTradeDate}</span>
+                  <DataFreshnessBadge date={activeTradeDate} testId="industry-heatmap-stale-badge" />
+                </>
               ) : null}
             </div>
             <p className="text-caption text-muted-text">

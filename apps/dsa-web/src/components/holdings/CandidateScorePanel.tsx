@@ -110,26 +110,26 @@ export function CandidateScorePanel() {
             setOpen((v) => !v);
           }
         }}
-        className="flex w-full cursor-pointer items-center gap-x-2 px-3 py-2 text-left transition-colors hover:bg-card/50"
+        className="flex w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-left transition-colors hover:bg-card/50"
       >
-        <Filter className="h-3.5 w-3.5 text-primary" />
-        <span className="text-caption font-semibold text-foreground">多维强弱评分 · 动态标的池</span>
+        <Filter className="h-3.5 w-3.5 shrink-0 text-primary" />
+        <span className="shrink-0 whitespace-nowrap text-caption font-semibold text-foreground">多维强弱评分 · 动态标的池</span>
         {data ? (
-          <span className="font-mono text-microToken text-muted-text">
+          <span className="shrink-0 whitespace-nowrap font-mono text-microToken text-muted-text">
             保留 {data.kept} / 剔除 {data.excluded} · {data.tradeDate}
           </span>
         ) : null}
-        {error ? <span className="text-microToken text-danger">加载失败</span> : null}
+        {error ? <span className="shrink-0 whitespace-nowrap text-microToken text-danger">加载失败</span> : null}
         <button
           type="button"
           disabled={isValidating}
           onClick={onRefresh}
-          className="ml-auto flex items-center gap-1 rounded border border-border/50 px-1.5 py-0.5 text-microToken text-muted-text transition-colors hover:text-foreground disabled:opacity-50"
+          className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-border/50 px-1.5 py-0.5 text-microToken text-muted-text transition-colors hover:text-foreground disabled:opacity-50"
           data-tooltip="重建当日标的池"
         >
           <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} /> 刷新
         </button>
-        <ChevronDown className={cn('h-3.5 w-3.5 text-muted-text transition-transform', open && 'rotate-180')} />
+        <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-muted-text transition-transform', open && 'rotate-180')} />
       </div>
 
       {open ? (

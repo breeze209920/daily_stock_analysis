@@ -323,7 +323,7 @@ export const SimTradingPage: React.FC = () => {
           className="sticky top-0 z-20 flex flex-col gap-1 rounded-lg border border-border/60 bg-card/92 p-1.5 backdrop-blur"
           aria-label={uiText('auto.pages.378')}
         >
-          <div className="flex gap-1">
+          <div className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {TAB_GROUPS.map((group) => {
               const Icon = group.icon;
               const selected = group.key === activeGroup.key;
@@ -331,6 +331,7 @@ export const SimTradingPage: React.FC = () => {
                 <button
                   key={group.key}
                   type="button"
+                  data-compact
                   onClick={() => selectGroup(group.key)}
                   aria-current={selected ? 'page' : undefined}
                   className={`flex h-9 min-w-[86px] flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${

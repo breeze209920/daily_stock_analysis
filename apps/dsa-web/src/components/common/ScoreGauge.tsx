@@ -4,6 +4,7 @@ import { useTheme } from 'next-themes';
 import { getSentimentLabel, type ReportLanguage } from '../../types/analysis';
 import { cn } from '../../utils/cn';
 import { normalizeReportLanguage, getReportText } from '../../utils/reportLanguage';
+import { palette } from '../../theme/tokens';
 
 interface ScoreGaugeProps {
   score: number;
@@ -99,22 +100,22 @@ export const ScoreGauge: React.FC<ScoreGaugeProps> = ({
   // Light theme uses a restrained glow; dark theme keeps the stronger terminal-style glow.
   const sentimentConfig = {
     greed: {
-      color: '#00d4ff',       // Cyan
+      color: palette('cyan-04'),       // Cyan
       glowFilter: 'rgba(0, 212, 255, 0.66)',
-      lightColor: '#22d3ee',  // Lighter cyan
-      lightEndColor: '#0891b2', // Darker cyan
+      lightColor: palette('cyan-10'),  // Lighter cyan
+      lightEndColor: palette('cyan-06'), // Darker cyan
     },
     neutral: {
-      color: '#a855f7',       // Purple
+      color: palette('violet-09'),       // Purple
       glowFilter: 'rgba(168, 85, 247, 0.66)',
-      lightColor: '#c084fc',  // Lighter purple
-      lightEndColor: '#9333ea', // Darker purple
+      lightColor: palette('violet-10'),  // Lighter purple
+      lightEndColor: palette('violet-05'), // Darker purple
     },
     fear: {
-      color: '#ff4466',       // Red
+      color: palette('red-21'),       // Red
       glowFilter: 'rgba(255, 68, 102, 0.66)',
-      lightColor: '#fb7185',  // Lighter rose
-      lightEndColor: '#e11d48', // Darker rose
+      lightColor: palette('red-18'),  // Lighter rose
+      lightEndColor: palette('red-06'), // Darker rose
     },
   };
 

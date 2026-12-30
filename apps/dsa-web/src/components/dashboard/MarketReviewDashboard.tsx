@@ -16,6 +16,7 @@ import type {
   PreMarketSectorGroup,
 } from '../../api/preMarket';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 // ---------------------------------------------------------------------------
 // 类型定义
@@ -81,10 +82,10 @@ function arcPath(cx: number, cy: number, r: number, sa: number, ea: number): str
 const SentimentGauge: React.FC<{ score?: number }> = ({ score }) => {
   const s = score ?? 50;
   const theme = s >= 60
-    ? { arc: '#ef4444', glow: 'rgba(239,68,68,0.25)', label: '乐观', sub: '偏多行情' }
+    ? { arc: palette('red-09'), glow: 'rgba(239,68,68,0.25)', label: '乐观', sub: '偏多行情' }
     : s <= 40
-    ? { arc: '#22c55e', glow: 'rgba(34,197,94,0.25)', label: '悲观', sub: '偏空防守' }
-    : { arc: '#a78bfa', glow: 'rgba(167,139,250,0.25)', label: '中性', sub: '震荡观望' };
+    ? { arc: palette('green-10'), glow: 'rgba(34,197,94,0.25)', label: '悲观', sub: '偏空防守' }
+    : { arc: palette('violet-06'), glow: 'rgba(167,139,250,0.25)', label: '中性', sub: '震荡观望' };
   const cx = 56, cy = 56, r = 40;
   // 量表几何：画布 112×72、圆心 (56,56)、半径 40。弧从 210°（左下）起，
   // 沿角度递增方向经顶部画到 330°（右下），共 120°；0 分落起点、100 分落终点。
@@ -104,10 +105,10 @@ const SentimentGauge: React.FC<{ score?: number }> = ({ score }) => {
         <path d={arcPath(cx, cy, r, START_ANGLE, START_ANGLE + SWEEP_ANGLE)} fill="none" stroke="rgba(100,116,139,0.15)" strokeWidth="7" strokeLinecap="round" />
         {score !== undefined && <path d={arcPath(cx, cy, r, START_ANGLE, fa)} fill="none" stroke={theme.arc} strokeWidth="7" strokeLinecap="round" style={{ filter: `drop-shadow(0 0 4px ${theme.glow})` }} />}
         {score !== undefined && <circle data-testid="sentiment-gauge-marker" cx={nx} cy={ny} r="4" fill={theme.arc} />}
-        <text x={cx} y={cy + 6} textAnchor="middle" fontSize="16" fontWeight="700" fill={score !== undefined ? theme.arc : '#64748b'}>{score !== undefined ? s : '—'}</text>
+        <text x={cx} y={cy + 6} textAnchor="middle" fontSize="16" fontWeight="700" fill={score !== undefined ? theme.arc : palette('blue-33')}>{score !== undefined ? s : '—'}</text>
       </svg>
       <div className="text-center -mt-1">
-        <span className="text-xs font-bold" style={{ color: score !== undefined ? theme.arc : '#64748b' }}>{theme.label}</span>
+        <span className="text-xs font-bold" style={{ color: score !== undefined ? theme.arc : palette('blue-33') }}>{theme.label}</span>
         <p className="text-caption text-muted-text">{theme.sub}</p>
       </div>
     </div>
@@ -175,7 +176,7 @@ const IndexCard: React.FC<{ idx: MarketReviewIndexItem; period: PeriodKey }> = (
   }, [idx, period]);
 
   const isPeriodDataMissing = (period === 'week' && !idx.week_changes?.length) || (period === 'month' && !idx.month_changes?.length);
-  const arcColor = idx.change_pct > 0 ? '#ef4444' : idx.change_pct < 0 ? '#22c55e' : '#94a3b8';
+  const arcColor = idx.change_pct > 0 ? palette('red-09') : idx.change_pct < 0 ? palette('green-10') : palette('blue-39');
   const macdKey = idx.macd_status ?? '';
   const macdLabel = MACD_STATUS_LABEL[macdKey] ?? macdKey;
   const macdClass = ['golden_cross_zero', 'golden_cross', 'bullish'].includes(macdKey)

@@ -20,7 +20,14 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+import re
+from collections.abc import Mapping
+from datetime import date
+from typing import Any, Dict, Iterable, List, Optional
+
+from src.services import ohlc_gap, ohlc_regime
+from src.services.ohlc_direction import build_direction_signal
+from src.services.ohlc_factors import compute_technical_factors, normalize_ohlcv
 
 SCHEMA_VERSION = 1
 
@@ -35,6 +42,27 @@ _MIN_ATR_PCT = 0.35
 _MAX_TILT_PCT = 2.4
 # 开盘缺口相对 ATR 的上限
 _MAX_GAP_ATR = 0.45
+# ── 四价点估计校准（2026-12-19）─────────────────────────────────────────────
+# 离线 walk-forward：data/quant_lab/bars 8 标的 / 5080 步，切分 2025-07-24
+# （训练 2528 步、验证 2552 步）。两段逐字段 MAPE 同向下降后才落地：
+#
+#   字段    训练段 旧→新        验证段 旧→新
+#   open    0.654% → 0.582%     0.631% → 0.528%
+#   high    1.179% → 1.138%     1.034% → 0.987%
+#   low     1.023% → 0.966%     0.957% → 0.910%
+#   close   1.458% → 1.400%     1.331% → 1.282%
+#
+# 1) 收盘漂移收缩：原口径把「动量 + 推理倾向」按 1.0 外推，样本上收盘 MAPE
+#    反而劣于「照抄昨收」；按 0.15 收缩后两段均优于照抄昨收，且不改变漂移符号，
+#    方向信号层（ohlc_direction）不受影响。
+# 2) 开盘缺口：原口径 gap = drift*0.3 + last_body*0.2 两段都劣于平开；实体外推项
+#    无增量（系数归零），漂移项保留 0.05 倍作为方向性位移（保留高开/低开语义）。
+DRIFT_CALIBRATION_SCALE = 0.15
+GAP_DRIFT_COEF = 0.05
+GAP_BODY_COEF = 0.0
+# 校准关闭（calibration_mode="off" / OHLC_PRICE_CALIBRATION=off）时回到的旧系数
+_LEGACY_GAP_DRIFT_COEF = 0.3
+_LEGACY_GAP_BODY_COEF = 0.2
 # 大盘指数在「波动 / 动量」上的锚定权重：个股自有的日线结构仍是主体，指数只做核心校准，
 # 避免个股噪声把区间宽度推到与大盘完全脱钩的水平。
 MARKET_ANCHOR_WEIGHT = 0.35
@@ -56,6 +84,11 @@ def _num(value: Any) -> Optional[float]:
     """宽松数值解析：None / 空串 / NaN / 非数一律返回 None（不伪造价格）。"""
     if value is None or isinstance(value, bool):
         return None
+    kind = type(value)
+    if kind is float:
+        return value if math.isfinite(value) else None
+    if kind is int:
+        return float(value)
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -66,31 +99,14 @@ def _num(value: Any) -> Optional[float]:
 
 
 def _field(bar: Any, key: str) -> Optional[float]:
-    if isinstance(bar, Mapping):
+    if type(bar) is dict or isinstance(bar, Mapping):
         return _num(bar.get(key))
     return _num(getattr(bar, key, None))
 
 
 def _normalize_bars(bars: Optional[Iterable[Any]]) -> List[Dict[str, float]]:
-    """抽取有效的 OHLCV 行；缺任一价格直接丢弃，成交量缺失按 0（不伪造）。
-
-    保留 ``volume`` 是为了让技术因子层能算量能类因子；缺量的历史输入仍按
-    中性量能退化，四价口径不受影响。
-    """
-    normalized: List[Dict[str, float]] = []
-    for bar in bars or []:
-        open_ = _field(bar, "open")
-        high = _field(bar, "high")
-        low = _field(bar, "low")
-        close = _field(bar, "close")
-        if None in (open_, high, low, close) or close <= 0:
-            continue
-        volume = _field(bar, "volume")
-        normalized.append({
-            "open": open_, "high": high, "low": low, "close": close,
-            "volume": max(0.0, volume or 0.0),
-        })
-    return normalized
+    """抽取有效的 OHLCV 行；委托 ``ohlc_factors.normalize_ohlcv`` 单一实现。"""
+    return normalize_ohlcv(bars)
 
 
 def price_limit_pct_for(
@@ -98,9 +114,10 @@ def price_limit_pct_for(
     name: Optional[str] = None,
     as_of: Any = None,
 ) -> Optional[float]:
-    """复用核心规则返回有效涨跌幅（%）；非 A 股/无涨跌幅窗口返回 None。
+    """复用核心 A 股规则返回有效涨跌幅（%）；非 A 股/无涨跌幅窗口返回 None。
 
-    ``as_of`` 是适用涨跌幅规则的目标交易日；名称用于主板 ST 判定。
+    ``as_of`` 是适用涨跌幅规则的目标交易日，而不是行情锚点日期。股票名称只在
+    主板 ST 判定所需时传入；名称缺失时不猜测 ST 身份。
     """
     from src.core.price_limit import board_limit_rate, in_no_limit_window
 
@@ -110,6 +127,47 @@ def price_limit_pct_for(
     if as_of is not None and in_no_limit_window(code, as_of):
         return None
     return float(rate) * 100.0
+
+
+def _forecast_limit_date(bars: List[Any], target: str) -> Optional[date]:
+    """由最后一根真实日线和目标跨度推导适用规则的交易日。"""
+    source_date = None
+    for bar in reversed(bars):
+        if isinstance(bar, Mapping):
+            raw = bar.get("date") or bar.get("trade_date") or bar.get("timestamp")
+        else:
+            raw = getattr(bar, "date", None)
+        if raw:
+            try:
+                source_date = date.fromisoformat(str(raw)[:10])
+                break
+            except (TypeError, ValueError):
+                continue
+    if source_date is None:
+        return None
+
+    target_text = str(target or "").strip()
+    try:
+        return date.fromisoformat(target_text[:10])
+    except (TypeError, ValueError):
+        pass
+
+    target_key = target_text.lower()
+    if target_key in {"t1", "next_session", "next_1_session", "next_1_sessions"}:
+        span = 1
+    elif target_key in {"t2", "next_2_sessions"}:
+        span = 2
+    else:
+        match = re.fullmatch(r"long_(\d+)d", target_key)
+        if not match:
+            return None
+        span = max(1, int(match.group(1)))
+    try:
+        from src.core.trading_calendar import nth_trading_day
+
+        return nth_trading_day("cn", source_date, span + 1)
+    except Exception:  # noqa: BLE001 - if calendar lookup is unavailable, do not guess a listing window
+        return None
 
 
 def _true_range_pct(bars: List[Dict[str, float]], window: int = 20) -> float:
@@ -172,8 +230,11 @@ def _round_price(value: float) -> float:
     return round(max(0.01, float(value)), 2)
 
 
-def validate_ohlc(ohlc: Mapping[str, Any], price_limit_pct: float = 10.0) -> List[str]:
-    """返回违反 OHLC 契约的问题列表；空列表表示合法。"""
+def validate_ohlc(
+    ohlc: Mapping[str, Any],
+    price_limit_pct: Optional[float] = 10.0,
+) -> List[str]:
+    """返回违反 OHLC 契约的问题列表；None/0 表示该市场或目标日无涨跌幅限制。"""
     issues: List[str] = []
     values = {key: _num(ohlc.get(key)) for key in ("open", "high", "low", "close")}
     if any(value is None for value in values.values()):
@@ -188,7 +249,7 @@ def validate_ohlc(ohlc: Mapping[str, Any], price_limit_pct: float = 10.0) -> Lis
     if high < low - 1e-9:
         issues.append("最高价低于最低价")
     anchor = _num(ohlc.get("prev_close"))
-    if anchor and anchor > 0 and price_limit_pct > 0:
+    if anchor and anchor > 0 and price_limit_pct is not None and price_limit_pct > 0:
         upper = anchor * (1 + price_limit_pct / 100.0)
         lower = anchor * (1 - price_limit_pct / 100.0)
         # 四价已 round 到分（A 股最小变动单位 0.01），边界却是未舍入的理论值。
@@ -207,6 +268,7 @@ def build_ohlc_forecast(
     reasoning: Optional[Mapping[str, Any]] = None,
     *,
     code: str = "",
+    name: Optional[str] = None,
     price_limit_pct: Optional[float] = None,
     target: str = "next_session",
     market_bars: Optional[Iterable[Any]] = None,
@@ -218,14 +280,16 @@ def build_ohlc_forecast(
     regime_mode: Optional[str] = None,
     gap_mode: Optional[str] = None,
     range_width: Optional[float] = None,
+    calibration_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     """生成下一交易日 OHLC 四价预测。
 
     Args:
         bars: 最近日线序列（至少 2 根，建议 20+ 根），字段 open/high/low/close。
         reasoning: 智能体研判结果，支持 ``score`` / ``action`` / ``weekly_trend``。
-        code: 标的代码，用于推断涨跌停幅度。
-        price_limit_pct: 显式覆盖涨跌停幅度（%）。
+        code: 标的代码，用于解析适用市场与板块规则。
+        name: 股票名称；提供时可识别主板 ST 的 ±5% 限制。
+        price_limit_pct: 显式覆盖涨跌停幅度（%）；None 时按核心规则和目标交易日解析。
         target: 目标交易日标签。
         market_bars: 大盘指数日线（如上证指数），作为个股波动 / 动量的核心锚；
             缺省或不足 2 根时完全按个股自身口径计算，行为与未接入时一致。
@@ -248,6 +312,10 @@ def build_ohlc_forecast(
             量化实验室 8 标的 / 5312 步 walk-forward：``2.0`` 相对 ``1.0`` 在
             训练与验证段同时降低 high/low MAPE、提升区间覆盖率，且收盘 MAPE 不变；
             传 ``1.0`` 或设 ``OHLC_RANGE_WIDTH=1.0`` 可完整回到旧影线口径。
+        calibration_mode: ``"on"``（默认）对收盘漂移做 0.15 收缩、开盘缺口只保留
+            漂移的 0.05 倍方向性位移（见模块常量处两段 walk-forward 数据）；
+            ``"off"`` 逐字段退回校准前口径，用于 A/B 与回滚。缺省时读取
+            ``OHLC_PRICE_CALIBRATION``，默认开启。
 
     Returns:
         含四价、涨跌幅、区间、置信度、推理倾向与输入指标的字典；
@@ -265,7 +333,14 @@ def build_ohlc_forecast(
             "reason": "日线不足 2 根，无法生成四价预测",
         }
 
-    limit_pct = float(price_limit_pct) if price_limit_pct is not None else price_limit_pct_for(code)
+    target_limit_date = _forecast_limit_date(bar_list, target)
+    limit_pct = (
+        float(price_limit_pct)
+        if price_limit_pct is not None
+        else price_limit_pct_for(code, name=name, as_of=target_limit_date)
+    )
+    # 无交易所限制时，仍对模型漂移使用既有 ±6% 的保守收敛上限；这不是涨跌停规则。
+    model_drift_cap_pct = 0.6 * limit_pct if limit_pct is not None and limit_pct > 0 else 6.0
     last = normalized[-1]
     prev_close = last["close"]
     if prev_close <= 0:
@@ -285,8 +360,6 @@ def build_ohlc_forecast(
     # 目的：v1 把「动量 + 推理倾向」线性外推成收盘漂移，walk-forward 显示这会
     # 系统性过冲（收盘 MAPE 劣于「照抄昨日」）。因子给出「漂移衰减 + 均值回归
     # 拉力 + 影线缩放 + 置信度修正」，全部有界，且 factor_mode="off" 可完整回退。
-    from src.services.ohlc_factors import compute_technical_factors
-
     neutral_bias = {
         "mean_reversion_pct": 0.0, "drift_damping": 1.0,
         "wick_scale": 1.0, "confidence_delta": 0.0,
@@ -295,7 +368,7 @@ def build_ohlc_forecast(
     factor_mode = str(factor_mode or "on").strip().lower()
     factors: Dict[str, Any] = {"available": False, "bias": dict(neutral_bias)}
     if factor_mode != "off":
-        computed = compute_technical_factors(normalized)
+        computed = compute_technical_factors(normalized, pre_normalized=True)
         factors = computed
         bias = {**neutral_bias, **(computed.get("bias") or {})}
     else:
@@ -341,7 +414,7 @@ def build_ohlc_forecast(
     reference_pct = _num(reference_change_pct)
     reference_info: Dict[str, Any] = {"applied": False, "weight": round(weight, 4)}
     if reference_pct is not None and weight > 0:
-        bounded_reference = max(-0.6 * limit_pct, min(0.6 * limit_pct, reference_pct))
+        bounded_reference = max(-model_drift_cap_pct, min(model_drift_cap_pct, reference_pct))
         raw_drift = (1 - weight) * raw_drift + weight * bounded_reference
         reference_info = {
             "applied": True,
@@ -349,7 +422,7 @@ def build_ohlc_forecast(
             "change_pct": round(reference_pct, 4),
             "bounded_change_pct": round(bounded_reference, 4),
         }
-    drift_pct = max(-0.6 * limit_pct, min(0.6 * limit_pct, raw_drift))
+    drift_pct = max(-model_drift_cap_pct, min(model_drift_cap_pct, raw_drift))
 
     # 状态自适应漂移门控（opt-in）：样本上收盘方向接近抛硬币，但对收益率有正
     # 自相关的趋势段仍有条件信息；随机游走/均值回归段把漂移有界收缩回锚点。
@@ -361,9 +434,7 @@ def build_ohlc_forecast(
     ).strip().lower()
     regime_on = resolved_regime in ("on", "true", "1", "yes")
     if regime_on:
-        from src.services.ohlc_regime import drift_gate
-
-        gate = drift_gate(normalized)
+        gate = ohlc_regime.drift_gate(normalized)
         if gate.get("available"):
             drift_pct = round(drift_pct * float(gate["weight"]), 6)
         regime_info = {"applied": bool(gate.get("available")), "mode": "on", **gate}
@@ -372,10 +443,24 @@ def build_ohlc_forecast(
                        "weight": 1.0, "acf_lag1": None, "state": "disabled",
                        "samples": 0}
 
+    # 四价点估计校准（默认 on；off 时逐字段回到校准前口径）。
+    # 注意 inputs.drift_pct 仍保留校准前的漂移信号，便于既有契约与 A/B 对照；
+    # 真正作用到开收价的是 applied_drift_pct，并在 price_calibration 回执里留痕。
+    resolved_calibration = str(
+        calibration_mode if calibration_mode is not None
+        else os.getenv("OHLC_PRICE_CALIBRATION", "on")
+    ).strip().lower()
+    calibration_on = resolved_calibration not in ("off", "false", "0", "no")
+    if calibration_on:
+        drift_scale, gap_drift_coef, gap_body_coef = DRIFT_CALIBRATION_SCALE, GAP_DRIFT_COEF, GAP_BODY_COEF
+    else:
+        drift_scale, gap_drift_coef, gap_body_coef = 1.0, _LEGACY_GAP_DRIFT_COEF, _LEGACY_GAP_BODY_COEF
+    applied_drift_pct = drift_pct * drift_scale
+
     last_body_pct = (last["close"] - last["open"]) / max(last["open"], 0.01) * 100
     gap_pct = min(
         _MAX_GAP_ATR * atr_pct,
-        max(-_MAX_GAP_ATR * atr_pct, drift_pct * 0.3 + last_body_pct * 0.2),
+        max(-_MAX_GAP_ATR * atr_pct, drift_pct * gap_drift_coef + last_body_pct * gap_body_coef),
     )
 
     # 缺口行为门控（opt-in）：最近一次开盘缺口若日内被回补，说明该缺口方向
@@ -388,9 +473,7 @@ def build_ohlc_forecast(
     gap_on = resolved_gap in ("on", "true", "1", "yes")
     gap_info: Dict[str, Any] = {"applied": False, "mode": "on" if gap_on else "off"}
     if gap_on:
-        from src.services.ohlc_gap import latest_gap
-
-        historical_gap = latest_gap(normalized, min_gap_pct=0.5)
+        historical_gap = ohlc_gap.latest_gap(normalized, min_gap_pct=0.5, code=code)
         if historical_gap is not None:
             follow_through = float(historical_gap["close_return_pct"])
             magnitude = min(0.12 * atr_pct, abs(follow_through) * 0.15)
@@ -412,7 +495,7 @@ def build_ohlc_forecast(
             }
 
     open_ = prev_close * (1 + gap_pct / 100.0)
-    close = prev_close * (1 + drift_pct / 100.0)
+    close = prev_close * (1 + applied_drift_pct / 100.0)
     # 区间宽度乘数：只放大 high/low 影线，不改开收价，因此收盘 MAPE 恒定。
     # 缺省读取 OHLC_RANGE_WIDTH，默认 2.0（walk-forward 两段同向改善）；显式传参优先，
     # 传 1.0 或设 OHLC_RANGE_WIDTH=1.0 可完整回到旧影线口径。
@@ -429,7 +512,7 @@ def build_ohlc_forecast(
     resolved_width = min(10.0, resolved_width)
     # 影线幅度由 ATR / 漂移决定，再用布林收口开口与波动率缩放；上下影线按
     # 最近一根 K 线的实际影线比例做轻微非对称，避免永远对称外扩。
-    wick_pct = max(0.18 * atr_pct, 0.35 * abs(drift_pct)) * wick_scale * resolved_width
+    wick_pct = max(0.18 * atr_pct, 0.35 * abs(applied_drift_pct)) * wick_scale * resolved_width
     upper_wick = max(0.0, float((factors.get("candle") or {}).get("upper_wick_pct") or 0.0))
     lower_wick = max(0.0, float((factors.get("candle") or {}).get("lower_wick_pct") or 0.0))
     wick_total = upper_wick + lower_wick
@@ -438,13 +521,17 @@ def build_ohlc_forecast(
     high = max(open_, close) * (1 + wick_pct * (2.0 * upper_share) / 100.0)
     low = min(open_, close) * (1 - wick_pct * (2.0 * (1.0 - upper_share)) / 100.0)
 
-    # 涨跌停硬约束 + 两位小数后重新保持四价顺序
-    upper = prev_close * (1 + limit_pct / 100.0)
-    lower = prev_close * (1 - limit_pct / 100.0)
-    open_ = min(upper, max(lower, open_))
-    close = min(upper, max(lower, close))
-    high = min(upper, max(lower, high))
-    low = min(upper, max(lower, low))
+    # 仅在核心规则确认存在限制时裁剪；非 A 股及上市初期窗口不套用 A 股边界。
+    if limit_pct is not None and limit_pct > 0:
+        upper = prev_close * (1 + limit_pct / 100.0)
+        lower = prev_close * (1 - limit_pct / 100.0)
+        open_ = min(upper, max(lower, open_))
+        close = min(upper, max(lower, close))
+        high = min(upper, max(lower, high))
+        low = min(upper, max(lower, low))
+        limit_band = {"low": _round_price(lower), "high": _round_price(upper)}
+    else:
+        limit_band = None
 
     forecast = {
         "open": _round_price(open_),
@@ -476,6 +563,7 @@ def build_ohlc_forecast(
         "code": code,
         "target": target,
         "as_of": as_of or None,
+        "limit_as_of": target_limit_date.isoformat() if target_limit_date is not None else None,
         "prev_close": _round_price(prev_close),
         "open": forecast["open"],
         "high": forecast["high"],
@@ -483,11 +571,8 @@ def build_ohlc_forecast(
         "close": forecast["close"],
         "change_pct": round(change_pct, 3),
         "range_pct": round(range_pct, 3),
-        "limit_pct": round(limit_pct, 2),
-        "band": {
-            "low": _round_price(lower),
-            "high": _round_price(upper),
-        },
+        "limit_pct": round(limit_pct, 2) if limit_pct is not None else None,
+        "band": limit_band,
         "confidence": {
             "level": confidence_level,
             "score": confidence_score,
@@ -525,16 +610,23 @@ def build_ohlc_forecast(
             "atr_pct": round(atr_pct, 3),
             "momentum_pct": round(momentum, 3),
             "drift_pct": round(drift_pct, 3),
+            "applied_drift_pct": round(applied_drift_pct, 3),
             "gap_pct": round(gap_pct, 3),
             "wick_pct": round(wick_pct, 3),
+        },
+        "price_calibration": {
+            "mode": "on" if calibration_on else "off",
+            "drift_scale": drift_scale,
+            "gap_drift_coef": gap_drift_coef,
+            "gap_body_coef": gap_body_coef,
+            "drift_pct": round(drift_pct, 4),
+            "applied_drift_pct": round(applied_drift_pct, 4),
         },
     }
     if gap_info.get("applied"):
         result["gap"] = gap_info
     # 方向信号层与四价精度解耦：四价仍按 MAPE 最优口径收敛，方向单独给出
     # 校准结论、置信度与「不建议按方向行动」标记，避免用价格精度冒充方向能力。
-    from src.services.ohlc_direction import build_direction_signal
-
     result["direction"] = build_direction_signal(result, mode=direction_mode)
 
     issues = validate_ohlc({**result, "prev_close": prev_close}, price_limit_pct=limit_pct)
@@ -544,15 +636,16 @@ def build_ohlc_forecast(
 
 
 def _bar_date(bars: Optional[Iterable[Any]]) -> str:
-    """取最后一根的交易日（宽松解析 date/trade_date/timestamp）。"""
-    if not bars:
-        return ""
-    last = list(bars)[-1]
-    if isinstance(last, Mapping):
-        value = last.get("date") or last.get("trade_date") or last.get("timestamp")
-    else:
-        value = getattr(last, "date", None)
-    return str(value or "")[:10]
+    """取最后一根带有效日期的日线（跳过 T+N 推演中的无日期合成 bar）。"""
+    for bar in reversed(list(bars or [])):
+        if isinstance(bar, Mapping):
+            value = bar.get("date") or bar.get("trade_date") or bar.get("timestamp")
+        else:
+            value = getattr(bar, "date", None)
+        text = str(value or "").strip()
+        if text:
+            return text[:10]
+    return ""
 
 
 def _agreement(momentum_pct: float, tilt_pct: float) -> float:

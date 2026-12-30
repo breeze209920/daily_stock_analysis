@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, LogOut, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowUp, BarChart3, LogOut, RotateCcw, Sparkles } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { NAV_SECTIONS, prefetchNavRoute } from '../../app/navigation';
 import { ALPHASIFT_CONFIG_CHANGED_EVENT, SYSTEM_CONFIG_CHANGED_EVENT, alphasiftApi } from '../../api/alphasift';
@@ -8,10 +8,12 @@ import { useAgentChatStore } from '../../stores/agentChatStore';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { cn } from '../../utils/cn';
 import { clearSystemCache } from '../../utils/systemCache';
+import { scrollToTop } from '../../utils/scrollRoot';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { StatusDot } from '../common/StatusDot';
 import { Tooltip } from '../common/Tooltip';
 import { uiText } from '../../i18n/translate';
+import { SidebarQuickActions } from './SidebarQuickActions';
 
 type SidebarNavProps = {
   collapsed?: boolean;
@@ -76,7 +78,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   const showLabels = !collapsed;
 
   const navItem = (
-    { key, labelKey, to, icon: Icon, exact, badge }: (typeof visibleSections)[number]['items'][number],
+    { labelKey, icon: Icon, badge }: (typeof visibleSections)[number]['items'][number],
     isActive: boolean,
   ) => {
     const label = t(labelKey);
@@ -130,6 +132,30 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
       ) : (
         <BarChart3 className="h-[21px] w-[21px]" />
       )}
+    </button>
+  );
+
+  // 全站唯一「回到顶部」：保留原圆形样式，固定在底部「退出」正上方（文档流内，不再 fixed 悬浮遮挡退出）。
+  const backToTopButton = (
+    <button
+      type="button"
+      onClick={() => {
+        const reducedMotion =
+          typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false);
+        scrollToTop(reducedMotion ? 'auto' : 'smooth');
+        onNavigate?.();
+      }}
+      className={cn(
+        'ui-shell-nav-item group relative flex w-full items-center text-sm leading-none',
+        showLabels ? 'h-10 gap-3 px-3' : 'h-10 justify-center px-0',
+      )}
+      aria-label={uiText('layout.backToTop')}
+      data-testid="sidebar-back-to-top"
+    >
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border/60 bg-background/85 text-secondary-text shadow-sm transition-colors group-hover:text-primary">
+        <ArrowUp className="h-4 w-4" aria-hidden="true" />
+      </span>
+      {showLabels ? <span className="min-w-0 flex-1 truncate text-left">{uiText('layout.backToTop')}</span> : null}
     </button>
   );
 
@@ -223,14 +249,18 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
         ))}
       </nav>
 
-      {authEnabled ? (
-        <div className="mt-auto shrink-0">
-          <div className="ui-shell-sep" />
-          <div className="flex flex-col px-0">
-            {collapsed ? wrapTooltip(logoutButton, t('layout.logout')) : logoutButton}
-          </div>
+      <SidebarQuickActions
+        collapsed={collapsed}
+        onNavigate={onNavigate}
+      />
+
+      <div className="mt-auto shrink-0" data-testid="sidebar-bottom-actions">
+        <div className="ui-shell-sep" />
+        <div className="flex flex-col px-0">
+          {collapsed ? wrapTooltip(backToTopButton, uiText('layout.backToTop')) : backToTopButton}
+          {authEnabled ? (collapsed ? wrapTooltip(logoutButton, t('layout.logout')) : logoutButton) : null}
         </div>
-      ) : null}
+      </div>
 
       <ConfirmDialog
         isOpen={showCacheConfirm}

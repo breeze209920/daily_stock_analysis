@@ -41,7 +41,7 @@ const REFRESH_POLL_TIMEOUT_MS = 30000;
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-const NewStockPage: React.FC = () => {
+const NewStockPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [statusFilter, setStatusFilter] = useState<NewStockStatusFilter>('all');
   const [keyword, setKeyword] = useState('');
   const [highlightCode, setHighlightCode] = useState<string | null>(null);
@@ -162,9 +162,9 @@ const NewStockPage: React.FC = () => {
   }, [activeItem, mutateList, mutateStats]);
 
   return (
-    <AppPage className="space-y-3">
+    <AppPage className="space-y-3" embedded={embedded}>
       <PageHeader
-        eyebrow="New Stock Radar"
+        compact={embedded}
         title={uiText('auto.components.579')}
         description={uiText('auto.pages.228')}
         actions={(

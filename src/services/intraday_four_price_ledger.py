@@ -33,6 +33,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
+from src.db.sqlite_connect import connect_sqlite
+
 logger = logging.getLogger(__name__)
 
 _SCHEMA = """
@@ -100,12 +102,13 @@ def _ledger_path() -> Path:
 
 def _connect() -> sqlite3.Connection:
     path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.Error:  # noqa: BLE001
-        pass
+    conn = connect_sqlite(
+        path,
+        timeout=10,
+        ensure_parent=True,
+        pragmas=("PRAGMA journal_mode=WAL",),
+        ignore_pragma_errors=True,
+    )
     key = str(path)
     if key not in _schema_ready_paths:      # 建表只在每个库文件上跑一次（沿用 2026-10-14 的教训）
         with _schema_lock:
@@ -150,9 +153,11 @@ def complete_forecast(
     退化分支没有合法锚点，却仍然落库。
 
     处理优先级：
-      1. 四价齐全 → 原样返回（**不改变既有行为**）；
-      2. 有可见锚点（last / dyn_open / prev_close）→ 用锚点 ± 振幅/2 兜底，
-         ``method`` 追加 ``no_quote_fallback`` 明确标注降级，不伪造精度；
+      1. 四价齐全且 OHLC 包络合法 → 原样返回（**不改变既有行为**）；四价齐全但
+         包络不自洽 → 返回 ``(None, "ohlc_invalid")``，拒绝污染精度分母；
+      2. 缺项但有可见锚点（last / dyn_open / prev_close）→ 补齐四价并用锚点 ± 振幅/2
+         兜底，``method`` 追加 ``no_quote_fallback`` 明确标注降级，不伪造精度；
+         补齐后仍不自洽同样返回 ``(None, "ohlc_invalid")``；
       3. 完全无锚点 → 返回 ``(None, "no_quote_no_anchor")``，调用方跳过写入
          （上游本就没有行情，不该产生一条污染精度分母的半成品行）。
 
@@ -167,22 +172,58 @@ def complete_forecast(
             return None
         return v if (v is not None and math.isfinite(v)) else None
 
-    if all(_n(out.get(k)) is not None for k in ("high", "low", "close")):
-        return out, None
+    def _ohlc_valid(item: Mapping[str, Any]) -> bool:
+        vals = {k: _n(item.get(k)) for k in ("open", "high", "low", "close")}
+        if any(v is None or v <= 0 for v in vals.values()):
+            return False
+        return (vals["high"] >= vals["low"]
+                and vals["low"] <= vals["open"] <= vals["high"]
+                and vals["low"] <= vals["close"] <= vals["high"])
+
+    if all(_n(out.get(k)) is not None for k in ("open", "high", "low", "close")):
+        # 四价齐全仍须通过 OHLC 包络校验：历史 0930 行曾把 dyn_open 写越界，
+        # 直接放行会把不自洽样本混进精度分母（C-04）。
+        return (out, None) if _ohlc_valid(out) else (None, "ohlc_invalid")
     anchor = _n(dynamic.get("last")) or _n(out.get("open")) or _n(dynamic.get("prev_close"))
     if anchor is None or anchor <= 0:
         return None, "no_quote_no_anchor"
     half = max(0.0, _n(out.get("amplitude")) or 0.0) / 2.0
+    if _n(out.get("open")) is None:
+        out["open"] = float(_n(dynamic.get("open")) or _n(dynamic.get("last"))
+                            or _n(out.get("close")) or anchor)
     if _n(out.get("high")) is None:
         out["high"] = round(anchor + half, 4)
     if _n(out.get("low")) is None:
         out["low"] = round(max(0.0001, anchor - half), 4)
     if _n(out.get("close")) is None:
         out["close"] = round(anchor, 4)
+    if not _ohlc_valid(out):
+        return None, "ohlc_invalid"
     tag = "no_quote_fallback"
     method = str(out.get("method") or "")
     out["method"] = (method + "|" + tag) if method and tag not in method else (method or tag)
     return out, tag
+
+
+def _parse_quote_time(value: Any) -> Optional[datetime]:
+    """解析行情 updated_at（带时区则换算上海本地时间），不可解析返回 None。"""
+    if not value:
+        return None
+    text = str(value).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        try:
+            from zoneinfo import ZoneInfo
+
+            parsed = parsed.astimezone(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+        except Exception:  # noqa: BLE001 - 无 zoneinfo 时退化为去时区
+            parsed = parsed.replace(tzinfo=None)
+    return parsed
 
 
 def record_snapshot(
@@ -193,11 +234,20 @@ def record_snapshot(
     dynamic_forecast: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
     realtime: Optional[Dict[str, Any]] = None,
+    checkpoint: Optional[str] = None,
+    expected_trade_date: Optional[str] = None,
+    session: Optional[str] = None,
+    allow_closed_after_rollover: bool = False,
 ) -> bool:
     """留一行（幂等）。写失败只记日志、返回 False——**绝不能影响行情展示**。
 
     ``realtime`` 为可选的全链路结果：把因子调整量、链路延迟、风控后信号一并留痕，
     供 ``accuracy()`` / ``stability()`` / ``iterative_calibration()`` 做持续校验与迭代。
+
+    2026-12-30 盘前错行护栏：
+      · 盘前 / 未对齐 / 错日快照一律拒绝写入，避免昨日 OHLC 落进当日检查点；
+      · 检查点按**行情时间**而非调用时刻分槽，盘后 15:00 后的收盘快照仍落 1430 槽；
+      · ``session`` 支持顶层回退（此前只读 dynamic 内键，顶层 session 被漏掉）。
     """
     if not is_enabled():
         return False
@@ -205,18 +255,41 @@ def record_snapshot(
     date_text = str(trade_date or "").strip()[:10]
     if not code or not date_text:
         return False
-    forecast, fallback = complete_forecast(dynamic_forecast or {}, dynamic)
+    dyn = dynamic or {}
+    rt = realtime or {}
+    ses = str(session or dyn.get("session") or rt.get("session") or "")
+    flags = set(str(f) for f in (dyn.get("alignment_flags") or []))
+    aligned = dyn.get("quote_aligned")
+    if "premarket_closed_claim" in flags or ses == "premarket":
+        logger.warning("[intraday-ledger] 跳过盘前未收盘快照 %s %s", code, date_text)
+        return False
+    # 唯一例外：盘后固定预测已滚动到下一交易日，而当日收盘快照仍是真实终值，
+    # 由调用方显式放行 1430 槽留痕；错日/前收尺度不一致/盘前旧快照一律拒绝。
+    rollover_ok = bool(
+        allow_closed_after_rollover and ses == "postmarket"
+        and "anchor_mismatch" not in flags and "premarket_closed_claim" not in flags)
+    if aligned is False and not rollover_ok:
+        logger.warning("[intraday-ledger] 跳过未对齐快照 %s %s: %s",
+                       code, date_text, sorted(flags))
+        return False
+    if expected_trade_date and str(expected_trade_date)[:10] != date_text and not rollover_ok:
+        logger.warning("[intraday-ledger] 跳过错日快照 %s %s（期望 %s）",
+                       code, date_text, expected_trade_date)
+        return False
+    forecast, fallback = complete_forecast(dynamic_forecast or {}, dyn)
     if forecast is None:
         # 上游完全无行情：不写半成品行（避免污染精度分母 / 误报数据丢失）
         logger.warning("[intraday-ledger] 跳过无行情半成品留痕 %s %s: %s",
                        code, date_text, fallback)
         return False
-    rt = realtime or {}
     adjustment = rt.get("adjustment") or {}
     signal = rt.get("signal") or {}
     risk = rt.get("risk") or {}
     blocked = ",".join(str(x) for x in (risk.get("blocked_by") or []))
     stamp = now or datetime.now()
+    quote_time = _parse_quote_time(dyn.get("updated_at"))
+    ckpt_ref = quote_time if quote_time is not None and quote_time.date().isoformat() == date_text else stamp
+    ckpt = str(checkpoint or checkpoint_for(ckpt_ref))
 
     def _f(value: Any) -> Optional[float]:
         try:
@@ -235,9 +308,9 @@ def record_snapshot(
                 " pipeline_latency_ms, signal_action, risk_blocked) VALUES ("
                 " ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    date_text, checkpoint_for(stamp), code,
+                    date_text, ckpt, code,
                     stamp.isoformat(timespec="seconds"),
-                    str(dynamic.get("session") or ""),
+                    ses,
                     _f(dynamic.get("session_progress")), _f(dynamic.get("last")),
                     _f(dynamic.get("vwap")), _f(dynamic.get("prev_close")),
                     _f(dynamic.get("change_pct")),
@@ -259,8 +332,42 @@ def record_snapshot(
         return False
 
 
-def verify_day(trade_date: str) -> int:
-    """回填某交易日的真实四价（从固定四价台账取，那里已有 actual_*）。返回更新行数。"""
+def _warehouse_daily_bars(date_text: str) -> Dict[str, Dict[str, Any]]:
+    """只读日线仓库补齐当日真实四价（不触网、失败静默为空）。"""
+    try:
+        import duckdb
+
+        path = Path(__file__).resolve().parents[2] / "data" / "warehouse.duckdb"
+        if not path.exists():
+            return {}
+        con = duckdb.connect(str(path), read_only=True)
+        try:
+            rows = con.execute(
+                "SELECT code, open, high, low, close FROM daily_bars WHERE trade_date = ?",
+                (date_text,),
+            ).fetchall()
+        finally:
+            con.close()
+        return {str(code).strip().upper(): {
+            "open": o, "high": h, "low": low, "close": c}
+            for code, o, h, low, c in rows if code is not None}
+    except Exception as exc:  # noqa: BLE001 - 仓库不可用不影响台账回填
+        logger.debug("[intraday-ledger] 日线仓库补齐不可用 %s: %s", date_text, exc)
+        return {}
+
+
+def verify_day(
+    trade_date: str,
+    *,
+    daily_bars: Optional[Mapping[str, Mapping[str, Any]]] = None,
+) -> int:
+    """回填某交易日的真实四价，返回**新增回填行数**（幂等，不覆盖已有非空值）。
+
+    2026-12-30 事故后补齐两个缺口：
+      ① 旧实现只认 `actual_close IS NOT NULL` 的固定预测行 → 预测行尚未核验的标的
+         （如 300137、600623）当天实际值一直为 NULL，最终缺席精度统计；
+      ② 固定台账缺失时再用只读日线仓库兜底，保证真实 OHLC 能被回填。
+    """
     date_text = str(trade_date or "").strip()[:10]
     if not date_text or not is_enabled():
         return 0
@@ -270,23 +377,39 @@ def verify_day(trade_date: str) -> int:
         conn = _connect()
         try:
             source = ndl._connect() if hasattr(ndl, "_connect") else None
-            if source is None:
-                return 0
-            try:
-                rows = source.execute(
-                    "SELECT stock_code, actual_open, actual_high, actual_low, actual_close"
-                    " FROM next_day_forecasts WHERE target_date = ? AND actual_close IS NOT NULL",
-                    (date_text,),
-                ).fetchall()
-            finally:
-                source.close()
+            forecast_bars: Dict[str, Dict[str, Any]] = {}
+            if source is not None:
+                try:
+                    rows = source.execute(
+                        "SELECT stock_code, actual_open, actual_high, actual_low, actual_close"
+                        " FROM next_day_forecasts WHERE target_date = ?"
+                        " AND (actual_close IS NOT NULL OR actual_open IS NOT NULL)",
+                        (date_text,),
+                    ).fetchall()
+                finally:
+                    source.close()
+                for code, ao, ah, al, ac in rows:
+                    forecast_bars[str(code).strip().upper()] = {
+                        "open": ao, "high": ah, "low": al, "close": ac}
+            warehouse = daily_bars if daily_bars is not None else _warehouse_daily_bars(date_text)
+            merged: Dict[str, Dict[str, Any]] = {}
+            for code, bar in (warehouse or {}).items():
+                merged[str(code).strip().upper()] = dict(bar)
+            merged.update(forecast_bars)   # 固定四价台账优先（与既有回填口径一致）
+
             stamp = datetime.now().isoformat(timespec="seconds")
             updated = 0
-            for code, ao, ah, al, ac in rows:
+            for code, bar in merged.items():
+                if not any(bar.get(k) is not None for k in ("open", "high", "low", "close")):
+                    continue
                 cur = conn.execute(
-                    "UPDATE intraday_four_price SET actual_open=?, actual_high=?, actual_low=?,"
-                    " actual_close=?, verified_at=? WHERE trade_date=? AND stock_code=?",
-                    (ao, ah, al, ac, stamp, date_text, str(code).upper()),
+                    "UPDATE intraday_four_price SET"
+                    " actual_open=COALESCE(actual_open, ?), actual_high=COALESCE(actual_high, ?),"
+                    " actual_low=COALESCE(actual_low, ?), actual_close=COALESCE(actual_close, ?),"
+                    " verified_at=? WHERE trade_date=? AND stock_code=?"
+                    " AND (actual_open IS NULL OR actual_high IS NULL OR actual_low IS NULL OR actual_close IS NULL)",
+                    (bar.get("open"), bar.get("high"), bar.get("low"), bar.get("close"),
+                     stamp, date_text, str(code).upper()),
                 )
                 updated += int(cur.rowcount or 0)
             conn.commit()
@@ -361,8 +484,23 @@ def summary(trade_date: Optional[str] = None) -> Dict[str, Any]:
     return out
 
 
-def verified_rows(trade_date: Optional[str] = None) -> List[Dict[str, Any]]:
-    """取已回填真实四价的留痕行（供精度校验 / 权重迭代复用）。"""
+def _sample_ohlc_ok(row: Mapping[str, Any]) -> bool:
+    """动态四价自洽守卫：剔除历史 0930 行 dyn_open 越界 / 半产品污染样本（C-06）。"""
+    vals = []
+    for key in ("open", "high", "low", "close"):
+        raw = row.get("dyn_" + key)
+        try:
+            v = float(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            return False
+        if v is None or not math.isfinite(v) or v <= 0:
+            return False
+        vals.append(v)
+    o, h, l, c = vals
+    return h >= l and l <= o <= h and l <= c <= h
+
+
+def _load_verified_rows(trade_date: Optional[str] = None) -> List[Dict[str, Any]]:
     try:
         conn = _connect()
         try:
@@ -383,6 +521,32 @@ def verified_rows(trade_date: Optional[str] = None) -> List[Dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("[intraday-ledger] 读取留痕失败: %s", exc)
         return []
+
+
+def verified_rows(trade_date: Optional[str] = None, *,
+                  strict_quality: bool = True) -> List[Dict[str, Any]]:
+    """取已回填真实四价的留痕行（供精度校验 / 权重迭代复用）。
+
+    默认过滤动态四价不自洽的样本：历史 0930 行有 6 条 ``dyn_open`` 越出
+    ``[dyn_low, dyn_high]``（如 688112 12-07 的 11.56 vs 56.465~57.535），
+    另有 2 条四价不全；保留原行供审计，但不让它们进入精度分母与参数迭代。
+    """
+    rows = _load_verified_rows(trade_date)
+    return [r for r in rows if _sample_ohlc_ok(r)] if strict_quality else rows
+
+
+def quality_summary(trade_date: Optional[str] = None) -> Dict[str, Any]:
+    """已核验样本的质量过滤概览（不删除原始行，仅记录排除原因与数量）。"""
+    rows = _load_verified_rows(trade_date)
+    bad = [r for r in rows if not _sample_ohlc_ok(r)]
+    return {
+        "total_verified": len(rows),
+        "valid_samples": len(rows) - len(bad),
+        "excluded_samples": len(bad),
+        "excluded_ids": [f"{r.get('trade_date')}/{r.get('checkpoint')}/{r.get('stock_code')}"
+                         for r in bad],
+        "reason": "动态四价不全或 open/close 越出 [low, high]（历史 0930 留痕）",
+    }
 
 
 def accuracy(trade_date: Optional[str] = None) -> Dict[str, Any]:
@@ -407,6 +571,8 @@ def accuracy(trade_date: Optional[str] = None) -> Dict[str, Any]:
     out = aggregate(evaluated)
     out["source"] = "intraday_four_price_ledger"
     out["trading_days"] = len({str(r["trade_date"])[:10] for r in rows if r["trade_date"]})
+    qs = quality_summary(trade_date)
+    out["quality_filtered_rows"] = qs["excluded_samples"]
     return out
 
 

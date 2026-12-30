@@ -211,6 +211,7 @@ const fieldTitleMap: Record<string, string> = {
   BACKTEST_ENGINE_VERSION: '回测引擎版本',
   BACKTEST_NEUTRAL_BAND_PCT: '回测中性区间阈值（%）',
   FORECAST_ENGINE_MODE: '次日预测口径',
+  FORECAST_AUTO_ROUTE: '动态预测路由',
 };
 
 const fieldDescriptionMap: Record<string, string> = {
@@ -377,6 +378,7 @@ const fieldDescriptionMap: Record<string, string> = {
   BACKTEST_ENGINE_VERSION: '回测引擎版本标识，用于区分结果版本。',
   BACKTEST_NEUTRAL_BAND_PCT: '中性区间阈值百分比，例如 2 表示 -2%~+2%。',
   FORECAST_ENGINE_MODE: '次日预测只使用这里选中的一种口径：Kronos 面板、本地确定性引擎或随机游走基线。选中的口径不可用时直接报错，不再自动改用其他口径。',
+  FORECAST_AUTO_ROUTE: '默认关闭并保持严格单选；开启后按行情、用户层级与负载动态选路，并在引擎失败时按候选链降级。仅影响详情页预测。',
 };
 
 const fieldOptionLabelMap: Record<string, Record<string, string>> = {

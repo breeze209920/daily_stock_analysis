@@ -6,6 +6,7 @@ import { DEFAULT_CATEGORY_TRENDS } from '../../utils/stockCategoryHelper';
 import { MOMENTUM_TONE_TEXT, formatSignedPct, momentumTone } from '../../utils/categoryMomentum';
 import { Tooltip } from '../common';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 interface StockCategoryFilterProps {
   categories: StockCategoryItem[];
@@ -225,7 +226,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
               <span className="flex min-w-0 items-center gap-1">
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${isSelected ? 'bg-white' : ''}`}
-                  style={{ backgroundColor: isSelected ? '#ffffff' : cat.color }}
+                  style={{ backgroundColor: isSelected ? palette('white-08') : cat.color }}
                 />
                 <span className="truncate text-captionHalfToken tracking-wide">{cat.name}</span>
               </span>

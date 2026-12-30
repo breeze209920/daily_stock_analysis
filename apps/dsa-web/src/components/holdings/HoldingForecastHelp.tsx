@@ -14,6 +14,7 @@ import { CircleHelp } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type React from 'react';
 import { Modal, Tooltip } from '../common';
+import { palette } from '../../theme/tokens';
 
 /** 帮助按钮的简短摘要（hover 时出现）。 */
 const HELP_SUMMARY = '四价预测条 · 紫色标尺怎么读';
@@ -42,8 +43,8 @@ function RulerDemo() {
       <div className="relative h-8">
         <div className="absolute inset-x-0 top-1/2 h-px bg-border/70" />
         {/* 越界虚线：从轨道左端连到紫带左边界，对应下方 ◀成本 chip */}
-        <span className="absolute top-1/2 h-0 border-t border-dashed opacity-90" style={{ left: 0, width: '13%', borderColor: '#38bdf8' }}>
-          <i className="absolute top-1/2 left-0 h-1.5 w-1.5 -translate-y-1/2 rounded-full" style={{ background: '#38bdf8' }} />
+        <span className="absolute top-1/2 h-0 border-t border-dashed opacity-90" style={{ left: 0, width: '13%', borderColor: palette('cyan-12') }}>
+          <i className="absolute top-1/2 left-0 h-1.5 w-1.5 -translate-y-1/2 rounded-full" style={{ background: palette('cyan-12') }} />
         </span>
         <div
           className="absolute top-[calc(50%-4px)] h-2 rounded-full bg-violet-500/40"

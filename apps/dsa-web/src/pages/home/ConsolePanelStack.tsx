@@ -5,11 +5,10 @@ import { RefreshCw } from 'lucide-react';
 import { ErrorBoundary } from '../../components/common/ErrorBoundary';
 import { simApi } from '../../api/sim';
 import { cn } from '../../utils/cn';
-import type { MarketReviewPayload, ReportLanguage, SectorRankings } from '../../types/analysis';
+import type { MarketReviewPayload, ReportLanguage } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 import {
   AccumMonitorPanel,
-  AllGoodZhuangPanel,
   DashboardNewStockStrip,
   FourPriceRankPanel,
   IndustryForceGalaxyPanel,
@@ -21,7 +20,6 @@ import {
   MarketReviewReportView,
   MultiStockMonitorPanel,
   PreMarketAnalysisPanel,
-  SectorHeatmap,
   SimFollowPanel,
   T0WatchlistPanel,
   TradingMonitorPanel,
@@ -102,7 +100,6 @@ type VisibilityState = ReturnType<typeof useSmartVisibility>;
 
 export interface ConsolePanelStackProps {
   activeConsoleTab: string;
-  marketSectors?: SectorRankings;
   consoleStockCode: string;
   consoleStockName: string;
   onSelectStock: (code: string, name?: string) => void | Promise<void>;
@@ -125,7 +122,6 @@ export interface ConsolePanelStackProps {
  */
 export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
   activeConsoleTab,
-  marketSectors,
   consoleStockCode,
   consoleStockName,
   onSelectStock,
@@ -167,22 +163,17 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
 
   return (
     <>
-      {activeConsoleTab === 'sector' ? (
-        <div ref={setConsoleModuleRef('sector')} className="mb-2">
-          <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">板块方向加载失败</div>}>
-            {marketSectors ? (
-              <SectorHeatmap sectors={marketSectors} />
-            ) : (
-              <p className="rounded-xl border border-border/60 bg-card p-4 text-center text-xs text-muted-text">
-                {uiText('auto.pages.664')}
-              </p>
-            )}
-          </ErrorBoundary>
-        </div>
-      ) : null}
-
+      {/* 已移除不可达的 'sector'（板块方向）与 'zhuang'（全善庄）死面板：
+          SectorHeatmap 由 SystemControlCenter 展示，AllGoodZhuangPanel 在
+          PreMarketAnalysisPanel 内渲染；这两个 id 不在 CONSOLE_TABS 中，也没有任何入口激活。 */}
       {activeConsoleTab === 'industry' ? (
-        <div ref={setConsoleModuleRef('industry')} className="mb-2">
+        <div
+          ref={setConsoleModuleRef('industry')}
+          id="console-tabpanel-industry"
+          role="tabpanel"
+          aria-labelledby="console-tabpanel-tab-industry"
+          className="mb-2"
+        >
           <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">行业势力图加载失败</div>}>
             {/* 统一的数据测试钩子：新旧两版实现共用，避免测试与外部依赖随实现切换而漂移 */}
             <div data-testid="industry-force-map-frame">
@@ -204,22 +195,24 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
         </div>
       ) : null}
 
-      {activeConsoleTab === 'zhuang' ? (
-        <div ref={setConsoleModuleRef('zhuang')} className="mb-2">
-          <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">全善庄名单加载失败</div>}>
-            <AllGoodZhuangPanel onSelectStock={onSelectStock} />
-          </ErrorBoundary>
-        </div>
-      ) : null}
-
       <ModuleCollapse name="four-price-rank" visible={activeConsoleTab === 'four-price-rank'}>
-        <div className="mb-2 transition-all duration-300 ease-in-out">
+        <div
+          id="console-tabpanel-four-price-rank"
+          role="tabpanel"
+          aria-labelledby="console-tabpanel-tab-four-price-rank"
+          className="mb-2 transition-all duration-300 ease-in-out"
+        >
           <FourPriceRankPanel onSelectStock={onSelectStock} />
         </div>
       </ModuleCollapse>
 
       <ModuleCollapse name="trading-monitor" visible={activeConsoleTab === 'trading-monitor'}>
-        <div className="mb-2 transition-all duration-300 ease-in-out">
+        <div
+          id="console-tabpanel-trading-monitor"
+          role="tabpanel"
+          aria-labelledby="console-tabpanel-tab-trading-monitor"
+          className="mb-2 transition-all duration-300 ease-in-out"
+        >
           <TradingMonitorPanel onSelectStock={onSelectStock} />
         </div>
         <div className="mb-2 transition-all duration-300 ease-in-out">
@@ -232,7 +225,13 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
 
       <ModuleCollapse name="follow" visible={activeConsoleTab === 'follow'}>
         {tabActivated('follow') ? (
-          <div ref={setConsoleModuleRef('follow')} className="mb-2 transition-all duration-300 ease-in-out">
+          <div
+            ref={setConsoleModuleRef('follow')}
+            id="console-tabpanel-follow"
+            role="tabpanel"
+            aria-labelledby="console-tabpanel-tab-follow"
+            className="mb-2 transition-all duration-300 ease-in-out"
+          >
             <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">跟随交易加载失败</div>}>
               <ConsoleFollowPanel />
             </ErrorBoundary>
@@ -245,7 +244,13 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
         visible={activeConsoleTab === 'pre-market' && preMarketVis.visible}
       >
         {tabActivated('pre-market') ? (
-          <div ref={setConsoleModuleRef('pre-market')} className="mb-2 transition-all duration-300 ease-in-out">
+          <div
+            ref={setConsoleModuleRef('pre-market')}
+            id="console-tabpanel-pre-market"
+            role="tabpanel"
+            aria-labelledby="console-tabpanel-tab-pre-market"
+            className="mb-2 transition-all duration-300 ease-in-out"
+          >
             <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">开盘前市场研判加载失败</div>}>
               <PreMarketAnalysisPanel
                 visibilityMode={preMarketVis.mode}
@@ -264,6 +269,9 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
         {tabActivated('screening') ? (
           <div
             ref={setConsoleModuleRef('screening')}
+            id="console-tabpanel-screening"
+            role="tabpanel"
+            aria-labelledby="console-tabpanel-tab-screening"
             className="mb-2 flex flex-col gap-2 transition-all duration-300 ease-in-out"
           >
             <DashboardNewStockStrip />
@@ -284,6 +292,9 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
               setT0Section(node);
               setConsoleModuleRef('t0')(node);
             }}
+            id="console-tabpanel-t0"
+            role="tabpanel"
+            aria-labelledby="console-tabpanel-tab-t0"
             className="mb-2 flex flex-col gap-3 transition-all duration-300 ease-in-out"
           >
             <T0WatchlistPanel
@@ -299,7 +310,13 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
 
       <ModuleCollapse name="intraday" visible={activeConsoleTab === 'intraday'}>
         {tabActivated('intraday') ? (
-          <div ref={setConsoleModuleRef('intraday')} className="mb-2 transition-all duration-300 ease-in-out">
+          <div
+            ref={setConsoleModuleRef('intraday')}
+            id="console-tabpanel-intraday"
+            role="tabpanel"
+            aria-labelledby="console-tabpanel-tab-intraday"
+            className="mb-2 transition-all duration-300 ease-in-out"
+          >
             <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">分钟级动态预测加载失败</div>}>
               <IntradayWatchPanel
                 onSelectStock={onSelectStock}
@@ -317,7 +334,13 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
 
       <ModuleCollapse name="quant" visible={activeConsoleTab === 'quant'}>
         {tabActivated('quant') ? (
-          <div ref={setConsoleModuleRef('quant')} className="mb-2 transition-all duration-300 ease-in-out">
+          <div
+            ref={setConsoleModuleRef('quant')}
+            id="console-tabpanel-quant"
+            role="tabpanel"
+            aria-labelledby="console-tabpanel-tab-quant"
+            className="mb-2 transition-all duration-300 ease-in-out"
+          >
             <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">全市场量化雷达加载失败</div>}>
               <MarketQuantPanel onSelectStock={onSelectStock} />
             </ErrorBoundary>
@@ -327,7 +350,13 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
 
       <ModuleCollapse name="multi-monitor" visible={activeConsoleTab === 'multi-monitor'}>
         {tabActivated('multi-monitor') ? (
-          <div ref={setConsoleModuleRef('multi-monitor')} className="mb-2 transition-all duration-300 ease-in-out">
+          <div
+            ref={setConsoleModuleRef('multi-monitor')}
+            id="console-tabpanel-multi-monitor"
+            role="tabpanel"
+            aria-labelledby="console-tabpanel-tab-multi-monitor"
+            className="mb-2 transition-all duration-300 ease-in-out"
+          >
             <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">多股盯盘加载失败</div>}>
               <ConsoleMultiStockMonitorPanel />
             </ErrorBoundary>

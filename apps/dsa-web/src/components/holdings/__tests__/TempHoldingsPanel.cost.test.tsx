@@ -8,10 +8,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TempCandidate } from '../../../api/tempHoldings';
 
 const { confirmMock, undoMock, swrState, quoteState } = vi.hoisted(() => ({
-  confirmMock: vi.fn(() => Promise.resolve({})),
-  undoMock: vi.fn(() => Promise.resolve({})),
+  confirmMock: vi.fn((..._args: unknown[]) => Promise.resolve({})),
+  undoMock: vi.fn((..._args: unknown[]) => Promise.resolve({})),
   swrState: { item: null as TempCandidate | null },
-  quoteState: { price: null as number | null },
+  quoteState: {
+    price: null as number | null,
+    isTrading: true,
+    marketPhase: 'intraday' as string,
+    tradeDate: '2026-12-18' as string | undefined,
+  },
 }));
 
 vi.mock('swr', () => ({
@@ -30,7 +35,15 @@ vi.mock('../../../hooks/useMonitorAccumulation', () => ({ useMonitorAccumulation
 vi.mock('../../../hooks/useRealtimeQuote', () => ({
   useRealtimeQuotesBatch: () => ({
     quotes: quoteState.price != null
-      ? new Map([['300820', { code: '300820', price: quoteState.price, changePct: -2.3 }]])
+      ? new Map([['300820', {
+        stockCode: '300820',
+        price: quoteState.price,
+        changePct: -2.3,
+        isTrading: quoteState.isTrading,
+        marketPhase: quoteState.marketPhase,
+        tradeDate: quoteState.tradeDate,
+        updatedAt: '2026-12-18T15:00:00+08:00',
+      }]])
       : new Map(),
   }),
 }));
@@ -70,6 +83,9 @@ describe('TempHoldingsPanel 成本口径', () => {
     confirmMock.mockClear();
     undoMock.mockClear();
     quoteState.price = 56.41;
+    quoteState.isTrading = true;
+    quoteState.marketPhase = 'intraday';
+    quoteState.tradeDate = '2026-12-18';
   });
 
   it('待确认态：填买入价 56.34 × 100 股 → 按总金额 5634 确认（成本价=56.34，非 0.56）', () => {
@@ -124,5 +140,22 @@ describe('TempHoldingsPanel 成本口径', () => {
     });
     render(<TempHoldingsPanel />);
     expect(screen.queryByTestId('rebook-300820')).toBeNull();
+  });
+
+  it('非交易时段把行情价标成最近收盘，不用旧收盘价做现价时点判定', () => {
+    quoteState.price = 56.41;
+    quoteState.isTrading = false;
+    quoteState.marketPhase = 'non_trading';
+    quoteState.tradeDate = '2026-12-18';
+    swrState.item = makeCandidate();
+    render(<TempHoldingsPanel />);
+
+    const basis = screen.getByTestId('quote-basis-300820');
+    expect(basis).toHaveTextContent('最新收盘');
+    expect(basis).toHaveTextContent('12-18');
+    expect(screen.getByTestId('entry-grade-300820')).toHaveTextContent('待开盘');
+    expect(screen.getByTestId('entry-headline-300820')).toHaveTextContent('最近收盘价');
+    expect(screen.queryByText(/价位合理，可小仓试探/)).toBeNull();
+    expect(screen.queryByText(/现价贴近低点/)).toBeNull();
   });
 });

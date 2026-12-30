@@ -83,9 +83,9 @@ const NoticeInfoRow: React.FC<{ label: string; value: string; mono?: boolean }> 
   mono = false,
 }) => (
   <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-3">
-    <span className="text-xs text-muted-text">{label}</span>
+    <span className="text-xs leading-6 text-secondary-text">{label}</span>
     <span
-      className={`min-w-0 break-all text-right text-xs text-foreground ${mono ? 'font-mono' : ''}`}
+      className={`min-w-0 break-all text-right text-xs font-medium leading-6 text-foreground ${mono ? 'font-mono' : ''}`}
     >
       {value || '-'}
     </span>
@@ -110,8 +110,8 @@ const NoticeCard: React.FC<{
     }}
     className="cursor-pointer space-y-1.5 rounded-xl border border-border/40 bg-surface/40 p-3 transition hover:border-sky-500/40 hover:bg-surface/70 focus-visible:border-sky-500/60 focus-visible:outline-none"
   >
-    <p className="flex items-center gap-2 text-xs font-medium text-foreground">
-      <span className="shrink-0 text-sky-400">{icon}</span>
+    <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
+      <span className="shrink-0 text-sky-600 dark:text-sky-400">{icon}</span>
       {title}
       <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-muted-text" aria-hidden="true" />
     </p>
@@ -178,8 +178,9 @@ const DeviceNoticeContent: React.FC<{ onOpenDetail: () => void }> = ({ onOpenDet
 
   return (
     <div className="space-y-3 text-sm leading-6">
-      <p className="font-medium text-foreground">{t('webDeviceNotice.summary')}</p>
-      <div className="space-y-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-amber-200">
+      <p className="text-sm font-medium leading-6 text-foreground">{t('webDeviceNotice.summary')}</p>
+      {/* 提示框文字：浅色主题用深琥珀色（amber-800）保证在浅底上的对比度 ≥ 4.5:1，深色主题沿用亮琥珀色（amber-200） */}
+      <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-medium leading-6 text-amber-800 dark:border-amber-500/25 dark:text-amber-200">
         <p className="flex items-start gap-2">
           <MonitorSmartphone className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{t('webDeviceNotice.sameBrowser')}</span>
@@ -223,7 +224,7 @@ const DeviceNoticeContent: React.FC<{ onOpenDetail: () => void }> = ({ onOpenDet
           />
         </NoticeCard>
       </div>
-      <p className="text-right text-xs text-muted-text">{t('webDeviceNotice.viewDetail')}</p>
+      <p className="text-right text-xs font-medium text-secondary-text">{t('webDeviceNotice.viewDetail')}</p>
       {canPickContacts ? (
         <div className="rounded-xl border border-border/40 bg-surface/40 p-3">
           <div className="flex items-start justify-between gap-3">
@@ -231,7 +232,7 @@ const DeviceNoticeContent: React.FC<{ onOpenDetail: () => void }> = ({ onOpenDet
               <p className="text-xs font-medium text-foreground">
                 {t('webDeviceNotice.contactButton')}
               </p>
-              <p className="mt-1 text-labelToken text-muted-text">
+              <p className="mt-1 text-labelToken text-secondary-text">
                 {t('webDeviceNotice.contactHint')}
               </p>
             </div>
@@ -299,7 +300,7 @@ export const WebBrowserDeviceNotice: React.FC<{ mode: 'modal' | 'inline' }> = ({
       maskClosable={false}
       title={
         <span className="flex items-center gap-2">
-          <ShieldAlert className="h-5 w-5 text-amber-400" aria-hidden="true" />
+          <ShieldAlert className="h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           {t('webDeviceNotice.title')}
         </span>
       }

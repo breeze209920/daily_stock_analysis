@@ -4,6 +4,7 @@ import type { IChartApi } from 'lightweight-charts';
 import { useTheme } from 'next-themes';
 import { klineApi } from '../../api/kline';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 /**
  * 真实日 K 线组件：数据来自 GET /api/v1/kline/{stock_code}。
@@ -69,7 +70,7 @@ export const RobotKLineChart: React.FC<RobotKLineChartProps> = ({ stockCode }) =
     const chart = createChart(chartContainerRef.current, {
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: isDark ? '#94a3b8' : '#64748b',
+        textColor: isDark ? palette('blue-39') : palette('blue-33'),
         attributionLogo: false,
       },
       grid: {
@@ -93,11 +94,11 @@ export const RobotKLineChart: React.FC<RobotKLineChartProps> = ({ stockCode }) =
     });
 
     const candlestickSeries = chart.addSeries(CandlestickSeries, {
-      upColor: '#ef4444',
-      downColor: '#22c55e',
+      upColor: palette('red-09'),
+      downColor: palette('green-10'),
       borderVisible: false,
-      wickUpColor: '#ef4444',
-      wickDownColor: '#22c55e',
+      wickUpColor: palette('red-09'),
+      wickDownColor: palette('green-10'),
     });
 
     candlestickSeries.setData(bars as never);

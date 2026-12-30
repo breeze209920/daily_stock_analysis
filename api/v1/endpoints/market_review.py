@@ -51,6 +51,10 @@ class RunMarketReviewRequest(BaseModel):
 async def get_latest_market_review(
     service: MarketReviewService = Depends(get_market_review_service),
 ):
+    return await run_in_threadpool(_get_latest_market_review_sync, service)
+
+
+def _get_latest_market_review_sync(service: MarketReviewService):
     rows = service.get_latest(limit=1)
     if not rows:
         return {"success": True, "data": None, "message": "今日尚无综合研判报告，可手动触发"}
@@ -62,6 +66,10 @@ async def get_market_review_history(
     limit: int = 7,
     service: MarketReviewService = Depends(get_market_review_service),
 ):
+    return await run_in_threadpool(_get_market_review_history_sync, limit, service)
+
+
+def _get_market_review_history_sync(limit: int, service: MarketReviewService):
     limit = max(1, min(int(limit), 30))
     return {"success": True, "data": service.get_latest(limit=limit)}
 
@@ -224,6 +232,10 @@ async def get_stock_valuation(stock_code: str):
 @router.post("/market-force-map/refresh", status_code=202)
 async def refresh_market_force_map(background_tasks: BackgroundTasks):
     """后台重建快照；外部数据抓取较慢，不阻塞当前请求。"""
+    return await run_in_threadpool(_refresh_market_force_map_sync, background_tasks)
+
+
+def _refresh_market_force_map_sync(background_tasks: BackgroundTasks):
     snapshot = load_snapshot() or {}
     trade_date = snapshot.get("trade_date") or latest_trade_date()
     background_tasks.add_task(build_snapshot_background, str(trade_date))

@@ -804,7 +804,7 @@ _CUSTOM_SCREEN_LOCK = threading.Lock()
     operation_id="trigger_custom_screen_legacy",
     summary="触发自定义筛选（旧路径，已弃用）",
 )
-async def trigger_custom_screen(req: CustomScreenRequest = None):
+def trigger_custom_screen(req: CustomScreenRequest = None):
     import os
     import subprocess
 
@@ -837,7 +837,7 @@ async def trigger_custom_screen(req: CustomScreenRequest = None):
     summary="获取自定义筛选结果（旧路径，已弃用）",
 )
 
-async def get_custom_screen():
+def get_custom_screen():
     import json
     import os
     file_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), 'data', 'custom_screen.json')

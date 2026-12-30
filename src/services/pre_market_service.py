@@ -200,12 +200,23 @@ def _yf_snapshot(symbol: str, name: str) -> Optional[Dict[str, Any]]:
 
             change = round(price - prev_close, 4)
             change_pct = round(change / prev_close * 100, 2) if prev_close else 0.0
+            try:
+                last_index = hist.index[-1]
+                as_of = (
+                    last_index.strftime("%Y-%m-%d")
+                    if hasattr(last_index, "strftime")
+                    else str(last_index)[:10]
+                )
+            except Exception:  # noqa: BLE001 - 日期元数据缺失不阻塞快照
+                as_of = ""
             return {
                 "name": name,
                 "current": round(price, 2),
                 "change": change,
                 "change_pct": change_pct,
                 "prev_close": round(prev_close, 2),
+                "as_of": as_of,
+                "source": "yfinance",
             }
         except Exception as exc:  # noqa: BLE001 - 单指标失败不阻塞整体
             logger.debug("[PreMarket] 获取 %s(%s) 失败: %s", name, sym, exc)
@@ -253,8 +264,20 @@ class PreMarketAnalysisService:
             if allow:
                 picked = {str(r.get("code") or "").upper(): r for r in rows}
                 rows = [picked[c] for c in allow if c in picked]
-            collected[region] = rows
+            collected[region] = self._stamp_index_rows(rows)
         return collected
+
+    @staticmethod
+    def _stamp_index_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """给每条指数行补来源与抓取时间，便于评估层判断新鲜度/是否走了旧快照。"""
+        stamped_at = _cn_now().isoformat(timespec="seconds")
+        result: List[Dict[str, Any]] = []
+        for row in rows or []:
+            item = dict(row)
+            item.setdefault("source", "live")
+            item.setdefault("fetched_at", stamped_at)
+            result.append(item)
+        return result
 
     def _fetch_european_indices(self) -> List[Dict[str, Any]]:
         """欧洲主要指数（yfinance 直连，失败软降级）。"""
@@ -271,6 +294,9 @@ class PreMarketAnalysisService:
                     "change": snapshot["change"],
                     "change_pct": snapshot["change_pct"],
                     "prev_close": snapshot["prev_close"],
+                    "as_of": snapshot.get("as_of", ""),
+                    "source": snapshot.get("source", "yfinance"),
+                    "fetched_at": _cn_now().isoformat(timespec="seconds"),
                 })
             return results
         except Exception as exc:  # noqa: BLE001
@@ -739,11 +765,23 @@ class PreMarketAnalysisService:
             else:
                 status = "unavailable"
                 overall_ok = False
+            as_of_values = [
+                str(item.get("as_of") or "")[:10]
+                for item in (indices.get(region) or [])
+                if item.get("as_of")
+            ]
+            sources = sorted({
+                str(item.get("source") or "")
+                for item in (indices.get(region) or [])
+                if item.get("source")
+            })
             group_status.append({
                 "region": region,
                 "label": meta["label"],
                 "status": status,
                 "missing": missing,
+                "as_of": min(as_of_values) if as_of_values else "",
+                "sources": sources,
             })
         return {
             "collected_at": collected_at,

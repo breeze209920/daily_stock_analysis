@@ -111,12 +111,15 @@ class PoolShapeTests(_TempPoolCase):
         """收盘后当日价不再变：2 小时前的行情也能直接秒回；盘中同一份就算过期。"""
         from datetime import timedelta
 
-        old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(timespec="seconds")
+        from zoneinfo import ZoneInfo
+
+        ref = datetime(2026, 10, 16, 19, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+        old = "2026-10-16T17:00:00+08:00"
         postmarket = {"price": 9.99, "market_phase": "postmarket"}
         intraday = {"price": 9.99, "market_phase": "intraday"}
 
-        ok_closed, age_closed = stock_pool.pooled_quote_usable(postmarket, old)
-        ok_open, _ = stock_pool.pooled_quote_usable(intraday, old)
+        ok_closed, age_closed = stock_pool.pooled_quote_usable(postmarket, old, now=ref)
+        ok_open, _ = stock_pool.pooled_quote_usable(intraday, old, now=ref)
 
         self.assertTrue(ok_closed)
         self.assertGreater(age_closed, 3600)

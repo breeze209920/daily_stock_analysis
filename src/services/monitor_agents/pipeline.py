@@ -90,6 +90,7 @@ class MonitorAgentPipeline:
         source: str = "",
         calibration: Optional[Mapping[str, Any]] = None,
         kronos_reference: Optional[Mapping[str, Any]] = None,
+        name: Optional[str] = None,
     ) -> AgentContext:
         raw_bars = list(bars) if bars is not None else None
         resolved_source = source
@@ -125,6 +126,14 @@ class MonitorAgentPipeline:
             extras["calibration"] = dict(calibration)
         if kronos_reference:
             extras["kronos_reference"] = dict(kronos_reference)
+        resolved_name = str(name).strip() if name and str(name).strip() else None
+        if resolved_name is None:
+            try:
+                from src.data.stock_index_loader import get_index_stock_name
+
+                resolved_name = get_index_stock_name(code)
+            except Exception:  # noqa: BLE001 - 名称索引是可选元数据，不阻断预测
+                resolved_name = None
         return AgentContext(
             code=code,
             bars=normalize_bars(raw_bars),
@@ -133,6 +142,7 @@ class MonitorAgentPipeline:
             source=resolved_source,
             as_of=_as_of(raw_bars),
             extras=extras,
+            name=resolved_name,
         )
 
     # ── 执行 ──────────────────────────────────────────────────────────
@@ -188,6 +198,7 @@ class MonitorAgentPipeline:
         only: Optional[str] = None,
         calibration: Optional[Mapping[str, Any]] = None,
         kronos_reference: Optional[Mapping[str, Any]] = None,
+        name: Optional[str] = None,
     ) -> Dict[str, Any]:
         started = time.perf_counter()
         ctx = self.build_context(
@@ -197,6 +208,7 @@ class MonitorAgentPipeline:
             market_code=market_code,
             calibration=calibration,
             kronos_reference=kronos_reference,
+            name=name,
         )
         if only is not None and self.registry.get(only) is None:
             raise KeyError(only)

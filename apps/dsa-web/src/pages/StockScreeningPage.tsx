@@ -46,6 +46,7 @@ import { formatAmountScale, formatDateTimeIntl, formatNumber, formatRatioPercent
 import { watchlistApi } from '../api/watchlist';
 import { notification } from '../components/common';
 import { uiText } from '../i18n/translate';
+import { palette } from '../theme/tokens';
 
 const MARKETS = [{ id: 'cn', label: 'A 股' }];
 const SCREEN_TASK_STORAGE_KEY = 'dsa.alphasift.activeScreenTask.v1';
@@ -424,7 +425,7 @@ const MiniSparkline: React.FC<{ score?: number | null; selected?: boolean }> = (
   return (
     <svg className="h-8 w-20" viewBox="0 0 96 40" aria-hidden="true">
       <path d={`${path} L94 40 L2 40 Z`} fill={selected ? 'rgba(249,115,22,0.14)' : 'rgba(59,130,246,0.12)'} />
-      <path d={path} fill="none" stroke={selected ? '#f97316' : '#3b82f6'} strokeLinecap="round" strokeWidth="2" />
+      <path d={path} fill="none" stroke={selected ? palette('orange-11') : palette('blue-23')} strokeLinecap="round" strokeWidth="2" />
     </svg>
   );
 };
@@ -1338,7 +1339,7 @@ const StockScreeningPage: React.FC = () => {
             <p className="mt-2 text-sm text-secondary-text">{uiText('auto.pages.434')}</p>
           </div>
         ) : (
-          <div className="max-h-[70vh] overflow-auto rounded-xl border border-border">
+          <div className="max-h-[70dvh] overflow-auto rounded-xl border border-border">
             <table className="w-full min-w-[860px] border-collapse text-sm">
               <thead className="sticky top-0 z-10 bg-surface text-left text-xs text-secondary-text shadow-sm [&_th]:border-b [&_th]:border-border">
                 <tr>

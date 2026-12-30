@@ -46,6 +46,7 @@ export function useGlobalAlerts() {
           
           notification[type]({
             message: title,
+            alert: true,
             description: content,
             duration: 10,
             placement: 'topRight',

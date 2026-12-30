@@ -92,3 +92,27 @@ def test_heartbeat_monitor_still_reports_when_license_fails(monkeypatch: pytest.
         "http://license.local:5041/api/client/heartbeat",
         "http://127.0.0.1:8080/api/client/heartbeat",
     ]
+
+
+def test_heartbeat_offline_mode_only_reports_monitor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """授权中心离线（.env STOCK_PLATFORM_LICENSE_OFFLINE=1）时仍须上报本地中控心跳。"""
+    monkeypatch.setenv("STOCK_PLATFORM_LICENSE_OFFLINE", "1")
+    monkeypatch.setenv("STOCK_PLATFORM_LICENSE_API_URL", "http://127.0.0.1:5041")
+    monkeypatch.setenv("STOCK_PLATFORM_MONITOR_API_URL", "http://127.0.0.1:8080")
+    monkeypatch.setenv("STOCK_PLATFORM_MONITOR_API_KEY", "default123456")
+    recorder = _Recorder()
+    _install(monkeypatch, recorder)
+
+    asyncio.run(
+        LicenseActivationService().heartbeat(
+            machine_code="STOCK-E60C72",
+            user_name="admin",
+            status="标准授权",
+        )
+    )
+
+    assert [call["url"] for call in recorder.calls] == [
+        "http://127.0.0.1:8080/api/client/heartbeat"
+    ]
+    assert recorder.calls[0]["headers"] == {"Authorization": "Bearer default123456"}
+    assert recorder.calls[0]["json"]["UserName"] == "admin"

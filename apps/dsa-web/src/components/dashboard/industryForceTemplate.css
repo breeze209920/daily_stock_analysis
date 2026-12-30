@@ -1,26 +1,26 @@
 .ifx-template {
-  --bg: #060a10;
-  --bg-deep: #03070c;
-  --surface: #0b111a;
-  --surface-2: #0e1621;
-  --surface-3: #111c29;
+  --bg: var(--ifx-base-bg);
+  --bg-deep: var(--ifx-base-bg-deep);
+  --surface: var(--ifx-base-surface);
+  --surface-2: var(--ifx-base-surface-2);
+  --surface-3: var(--ifx-base-surface-3);
   --line: rgba(146, 166, 190, 0.14);
   --line-strong: rgba(146, 166, 190, 0.24);
-  --text: #e9eff7;
-  --text-soft: #b4c0cf;
-  --muted: #78879a;
-  --muted-2: #59687b;
-  --rise: #ff606b;
-  --rise-bright: #ff8790;
+  --text: var(--ifx-base-text);
+  --text-soft: var(--ifx-base-text-soft);
+  --muted: var(--ifx-base-muted);
+  --muted-2: var(--ifx-base-muted-2);
+  --rise: var(--ifx-base-rise);
+  --rise-bright: var(--ifx-base-rise-bright);
   --rise-soft: rgba(255, 96, 107, 0.14);
-  --fall: #22c6a5;
-  --fall-bright: #5ee0c6;
+  --fall: var(--ifx-base-fall);
+  --fall-bright: var(--ifx-base-fall-bright);
   --fall-soft: rgba(34, 198, 165, 0.13);
-  --gold: #e9bd67;
+  --gold: var(--ifx-base-gold);
   --gold-soft: rgba(233, 189, 103, 0.12);
-  --cyan: #58b7f5;
+  --cyan: var(--ifx-base-cyan);
   --cyan-soft: rgba(88, 183, 245, 0.12);
-  --flat: #8290a3;
+  --flat: var(--ifx-base-flat);
   --shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
   /* mono 统一引用全局 token（index.css :root 定义）；sans 为模板域设计字体，含中文回退 */
   --mono: var(--font-mono, "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace);
@@ -254,6 +254,19 @@
   font-size: 9px;
 }
 
+/* 快照交易日距今超过阈值时的过期标识：与普通日期胶囊区分开，避免把旧快照当最新数据 */
+.ifx-template .trade-date-stale {
+  padding: 1px 6px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #f59e0b;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .ifx-template .brand-copy p {
   margin: 4px 0 0;
   overflow: hidden;
@@ -358,7 +371,7 @@
 
 .ifx-template .segmented button.is-active {
   background: rgba(88, 183, 245, 0.14);
-  color: #b9e2ff;
+  color: var(--ifx-accent-text);
   box-shadow: inset 0 -1px 0 rgba(88, 183, 245, 0.72);
 }
 
@@ -409,7 +422,7 @@
 .ifx-template .focus-btn:hover {
   border-color: rgba(88, 183, 245, 0.4);
   background: var(--cyan-soft);
-  color: #b9e2ff;
+  color: var(--ifx-accent-text);
 }
 
 .ifx-template .focus-btn.is-active {
@@ -564,7 +577,7 @@
     linear-gradient(rgba(111, 141, 174, 0.026) 1px, transparent 1px),
     linear-gradient(90deg, rgba(111, 141, 174, 0.026) 1px, transparent 1px),
     radial-gradient(circle at 50% 51%, rgba(25, 55, 79, 0.18), transparent 42%),
-    #070c13;
+    var(--ifx-stage-bg);
   background-size: 24px 24px, 24px 24px, auto, auto;
   contain: strict;
 }
@@ -1464,7 +1477,7 @@
 }
 
 .ifx-template .core-universe strong {
-  color: #f4f8fd;
+  color: var(--ifx-text-bright);
   font-family: var(--mono);
   font-size: 38px;
   font-weight: 650;
@@ -1718,7 +1731,7 @@
 }
 
 .ifx-template .stage-status.is-live .status-dot {
-  background: #75e7ff;
+  background: var(--ifx-live-dot);
   box-shadow: 0 0 0 3px rgba(88, 183, 245, 0.1), 0 0 10px rgba(88, 183, 245, 0.9);
   animation: liveDotPulse 1.8s ease-in-out infinite;
 }
@@ -1982,7 +1995,7 @@
   border: 1px solid rgba(255, 255, 255, 0.055);
   border-radius: 4px;
   background: var(--tile-bg);
-  color: #f2f6fb;
+  color: var(--ifx-tile-text);
   text-align: left;
   cursor: pointer;
   transition: transform 140ms ease, filter 140ms ease;

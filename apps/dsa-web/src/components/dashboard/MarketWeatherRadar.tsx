@@ -22,6 +22,7 @@ import { systemApi } from '../../api/system';
 import { Tooltip } from '../common';
 import { MarketInsightTicker } from './MarketInsightTicker';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 interface MarketWeatherRadarProps {
   score?: number;       // 0 to 100
@@ -48,10 +49,10 @@ function getSentiment(score: number | undefined): 'greed' | 'neutral' | 'fear' |
 
 /** 情绪 → 颜色主题 (红涨绿跌) */
 const SENTIMENT_THEME = {
-  greed:   { arc: '#ef4444', glow: 'rgba(239,68,68,0.25)',  label: '乐观', bg: 'rgba(239,68,68,0.06)'   },
-  neutral: { arc: '#a78bfa', glow: 'rgba(167,139,250,0.25)', label: '中性', bg: 'rgba(167,139,250,0.06)' },
-  fear:    { arc: '#22c55e', glow: 'rgba(34,197,94,0.25)',   label: '悲观', bg: 'rgba(34,197,94,0.06)'   },
-  unknown: { arc: '#64748b', glow: 'rgba(100,116,139,0.12)', label: '待分析', bg: 'transparent' },
+  greed:   { arc: palette('red-09'), glow: 'rgba(239,68,68,0.25)',  label: '乐观', bg: 'rgba(239,68,68,0.06)'   },
+  neutral: { arc: palette('violet-06'), glow: 'rgba(167,139,250,0.25)', label: '中性', bg: 'rgba(167,139,250,0.06)' },
+  fear:    { arc: palette('green-10'), glow: 'rgba(34,197,94,0.25)',   label: '悲观', bg: 'rgba(34,197,94,0.06)'   },
+  unknown: { arc: palette('blue-33'), glow: 'rgba(100,116,139,0.12)', label: '待分析', bg: 'transparent' },
 } as const;
 
 /** 天气状况 → 展示文案与色板；文案与后端 status 一一对应，不做猜测 */

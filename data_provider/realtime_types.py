@@ -90,7 +90,13 @@ def safe_int(val: Any, default: Optional[int] = None) -> Optional[int]:
     """
     f_val = safe_float(val, default=None)
     if f_val is not None:
-        return int(f_val)
+        import math
+        if not math.isfinite(f_val):
+            return default
+        try:
+            return int(f_val)
+        except (OverflowError, ValueError):
+            return default
     return default
 
 

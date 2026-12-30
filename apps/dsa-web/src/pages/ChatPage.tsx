@@ -824,7 +824,7 @@ const ChatPage: React.FC = () => {
   const sidebarContent = (
     <>
       <div className="flex items-center justify-between border-b border-border/50 bg-surface/40 p-3.5">
-        <h2 className="text-sm font-semibold text-cyan uppercase tracking-[0.2em] flex items-center gap-2">
+        <h2 className="text-sm font-semibold text-cyan uppercase tracking-label flex items-center gap-2">
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
@@ -933,20 +933,20 @@ const ChatPage: React.FC = () => {
       data-testid="chat-workspace"
       className="flex h-full w-full min-w-0 gap-3 overflow-hidden"
     >
-      {/* Desktop sidebar */}
-      <div className="hidden h-full w-64 flex-shrink-0 flex-col overflow-hidden rounded-[1.25rem] border border-border/60 bg-card/82 shadow-soft-card md:flex">
+      {/* Desktop sidebar（断点与 Shell 一致：lg=1024，避免 768–1023 区间侧栏与底栏模式冲突） */}
+      <div className="hidden h-full w-64 flex-shrink-0 flex-col overflow-hidden rounded-3xl border border-border/60 bg-card/82 shadow-soft-card lg:flex">
         {sidebarContent}
       </div>
 
       {/* Mobile sidebar overlay */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 md:hidden"
+          className="fixed inset-0 z-drawer lg:hidden"
           onClick={() => setSidebarOpen(false)}
         >
           <div className="page-drawer-overlay absolute inset-0" />
           <div
-            className="absolute left-0 top-0 bottom-0 w-72 flex flex-col glass-card overflow-hidden border-r border-border/70 bg-card/90 shadow-2xl"
+            className="absolute left-0 top-0 bottom-0 w-72 flex flex-col glass-card overflow-hidden border-r border-border/70 bg-card/90 shadow-2xl pb-[env(safe-area-inset-bottom)]"
             onClick={(e) => e.stopPropagation()}
           >
             {sidebarContent}
@@ -973,7 +973,7 @@ const ChatPage: React.FC = () => {
             <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
               <button
                 onClick={() => setSidebarOpen(true)}
-                className="md:hidden p-1.5 -ml-1 rounded-lg hover:bg-hover transition-colors text-secondary-text hover:text-foreground"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-secondary-text transition-colors hover:bg-hover hover:text-foreground lg:hidden"
                 aria-label={uiText('auto.pages.153')}
               >
                 <svg
@@ -1121,6 +1121,7 @@ const ChatPage: React.FC = () => {
             onScroll={handleMessagesScroll}
             viewportClassName="space-y-4 py-3 px-0 sm:p-3 md:p-4"
             testId="chat-message-scroll"
+            scrollRoot
           >
             {messages.length === 0 && !loading ? (
               <div className="flex h-full items-center justify-center">

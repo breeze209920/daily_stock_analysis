@@ -53,10 +53,12 @@
   --line-height-base:     1.5;      /* 正文 */
   --line-height-relaxed:  1.65;    /* 长文、Markdown */
 
-  /* 字间距 */
-  --tracking-tight:   -0.01em;
-  --tracking-normal:    0;
-  --tracking-wide:     0.02em;
+  /* 字间距：5 档标准（正文 -0.01~0.02em；大写分组标签 0.16em；品牌/展示标题 0.24em） */
+  --tracking-tight:   -0.01em;   /* 标题、大数字 */
+  --tracking-normal:    0;       /* 正文默认 */
+  --tracking-wide:     0.02em;   /* 轻微强调 */
+  --tracking-label:    0.16em;   /* 大写分组标签、栏目标题 → tracking-label */
+  --tracking-display:  0.24em;   /* 品牌字、装饰副标题 → tracking-display */
 
   /* ----- 2. SPACING TOKENS ----- */
   /* 4px 基线；4/8/12/16/20/24/32/48/64 仅此 9 档 */
@@ -76,8 +78,9 @@
   --radius-sm:    4px;    /* 输入框、小按钮 */
   --radius-md:    6px;    /* 按钮、Tag */
   --radius-lg:    8px;    /* 卡片、列表项 */
-  --radius-xl:   12px;    /* 面板、Drawer 头 */
+  --radius-xl:   12px;    /* 面板、Drawer 头、统一卡片（--ui-card-radius） */
   --radius-2xl:  16px;    /* 大卡片、Hero */
+  --radius-3xl:  20px;    /* 强调容器上限（收敛原 1.1/1.15/1.35rem 碎档） */
   --radius-full: 9999px;  /* 圆形头像、Pill */
 
   /* ----- 4. MOTION TOKENS ----- */
@@ -90,14 +93,23 @@
   --ease-accelerated: cubic-bezier(0.4, 0, 1, 1);
   --ease-spring:      cubic-bezier(0.34, 1.56, 0.64, 1);
 
-  /* ----- 5. Z-INDEX SCALE ----- */
+  /* ----- 5. Z-INDEX SCALE -----
+   * 全站唯一层级真源（由低到高）：
+   * base(0) < dock(40, 移动底栏) < floating(60, 悬浮球/浮动组件) < dropdown(1000, 面板内下拉)
+   * < sticky(1100) < drawer(1200, 抽屉/全屏层) < modal(1300) < confirm(1350, 确认框)
+   * < popover(1400, 浮层/选择器/下拉菜单) < tooltip(1450) < toast(1500, 全局消息/顶部提醒)
+   * 新代码禁止再写 z-[9999] / z-[10000] 等魔法数字。 */
   --z-base:        0;
-  --z-dropdown:  1000;
-  --z-sticky:    1100;
-  --z-drawer:    1200;
-  --z-modal:     1300;
-  --z-popover:   1400;
-  --z-toast:     1500;
+  --z-dock:       40;
+  --z-floating:   60;
+  --z-dropdown: 1000;
+  --z-sticky:   1100;
+  --z-drawer:   1200;
+  --z-modal:    1300;
+  --z-confirm:  1350;
+  --z-popover:  1400;
+  --z-tooltip:  1450;
+  --z-toast:    1500;
 
   /* ----- 6. SEMANTIC COLOR ALIASES ----- */
   --semantic-primary: hsl(var(--primary));
@@ -272,6 +284,76 @@
   --palette-white-07: #fff;
   --palette-white-08: #ffffff;
 
+  /* 半透明叠加变体：命名 = 基色令牌 + `a` + alpha 十六进制（如 red-09a22 = #ef4444 + 0x22）。
+     用于替换内联样式里的 `${color}22` 拼接与 canvas 半透明填充，保持与原色值完全一致。 */
+  --palette-amber-01a22: #eab30822;
+  --palette-amber-01a33: #eab30833;
+  --palette-blue-23a22: #3b82f622;
+  --palette-blue-33a22: #64748b22;
+  --palette-green-05a14: #10b98114;
+  --palette-green-05a35: #10b98135;
+  --palette-green-10a22: #22c55e22;
+  --palette-green-10a33: #22c55e33;
+  --palette-green-10a44: #22c55e44;
+  --palette-orange-05a14: #f59e0b14;
+  --palette-orange-05a35: #f59e0b35;
+  --palette-orange-11a22: #f9731622;
+  --palette-orange-11a33: #f9731633;
+  --palette-red-09a14: #ef444414;
+  --palette-red-09a22: #ef444422;
+  --palette-red-09a33: #ef444433;
+  --palette-red-09a35: #ef444435;
+  --palette-red-09a44: #ef444444;
+  --palette-violet-04a22: #8b5cf622;
+
+  /* ----- INDUSTRY FORCE TEMPLATE PANEL THEME（行业力导向大屏模板面板域主题） -----
+     仅由 industryForceTemplate.css / industryForceTemplateOverrides.css 通过 var() 引用。
+     该面板是内嵌大屏模板，自带暗/亮两套完整配色；原始色值集中登记于此，保持唯一真源。 */
+  --ifx-base-bg: #060a10;
+  --ifx-base-bg-deep: #03070c;
+  --ifx-base-surface: #0b111a;
+  --ifx-base-surface-2: #0e1621;
+  --ifx-base-surface-3: #111c29;
+  --ifx-base-text: #e9eff7;
+  --ifx-base-text-soft: #b4c0cf;
+  --ifx-base-muted: #78879a;
+  --ifx-base-muted-2: #59687b;
+  --ifx-base-rise: #ff606b;
+  --ifx-base-rise-bright: #ff8790;
+  --ifx-base-fall: #22c6a5;
+  --ifx-base-fall-bright: #5ee0c6;
+  --ifx-base-gold: #e9bd67;
+  --ifx-base-cyan: #58b7f5;
+  --ifx-base-flat: #8290a3;
+  --ifx-dark-text: #d7e2ee;
+  --ifx-dark-text-soft: #a8b8c9;
+  --ifx-dark-muted: #8798ab;
+  --ifx-dark-muted-2: #72859a;
+  --ifx-light-bg: #f6f8fb;
+  --ifx-light-bg-deep: #eef2f7;
+  --ifx-light-surface: var(--palette-white-08);
+  --ifx-light-surface-2: var(--palette-white-02);
+  --ifx-light-surface-3: var(--palette-blue-49);
+  --ifx-light-text: #324155;
+  --ifx-light-text-soft: #526273;
+  --ifx-light-muted: #607183;
+  --ifx-light-muted-2: #627385;
+  --ifx-light-rise: var(--palette-red-05);
+  --ifx-light-rise-bright: var(--palette-red-05);
+  --ifx-light-fall: #059669;
+  --ifx-light-fall-bright: #047857;
+  --ifx-light-gold: #b45309;
+  --ifx-light-cyan: #0284c7;
+  --ifx-light-flat: var(--palette-blue-33);
+  /* 面板内散落的强调色 / 亮色规则局部用色 */
+  --ifx-accent-text: #b9e2ff;
+  --ifx-stage-bg: #070c13;
+  --ifx-text-bright: #f4f8fd;
+  --ifx-live-dot: #75e7ff;
+  --ifx-tile-text: #f2f6fb;
+  --ifx-light-stage-bg: #f8fafc;
+  --ifx-light-row-text: #334155;
+
   /* ----- PIXEL-LEVEL DETAIL CONSTANTS（像素级对齐/描边/阴影细节，规范内例外） -----
   --offset-1: 1px;   /* 亚像素对齐偏移 */
   --offset-2: 2px;
@@ -343,14 +425,16 @@
   --color-danger-alert-text: 349 82% 35%; /* Darker red for light mode */
   --color-danger-alert-border: 349 82% 56%;
   --color-danger-alert-bg: 349 82% 56%;
-  /* Tailwind-compatible accent colors (Light theme)
+  /* Tailwind accent palette tokens (Light theme)
      浅色背景上加深 400/500 档色值，保证小字号（9-11px）徽章/角标文字对比度 ≥ 4.5:1；
-     dark 主题保持高亮原值（见 .dark 段）。 */
-  --color-cyan-400: 188 78% 35%;
-  --color-emerald-400: 152 66% 32%;
-  --color-red-400: 0 78% 45%;
-  --color-amber-400: 32 90% 38%;
-  --color-amber-500: 30 88% 33%;
+     dark 主题保持高亮原值（见 .dark 段）。
+     注意：--color-*-<数字> 属于 Tailwind 调色板命名空间，bg-*/border-*/color-mix 会直接引用
+     var(--color-*) 而不包 hsl()，必须写完整颜色值 hsl(...)，裸 HSL 通道会让背景变透明。 */
+  --color-cyan-400: hsl(188 78% 35%);
+  --color-emerald-400: hsl(152 66% 32%);
+  --color-red-400: hsl(0 78% 45%);
+  --color-amber-400: hsl(32 90% 38%);
+  --color-amber-500: hsl(30 88% 33%);
   /* Tailwind aliases (for hsl(var(--success))) */
   --success: var(--color-success);
   --warning: var(--color-warning);
@@ -638,12 +722,12 @@
   --color-danger-alert-border: 349 100% 63%;
   --color-danger-alert-bg: 349 100% 63%;
   --autocomplete-hover-bg: #2dcae6;
-  /* Tailwind-compatible accent colors (Dark theme) */
-  --color-cyan-400: 188 78% 41%;
-  --color-emerald-400: 152 69% 40%;
-  --color-red-400: 0 90% 55%;
-  --color-amber-400: 37 92% 50%;
-  --color-amber-500: 38 92% 50%;
+  /* Tailwind accent palette tokens (Dark theme)；与 :root 一致使用完整 hsl(...) 颜色值 */
+  --color-cyan-400: hsl(188 78% 41%);
+  --color-emerald-400: hsl(152 69% 40%);
+  --color-red-400: hsl(0 90% 55%);
+  --color-amber-400: hsl(37 92% 50%);
+  --color-amber-500: hsl(38 92% 50%);
   /* Tailwind aliases (for hsl(var(--success))) */
   --success: var(--color-success);
   --warning: var(--color-warning);
@@ -919,14 +1003,6 @@
   animation: float 3s ease-in-out infinite;
 }
 
-@keyframes pulse-glow {
-  0% { box-shadow: 0 0 0 0 hsl(var(--primary) / 0.4); }
-  70% { box-shadow: 0 0 0 8px hsl(var(--primary) / 0); }
-  100% { box-shadow: 0 0 0 0 hsl(var(--primary) / 0); }
-}
-.animate-pulse-glow {
-  animation: pulse-glow 2s infinite;
-}
 
 /* Base resets for premium feel */
 body {
@@ -1410,21 +1486,6 @@ body {
 .text-primary {
   color: var(--color-cyan);
 }
-.text-cyan-400 {
-  color: hsl(var(--color-cyan-400));
-}
-.text-emerald-400 {
-  color: hsl(var(--color-emerald-400));
-}
-.text-red-400 {
-  color: hsl(var(--color-red-400));
-}
-.text-amber-400 {
-  color: hsl(var(--color-amber-400));
-}
-.text-amber-500 {
-  color: hsl(var(--color-amber-500));
-}
 .text-purple {
   color: hsl(var(--color-purple));
 }
@@ -1883,8 +1944,9 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  height: 1.625rem;
-  padding: 0.6rem 0.6rem;
+  min-height: 1.75rem;
+  padding: 0.25rem 0.6rem;
+  line-height: 1.2;
   cursor: pointer;
   font-size: var(--font-size-label);
   color: var(--home-action-ai-text);
@@ -2899,6 +2961,15 @@ textarea {
   padding: 0.75rem;
 }
 
+/* 宽表格在气泡内横向滚动，避免撑破气泡后被 overflow-hidden 裁切 */
+.chat-prose table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
 .chat-prose th,
 .chat-prose td {
   padding: 0.25rem 0.375rem;
@@ -3487,8 +3558,8 @@ textarea {
   }
 }
 
-/* ── 面板从右方入场 ─────────────────────────────── */
-@keyframes slideInRight {
+/* ── 面板从右方入场（小幅位移，区别于 Drawer 的整宽滑入 slideInRight） ── */
+@keyframes slideInRightSm {
   from {
     opacity: 0;
     transform: translateX(16px);
@@ -3589,8 +3660,8 @@ textarea {
   animation: slideInUp 0.35s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
 }
 
-.animate-slide-in-right {
-  animation: slideInRight 0.35s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+.animate-panel-slide-in-right {
+  animation: slideInRightSm 0.35s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
 }
 
 /* 数值更新闪光 */
@@ -3959,8 +4030,9 @@ textarea {
 }
 
 .alert-log-ticker__viewport {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent);
 }
 
 .alert-log-ticker__track {
@@ -4044,5 +4116,52 @@ textarea {
   }
   .ohlc-touch-low {
     background-color: hsl(var(--success) / 0.22) !important;
+  }
+}
+
+/* =========================================
+   布局语义工具类（收敛任意值 Tailwind 类）
+   =========================================
+   这些布局常量原先散落为 bottom-[calc(...)] / min-w-[..] / max-w-[min(...)] 任意值类，
+   被 UI 治理门禁统计为漂移。统一收敛为语义类，组件侧只引用类名。 */
+
+/* 贴底浮层避让移动底栏（4rem）+ 安全区 + 1.25rem 间距；桌面端无底栏回落 1.25rem */
+.dock-safe-bottom {
+  bottom: calc(4rem + env(safe-area-inset-bottom) + 1.25rem);
+}
+@media (min-width: 1024px) {
+  .dock-safe-bottom {
+    bottom: 1.25rem;
+  }
+}
+
+/* 气泡类浮层最大宽度：窄屏跟随视口，宽屏封顶 18rem（配合 w-max 使用，避免 min-w-max 压过 max-w） */
+.tooltip-bubble-max {
+  max-width: min(18rem, calc(100vw - 16px));
+}
+
+/* 横向滚动表格的最小宽度：保证列内容不被挤压，外层配 overflow-x-auto */
+.table-min-w-sm { min-width: 320px; }
+.table-min-w-md { min-width: 640px; }
+.table-min-w-lg { min-width: 720px; }
+
+/* 左侧导航浮窗面板：收起态不渲染悬浮球（入口在左侧导航栏），展开面板桌面端锚定左栏右缘、移动端贴底 */
+.widget-panel-left {
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 5.5rem - env(safe-area-inset-bottom));
+}
+@media (min-width: 1024px) {
+  .widget-panel-left {
+    left: 76px;
+    right: auto;
+    bottom: 1rem;
+    width: 25rem;
+    max-width: calc(100vw - 88px);
+    max-height: calc(100dvh - 2rem);
+  }
+  .widget-panel-left-sm {
+    width: 20rem;
   }
 }

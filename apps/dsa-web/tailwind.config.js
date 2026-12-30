@@ -77,6 +77,23 @@ export default {
           DEFAULT: 'hsl(var(--destructive))',
           dim: 'hsl(var(--destructive) / 0.8)',
           glow: 'hsl(var(--destructive) / 0.3)',
+          /* 警示文案专用色（浅底更深 / 深底更亮），对应 index.css --color-danger-alert-text */
+          alert: 'hsl(var(--color-danger-alert-text))',
+        },
+        /* 登录页专属文字令牌（index.css login 主题段）；原为 text-[var(--login-*)] 任意值类 */
+        login: {
+          'text-primary': 'var(--login-text-primary)',
+          'text-secondary': 'var(--login-text-secondary)',
+          'text-muted': 'var(--login-text-muted)',
+          'accent-text': 'var(--login-accent-text)',
+          'button-text': 'var(--login-button-text)',
+          'label-text': 'var(--login-label-text)',
+          'hint-text': 'var(--login-hint-text)',
+          'error-text': 'var(--login-error-text)',
+          'input-icon': 'var(--login-input-icon)',
+          'input-toggle-text': 'var(--login-input-toggle-text)',
+          'input-toggle-text-hover': 'var(--login-input-toggle-text-hover)',
+          'input-toggle-active-text': 'var(--login-input-toggle-active-text)',
         },
         /* 持仓个股卡专用浅色调：表面层级 + 柔和涨跌色（涨红跌绿，不改全局语义色） */
         holding: {
@@ -150,7 +167,12 @@ export default {
         tokenLg: 'var(--radius-lg)',
         tokenXl: 'var(--radius-xl)',
         token2xl: 'var(--radius-2xl)',
+        token3xl: 'var(--radius-3xl)',
         tokenFull: 'var(--radius-full)',
+      },
+      letterSpacing: {
+        label: 'var(--tracking-label)',
+        display: 'var(--tracking-display)',
       },
       fontSize: {
         /* 字号别名统一引用 index.css 的 DESIGN TOKEN FOUNDATION 唯一真源。 */
@@ -214,11 +236,15 @@ export default {
       /* === Design Token Foundation z-index 别名 === */
       zIndex: {
         base: 'var(--z-base)',
+        dock: 'var(--z-dock)',
+        floating: 'var(--z-floating)',
         dropdown: 'var(--z-dropdown)',
         sticky: 'var(--z-sticky)',
         drawer: 'var(--z-drawer)',
         modal: 'var(--z-modal)',
+        confirm: 'var(--z-confirm)',
         popover: 'var(--z-popover)',
+        tooltip: 'var(--z-tooltip)',
         toast: 'var(--z-toast)',
       },
       keyframes: {

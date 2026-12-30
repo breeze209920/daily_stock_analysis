@@ -7,42 +7,51 @@ import type {
   PositionAdvisoryResponse,
 } from '../../types/portfolio';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 // ---------------------------------------------------------------------------
-// 样式常量
+// 样式常量（色值统一取自 index.css 色板令牌，避免在业务组件里散落 hex）
 // ---------------------------------------------------------------------------
 
 const URGENCY_CONFIG: Record<
   AdvisoryUrgencyLevel,
-  { bg: string; border: string; badge: string; icon: string; dot: string }
+  { bg: string; border: string; borderSoft: string; borderLine: string; badge: string; icon: string; dot: string }
 > = {
   critical: {
     bg: 'rgba(239,68,68,0.08)',
-    border: '#ef4444',
-    badge: 'linear-gradient(135deg,#ef4444,#dc2626)',
+    border: palette('red-09'),
+    borderSoft: palette('red-09a22'),
+    borderLine: palette('red-09a33'),
+    badge: `linear-gradient(135deg,${palette('red-09')},${palette('red-05')})`,
     icon: '⚡',
-    dot: '#ef4444',
+    dot: palette('red-09'),
   },
   high: {
     bg: 'rgba(249,115,22,0.08)',
-    border: '#f97316',
-    badge: 'linear-gradient(135deg,#f97316,#ea580c)',
+    border: palette('orange-11'),
+    borderSoft: palette('orange-11a22'),
+    borderLine: palette('orange-11a33'),
+    badge: `linear-gradient(135deg,${palette('orange-11')},${palette('orange-04')})`,
     icon: '🔴',
-    dot: '#f97316',
+    dot: palette('orange-11'),
   },
   medium: {
     bg: 'rgba(234,179,8,0.08)',
-    border: '#eab308',
-    badge: 'linear-gradient(135deg,#eab308,#ca8a04)',
+    border: palette('amber-01'),
+    borderSoft: palette('amber-01a22'),
+    borderLine: palette('amber-01a33'),
+    badge: `linear-gradient(135deg,${palette('amber-01')},${palette('orange-02')})`,
     icon: '🟡',
-    dot: '#eab308',
+    dot: palette('amber-01'),
   },
   low: {
     bg: 'rgba(34,197,94,0.08)',
-    border: '#22c55e',
-    badge: 'linear-gradient(135deg,#22c55e,#16a34a)',
+    border: palette('green-10'),
+    borderSoft: palette('green-10a22'),
+    borderLine: palette('green-10a33'),
+    badge: `linear-gradient(135deg,${palette('green-10')},${palette('green-09')})`,
     icon: '🟢',
-    dot: '#22c55e',
+    dot: palette('green-10'),
   },
 };
 
@@ -54,18 +63,18 @@ const ACTION_LABELS: Record<string, string> = {
   monitor: '观察等待',
 };
 
-const ACTION_COLORS: Record<string, string> = {
-  reduce: '#f97316',
-  sell: '#ef4444',
-  hold: '#22c55e',
-  add: '#3b82f6',
-  monitor: '#8b5cf6',
+const ACTION_STYLES: Record<string, { color: string; bg: string }> = {
+  reduce: { color: palette('orange-11'), bg: palette('orange-11a22') },
+  sell: { color: palette('red-09'), bg: palette('red-09a22') },
+  hold: { color: palette('green-10'), bg: palette('green-10a22') },
+  add: { color: palette('blue-23'), bg: palette('blue-23a22') },
+  monitor: { color: palette('violet-04'), bg: palette('violet-04a22') },
 };
 
-const PRIORITY_LABELS: Record<string, { label: string; color: string }> = {
-  immediate: { label: '立即执行', color: '#ef4444' },
-  conditional: { label: '条件触发', color: '#f97316' },
-  optional: { label: '参考建议', color: '#8b5cf6' },
+const PRIORITY_LABELS: Record<string, { label: string; color: string; bg: string }> = {
+  immediate: { label: '立即执行', color: palette('red-09'), bg: palette('red-09a22') },
+  conditional: { label: '条件触发', color: palette('orange-11'), bg: palette('orange-11a22') },
+  optional: { label: '参考建议', color: palette('violet-04'), bg: palette('violet-04a22') },
 };
 
 // ---------------------------------------------------------------------------
@@ -83,7 +92,7 @@ function PnlBadge({ pct }: { pct: number }) {
         fontSize: 13,
         fontWeight: 700,
         background: isLoss ? 'rgba(239,68,68,0.15)' : 'rgba(34,197,94,0.15)',
-        color: isLoss ? '#ef4444' : '#22c55e',
+        color: isLoss ? palette('red-09') : palette('green-10'),
       }}
     >
       {isLoss ? '▼' : '▲'} {Math.abs(pct).toFixed(2)}%
@@ -91,7 +100,7 @@ function PnlBadge({ pct }: { pct: number }) {
   );
 }
 
-function SignalTag({ label, color, bg }: { label: string; color: string; bg: string }) {
+function SignalTag({ label, color, bg, border }: { label: string; color: string; bg: string; border: string }) {
   return (
     <span
       style={{
@@ -104,7 +113,7 @@ function SignalTag({ label, color, bg }: { label: string; color: string; bg: str
         fontWeight: 600,
         background: bg,
         color,
-        border: `1px solid ${color}44`,
+        border: `1px solid ${border}`,
       }}
     >
       {label}
@@ -113,8 +122,16 @@ function SignalTag({ label, color, bg }: { label: string; color: string; bg: str
 }
 
 function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
-  const priorityInfo = PRIORITY_LABELS[phase.priority] ?? { label: phase.priority, color: '#64748b' };
-  const actionColor = ACTION_COLORS[phase.action] ?? '#64748b';
+  const priorityInfo = PRIORITY_LABELS[phase.priority] ?? {
+    label: phase.priority,
+    color: palette('blue-33'),
+    bg: palette('blue-33a22'),
+  };
+  const actionStyle = ACTION_STYLES[phase.action] ?? {
+    color: palette('blue-33'),
+    bg: palette('blue-33a22'),
+  };
+  const actionColor = actionStyle.color;
 
   return (
     <div
@@ -136,7 +153,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
           width: 32,
           height: 32,
           borderRadius: '50%',
-          background: `${actionColor}22`,
+          background: actionStyle.bg,
           border: `2px solid ${actionColor}`,
           display: 'flex',
           alignItems: 'center',
@@ -167,7 +184,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
               fontSize: 11,
               padding: '1px 7px',
               borderRadius: 4,
-              background: `${priorityInfo.color}22`,
+              background: priorityInfo.bg,
               color: priorityInfo.color,
               fontWeight: 600,
               flexShrink: 0,
@@ -176,7 +193,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
             {priorityInfo.label}
           </span>
           {phase.quantityHint != null && phase.quantityHint > 0 && (
-            <span style={{ fontSize: 12, color: '#94a3b8' }}>
+            <span style={{ fontSize: 12, color: palette('blue-39') }}>
               {uiText('auto.components.1808')} {formatNumberGrouped(phase.quantityHint, { digits: 3 })} {uiText('auto.components.40')}
             </span>
           )}
@@ -184,7 +201,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
             <span
               style={{
                 fontSize: 12,
-                color: '#94a3b8',
+                color: palette('blue-39'),
                 background: 'rgba(148,163,184,0.1)',
                 padding: '1px 6px',
                 borderRadius: 4,
@@ -198,7 +215,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
         <div
           style={{
             fontSize: 12,
-            color: '#f59e0b',
+            color: palette('orange-05'),
             marginBottom: 4,
             display: 'flex',
             alignItems: 'flex-start',
@@ -209,7 +226,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
           <span>{uiText('auto.components.725')}{phase.condition}</span>
         </div>
 
-        <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 }}>
+        <div style={{ fontSize: 13, color: palette('blue-45'), lineHeight: 1.5 }}>
           {phase.description}
         </div>
       </div>
@@ -266,14 +283,14 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
           display: 'flex',
           alignItems: 'center',
           gap: 12,
-          color: '#94a3b8',
+          color: palette('blue-39'),
         }}
       >
         <div
           style={{
             width: 18,
             height: 18,
-            border: '2px solid #3b82f6',
+            border: `2px solid ${palette('blue-23')}`,
             borderTopColor: 'transparent',
             borderRadius: '50%',
             animation: 'spin 0.8s linear infinite',
@@ -292,7 +309,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
           borderRadius: 12,
           background: 'rgba(239,68,68,0.08)',
           border: '1px solid rgba(239,68,68,0.3)',
-          color: '#fca5a5',
+          color: palette('red-19'),
           fontSize: 14,
           display: 'flex',
           alignItems: 'center',
@@ -309,7 +326,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
             borderRadius: 6,
             background: 'rgba(239,68,68,0.2)',
             border: '1px solid rgba(239,68,68,0.4)',
-            color: '#fca5a5',
+            color: palette('red-19'),
             cursor: 'pointer',
             fontSize: 12,
           }}
@@ -335,7 +352,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
         borderRadius: 16,
         background: 'rgba(10,17,35,0.97)',
         border: `1px solid ${cfg.border}`,
-        boxShadow: `0 0 0 1px ${cfg.border}22, 0 8px 32px rgba(0,0,0,0.4)`,
+        boxShadow: `0 0 0 1px ${cfg.borderSoft}, 0 8px 32px rgba(0,0,0,0.4)`,
         overflow: 'hidden',
         fontFamily: "'Inter', -apple-system, sans-serif",
       }}
@@ -348,13 +365,13 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
           gap: 12,
           padding: '14px 20px',
           background: `linear-gradient(135deg, ${cfg.bg}, transparent)`,
-          borderBottom: `1px solid ${cfg.border}33`,
+          borderBottom: `1px solid ${cfg.borderLine}`,
         }}
       >
         <span style={{ fontSize: 20 }}>{cfg.icon}</span>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span style={{ fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
+            <span style={{ fontSize: 15, fontWeight: 700, color: palette('white-02') }}>
               {data.stockName || stockName || symbol} {uiText('auto.components.1811')}
             </span>
             <span
@@ -363,7 +380,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 padding: '2px 8px',
                 borderRadius: 20,
                 background: cfg.badge,
-                color: '#fff',
+                color: palette('white-07'),
                 fontWeight: 700,
                 flexShrink: 0,
               }}
@@ -377,7 +394,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                   padding: '2px 8px',
                   borderRadius: 20,
                   background: 'rgba(168,85,247,0.2)',
-                  color: '#c084fc',
+                  color: palette('violet-10'),
                   border: '1px solid rgba(168,85,247,0.3)',
                   fontWeight: 600,
                   flexShrink: 0,
@@ -387,7 +404,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               </span>
             )}
           </div>
-          <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+          <div style={{ fontSize: 12, color: palette('blue-33'), marginTop: 2 }}>
             {plan.trackingFrequency}
             {data.generatedAt && (
               <span style={{ marginLeft: 8 }}>
@@ -408,7 +425,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               borderRadius: 8,
               background: 'rgba(255,255,255,0.06)',
               border: '1px solid rgba(255,255,255,0.1)',
-              color: '#94a3b8',
+              color: palette('blue-39'),
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -428,7 +445,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               borderRadius: 8,
               background: 'rgba(255,255,255,0.06)',
               border: '1px solid rgba(255,255,255,0.1)',
-              color: '#94a3b8',
+              color: palette('blue-39'),
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -449,7 +466,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 borderRadius: 8,
                 background: 'rgba(255,255,255,0.06)',
                 border: '1px solid rgba(255,255,255,0.1)',
-                color: '#94a3b8',
+                color: palette('blue-39'),
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -468,9 +485,9 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
         style={{
           padding: '12px 20px',
           background: `${cfg.bg}`,
-          borderBottom: `1px solid ${cfg.border}22`,
+          borderBottom: `1px solid ${cfg.borderSoft}`,
           fontSize: 14,
-          color: '#e2e8f0',
+          color: palette('blue-49'),
           fontWeight: 500,
           lineHeight: 1.5,
         }}
@@ -496,7 +513,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 background: 'rgba(10,17,35,0.97)',
               }}
             >
-              <div style={{ fontSize: 12, color: '#64748b', fontWeight: 600, marginBottom: 10, letterSpacing: 1 }}>
+              <div style={{ fontSize: 12, color: palette('blue-33'), fontWeight: 600, marginBottom: 10, letterSpacing: 1 }}>
                 {uiText('auto.components.1815')}
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-2">
@@ -507,13 +524,13 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                   { label: '市值', value: `¥${(pos.marketValue / 10000).toFixed(2)}万` },
                 ].map(item => (
                   <div key={item.label}>
-                    <div style={{ fontSize: 11, color: '#475569' }}>{item.label}</div>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: '#e2e8f0', marginTop: 2 }}>{item.value}</div>
+                    <div style={{ fontSize: 11, color: palette('blue-27') }}>{item.label}</div>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: palette('blue-49'), marginTop: 2 }}>{item.value}</div>
                   </div>
                 ))}
               </div>
               <div className="mt-2.5 flex items-center gap-2">
-                <span style={{ fontSize: 12, color: '#64748b' }}>{uiText('auto.components.1654')}</span>
+                <span style={{ fontSize: 12, color: palette('blue-33') }}>{uiText('auto.components.1654')}</span>
                 <PnlBadge pct={pos.unrealizedPnlPct} />
                 {pos.isFullPosition && (
                   <span
@@ -522,7 +539,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                       padding: '2px 7px',
                       borderRadius: 4,
                       background: 'rgba(239,68,68,0.15)',
-                      color: '#fca5a5',
+                      color: palette('red-19'),
                       fontWeight: 600,
                     }}
                   >
@@ -539,7 +556,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 background: 'rgba(10,17,35,0.97)',
               }}
             >
-              <div style={{ fontSize: 12, color: '#64748b', fontWeight: 600, marginBottom: 10, letterSpacing: 1 }}>
+              <div style={{ fontSize: 12, color: palette('blue-33'), fontWeight: 600, marginBottom: 10, letterSpacing: 1 }}>
                 {uiText('auto.components.1816')}
               </div>
 
@@ -547,28 +564,30 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 <>
                   <div className="flex flex-wrap gap-2 mb-2.5">
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 10, color: '#475569', marginBottom: 4 }}>{uiText('auto.components.1817')}</div>
+                      <div style={{ fontSize: 10, color: palette('blue-27'), marginBottom: 4 }}>{uiText('auto.components.1817')}</div>
                       <SignalTag
                         label={`🟢 ${conflict.buySignalActionLabel ?? conflict.buySignalAction ?? uiText('auto.components.721')}`}
-                        color="#22c55e"
+                        color={palette('green-10')}
                         bg="rgba(34,197,94,0.1)"
+                        border={palette('green-10a44')}
                       />
                     </div>
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 10, color: '#475569', marginBottom: 4 }}>{uiText('auto.components.1818')}</div>
+                      <div style={{ fontSize: 10, color: palette('blue-27'), marginBottom: 4 }}>{uiText('auto.components.1818')}</div>
                       <SignalTag
                         label={uiText('auto.components.1819')}
-                        color="#ef4444"
+                        color={palette('red-09')}
                         bg="rgba(239,68,68,0.1)"
+                        border={palette('red-09a44')}
                       />
                     </div>
                   </div>
-                  <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.5, marginBottom: 8 }}>
+                  <div style={{ fontSize: 12, color: palette('blue-39'), lineHeight: 1.5, marginBottom: 8 }}>
                     {conflict.timeframeGap}
                   </div>
                 </>
               ) : (
-                <div style={{ fontSize: 13, color: '#94a3b8', lineHeight: 1.5, marginBottom: 8 }}>
+                <div style={{ fontSize: 13, color: palette('blue-39'), lineHeight: 1.5, marginBottom: 8 }}>
                   {conflict.timeframeGap || uiText('auto.components.1820')}
                 </div>
               )}
@@ -578,9 +597,9 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                   padding: '8px 10px',
                   borderRadius: 8,
                   background: `${cfg.bg}`,
-                  border: `1px solid ${cfg.border}33`,
+                  border: `1px solid ${cfg.borderLine}`,
                   fontSize: 12,
-                  color: '#cbd5e1',
+                  color: palette('blue-45'),
                   lineHeight: 1.5,
                 }}
               >
@@ -589,7 +608,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
 
               {/* 冲突评分条 */}
               <div className="mt-2.5">
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#475569', marginBottom: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: palette('blue-27'), marginBottom: 4 }}>
                   <span>{uiText('auto.components.1821')}</span>
                   <span style={{ color: cfg.dot }}>{conflict.conflictScore}/100</span>
                 </div>
@@ -614,7 +633,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               style={{
                 fontSize: 13,
                 fontWeight: 700,
-                color: '#94a3b8',
+                color: palette('blue-39'),
                 marginBottom: 12,
                 letterSpacing: 1,
                 display: 'flex',
@@ -623,7 +642,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               }}
             >
               {uiText('auto.components.1822')}
-              <span style={{ fontSize: 11, fontWeight: 400, color: '#475569' }}>
+              <span style={{ fontSize: 11, fontWeight: 400, color: palette('blue-27') }}>
                 {uiText('auto.components.1823')} {plan.phases.length} {uiText('auto.components.1824')}
               </span>
             </div>
@@ -647,51 +666,51 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
             <div className="flex flex-wrap gap-6 mb-3.5">
               {plan.stopLoss != null && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.1825')}</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: '#ef4444' }}>
+                  <div style={{ fontSize: 11, color: palette('blue-27'), marginBottom: 3 }}>{uiText('auto.components.1825')}</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: palette('red-09') }}>
                     ¥{plan.stopLoss.toFixed(3)}
                   </div>
                 </div>
               )}
               {plan.stopGain != null && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.1826')}</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: '#22c55e' }}>
+                  <div style={{ fontSize: 11, color: palette('blue-27'), marginBottom: 3 }}>{uiText('auto.components.1826')}</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: palette('green-10') }}>
                     ¥{plan.stopGain.toFixed(3)}
                   </div>
                 </div>
               )}
               {chart.avgCostLine != null && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.1827')}</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: '#f59e0b' }}>
+                  <div style={{ fontSize: 11, color: palette('blue-27'), marginBottom: 3 }}>{uiText('auto.components.1827')}</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: palette('orange-05') }}>
                     ¥{chart.avgCostLine.toFixed(3)}
                   </div>
                 </div>
               )}
               {chart.supportLevels.length > 0 && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.491')}</div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>
+                  <div style={{ fontSize: 11, color: palette('blue-27'), marginBottom: 3 }}>{uiText('auto.components.491')}</div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: palette('blue-39') }}>
                     {chart.supportLevels.map(v => `¥${v}`).join(' / ')}
                   </div>
                 </div>
               )}
               {chart.resistanceLevels.length > 0 && (
                 <div>
-                  <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.492')}</div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>
+                  <div style={{ fontSize: 11, color: palette('blue-27'), marginBottom: 3 }}>{uiText('auto.components.492')}</div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: palette('blue-39') }}>
                     {chart.resistanceLevels.map(v => `¥${v}`).join(' / ')}
                   </div>
                 </div>
               )}
               <div className="ml-auto">
-                <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>{uiText('auto.components.1828')}</div>
+                <div style={{ fontSize: 11, color: palette('blue-27'), marginBottom: 3 }}>{uiText('auto.components.1828')}</div>
                 <div
                   style={{
                     fontSize: 13,
                     fontWeight: 600,
-                    color: plan.t0Feasible ? '#22c55e' : '#ef4444',
+                    color: plan.t0Feasible ? palette('green-10') : palette('red-09'),
                   }}
                 >
                   {plan.t0Feasible ? uiText('auto.components.1829') : uiText('auto.components.1830')}
@@ -707,7 +726,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                     key={i}
                     style={{
                       fontSize: 12,
-                      color: '#94a3b8',
+                      color: palette('blue-39'),
                       padding: '5px 10px',
                       borderRadius: 6,
                       background: 'rgba(255,255,255,0.03)',

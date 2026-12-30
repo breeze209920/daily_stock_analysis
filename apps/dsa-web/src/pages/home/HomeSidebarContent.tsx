@@ -33,6 +33,10 @@ export interface HomeSidebarContentProps {
   isDeletingStock: boolean;
   items: StockBarItem[];
   onBrowseStock: (stockCode: string) => void;
+  /** 「当前查看」置顶卡点击：一键回到中控台（只滚动定位，不重新拉报告） */
+  onReturnConsole: () => void;
+  /** 「最近查看」标题行点击：打开该股中控台 */
+  onSelectRecentStock: (code: string, name?: string) => void;
   onOpenTaskRunFlow: (task: TaskInfo) => void;
   pendingConsoleTarget: ConsoleTarget | null;
   selectedReport: AnalysisReport | null;
@@ -57,6 +61,8 @@ export const HomeSidebarContent: React.FC<HomeSidebarContentProps> = ({
   isDeletingStock,
   items,
   onBrowseStock,
+  onReturnConsole,
+  onSelectRecentStock,
   onOpenTaskRunFlow,
   pendingConsoleTarget,
   selectedReport,
@@ -105,6 +111,8 @@ export const HomeSidebarContent: React.FC<HomeSidebarContentProps> = ({
           onReanalyzeStock={handleReanalyzeStockBarItem}
           onAddStock={(code, name, source) => handleSubmitAnalysis(code, name ?? '', source ?? 'manual')}
           onOpenStockConsole={onBrowseStock}
+          onReturnConsole={onReturnConsole}
+          onSelectRecentStock={onSelectRecentStock}
           onImportPoolNewer={handleImportPoolNewer}
           taskProgressByCode={taskProgressByCode}
           isDeleting={isDeletingStock}

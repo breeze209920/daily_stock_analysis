@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+_PORTFOLIO_SYMBOL_PATTERN = r"^[A-Za-z0-9]+(?:[.\-][A-Za-z0-9]+)*$"
+
 
 class PortfolioAccountCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
@@ -44,7 +46,7 @@ class PortfolioAccountListResponse(BaseModel):
 
 class PortfolioTradeCreateRequest(BaseModel):
     account_id: int
-    symbol: str = Field(..., min_length=1, max_length=16)
+    symbol: str = Field(..., min_length=1, max_length=16, pattern=_PORTFOLIO_SYMBOL_PATTERN)
     trade_date: date
     side: Literal["buy", "sell"]
     quantity: float = Field(..., gt=0)
@@ -68,7 +70,7 @@ class PortfolioCashLedgerCreateRequest(BaseModel):
 
 class PortfolioCorporateActionCreateRequest(BaseModel):
     account_id: int
-    symbol: str = Field(..., min_length=1, max_length=16)
+    symbol: str = Field(..., min_length=1, max_length=16, pattern=_PORTFOLIO_SYMBOL_PATTERN)
     effective_date: date
     action_type: Literal["cash_dividend", "split_adjustment"]
     market: Optional[Literal["cn", "hk", "us", "jp", "kr", "tw"]] = None

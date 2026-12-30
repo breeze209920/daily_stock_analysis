@@ -118,7 +118,83 @@ def _target_date_hint(last_date: Optional[str], days: int) -> Optional[str]:
     return current.isoformat()
 
 
-def _unavailable_assist(code: str, mode: str, reason: str) -> Dict[str, Any]:
+def _trading_days_between(start: str, end: str) -> List[str]:
+    """列出 [start, end] 之间的 A 股交易日（交易日历优先，失败回退工作日）。"""
+    try:
+        start_d = _date.fromisoformat(str(start)[:10])
+        end_d = _date.fromisoformat(str(end)[:10])
+    except (ValueError, TypeError):
+        return []
+    if end_d < start_d:
+        return []
+    try:
+        from src.core.trading_calendar import is_market_open
+
+        calendar_ok = True
+    except Exception:  # noqa: BLE001 - 交易日历不可用时降级工作日
+        calendar_ok = False
+        is_market_open = None
+    out: List[str] = []
+    cur = start_d
+    while cur <= end_d:
+        if calendar_ok:
+            open_ = bool(is_market_open("cn", cur))
+        else:
+            open_ = cur.weekday() < 5
+        if open_:
+            out.append(cur.isoformat())
+        cur += _timedelta(days=1)
+    return out
+
+
+def assess_daily_bar_gaps(
+    bars: Sequence[Mapping[str, Any]],
+    *,
+    expected_latest_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    """检测日线序列在最新交易日附近是否存在断档（2026-12-30 仓库刷新中断事故）。
+
+    仅当调用方显式给出 ``expected_latest_date``（最新已完成交易日）时启用严格校验：
+      · 序列末根日期滞后于预期 → ``missing_latest``；
+      · 最近 5 个相邻 K 线之间缺交易日（如 12-28 → 12-30 跳过 12-29）→ ``internal_gaps``。
+    任一项非空即 ``ok=False``，决策辅助必须降级为「数据不足以支持决策」，
+    而不是在断档序列上算出失真的 ret1d 与方向结论。
+    """
+    empty = {"ok": True, "stale": False, "missing_latest": [], "internal_gaps": [],
+             "last_date": None, "expected_latest_date": expected_latest_date}
+    expected = str(expected_latest_date or "")[:10]
+    if not expected:
+        return empty
+    dates = [str(b.get("date") or "")[:10] for b in bars if b.get("date")]
+    if not dates:
+        return empty
+    last_date = dates[-1]
+    missing_latest: List[str] = []
+    if last_date < expected:
+        missing_latest = [d for d in _trading_days_between(last_date, expected)
+                          if last_date < d <= expected]
+    internal_gaps: List[str] = []
+    recent = dates[-6:]
+    for prev, curr in zip(recent[:-1], recent[1:]):
+        if not prev or not curr or prev >= curr:
+            continue
+        internal_gaps.extend(d for d in _trading_days_between(prev, curr) if prev < d < curr)
+    # 去重并保持升序
+    internal_gaps = sorted(set(internal_gaps))
+    return {
+        "ok": not missing_latest and not internal_gaps,
+        "stale": bool(missing_latest),
+        "missing_latest": missing_latest,
+        "internal_gaps": internal_gaps,
+        "last_date": last_date,
+        "expected_latest_date": expected,
+    }
+
+
+def _unavailable_assist(
+    code: str, mode: str, reason: str,
+    *, data_gaps: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """数据不足时的完整回执（P05）。
 
     与 ``available=True`` 分支保持同一字段形状与类型，仅把数值位置填 None、布尔/枚举
@@ -156,28 +232,40 @@ def _unavailable_assist(code: str, mode: str, reason: str) -> Dict[str, Any]:
         "range_widening": None,
         "disclaimer": DISCLAIMER,
         "reason": reason,
+        "data_gaps": data_gaps,
     }
 
 
-def _forecast(bars: List[Dict[str, Any]], code: str, target: str) -> Dict[str, Any]:
+def _forecast(
+    bars: List[Dict[str, Any]],
+    code: str,
+    target: str,
+    *,
+    name: Optional[str] = None,
+) -> Dict[str, Any]:
     """调用既有 OHLC 预测核心（含技术因子 + 方向信号），单独 try 防止依赖缺失时崩溃。"""
-    from src.services.ohlc_forecast import build_ohlc_forecast, price_limit_pct_for
+    from src.services.ohlc_forecast import build_ohlc_forecast
 
     return build_ohlc_forecast(
         bars,
         code=code,
-        price_limit_pct=price_limit_pct_for(code),
+        name=name,
         target=target,
     )
 
 
-def _build_short(bars: List[Dict[str, Any]], code: str) -> Dict[str, Any]:
+def _build_short(
+    bars: List[Dict[str, Any]],
+    code: str,
+    *,
+    name: Optional[str] = None,
+) -> Dict[str, Any]:
     """短线：两段迭代预测 T+2。
 
     T+1 = 用历史预测下一交易日；T+2 = 把 T+1 预测作为一根合成 bar 追加后，
     再预测一次。第二段区间按 ATR 轻微外扩，反映迭代不确定性累积。
     """
-    t1 = _forecast(bars, code, "t1")
+    t1 = _forecast(bars, code, "t1", name=name)
     if not t1.get("available"):
         return t1
     t1_bar = {
@@ -185,14 +273,18 @@ def _build_short(bars: List[Dict[str, Any]], code: str) -> Dict[str, Any]:
         "open": t1["open"], "high": t1["high"], "low": t1["low"],
         "close": t1["close"], "volume": bars[-1]["volume"] if bars else 0.0,
     }
-    t2 = _forecast(bars + [t1_bar], code, "t2")
+    t2 = _forecast(bars + [t1_bar], code, "t2", name=name)
     if not t2.get("available"):
         return t2
     # 迭代不确定性累积：区间半幅锚定 ATR×√2（两日随机游走尺度），
     # 同时不超过单日预测区间的 T2_RANGE_WIDEN_MAX 倍，兼顾覆盖率与空间参考的可用性。
     from src.services.ohlc_forecast import price_limit_pct_for
 
-    limit = price_limit_pct_for(code)
+    limit = price_limit_pct_for(
+        code,
+        name=name,
+        as_of=t2.get("limit_as_of"),
+    )
     anchor = t2["prev_close"]
     atr_pct = float((t2.get("inputs") or {}).get("atr_pct") or 1.5)
     iter_half = anchor * (atr_pct / 100.0) * T2_ATR_SIGMA
@@ -204,10 +296,15 @@ def _build_short(bars: List[Dict[str, Any]], code: str) -> Dict[str, Any]:
     floor_half = max(current_half, existing_half)
     cap_half = floor_half * T2_RANGE_WIDEN_MAX
     target_half = min(max(iter_half, floor_half), cap_half)
-    upper_limit = anchor * (1 + limit / 100)
-    lower_limit = anchor * (1 - limit / 100)
-    t2["high"] = round(min(upper_limit, max(t2["high"], t2["close"] + target_half)), 2)
-    t2["low"] = round(max(lower_limit, min(t2["low"], t2["close"] - target_half)), 2)
+    proposed_high = max(t2["high"], t2["close"] + target_half)
+    proposed_low = min(t2["low"], t2["close"] - target_half)
+    if limit is not None and limit > 0:
+        upper_limit = anchor * (1 + limit / 100)
+        lower_limit = anchor * (1 - limit / 100)
+        proposed_high = min(upper_limit, proposed_high)
+        proposed_low = max(lower_limit, proposed_low)
+    t2["high"] = round(proposed_high, 2)
+    t2["low"] = round(proposed_low, 2)
     t2["high"] = max(t2["high"], t2["open"], t2["close"])
     t2["low"] = min(t2["low"], t2["open"], t2["close"])
     t2["t1"] = {k: t1.get(k) for k in ("open", "high", "low", "close", "change_pct")}
@@ -222,13 +319,19 @@ def _build_short(bars: List[Dict[str, Any]], code: str) -> Dict[str, Any]:
     return t2
 
 
-def _build_long(bars: List[Dict[str, Any]], code: str, horizon: int) -> Dict[str, Any]:
+def _build_long(
+    bars: List[Dict[str, Any]],
+    code: str,
+    horizon: int,
+    *,
+    name: Optional[str] = None,
+) -> Dict[str, Any]:
     """中长线：以最后一次 T+1 预测为锚，评估持有期趋势概率与空间。
 
     中长线不逐日迭代（误差会快速累积），而是用 T+1 预测作为「方向锚」，
     结合最近 ATR 给出持有期的情景区间，并显式降低置信度。
     """
-    base = _forecast(bars, code, f"long_{horizon}d")
+    base = _forecast(bars, code, f"long_{horizon}d", name=name)
     if not base.get("available"):
         return base
 
@@ -277,6 +380,8 @@ def build_decision_assist(
     *,
     horizon: int = LONG_DEFAULT_HORIZON,
     latest_price: Optional[float] = None,
+    name: Optional[str] = None,
+    expected_latest_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """构建交易决策辅助回执。
 
@@ -286,23 +391,52 @@ def build_decision_assist(
         mode: ``short``（T+2）/ ``long``（持有 5~20 交易日）。
         horizon: 中长线持有期交易日，钳制到 5~20。
         latest_price: 最新价；缺省用最后一根收盘作为空间计算基准。
+        name: 股票名称；用于主板 ST 的目标日涨跌幅规则识别。
+        expected_latest_date: 最新已完成交易日 YYYY-MM-DD；给出时启用日线断档守卫，
+            发现末根滞后或相邻 K 线跳日即降级为「数据不足以支持决策」。
 
     Returns:
         含目标价、上涨概率、盈利空间、趣味性最低的可行性判断与免责声明的字典；
         数据不足时 ``available=False``，不抛错。
     """
-    normalized = _normalize_bars(bars)
+    raw_bars = list(bars or [])
+    resolved_name = str(name).strip() if name is not None else ""
+    if not resolved_name:
+        for bar in reversed(raw_bars):
+            if isinstance(bar, Mapping):
+                candidate_name = bar.get("stock_name") or bar.get("name")
+            else:
+                candidate_name = getattr(bar, "stock_name", None) or getattr(bar, "name", None)
+            if candidate_name:
+                resolved_name = str(candidate_name).strip()
+                if resolved_name:
+                    break
+    resolved_name = resolved_name or None
+    normalized = _normalize_bars(raw_bars)
     requested_mode = str(mode or "short").strip().lower()
     if requested_mode not in ("short", "long"):
         requested_mode = "short"
     if len(normalized) < 2:
         return _unavailable_assist(code, requested_mode, "有效日线不足 2 根，无法生成决策辅助")
 
+    gaps = assess_daily_bar_gaps(normalized, expected_latest_date=expected_latest_date)
+    if not gaps["ok"]:
+        missing = gaps["missing_latest"] + gaps["internal_gaps"]
+        return _unavailable_assist(
+            code, requested_mode,
+            "日线数据存在断档（缺失交易日 %s），不足以支持方向结论" % "、".join(missing[:6]),
+            data_gaps=gaps,
+        )
+
     mode = requested_mode
     horizon = int(max(LONG_MIN_HORIZON, min(LONG_MAX_HORIZON, horizon)))
 
     try:
-        forecast = _build_short(normalized, code) if mode == "short" else _build_long(normalized, code, horizon)
+        forecast = (
+            _build_short(normalized, code, name=resolved_name)
+            if mode == "short"
+            else _build_long(normalized, code, horizon, name=resolved_name)
+        )
     except Exception as exc:  # noqa: BLE001 - 预测核心异常时降级，不伪造
         return _unavailable_assist(
             code, mode, f"预测核心不可用: {type(exc).__name__}: {str(exc)[:120]}")
@@ -373,7 +507,10 @@ def build_decision_assist(
 
     # P09：目标日按最后一根 K 线顺延交易日的估算，而非历史首根日期。
     last_bar_date = normalized[-1].get("date") if normalized else None
-    target_date = _target_date_hint(last_bar_date, 2 if mode == "short" else horizon)
+    target_date = forecast.get("limit_as_of") or _target_date_hint(
+        last_bar_date,
+        2 if mode == "short" else horizon,
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "available": True,
@@ -408,6 +545,7 @@ def build_decision_assist(
         "factors": forecast.get("factor_adjustment"),
         "range_widening": forecast.get("range_widening"),
         "disclaimer": DISCLAIMER,
+        "data_gaps": None,
     }
 
 

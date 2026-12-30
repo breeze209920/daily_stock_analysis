@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Settings, Key, BarChart2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../common';
 import type { SetupStatusResponse } from '../../types/systemConfig';
 import { uiText } from '../../i18n/translate';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 interface SetupWizardProps {
   status: SetupStatusResponse | null;
@@ -14,8 +15,21 @@ interface SetupWizardProps {
 export const SetupWizard: React.FC<SetupWizardProps> = ({ status, onClose }) => {
   const navigate = useNavigate();
   const [step, setStep] = useState(0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const active = Boolean(status && !status.isComplete);
+  useFocusTrap(dialogRef, active);
 
-  if (!status || status.isComplete) return null;
+  // 首次配置引导：Esc 可跳过（与其它弹层一致）
+  useEffect(() => {
+    if (!active) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [active, onClose]);
+
+  if (!active || !status) return null;
 
   const steps = [
     {
@@ -59,13 +73,18 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ status, onClose }) => 
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-md"
+        className="fixed inset-0 z-drawer flex items-center justify-center bg-background/80 backdrop-blur-md"
       >
         <motion.div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label={steps[step].title}
+          tabIndex={-1}
           initial={{ scale: 0.9, y: 20 }}
           animate={{ scale: 1, y: 0 }}
           exit={{ scale: 0.9, y: 20 }}
-          className="relative w-full max-w-md p-8 overflow-hidden border shadow-2xl bg-card border-border/50 rounded-3xl"
+          className="relative w-full max-w-md overflow-hidden rounded-3xl border border-border/50 bg-card p-6 shadow-2xl outline-none sm:p-8"
         >
           {/* Progress dots */}
           <div className="flex justify-center gap-2 mb-8">

@@ -25,6 +25,7 @@ import {
   type LiveQuoteSlice,
 } from './compactKronosLive';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 interface CompactKronosChartProps {
   stockCode: string;
@@ -152,10 +153,10 @@ export const CompactKronosChart: React.FC<CompactKronosChartProps> = ({
     const container = containerRef.current;
     if (!container) return undefined;
 
-    const text = cssColor('--foreground', '#d7dbe5');
-    const grid = cssColor('--border', '#2a3344');
-    const up = cssColor('--kline-up', '#ff2d2d');
-    const down = cssColor('--kline-down', '#00e676');
+    const text = cssColor('--foreground', palette('blue-47'));
+    const grid = cssColor('--border', palette('blue-21'));
+    const up = cssColor('--kline-up', palette('red-20'));
+    const down = cssColor('--kline-down', palette('green-01'));
     colorsRef.current = { text, grid, up, down };
     const intradayColor = up;
 
@@ -360,8 +361,8 @@ export const CompactKronosChart: React.FC<CompactKronosChartProps> = ({
         series.createPriceLine({
           price: line.price,
           color: line.key === 'high'
-            ? cssColor('--kline-up', '#ff2d2d')
-            : cssColor('--kline-down', '#00e676'),
+            ? cssColor('--kline-up', palette('red-20'))
+            : cssColor('--kline-down', palette('green-01')),
           lineWidth: 2,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,

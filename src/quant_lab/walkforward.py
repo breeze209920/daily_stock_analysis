@@ -42,6 +42,28 @@ def _naive_forecast(row: pd.Series) -> Dict[str, float]:
     return payload
 
 
+def _input_frame_error(frame: pd.DataFrame) -> Optional[str]:
+    """校验公开入口的日线顺序契约，不静默排序或丢弃输入行。"""
+    required = {"date", "open", "high", "low", "close"}
+    missing = sorted(required.difference(frame.columns))
+    if missing:
+        return f"日线缺少必要列：{', '.join(missing)}"
+
+    try:
+        parsed = pd.to_datetime(frame["date"], errors="coerce")
+    except (TypeError, ValueError):
+        return "日线日期无法解析"
+    if parsed.isna().any():
+        return "日线包含无法解析的日期"
+
+    trade_dates = parsed.dt.strftime("%Y-%m-%d")
+    if trade_dates.duplicated().any():
+        return "日线包含重复交易日"
+    if not trade_dates.is_monotonic_increasing:
+        return "日线必须按交易日期升序排列"
+    return None
+
+
 def run_walkforward(
     frame: pd.DataFrame,
     code: str = "",
@@ -61,6 +83,15 @@ def run_walkforward(
             "available": False,
             "code": code,
             "reason": f"日线不足（需要 >= {min_history + 2} 根，实际 {total_bars} 根）",
+            "bars": total_bars,
+        }
+
+    input_error = _input_frame_error(frame)
+    if input_error:
+        return {
+            "available": False,
+            "code": code,
+            "reason": input_error,
             "bars": total_bars,
         }
 

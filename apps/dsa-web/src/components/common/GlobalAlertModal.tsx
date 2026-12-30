@@ -277,7 +277,7 @@ export const GlobalAlertModal: React.FC = () => {
   // 浏览与输入。这里只挂右下角浮层提示，任意请求成功或重试成功都会自动关闭。
   if (alertType === 'network_error') {
     return createPortal(
-      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[100] flex justify-end px-4 sm:inset-x-auto sm:right-4 sm:px-0">
+      <div className="pointer-events-none fixed inset-x-0 dock-safe-bottom z-toast flex justify-end px-4 sm:inset-x-auto sm:right-4 sm:px-0">
         <div className="pointer-events-auto w-full max-w-sm">{card}</div>
       </div>,
       document.body,
@@ -286,7 +286,7 @@ export const GlobalAlertModal: React.FC = () => {
 
   const dialog = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm transition-all"
+      className="fixed inset-0 z-modal flex items-center justify-center bg-black/60 backdrop-blur-sm transition-all"
       onClick={hideAlert}
     >
       <div className="mx-4 w-full max-w-sm">{card}</div>

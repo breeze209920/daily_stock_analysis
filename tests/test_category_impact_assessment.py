@@ -98,11 +98,27 @@ def test_load_pre_market_snapshot_reads_index_groups_indices(monkeypatch):
     assert snapshot["indices"] == {"SPX": 0.21, "HSI": 1.37, "VIX": -2.0}
 
 
+def _current_snapshot(**overrides) -> dict:
+    """构造一份「交易日与时间戳都对齐当前时刻」的盘前快照，避免新鲜度校验拦截。"""
+    from datetime import datetime
+
+    snapshot = {
+        "record_date": cia._latest_trading_day("cn"),
+        "collected_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "indices": {"IXIC": 2.0, "HSI": -1.0},
+        "index_details": {},
+        "data_status": {},
+    }
+    snapshot.update(overrides)
+    return snapshot
+
+
 def test_build_assessment_computes_weight_and_bias(monkeypatch):
     monkeypatch.setattr(
         cia,
         "_load_pre_market_snapshot",
-        lambda: {"record_date": "2026-11-05", "indices": {"IXIC": 2.0, "HSI": -1.0}},
+        lambda: _current_snapshot(indices={"IXIC": 2.0, "HSI": -1.0}),
     )
     monkeypatch.setattr(
         cia,
@@ -135,6 +151,7 @@ def test_build_assessment_computes_weight_and_bias(monkeypatch):
     payload = cia.build_assessment(persist=False)
 
     assert payload["status"] == "ready"
+    assert payload["freshness"]["status"] == "ok"
     assert payload["target_date"]
     tech = payload["categories"]["tech"]
     finance = payload["categories"]["finance"]
@@ -143,6 +160,123 @@ def test_build_assessment_computes_weight_and_bias(monkeypatch):
     assert tech["impact_weight"] > finance["impact_weight"]
     assert finance["bias_pct"] < 0
     assert "科技" in payload["report"]["headline"]
+
+
+def test_snapshot_freshness_rejects_session_mismatch_and_expired():
+    from datetime import datetime, timedelta
+
+    stale = _current_snapshot(record_date="2020-01-02")
+    info = cia.snapshot_freshness(stale)
+    assert info["status"] == "rejected"
+    assert "snapshot_session_mismatch" in info["reasons"]
+
+    expired = _current_snapshot(
+        collected_at=(datetime.now() - timedelta(hours=48)).isoformat(timespec="seconds"),
+    )
+    info2 = cia.snapshot_freshness(expired)
+    assert info2["status"] == "rejected"
+    assert "snapshot_expired" in info2["reasons"]
+
+    missing_ts = _current_snapshot(collected_at=None, generated_at=None)
+    info3 = cia.snapshot_freshness(missing_ts)
+    assert info3["status"] == "rejected"
+    assert "snapshot_timestamp_missing" in info3["reasons"]
+
+
+def test_build_assessment_degrades_on_stale_snapshot(monkeypatch):
+    monkeypatch.setattr(
+        cia, "_load_pre_market_snapshot", lambda: _current_snapshot(record_date="2020-01-02")
+    )
+    monkeypatch.setattr(cia, "_load_category_trends", lambda: {})
+    monkeypatch.setattr(cia, "_load_stock_categories", lambda: {})
+
+    payload = cia.build_assessment(persist=False)
+
+    assert payload["status"] == "degraded"
+    assert payload["degraded_reason"] == "snapshot_session_mismatch"
+    assert payload["categories"] == {}
+    assert payload["freshness"]["status"] == "rejected"
+
+
+def test_ensure_assessment_blocks_on_expired_snapshot(monkeypatch):
+    from datetime import datetime, timedelta
+
+    monkeypatch.setattr(cia, "load_assessment", lambda: None)
+    monkeypatch.setattr(
+        cia,
+        "_load_pre_market_snapshot",
+        lambda: _current_snapshot(
+            collected_at=(datetime.now() - timedelta(hours=48)).isoformat(timespec="seconds"),
+        ),
+    )
+    monkeypatch.setattr(cia, "_load_category_trends", lambda: {})
+    monkeypatch.setattr(cia, "_load_stock_categories", lambda: {})
+
+    assessment, error = cia.ensure_assessment(refresh=True, persist=False)
+
+    assert assessment is None
+    assert error == "snapshot_expired"
+
+
+def test_snapshot_freshness_classifies_index_as_of_states():
+    from datetime import datetime
+
+    from src.core.trading_calendar import get_effective_trading_date
+
+    now = datetime.now()
+    us_expected = str(get_effective_trading_date("us", current_time=now))[:10]
+    snap = _current_snapshot(
+        index_details={
+            "SPX": {"code": "SPX", "change_pct": 0.5, "as_of": us_expected, "region": "us"},
+            "DJI": {"code": "DJI", "change_pct": 0.1, "as_of": "2020-01-02", "region": "us"},
+            "HSI": {"code": "HSI", "change_pct": -0.2, "as_of": None, "region": "hk"},
+        },
+        data_status={"groups": [{"region": "kr", "status": "unavailable"}]},
+    )
+
+    info = cia.snapshot_freshness(snap, now=now)
+
+    assert info["status"] == "degraded"
+    states = {item["code"]: item["state"] for item in info["index_states"]}
+    assert states["SPX"] == "current"
+    assert states["DJI"] == "stale"
+    assert states["HSI"] == "unknown"
+    assert "DJI" in info["stale_codes"]
+    assert "HSI" in info["unknown_codes"]
+    assert "kr" in info["missing_groups"]
+    assert "index_groups_unavailable" in info["warnings"]
+
+
+def test_load_pre_market_snapshot_preserves_index_metadata(monkeypatch):
+    from src.services import pre_market_service
+
+    class _FakeService:
+        def get_latest(self, limit: int = 1):
+            return [{
+                "record_date": "2026-12-30",
+                "created_at": "2026-12-30T08:20:00",
+                "risk_posture": "neutral",
+                "global_score": 0.1,
+                "index_groups": [{
+                    "region": "us",
+                    "indices": [{
+                        "code": "spx", "change_pct": 0.21,
+                        "as_of": "2026-12-29", "source": "yfinance",
+                        "fetched_at": "2026-12-30T08:10:00",
+                    }],
+                }],
+                "macro": {"items": [{"code": "VIX", "change_pct": -2.0, "as_of": "2026-12-29"}]},
+                "data_status": {"collected_at": "2026-12-30T08:15:00", "groups": []},
+            }]
+
+    monkeypatch.setattr(pre_market_service, "PreMarketAnalysisService", _FakeService)
+
+    snapshot = cia._load_pre_market_snapshot()
+
+    assert snapshot["collected_at"] == "2026-12-30T08:15:00"
+    assert snapshot["index_details"]["SPX"]["as_of"] == "2026-12-29"
+    assert snapshot["index_details"]["SPX"]["source"] == "yfinance"
+    assert snapshot["index_details"]["VIX"]["region"] == "us"
 
 
 def test_resolve_impact_and_bias(monkeypatch):

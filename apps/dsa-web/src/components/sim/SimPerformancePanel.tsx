@@ -47,6 +47,7 @@ import {
 } from './shared';
 import { SymbolLink } from './SymbolLink';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 interface SimPerformancePanelProps {
   accountId: number | null;
@@ -570,10 +571,10 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
                   }}
                 />
                 <Area type="monotone" dataKey="equity" stroke="hsl(var(--primary))" fill="url(#simEquityFill)" strokeWidth={2} />
-                <Line type="monotone" dataKey="ma5" stroke="#f59e0b" strokeWidth={1.5} dot={false} connectNulls />
-                <Line type="monotone" dataKey="ma20" stroke="#8b5cf6" strokeWidth={1.5} dot={false} connectNulls />
-                <Line type="monotone" dataKey="upper" stroke="#38bdf8" strokeWidth={1} strokeDasharray="5 4" dot={false} connectNulls />
-                <Line type="monotone" dataKey="lower" stroke="#38bdf8" strokeWidth={1} strokeDasharray="5 4" dot={false} connectNulls />
+                <Line type="monotone" dataKey="ma5" stroke={palette('orange-05')} strokeWidth={1.5} dot={false} connectNulls />
+                <Line type="monotone" dataKey="ma20" stroke={palette('violet-04')} strokeWidth={1.5} dot={false} connectNulls />
+                <Line type="monotone" dataKey="upper" stroke={palette('cyan-12')} strokeWidth={1} strokeDasharray="5 4" dot={false} connectNulls />
+                <Line type="monotone" dataKey="lower" stroke={palette('cyan-12')} strokeWidth={1} strokeDasharray="5 4" dot={false} connectNulls />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -616,7 +617,7 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
                     {dailyPnlData.map((item) => (
                       <ChartCell
                         key={item.fullDate}
-                        fill={item.pnl >= 0 ? '#ef4444' : '#10b981'}
+                        fill={item.pnl >= 0 ? palette('red-09') : palette('green-05')}
                       />
                     ))}
                   </Bar>

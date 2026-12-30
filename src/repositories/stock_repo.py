@@ -10,6 +10,7 @@
 """
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
@@ -21,6 +22,26 @@ from src.storage import DatabaseManager
 from src.storage import StockDaily as StockDailyModel
 
 logger = logging.getLogger(__name__)
+
+# ClickHouse 客户端仅接受查询字符串（不支持参数绑定），因此在拼接前对外部输入做白名单校验（C-09）。
+_CODE_RE = re.compile(r"^(?:(?:SH|SZ|BJ)?[0-9]{6}|[0-9]{6}\.(?:SH|SZ|BJ))$")
+
+
+def _safe_code(code: str) -> str:
+    text = str(code or "").strip().upper()
+    if not _CODE_RE.match(text):
+        raise ValueError("非法股票代码")
+    return text
+
+
+def _safe_date(value: date) -> str:
+    return date.fromisoformat(str(value)).isoformat()
+
+
+def _safe_limit(value: int, cap: int = 5000) -> int:
+    n = max(1, min(cap, int(value)))
+    return n
+
 
 @dataclass
 class StockDaily:
@@ -82,10 +103,12 @@ class StockRepository:
 
     def get_latest(self, code: str, days: int = 2) -> List[StockDaily]:
         try:
+            code = _safe_code(code)
+            limit = _safe_limit(days)
             query = f"""
                 SELECT * FROM stock_daily FINAL 
                 WHERE code = '{code}' 
-                ORDER BY date DESC LIMIT {days}
+                ORDER BY date DESC LIMIT {limit}
             """
             df = self.ch_manager.query_df(query)
             if df.is_empty():
@@ -97,9 +120,11 @@ class StockRepository:
 
     def get_range(self, code: str, start_date: date, end_date: date) -> List[StockDaily]:
         try:
+            code = _safe_code(code)
+            start_text, end_text = _safe_date(start_date), _safe_date(end_date)
             query = f"""
                 SELECT * FROM stock_daily FINAL 
-                WHERE code = '{code}' AND date >= '{start_date}' AND date <= '{end_date}'
+                WHERE code = '{code}' AND date >= '{start_text}' AND date <= '{end_text}'
                 ORDER BY date ASC
             """
             df = self.ch_manager.query_df(query)
@@ -145,7 +170,8 @@ class StockRepository:
 
     def has_today_data(self, code: str, target_date: Optional[date] = None) -> bool:
         try:
-            dt = target_date or date.today()
+            code = _safe_code(code)
+            dt = _safe_date(target_date or date.today())
             query = f"SELECT count() as c FROM stock_daily WHERE code = '{code}' AND date = '{dt}'"
             df = self.ch_manager.query_df(query)
             if df.is_empty():
@@ -162,9 +188,11 @@ class StockRepository:
 
     def get_start_daily(self, *, code: str, analysis_date: date) -> Optional[StockDaily]:
         try:
+            code = _safe_code(code)
+            day_text = _safe_date(analysis_date)
             query = f"""
                 SELECT * FROM stock_daily FINAL 
-                WHERE code = '{code}' AND date <= '{analysis_date}'
+                WHERE code = '{code}' AND date <= '{day_text}'
                 ORDER BY date DESC LIMIT 1
             """
             df = self.ch_manager.query_df(query)
@@ -193,9 +221,11 @@ class StockRepository:
 
     def get_daily_on_date(self, *, code: str, target_date: date) -> Optional[StockDaily]:
         try:
+            code = _safe_code(code)
+            day_text = _safe_date(target_date)
             query = f"""
                 SELECT * FROM stock_daily FINAL 
-                WHERE code = '{code}' AND date = '{target_date}'
+                WHERE code = '{code}' AND date = '{day_text}'
                 LIMIT 1
             """
             df = self.ch_manager.query_df(query)
@@ -223,10 +253,13 @@ class StockRepository:
 
     def get_forward_bars(self, *, code: str, analysis_date: date, eval_window_days: int) -> List[StockDaily]:
         try:
+            code = _safe_code(code)
+            day_text = _safe_date(analysis_date)
+            limit = _safe_limit(eval_window_days)
             query = f"""
                 SELECT * FROM stock_daily FINAL 
-                WHERE code = '{code}' AND date > '{analysis_date}'
-                ORDER BY date ASC LIMIT {eval_window_days}
+                WHERE code = '{code}' AND date > '{day_text}'
+                ORDER BY date ASC LIMIT {limit}
             """
             df = self.ch_manager.query_df(query)
             if not df.is_empty():

@@ -7,6 +7,7 @@ Provides DB access helpers for portfolio account/events/snapshot tables.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -30,6 +31,20 @@ from src.storage import (
 )
 
 logger = logging.getLogger(__name__)
+
+# ClickHouse 客户端只接受查询字符串，symbol 在拼入 SQL 前必须经过白名单校验。
+# 允许 A 股/港股/美股/日股等常见写法：600519、600519.SH、HK00700、1810.HK、7203.T、BRK-B。
+_PORTFOLIO_SYMBOL_RE = re.compile(r"^[A-Z0-9]+(?:[.\-][A-Z0-9]+)*$")
+_PORTFOLIO_SYMBOL_MAX_LEN = 16
+
+
+def is_valid_portfolio_symbol(symbol: str) -> bool:
+    """Return True when ``symbol`` only contains safe ticker characters."""
+    text = str(symbol or "").strip().upper()
+    return (
+        0 < len(text) <= _PORTFOLIO_SYMBOL_MAX_LEN
+        and bool(_PORTFOLIO_SYMBOL_RE.fullmatch(text))
+    )
 
 
 class DuplicateTradeUidError(Exception):
@@ -742,9 +757,13 @@ class PortfolioRepository:
         ``stock_daily`` table), fall back to SQLite.
         """
         try:
+            symbol_text = str(symbol or "").strip().upper()
+            if not is_valid_portfolio_symbol(symbol_text):
+                raise ValueError("非法股票代码")
+            as_of_text = date.fromisoformat(str(as_of)).isoformat()
             query = f"""
                 SELECT close, date FROM stock_daily FINAL
-                WHERE code = '{symbol}' AND date <= '{as_of}'
+                WHERE code = '{symbol_text}' AND date <= '{as_of_text}'
                 ORDER BY date DESC LIMIT 1
             """
             df = clickhouse_manager.query_df(query)

@@ -1,7 +1,6 @@
 import type React from 'react';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { ScrollArea, Tooltip } from '../common';
-import { BackToTopOrb } from '../common/BackToTopOrb';
+import { AnchoredPortal, ScrollArea, Tooltip } from '../common';
 import { DashboardStateBlock } from '../dashboard';
 import { StockBarItemComponent } from './StockBarItem';
 import type { StockBarItem as StockBarItemType } from '../../types/analysis';
@@ -23,7 +22,7 @@ import { getStockPriceAlerts, removePriceAlert } from '../../hooks/usePriceAlert
 import { sendNotification } from '../../utils/notificationUtils';
 import useSWR from 'swr';
 import { LayoutGroup, motion } from 'framer-motion';
-import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown, ChevronRight, ChevronDown, Check } from 'lucide-react';
+import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown, ChevronRight, ChevronDown, Check, X } from 'lucide-react';
 import { valueAssessmentApi, type ValueAssessment } from '../../api/valueAssessment';
 import { jiayiScoreApi, type JiayiPrediction, type JiayiScoreItem } from '../../api/jiayiScore';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
@@ -37,7 +36,6 @@ import { buildPredictionQuote, isUsablePrediction } from '../../utils/prediction
 import { lowToClosePct } from '../../utils/predictionOhlc';
 import { resolveStopLoss, resolveT0Opportunity } from '../../utils/stockBarSignals';
 import { loadAlertPrefs } from '../../utils/alertPrefs';
-import { readLhAlertPopupEnabled } from '../../utils/persistedFlag';
 import { newsLinkApi, type NewsLinkStock } from '../../api/newsLink';
 import { NewsSignalList } from './NewsSignalList';
 import { screeningApi, type ScreeningTaskStatus } from '../../api/screening';
@@ -129,9 +127,11 @@ const StockBarSortMenu: React.FC<{
   onSelect: (mode: StockBarSortMode) => void;
 }> = ({ menuRef, open, onToggle, sortMode, onSelect }) => {
   const activeSortOption = STOCK_BAR_SORTS.find((item) => item.key === sortMode) ?? STOCK_BAR_SORTS[0];
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
   return (
     <div ref={menuRef} role="group" aria-label={uiText('auto.components.1466')} className="relative flex items-center">
       <button
+        ref={anchorRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -143,12 +143,15 @@ const StockBarSortMenu: React.FC<{
         <span className="text-primary">{activeSortOption.label}</span>
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
-      {open && (
-        <div
-          role="menu"
-          aria-label={uiText('auto.components.1466')}
-          className="absolute right-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-lg border border-border/60 bg-background/95 p-1 shadow-xl backdrop-blur-md"
-        >
+      {/* portal 到 body：避免被祖先卡片的 overflow:hidden 裁剪 */}
+      <AnchoredPortal
+        open={open}
+        anchorRef={anchorRef}
+        align="right"
+        offset={4}
+        className="z-dropdown w-44 overflow-hidden rounded-lg border border-border/60 bg-background/95 p-1 shadow-xl backdrop-blur-md"
+      >
+        <div role="menu" aria-label={uiText('auto.components.1466')}>
           {STOCK_BAR_SORTS.map((sm) => {
             const active = sortMode === sm.key;
             return (
@@ -169,7 +172,7 @@ const StockBarSortMenu: React.FC<{
             );
           })}
         </div>
-      )}
+      </AnchoredPortal>
     </div>
   );
 };
@@ -202,17 +205,6 @@ function compareStockCodeAsc(a: StockBarItemType, b: StockBarItemType): number {
 
 const FALLBACK_TAB_ORDER: StockBarTab[] = ['today', 'high', 'medium', 'low', 'pending', 'holdings', 'people', 'all'];
 
-/** 记录里的一条是否就是"这个入口标的"（先比 record id，再比代码） */
-function isSameBarEntry(
-  entry: { id?: number; code?: string } | null | undefined,
-  item: StockBarItemType | null | undefined,
-): boolean {
-  if (!entry || !item) return false;
-  if (entry.id != null && entry.id === item.id) return true;
-  const code = (entry.code || '').trim();
-  return code !== '' && !!item.stockCode && areStockCodesEquivalent(item.stockCode, code);
-}
-
 import { StockBarLiveFilters } from './StockBarLiveFilters';
 import { StockBarEmptyGuide } from './StockBarEmptyGuide';
 import { uiText } from '../../i18n/translate';
@@ -238,6 +230,13 @@ interface StockBarProps {
   onAddStock?: (stockCode: string, stockName?: string, source?: 'manual' | 'autocomplete') => void;
   /** 点击预警浮窗个股：直达该股控制台详情（未分析则先触发深度分析） */
   onOpenStockConsole?: (code: string) => void;
+  /**
+   * 「当前查看」置顶卡被点击：把中控台滚回视野，不重新拉取报告。
+   * 不传时退回原来的 onItemClick（兼容旧用法/测试）。
+   */
+  onReturnConsole?: () => void;
+  /** 点击「最近查看」里的紧凑标题行：打开该股中控台 */
+  onSelectRecentStock?: (code: string, name?: string) => void;
   /** 「池↻更新」：一键把池里那份落成本账户历史（2026-10-17 用户诉求 ①） */
   onImportPoolNewer?: (code: string) => void;
   /** 正在跑分析的票 → 进度（0~100）：卡面上直接给进度（2026-10-17 用户诉求 ①） */
@@ -262,6 +261,8 @@ export const StockBar: React.FC<StockBarProps> = ({
   onReanalyzeStock,
   onAddStock,
   onOpenStockConsole,
+  onReturnConsole,
+  onSelectRecentStock,
   onImportPoolNewer,
   taskProgressByCode,
   isDeleting = false,
@@ -580,6 +581,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       checkCooldownAndNotify(`MARKET_crash_warn`, 'crash', `大盘大跌 ${marketQuote.changePct}%，系统风险上升`, () => {
         notification.warning({
           message: `🚨 大盘系统性暴跌警报`,
+          alert: true,
           description: (
             <div className="space-y-1 mt-1 text-sm">
               <div className="font-bold text-foreground">{uiText('auto.components.1428')}</div>
@@ -629,6 +631,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         checkCooldownAndNotify(`${code}_entry`, 'entry', `赶紧可入场: ${ces.signals.map(s => s.label).join(', ')}`, () => {
           notification.success({
             message: `🚀 发现个股最佳击球点，赶紧可入场`,
+            alert: true,
             groupKey: 'entry',
             groupLabel: '🚀 入场机会',
             groupTitle: `${item.stockName} (${code})`,
@@ -659,6 +662,7 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_profit_15`, 'profit', `浮盈已达 +${profitPct.toFixed(2)}%，赶紧可离场`, () => {
             notification.info({
               message: `💰 持仓股 [强力止盈] 赶紧可离场`,
+              alert: true,
               groupKey: 'exit',
               groupLabel: '🚪 离场提醒',
               groupTitle: `${item.stockName} (${code})`,
@@ -681,6 +685,7 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_profit_8`, 'profit', `浮盈已达 +${profitPct.toFixed(2)}%，触及第一止盈线，赶紧可离场`, () => {
             notification.info({
               message: `💰 持仓股 [触及止盈线] 赶紧可离场`,
+              alert: true,
               groupKey: 'exit',
               groupLabel: '🚪 离场提醒',
               groupTitle: `${item.stockName} (${code})`,
@@ -706,6 +711,7 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_loss_8`, 'loss', `浮亏达 ${profitPct.toFixed(2)}%，触及铁律，赶紧可离场`, () => {
             notification.error({
               message: `⚠️ 持仓股 [铁律止损] 赶紧可离场`,
+              alert: true,
               groupKey: 'exit',
               groupLabel: '🚪 离场提醒',
               groupTitle: `${item.stockName} (${code})`,
@@ -728,6 +734,7 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_loss_5`, 'loss', `浮亏达到 ${profitPct.toFixed(2)}%，触及预警，赶紧可离场`, () => {
             notification.error({
               message: `⚠️ 持仓股 [触及止损预警] 控制风险`,
+              alert: true,
               groupKey: 'exit',
               groupLabel: '🚪 离场提醒',
               groupTitle: `${item.stockName} (${code})`,
@@ -758,6 +765,7 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_surge`, 'surge', `持仓放量急拉 ${chgPct.toFixed(2)}%（量比 ${volRatio.toFixed(1)}），注意高抛做T或止盈`, () => {
             notification.warning({
               message: `📈 持仓股 [放量急拉] 做T窗口`,
+              alert: true,
               groupKey: 'exit',
               groupLabel: '🚪 离场提醒',
               groupTitle: `${item.stockName} (${code})`,
@@ -780,6 +788,7 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_plunge`, 'plunge', `持仓放量急杀 ${chgPct.toFixed(2)}%（量比 ${volRatio.toFixed(1)}），谨防破位，控制风险`, () => {
             notification.warning({
               message: `📉 持仓股 [放量急杀] 风险预警`,
+              alert: true,
               groupKey: 'exit',
               groupLabel: '🚪 离场提醒',
               groupTitle: `${item.stockName} (${code})`,
@@ -806,6 +815,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         checkCooldownAndNotify(`${code}_crash_warn`, 'crash', `日内大跌跌幅已达 ${quote.changePct}%，谨防闪崩破位，赶紧可离场`, () => {
           notification.warning({
             message: `⚡ 盘中闪崩异常警报，赶紧可离场`,
+            alert: true,
             groupKey: 'exit',
             groupLabel: '🚪 离场提醒',
             groupTitle: `${item.stockName} (${code})`,
@@ -841,6 +851,7 @@ export const StockBar: React.FC<StockBarProps> = ({
             addAlertLog(code, item.stockName || code, 'target', `价格 ${quote.price.toFixed(2)} 已${dirStr}目标价 ${ta.targetPrice.toFixed(2)}`);
             notification.info({
               message: `🎯 目标价提醒：${item.stockName || code}`,
+              alert: true,
               groupKey: 'target',
               groupLabel: '🎯 目标价提醒',
               groupTitle: `${item.stockName || code} (${code})`,
@@ -1042,12 +1053,10 @@ export const StockBar: React.FC<StockBarProps> = ({
 
       addAlertLog(code, name, level === 'near' ? 'lh_near' : 'lh_imminent', logMessage);
 
-      // 「预测四价 LH 预警」浮窗开关：关闭时仅不弹浮窗，预警日志照常写入 store（页眉预警条仍展示）
-      if (!readLhAlertPopupEnabled()) return;
-
       const notify = level === 'near' ? notification.warning : notification.error;
       notify({
         message: `📐 ${name} [${levelLabel}LH${side === 'high' ? '上沿' : '下沿'}] ${sideHint}`,
+        alert: true,
         groupKey: 'lh',
         groupLabel: '📐 预测四价 LH 预警',
         groupTitle: `${name} (${code})`,
@@ -1472,7 +1481,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       // 成本口径与「我的持仓」一致：优先统一快照持仓成本，lockedStocks 兜底。
       const held = lookupStockCode(holdingByCode, code);
       const locked = lookupStockCode(lockedByCode, code);
-      const cost = held?.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
+      const cost = held && held.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
       const stop = cost > 0
         && resolveStopLoss({
           buyPrice: cost,
@@ -1551,14 +1560,40 @@ export const StockBar: React.FC<StockBarProps> = ({
   }, [items, selectedStockCode, selectedRecordId, pendingRecordId, pendingStockCode]);
 
   /**
-   * 用户在本「个股栏」里点过的最后一张卡。
+   * 「当前查看 + 最近查看」队列（来自 store，最多 5 只，最新在前）。
    *
-   * 用户 2026-10-16 定稿：**从个股栏自己点进去的就不吸顶**——卡就在手边，抽到顶部反而把列表弄乱；
-   * 从别处（T+0 矩阵、今日推荐、资讯信号、搜索、通知…）进来的，才把它抽到顶部固定卡，方便直接操作。
+   * 2026-12-26 定稿：置顶区不再只是"一次性吸顶"——
+   * - 第 1 只（正在看的）永远用完整卡片，点它直接回中控台（不重新拉报告）；
+   * - 第 2~5 只收成一行标题 + 关闭按钮，点标题可再次打开该股；
+   * - 超过 5 只由 store 自动挤掉最旧的一条；点 X 只移出队列，不影响中控台内容。
    */
-  const [selfClickedEntry, setSelfClickedEntry] = useState<{ id: number; code: string } | null>(null);
-  const viewedIsSelfClicked = isSameBarEntry(selfClickedEntry, viewedBarItem);
-  const hoistViewed = !!viewedBarItem && !viewedIsSelfClicked;
+  const consoleHistory = useStockPoolStore((s) => s.consoleHistory);
+  const recordConsoleHistory = useStockPoolStore((s) => s.recordConsoleHistory);
+  const removeConsoleHistory = useStockPoolStore((s) => s.removeConsoleHistory);
+  const dismissedConsoleCode = useStockPoolStore((s) => s.dismissedConsoleCode);
+  const dismissConsoleHistory = useStockPoolStore((s) => s.dismissConsoleHistory);
+  const viewedCodeKey = viewedBarItem?.stockCode ? normalizeStockCode(viewedBarItem.stockCode).toUpperCase() : '';
+
+  // 兜底补录：选中报告也可能来自旧入口（自动选中最新报告等），没经过 openConsoleForStock。
+  useEffect(() => {
+    if (!viewedBarItem || !viewedCodeKey) return;
+    // 用户刚点 X 强关了这只票：保存报告还在屏上也不补录，等下次重新打开个股（openConsoleForStock 会清标记）
+    if (dismissedConsoleCode === viewedCodeKey) return;
+    const alreadyRecorded = consoleHistory.some((entry) => areStockCodesEquivalent(entry.code, viewedBarItem.stockCode));
+    if (!alreadyRecorded) {
+      recordConsoleHistory({ code: viewedBarItem.stockCode, name: viewedBarItem.stockName });
+    }
+  }, [consoleHistory, dismissedConsoleCode, recordConsoleHistory, viewedBarItem, viewedCodeKey]);
+
+  const currentViewedEntry = viewedCodeKey
+    ? consoleHistory.find((entry) => areStockCodesEquivalent(entry.code, viewedCodeKey))
+    : undefined;
+  const showPinnedViewed = Boolean(viewedBarItem && currentViewedEntry);
+  const recentEntries = consoleHistory
+    .filter((entry) => !(viewedBarItem && areStockCodesEquivalent(entry.code, viewedBarItem.stockCode)))
+    .slice(0, 4);
+  const pinnedNameOf = (entry: { code: string; name?: string }) =>
+    items.find((it) => areStockCodesEquivalent(it.stockCode, entry.code))?.stockName || entry.name || entry.code;
 
   /**
    * 渲染一张个股卡。
@@ -1603,9 +1638,12 @@ export const StockBar: React.FC<StockBarProps> = ({
         <StockBarItemComponent
           item={item}
           isViewing={isSelected}
-          // 记住"是本栏点的"：从个股栏自己点进去的卡不吸顶（见 viewedIsSelfClicked）
           onClick={(recordId) => {
-            setSelfClickedEntry({ id: item.id, code });
+            // 置顶卡 = 「一键回到中控台」：只滚动定位，不重新拉取报告
+            if (pinnedSlot && onReturnConsole) {
+              onReturnConsole();
+              return;
+            }
             onItemClick(recordId);
           }}
           onDelete={onDeleteStock}
@@ -1646,6 +1684,7 @@ export const StockBar: React.FC<StockBarProps> = ({
     onDeleteStock,
     isDeleting,
     onItemClick,
+    onReturnConsole,
     onReanalyzeStock,
     quotesByCode,
     lockedByCode,
@@ -1784,16 +1823,16 @@ export const StockBar: React.FC<StockBarProps> = ({
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
 
   /**
-   * 列表里要渲染的条目 = 原列表**去掉被抽到顶部固定卡的那一条**。
+   * 列表里要渲染的条目 = 原列表**去掉已置顶到顶部固定卡的那一条**。
    *
-   * 用户 2026-10-16 定稿：从个股栏**之外**进来的那只票「从列表抽出、只在顶部显示」——
-   * 同一只票不再出现两份卡；而从个股栏自己点进去的（`hoistViewed=false`）卡留在列表原位，
+   * 2026-12-26 起「当前查看」一律置顶（不再区分是否从个股栏自己点进去）：
+   * 同一只票不再出现两份卡；用户点 X 关掉置顶卡后，该票回到列表原位并保留箭头标记，
    * 列表顺序与滚动位置一律不动。
    * 组容器的 `length > 0` 判断与「空态」判断都必须用这里的数组，
    * 否则会留下"有标题没内容"的空组（例如某档只有这一只票时）。
    */
   const listViews = useMemo(() => {
-    const hoisted = hoistViewed ? viewedBarItem : null;
+    const hoisted = showPinnedViewed ? viewedBarItem : null;
     const dropViewed = (list: StockBarItemType[]) =>
       hoisted ? list.filter((it) => it !== hoisted) : list;
     const nonMarket = categoryFilteredItems.filter((i) => !isMarketReview(i.stockCode));
@@ -1813,7 +1852,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       people: dropViewed(people),
     };
   }, [
-    hoistViewed,
+    showPinnedViewed,
     viewedBarItem,
     categoryFilteredItems,
     categoryFilteredHoldingBarItems,
@@ -1896,28 +1935,99 @@ export const StockBar: React.FC<StockBarProps> = ({
 
   return (
     <aside ref={rootRef} className={`glass-card stock-bar-flush overflow-hidden flex flex-col transform-gpu ${className}`}>
-      {/* 「当前查看」固定卡：钉在个股栏顶部、**不在滚动区里**（用户 2026-10-16 要求：
-          个股栏不要滚动，只把卡片吸顶）。这样无论列表滚到哪里、当前这只票在列表的什么位置，
-          它的卡片都一直在眼前——要标买入/做T/管理持仓时不用先去列表里把它翻出来。
-          **从个股栏自己点进去的不抽**（`hoistViewed`）：卡就在手边，抽走反而把列表弄乱。 */}
-      {hoistViewed && viewedBarItem ? (
+      {/* 「当前查看 + 最近查看」置顶区：钉在个股栏顶部、**不在滚动区里**（用户 2026-10-16 要求：
+          个股栏不要滚动，只把卡片吸顶）。2026-12-26 起最新一只始终用完整卡片显示，
+          点卡片 = 一键回到中控台；第 2~5 只收成一行标题 + 关闭，点标题打开该股，
+          点 X 只把它移出队列（不影响当前中控台内容）。 */}
+      {showPinnedViewed || recentEntries.length > 0 ? (
         <div
           data-testid="stock-bar-pinned-slot"
           className="shrink-0 border-b border-border/40 px-0 pb-2 pt-3"
         >
-          <div className="mb-1.5 flex items-center gap-1.5 text-caption font-bold uppercase tracking-wider text-secondary-text select-none">
-            <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
-            {uiText('auto.components.1455')}
-          </div>
-          <div className="stock-bar-pinned-card p-0.5">
-            {renderBarCard(viewedBarItem, { pinnedSlot: true })}
-          </div>
+          {showPinnedViewed && viewedBarItem ? (
+            <>
+              <div className="mb-1.5 flex items-center gap-1.5 text-caption font-bold uppercase tracking-wider text-secondary-text select-none">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{uiText('auto.components.1455')}</span>
+                <button
+                  type="button"
+                  data-testid="stock-bar-pinned-dismiss"
+                  aria-label={`关闭当前查看 ${viewedBarItem.stockName || viewedBarItem.stockCode || ''}`.trim()}
+                  data-tooltip="关闭当前查看（不影响右侧中控台）"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    dismissConsoleHistory(viewedBarItem.stockCode || '');
+                  }}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-text transition-colors hover:bg-danger/10 hover:text-danger"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="stock-bar-pinned-card p-0.5">
+                {renderBarCard(viewedBarItem, { pinnedSlot: true })}
+              </div>
+            </>
+          ) : null}
+
+          {recentEntries.length > 0 ? (
+            <div
+              data-testid="stock-bar-recent-list"
+              className={`flex flex-col gap-1 ${showPinnedViewed ? 'mt-2' : ''}`}
+            >
+              <div className="flex items-center gap-1.5 text-microToken font-semibold uppercase tracking-wider text-muted-text select-none">
+                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                最近查看
+              </div>
+              {recentEntries.map((entry) => {
+                const entryName = pinnedNameOf(entry);
+                const matchedItem = items.find((it) => areStockCodesEquivalent(it.stockCode, entry.code));
+                return (
+                  <div
+                    key={normalizeStockCode(entry.code).toUpperCase()}
+                    data-testid={`stock-bar-recent-${entry.code}`}
+                    className="flex items-center gap-1 rounded-md border border-border/40 bg-background/35 pl-2 pr-1 py-1"
+                  >
+                    <button
+                      type="button"
+                      data-testid={`stock-bar-recent-open-${entry.code}`}
+                      data-tooltip={`打开 ${entryName} 中控台`}
+                      onClick={() => {
+                        if (onSelectRecentStock) {
+                          onSelectRecentStock(entry.code, entryName);
+                        } else if (matchedItem) {
+                          onItemClick(matchedItem.id);
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-caption text-foreground transition-colors hover:text-primary"
+                    >
+                      <span className="min-w-0 flex-1 truncate font-medium">{entryName}</span>
+                      <span className="shrink-0 font-mono text-microToken text-muted-text">{entry.code}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`stock-bar-recent-dismiss-${entry.code}`}
+                      aria-label={`关闭最近查看 ${entryName}`}
+                      data-tooltip="移出最近查看"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        removeConsoleHistory(entry.code);
+                      }}
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-text transition-colors hover:bg-danger/10 hover:text-danger"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       ) : null}
       <ScrollArea
         viewportClassName="px-0 py-3"
         testId="home-stock-bar-scroll"
         viewportRef={scrollViewportRef}
+        scrollRoot
       >
         {/* 个股栏标题栏：标题 + 添加股票 + 状态提示 */}
         <div className="mb-3 flex items-center justify-between gap-2">
@@ -2387,7 +2497,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                           {categoryFilteredHoldingBarItems.filter((item) => {
                             const held = lookupStockCode(holdingByCode, item.stockCode);
                             const locked = lookupStockCode(lockedByCode, item.stockCode);
-                            const cost = held?.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
+                            const cost = held && held.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
                             if (!(cost > 0)) return false;
                             return resolveStopLoss({
                               buyPrice: cost,
@@ -2398,7 +2508,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                           }).map((item) => {
                             const held = lookupStockCode(holdingByCode, item.stockCode);
                             const locked = lookupStockCode(lockedByCode, item.stockCode);
-                            const cost = held?.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
+                            const cost = held && held.avgCost > 0 ? held.avgCost : (locked?.buy_price ?? 0);
                             const q = lookupStockCode(quotesByCode, item.stockCode);
                             const pnl = q?.price != null && q.price > 0 && cost > 0
                               ? ((q.price - cost) / cost) * 100
@@ -2570,9 +2680,6 @@ export const StockBar: React.FC<StockBarProps> = ({
         )}
       </ScrollArea>
 
-      {/* 左下角悬浮「回到顶部」球：跟随个股栏滚动，滚深后滑入，回到顶部后自动滑出 */}
-      <BackToTopOrb scrollRef={scrollViewportRef} testId="home-stock-bar-back-to-top" />
-      
       {ledgerTarget && (
         <TransactionLedgerModal
           visible={!!ledgerTarget}

@@ -5,6 +5,7 @@ import { User, HelpCircle, Check, ChevronDown, X, Tag as TagIcon, Sparkles } fro
 import type { StockCategoryTag as StockCategoryTagType, StockCategoryItem } from '../../types/stockCategory';
 import { stockCategoryApi } from '../../api/stockCategory';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 // 常用推荐个性化标签
 const PRESET_CUSTOM_TAGS = [
@@ -75,7 +76,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
 
   const code = tag?.category_code || categoryCode || 'uncategorized';
   const name = parseSafeName(tag?.category_name || categoryName);
-  const color = tag?.category_color || categoryColor || (code === 'uncategorized' ? '#6B7280' : '#8B5CF6');
+  const color = tag?.category_color || categoryColor || (code === 'uncategorized' ? palette('blue-34') : palette('violet-04'));
   const src = tag?.source || source || 'auto';
   const conf = tag?.confidence ?? confidence ?? (code === 'uncategorized' ? 0 : 1.0);
   const reasonText = tag?.reason || reason || '';

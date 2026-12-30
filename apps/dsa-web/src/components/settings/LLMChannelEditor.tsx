@@ -2281,7 +2281,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
     <div className="space-y-4">
       <button
         type="button"
-        className="flex w-full items-center justify-between rounded-[1.35rem] border border-[var(--settings-border)] bg-[var(--settings-surface)] px-5 py-4 text-left shadow-soft-card transition-[background-color,border-color,box-shadow] duration-200 hover:border-[var(--settings-border-strong)] hover:bg-[var(--settings-surface-hover)]"
+        className="flex w-full items-center justify-between rounded-3xl border border-[var(--settings-border)] bg-[var(--settings-surface)] px-5 py-4 text-left shadow-soft-card transition-[background-color,border-color,box-shadow] duration-200 hover:border-[var(--settings-border-strong)] hover:bg-[var(--settings-surface-hover)]"
         onClick={() => setIsCollapsed((previous) => !previous)}
       >
         <div className="space-y-1">
@@ -2298,7 +2298,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
 
       {!isCollapsed ? (
         <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
-          <div className="rounded-[1.35rem] border border-[var(--settings-border)] bg-[var(--settings-surface)] p-4 shadow-soft-card">
+          <div className="rounded-3xl border border-[var(--settings-border)] bg-[var(--settings-surface)] p-4 shadow-soft-card">
             <div className="mb-3 flex items-center justify-between">
               <div>
                 <h4 className="text-sm font-medium text-foreground">{uiText('auto.components.2033')}</h4>
@@ -2333,7 +2333,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
             </div>
 
             {channels.length === 0 ? (
-              <div className="settings-surface-overlay-muted rounded-[1.35rem] border border-dashed settings-border-strong px-4 py-10 text-center">
+              <div className="settings-surface-overlay-muted rounded-3xl border border-dashed settings-border-strong px-4 py-10 text-center">
                 <p className="text-sm font-medium text-secondary-text">{uiText('auto.components.2040')}</p>
                 <p className="mt-1 text-xs text-muted-text">{uiText('auto.components.2041')}</p>
               </div>
@@ -2361,7 +2361,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
           </div>
 
           {managesRuntimeConfig ? (
-            <div className="rounded-[1.35rem] border border-[var(--settings-border)] bg-[var(--settings-surface)] p-4 shadow-soft-card">
+            <div className="rounded-3xl border border-[var(--settings-border)] bg-[var(--settings-surface)] p-4 shadow-soft-card">
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <span className="settings-accent-text text-xs font-medium uppercase tracking-wider">{uiText('auto.components.2042')}</span>
@@ -2457,7 +2457,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
                         agentRouteIssue
                         || '当前没有可用于 Agent 的模型：Hermes-only 路由会被 Agent 自动过滤。请启用包含非 Hermes 部署的渠道模型，或为 Agent 单独选择 Agent-safe 主模型。'
                       }
-                      className="rounded-[1.35rem] px-4 py-3 text-xs shadow-none"
+                      className="rounded-3xl px-4 py-3 text-xs shadow-none"
                     />
                   )}
 
@@ -2544,7 +2544,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
             <InlineAlert
               variant="warning"
               message="检测到已配置高级模型路由 YAML：此处仅管理渠道条目和基础连接信息。运行时主模型 / 备选模型 / Vision / Temperature 仍由下方通用字段决定；若 YAML 解析成功，则以其中的路由与可用模型声明为准，本配置不会覆盖 YAML 文件本身。"
-              className="rounded-[1.35rem] px-4 py-3 text-xs shadow-none"
+              className="rounded-3xl px-4 py-3 text-xs shadow-none"
             />
           )}
 

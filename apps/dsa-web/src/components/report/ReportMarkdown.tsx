@@ -35,7 +35,6 @@ export const ReportMarkdown: React.FC<ReportMarkdownProps> = ({
       isOpen={isOpen}
       onClose={handleClose}
       width="max-w-3xl"
-      zIndex={100}
       backdropClassName="bg-background/56 backdrop-blur-[2px]"
     >
       <ReportMarkdownPanel

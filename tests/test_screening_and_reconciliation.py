@@ -3,6 +3,7 @@
 单元测试：系统化对账与红利防御选股测试
 """
 
+import pytest
 from fastapi.testclient import TestClient
 
 from server import app
@@ -45,6 +46,7 @@ def test_dividend_filter_picks_low_drawdown_and_low_vol():
     assert "🔒 极低回撤" in picks[0]["pick_labels"]
 
 
+@pytest.mark.network
 def test_live_market_audit_service_structure():
     """测试实盘对账服务输出契约结构"""
     audit_svc = LiveMarketAuditService()
@@ -64,6 +66,7 @@ def test_live_market_audit_service_structure():
         assert "pred_3d_pct" in r
 
 
+@pytest.mark.network
 def test_reconciliation_api_endpoint():
     """测试 /api/v1/reconciliation/live-audit 路由端点"""
     from unittest.mock import patch

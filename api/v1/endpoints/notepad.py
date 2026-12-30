@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from api.deps import require_platform_user
 from src.stock_platform.notepad import LIST_LIMIT_MAX, TITLE_MAX, PlatformUserNotepadService
@@ -31,6 +32,10 @@ async def list_notes(
     limit: int = Query(LIST_LIMIT_MAX, ge=1, le=LIST_LIMIT_MAX),
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
+    return await run_in_threadpool(_list_notes_sync, keyword, limit, actor)
+
+
+def _list_notes_sync(keyword: str, limit: int, actor) -> Dict[str, Any]:
     service = PlatformUserNotepadService()
     user_id = int(actor.id)
     return {
@@ -45,6 +50,10 @@ async def create_note(
     body: NoteCreateRequest,
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
+    return await run_in_threadpool(_create_note_sync, body, actor)
+
+
+def _create_note_sync(body: NoteCreateRequest, actor) -> Dict[str, Any]:
     service = PlatformUserNotepadService()
     item = service.create(
         int(actor.id),
@@ -57,6 +66,10 @@ async def create_note(
 
 @router.get("/{note_id}", summary="单条笔记")
 async def get_note(note_id: int, actor=Depends(require_platform_user)) -> Dict[str, Any]:
+    return await run_in_threadpool(_get_note_sync, note_id, actor)
+
+
+def _get_note_sync(note_id: int, actor) -> Dict[str, Any]:
     service = PlatformUserNotepadService()
     item = service.get(int(actor.id), note_id)
     if item is None:
@@ -70,6 +83,10 @@ async def update_note(
     body: NoteUpdateRequest,
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
+    return await run_in_threadpool(_update_note_sync, note_id, body, actor)
+
+
+def _update_note_sync(note_id: int, body: NoteUpdateRequest, actor) -> Dict[str, Any]:
     service = PlatformUserNotepadService()
     item = service.update(
         int(actor.id),
@@ -85,11 +102,19 @@ async def update_note(
 
 @router.delete("/{note_id}", summary="删除单条笔记")
 async def delete_note(note_id: int, actor=Depends(require_platform_user)) -> Dict[str, Any]:
+    return await run_in_threadpool(_delete_note_sync, note_id, actor)
+
+
+def _delete_note_sync(note_id: int, actor) -> Dict[str, Any]:
     service = PlatformUserNotepadService()
     return {"success": True, "deleted": service.delete(int(actor.id), note_id)}
 
 
 @router.delete("", summary="清空当前用户的全部笔记")
 async def clear_notes(actor=Depends(require_platform_user)) -> Dict[str, Any]:
+    return await run_in_threadpool(_clear_notes_sync, actor)
+
+
+def _clear_notes_sync(actor) -> Dict[str, Any]:
     service = PlatformUserNotepadService()
     return {"success": True, "deleted": service.clear(int(actor.id))}

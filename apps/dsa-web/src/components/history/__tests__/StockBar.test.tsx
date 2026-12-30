@@ -1514,6 +1514,8 @@ describe('StockBar 当前查看箭头与自动定位', () => {
     mockQuotes = new Map();
     mockLockedStocks = [];
     mockPortfolioHoldings = [];
+    // 「当前查看 + 最近查看」队列是全局 store，用例之间必须清空，避免串扰
+    useStockPoolStore.setState({ consoleHistory: [], dismissedConsoleCode: null });
     vi.mocked(screeningApi.getLatestTask).mockReset();
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
     getEngineSignalsMock.mockReset();
@@ -1540,7 +1542,7 @@ describe('StockBar 当前查看箭头与自动定位', () => {
 
   afterEach(() => restoreScrollIntoView());
 
-  it('入口一（从个股栏点击）：**不吸顶**——卡片留在列表原位，只带上箭头', async () => {
+  it('入口一（从个股栏点击）：同样吸顶为「当前查看」完整卡——新规则不再区分入口来源', async () => {
     const scrollSpy = spyScrollIntoView();
     const Harness: React.FC = () => {
       const [code, setCode] = useState<string | undefined>(undefined);
@@ -1567,15 +1569,14 @@ describe('StockBar 当前查看箭头与自动定位', () => {
     fireEvent.click(await screen.findByText('贵州茅台'));
 
     await waitFor(() => {
-      const card = activeCard();
-      expect(card).toBeTruthy();
-      expect(within(card as HTMLElement).getByText('贵州茅台')).toBeInTheDocument();
-      expect(within(card as HTMLElement).getByTestId('stock-bar-active-arrow')).toBeInTheDocument();
+      const slot = pinnedSlot();
+      expect(slot).not.toBeNull();
+      expect(within(slot as HTMLElement).getByText('贵州茅台')).toBeInTheDocument();
+      expect(within(slot as HTMLElement).getByTestId('stock-bar-active-arrow')).toBeInTheDocument();
     });
-    // 从本栏点进去的：不抽到顶部（用户 2026-10-16），卡就在列表里；个股栏也不自滚
-    expect(pinnedSlot()).not.toBeInTheDocument();
+    // 吸顶后同一只票不再留在列表里（只出现一份），且个股栏不自滚
     const viewport = document.querySelector('[data-testid="home-stock-bar-scroll"]') as HTMLElement;
-    expect(within(viewport).getByText('贵州茅台')).toBeInTheDocument();
+    expect(within(viewport).queryByText('贵州茅台')).not.toBeInTheDocument();
     expect(scrollSpy).not.toHaveBeenCalled();
   });
 
@@ -1598,7 +1599,7 @@ describe('StockBar 当前查看箭头与自动定位', () => {
     expect(scrollSpy).not.toHaveBeenCalled();
   });
 
-  it('先看「从别处进来」的票、再在本栏点另一张：抽出的那份回到列表、固定卡消失', async () => {
+  it('先看「从别处进来」的票、再在本栏点另一张：置顶卡切到新票，上一只收进「最近查看」', async () => {
     const Harness: React.FC = () => {
       const [code, setCode] = useState<string | undefined>('300750');
       return (
@@ -1630,14 +1631,17 @@ describe('StockBar 当前查看箭头与自动定位', () => {
     });
     fireEvent.click(target);
 
-    await waitFor(() => expect(pinnedSlot()).not.toBeInTheDocument());
-    // 原先被抽走的宁德时代回到列表里；当前查看的比亚迪也在列表里（带箭头）
-    expect(within(viewport).getByText('宁德时代')).toBeInTheDocument();
     await waitFor(() => {
-      const card = activeCard();
-      expect(card).toBeTruthy();
-      expect(within(card as HTMLElement).getByText('比亚迪')).toBeInTheDocument();
+      const slot = pinnedSlot();
+      expect(slot).not.toBeNull();
+      expect(within(slot as HTMLElement).getByText('比亚迪')).toBeInTheDocument();
     });
+    // 新规则：置顶卡常驻并切到新查看的票；上一只收进「最近查看」紧凑行
+    const recent = await screen.findByTestId('stock-bar-recent-list');
+    expect(within(recent).getByText('宁德时代')).toBeInTheDocument();
+    // 当前查看的比亚迪不在列表里重复出现，但新的置顶卡带着箭头
+    expect(within(viewport).queryByText('比亚迪')).not.toBeInTheDocument();
+    expect(within(pinnedSlot() as HTMLElement).getByTestId('stock-bar-active-arrow')).toBeInTheDocument();
   });
 
   it('入口二变体（只带选中记录 id）：同样定位到对应卡片', async () => {
@@ -1763,6 +1767,8 @@ describe('StockBar 当前查看箭头与自动定位', () => {
 
     // 关键不变量：它不在 ScrollArea 视口里 → 用户滚列表时固定卡不动
     const viewport = document.querySelector('[data-testid="home-stock-bar-scroll"]') as HTMLElement;
+    expect(viewport).toHaveAttribute('data-scroll-root', 'scroll-area');
+    expect(screen.queryByTestId('home-stock-bar-back-to-top')).not.toBeInTheDocument();
     expect(viewport.contains(slot)).toBe(false);
     // 被抽到顶部的这一份就是"当前查看"的唯一一份：箭头在这里，列表里不再有它
     expect(within(slot).getByTestId('stock-bar-active-arrow')).toBeInTheDocument();
@@ -1832,6 +1838,8 @@ describe('StockBar 当前查看箭头与自动定位', () => {
       FakeIntersectionObserver;
 
     try {
+      // 置顶区数据先就位，避免首帧"列表里短暂保留当前票"被可见行观察器记录
+      useStockPoolStore.setState({ consoleHistory: [{ code: '600519', name: '贵州茅台' }] });
       renderBar({ selectedStockCode: '600519' });
       // 命中可能有多份（顶部固定卡 + 列表里那张）→ 用 findAllBy
       await screen.findAllByText('贵州茅台');
@@ -1861,5 +1869,116 @@ describe('StockBar 当前查看箭头与自动定位', () => {
     } finally {
       (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = OriginalIO;
     }
+  });
+
+  it('置顶卡点击：走 onReturnConsole 回中控台，不重新拉取报告，且卡片继续常驻', async () => {
+    const onReturnConsole = vi.fn();
+    const onItemClick = vi.fn();
+    renderBar({ selectedStockCode: '600519', selectedRecordId: 1, onReturnConsole, onItemClick });
+
+    const slot = await waitFor(() => {
+      const el = pinnedSlot();
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    fireEvent.click(within(slot).getByText('贵州茅台'));
+
+    expect(onReturnConsole).toHaveBeenCalledTimes(1);
+    expect(onItemClick).not.toHaveBeenCalled();
+    expect(pinnedSlot()).not.toBeNull();
+  });
+
+  it('最近查看：第 1 只完整卡、第 2~5 只只显示标题行；点标题走 onSelectRecentStock，点 X 移出', async () => {
+    const onSelectRecentStock = vi.fn();
+    act(() => {
+      useStockPoolStore.setState({
+        consoleHistory: [
+          { code: '600519', name: '贵州茅台' },
+          { code: '300750', name: '宁德时代' },
+          { code: '000001', name: '平安银行' },
+          { code: '002594', name: '比亚迪' },
+          { code: '600036', name: '招商银行' },
+        ],
+      });
+    });
+    renderBar({ selectedStockCode: '600519', onSelectRecentStock });
+
+    await waitFor(() => expect(within(pinnedSlot() as HTMLElement).getByText('贵州茅台')).toBeInTheDocument());
+    const recent = screen.getByTestId('stock-bar-recent-list');
+    // 4 条紧凑行（共 5 只，当前那只用完整卡）
+    expect(within(recent).getByText('宁德时代')).toBeInTheDocument();
+    expect(within(recent).getByText('平安银行')).toBeInTheDocument();
+    expect(within(recent).getByText('比亚迪')).toBeInTheDocument();
+    expect(within(recent).getByText('招商银行')).toBeInTheDocument();
+    expect(recent.querySelectorAll('[data-testid^="stock-bar-recent-open-"]')).toHaveLength(4);
+
+    fireEvent.click(screen.getByTestId('stock-bar-recent-open-300750'));
+    expect(onSelectRecentStock).toHaveBeenCalledWith('300750', '宁德时代');
+
+    fireEvent.click(screen.getByTestId('stock-bar-recent-dismiss-002594'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('stock-bar-recent-002594')).not.toBeInTheDocument();
+    });
+    // 关闭只影响最近查看队列，不影响当前查看的置顶卡
+    expect(within(pinnedSlot() as HTMLElement).getByText('贵州茅台')).toBeInTheDocument();
+    expect(useStockPoolStore.getState().consoleHistory.map((entry) => entry.code)).not.toContain('002594');
+  });
+
+  it('最近查看上限 5 只：第 6 只自动挤掉最旧的一条；界面最多 4 条紧凑行', async () => {
+    act(() => {
+      const { recordConsoleHistory } = useStockPoolStore.getState();
+      recordConsoleHistory({ code: '600519', name: '贵州茅台' });
+      recordConsoleHistory({ code: '300750', name: '宁德时代' });
+      recordConsoleHistory({ code: '000001', name: '平安银行' });
+      recordConsoleHistory({ code: '002594', name: '比亚迪' });
+      recordConsoleHistory({ code: '600036', name: '招商银行' });
+      recordConsoleHistory({ code: '601318', name: '中国平安' });
+    });
+
+    const codes = useStockPoolStore.getState().consoleHistory.map((entry) => entry.code);
+    expect(codes).toEqual(['601318', '600036', '002594', '000001', '300750']);
+
+    // 当前查看 600519 已被挤出队列：只剩最近 5 只里除当前外的紧凑行（这里当前不在队列，最多 4 条）
+    // 重新把队列首项当作当前查看渲染：4 条紧凑行 + 1 张完整卡
+    act(() => {
+      useStockPoolStore.setState({
+        consoleHistory: [
+          { code: '600519', name: '贵州茅台' },
+          { code: '300750', name: '宁德时代' },
+          { code: '000001', name: '平安银行' },
+          { code: '002594', name: '比亚迪' },
+          { code: '600036', name: '招商银行' },
+        ],
+      });
+    });
+    renderBar({ selectedStockCode: '600519' });
+    const recent = await screen.findByTestId('stock-bar-recent-list');
+    expect(recent.querySelectorAll('[data-testid^="stock-bar-recent-open-"]')).toHaveLength(4);
+    expect(within(pinnedSlot() as HTMLElement).getByText('贵州茅台')).toBeInTheDocument();
+  });
+
+  it('点击 X 关闭「当前查看」：置顶卡消失且不会被兜底补录立刻加回；重新打开该股后恢复显示', async () => {
+    renderBar({ selectedStockCode: '600519', selectedRecordId: 1 });
+    await waitFor(() => expect(within(pinnedSlot() as HTMLElement).getByText('贵州茅台')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('stock-bar-pinned-dismiss'));
+
+    await waitFor(() => expect(pinnedSlot()).toBeNull());
+    expect(useStockPoolStore.getState().consoleHistory).toHaveLength(0);
+    const viewport = document.querySelector('[data-testid="home-stock-bar-scroll"]') as HTMLElement;
+    expect(within(viewport).getByText('贵州茅台')).toBeInTheDocument();
+    expect(screen.getByTestId('stock-bar-active-arrow')).toBeInTheDocument();
+
+    // 等待若干帧：兜底补录不应把刚关闭的当前查看加回来
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(useStockPoolStore.getState().consoleHistory).toHaveLength(0);
+
+    // 用户重新打开该股（走 openConsoleForStock）→ 置顶卡恢复
+    act(() => {
+      useStockPoolStore.getState().openConsoleForStock({ code: '600519', name: '贵州茅台' });
+    });
+    await waitFor(() => expect(screen.getByTestId('stock-bar-pinned-dismiss')).toBeInTheDocument());
   });
 });

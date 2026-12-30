@@ -318,6 +318,70 @@ def _sample_prob_up(samples_close: Optional[np.ndarray], index: int, last_close:
     return round(float(np.mean(finite >= last_close)) * 100.0, 1)
 
 
+def _target_date_limit_envelope(
+    *,
+    last_close: float,
+    target_dates,
+    stock_code: str,
+    stock_name: Optional[str],
+    volatility_pct: Optional[float],
+    fallback_limit_rate: Optional[float],
+    apply_price_limit: bool,
+) -> Optional[tuple[float, float]]:
+    """按每个预测日累计有效规则；无边界的市场/窗口不伪造交易所上限。"""
+    if (
+        not apply_price_limit
+        or not stock_code
+        or last_close <= 0
+        or target_dates is None
+        or len(target_dates) == 0
+    ):
+        return None
+
+    try:
+        from src.services.kronos.service import _effective_prediction_limit_rate_for_date
+    except Exception:  # noqa: BLE001 - the range is left unbounded if rule resolution is unavailable
+        logger.debug("周期预测逐日涨跌幅护栏不可用", exc_info=True)
+        return None
+
+    dynamic_limit = None
+    if volatility_pct is not None:
+        try:
+            volatility = float(volatility_pct) / 100.0
+            if np.isfinite(volatility) and volatility > 0:
+                dynamic_limit = max(volatility * 3.0, 0.03)
+        except (TypeError, ValueError):
+            pass
+
+    lower = upper = float(last_close)
+    for target_date in target_dates:
+        try:
+            if isinstance(target_date, (int, float, np.number)):
+                return None
+            parsed_target_date = pd.Timestamp(target_date)
+            if pd.isna(parsed_target_date):
+                return None
+        except (TypeError, ValueError, OverflowError):
+            logger.debug("周期预测目标日无法解析，跳过估算边界: %r", target_date)
+            return None
+        try:
+            daily_rate = _effective_prediction_limit_rate_for_date(
+                stock_code=stock_code,
+                stock_name=stock_name,
+                target_date=parsed_target_date,
+                fallback_limit_rate=fallback_limit_rate,
+                dynamic_limit=dynamic_limit,
+            )
+        except Exception:  # noqa: BLE001 - do not apply a guessed static limit
+            logger.debug("周期预测目标日规则解析失败", exc_info=True)
+            return None
+        if daily_rate is None or daily_rate <= 0:
+            return None
+        lower *= 1.0 - float(daily_rate)
+        upper *= 1.0 + float(daily_rate)
+    return max(0.01, lower), upper
+
+
 def build_horizon_forecasts(
     *,
     last_close: float,
@@ -328,6 +392,8 @@ def build_horizon_forecasts(
     volatility_pct: Optional[float] = None,
     trend: Optional[str] = None,
     limit_rate: Optional[float] = None,
+    stock_name: Optional[str] = None,
+    apply_price_limit: bool = True,
 ) -> Dict[str, Dict[str, Any]]:
     """输出 1/3/5/7 日标准周期预测，便于高级模式对比。"""
     if last_close <= 0 or pred_df is None or pred_df.empty:
@@ -387,19 +453,63 @@ def build_horizon_forecasts(
                 "low": round(max(0.01, close - interval_half_width), 4),
                 "high": round(close + interval_half_width, 4),
             }
-        interval_low, interval_high = clip_interval_to_price_limits(
-            float(interval["low"]),
-            float(interval["high"]),
-            prev_close=last_close,
-            days_ahead=horizon,
-            limit_rate=limit_rate,
-            ewma_vol=(
+        if stock_code and apply_price_limit:
+            envelope = _target_date_limit_envelope(
+                last_close=last_close,
+                target_dates=list(window.index),
+                stock_code=stock_code,
+                stock_name=stock_name,
+                volatility_pct=volatility_pct,
+                fallback_limit_rate=limit_rate,
+                apply_price_limit=apply_price_limit,
+            )
+            if envelope is not None:
+                envelope_low, envelope_high = envelope
+                close = min(max(close, envelope_low), envelope_high)
+                high = min(max(high, envelope_low), envelope_high)
+                low = max(min(low, envelope_high), envelope_low)
+                change_pct = round((close / last_close - 1.0) * 100.0, 2)
+                interval_low = max(float(interval["low"]), envelope_low)
+                interval_high = min(float(interval["high"]), envelope_high)
+                interval = {
+                    "low": round(min(interval_low, close), 4),
+                    "high": round(max(interval_high, close), 4),
+                }
+        elif apply_price_limit:
+            # Legacy callers without a code retain the explicit static-rate contract.
+            ewma_vol = (
                 float(volatility_pct) / 100.0
                 if volatility_pct is not None
                 else None
-            ),
-        )
-        interval = {"low": round(interval_low, 4), "high": round(interval_high, 4)}
+            )
+            price_floor, price_ceiling = clip_interval_to_price_limits(
+                0.01,
+                float("inf"),
+                prev_close=last_close,
+                days_ahead=horizon,
+                limit_rate=limit_rate,
+                ewma_vol=ewma_vol,
+            )
+            close = min(max(close, price_floor), price_ceiling)
+            high = min(max(high, price_floor), price_ceiling)
+            low = max(min(low, price_ceiling), price_floor)
+            change_pct = round((close / last_close - 1.0) * 100.0, 2)
+            interval_low, interval_high = clip_interval_to_price_limits(
+                float(interval["low"]),
+                float(interval["high"]),
+                prev_close=last_close,
+                days_ahead=horizon,
+                limit_rate=limit_rate,
+                ewma_vol=ewma_vol,
+            )
+            interval = {
+                "low": round(min(interval_low, close), 4),
+                "high": round(max(interval_high, close), 4),
+            }
+        # Bias correction and boundary clipping can move the reported close after
+        # the raw path extrema were collected; keep the summary OHLC envelope valid.
+        high = max(high, close)
+        low = min(low, close)
         confidence = round(
             max(
                 0.0,
@@ -511,8 +621,10 @@ def enrich_summary(
     market: str,
     generated_at: Optional[datetime] = None,
     stock_code: str = "",
+    stock_name: Optional[str] = None,
     volatility_pct: Optional[float] = None,
     limit_rate: Optional[float] = None,
+    apply_price_limit: bool = True,
 ) -> Dict[str, Any]:
     """统一给 Kronos/确定性引擎摘要补充周期智能字段。"""
     if not summary:
@@ -544,6 +656,8 @@ def enrich_summary(
         volatility_pct=volatility_pct,
         trend=str(summary.get("direction") or "range"),
         limit_rate=limit_rate,
+        stock_name=stock_name,
+        apply_price_limit=apply_price_limit,
     )
     summary["empirical_calibration"] = {
         horizon: {

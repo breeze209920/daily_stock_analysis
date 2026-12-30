@@ -12,6 +12,7 @@ import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
 import { calcT0WatchlistSignal, type T0CardSignal } from '../../utils/t0WatchlistSignal';
 import { buildT0PositionLedger, type T0LedgerTrack } from '../../utils/t0PositionLedger';
 import { T0_GRID_PCT } from '../../utils/t0Shared';
+import { palette } from '../../theme/tokens';
 import { isQuoteStale, parseQuoteTime, QUOTE_TIME_ZONE } from '../../utils/realtime';
 import { useRealtimeQuotesBatch } from '../../hooks/useRealtimeQuote';
 import { useHoldingsOverview } from '../../hooks/useHoldingsOverview';
@@ -512,7 +513,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
 
   const isUp = changePct > 0;
   const colorClass = isUp ? 'text-danger' : changePct < 0 ? 'text-success' : 'text-muted-text';
-  const strokeColor = isUp ? '#ef4444' : changePct < 0 ? '#10b981' : '#6b7280';
+  const strokeColor = isUp ? palette('red-09') : changePct < 0 ? palette('green-05') : palette('blue-34');
 
   // Smart Alert Logic
   useEffect(() => {
@@ -631,7 +632,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
     : turnoverRate > 3 ? 'bg-sky-500/20 text-sky-400 ring-sky-500/30'
     : turnoverRate > 1 ? 'bg-muted-text/10 text-muted-text ring-muted-text/20'
     : 'bg-muted-text/5 text-muted-text/60 ring-muted-text/15';
-  const turnoverStroke = turnoverRate > 8 ? '#f97316' : turnoverRate > 3 ? '#0ea5e9' : '#6b7280';
+  const turnoverStroke = turnoverRate > 8 ? palette('orange-11') : turnoverRate > 3 ? palette('cyan-08') : palette('blue-34');
   const turnoverAlert = turnoverAlertPct != null && turnoverRate > 0 && turnoverRate >= turnoverAlertPct;
 
   // 每卡确定性做T信号（基于实时行情 + 卡片内滚动价格历史）
@@ -641,11 +642,11 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   );
   const signalStyle = signal ? SIGNAL_STYLE[signal.action] : null;
   const engineScoreColor = engineSignal?.score != null
-    ? (engineSignal.score >= 62 ? '#ef4444' : engineSignal.score <= 38 ? '#10b981' : '#f59e0b')
-    : '#6b7280';
+    ? (engineSignal.score >= 62 ? palette('red-09') : engineSignal.score <= 38 ? palette('green-05') : palette('orange-05'))
+    : palette('blue-34');
   const mediumScoreColor = engineSignal?.medium_score != null
-    ? (engineSignal.medium_score >= 62 ? '#ef4444' : engineSignal.medium_score <= 38 ? '#10b981' : '#f59e0b')
-    : '#6b7280';
+    ? (engineSignal.medium_score >= 62 ? palette('red-09') : engineSignal.medium_score <= 38 ? palette('green-05') : palette('orange-05'))
+    : palette('blue-34');
   const positionLedger = useMemo(
     () => buildT0PositionLedger({ quote, signal, engineSignal, locked, tracked }),
     [quote, signal, engineSignal, locked, tracked],
@@ -1085,7 +1086,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
     {alertOpen && alertAnchor && createPortal(
       <div
         ref={alertPopupRef}
-        className="fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
+        className="fixed z-popover w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
         style={{ top: alertAnchor.top, right: alertAnchor.right }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1175,7 +1176,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
     {exitOpen && exitAnchor && createPortal(
       <div
         ref={exitPopupRef}
-        className="fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
+        className="fixed z-popover w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
         style={{ top: exitAnchor.top, right: exitAnchor.right }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1252,7 +1253,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           const rect = settingsBtnRef.current.getBoundingClientRect();
           return createPortal(
             <div
-              className="fixed z-[9999] w-44 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-1.5"
+              className="fixed z-popover w-44 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-1.5"
               style={{ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -1973,7 +1974,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             {viewMenuOpen && viewAnchor && createPortal(
               <div
                 ref={viewPopupRef}
-                className="fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-2"
+                className="fixed z-popover w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-2"
                 style={{ top: viewAnchor.top, right: viewAnchor.right }}
               >
                 <div className="px-1 pb-1.5 text-labelToken font-bold text-foreground">{uiText('auto.components.1308')}</div>
@@ -2064,7 +2065,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             {turnoverSettingsOpen && turnoverAnchor && createPortal(
               <div
                 ref={turnoverPopupRef}
-                className="fixed z-[9999] w-56 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
+                className="fixed z-popover w-56 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
                 style={{ top: turnoverAnchor.top, right: turnoverAnchor.right }}
               >
                 <div className="text-labelToken font-bold text-foreground mb-2">{uiText('auto.components.1315')}</div>
@@ -2245,7 +2246,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
       {!cardOnlyAlerts && hlAlerts.length > 0 && createPortal(
         <div
           data-testid="t0-hl-overlay"
-          className="pointer-events-none fixed inset-x-0 top-2 z-[10000] flex flex-col items-center gap-1.5 px-3"
+          className="pointer-events-none fixed inset-x-0 top-2 z-toast flex flex-col items-center gap-1.5 px-3"
         >
           {hlAlerts.map((alert) => (
             <div
@@ -2301,7 +2302,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
       {hlLogOpen && createPortal(
         <div
           data-testid="t0-hl-log"
-          className="fixed right-3 top-14 z-[10000] flex max-h-[70vh] w-[min(380px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-border/50 bg-elevated shadow-2xl"
+          className="fixed right-3 top-14 z-toast flex max-h-[70dvh] w-[min(380px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-border/50 bg-elevated shadow-2xl"
         >
           <div className="flex items-center justify-between border-b border-border/40 px-3 py-2">
             <span className="flex items-center gap-1 text-xsToken font-bold text-foreground">

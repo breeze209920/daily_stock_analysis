@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import type {
   CSSProperties,
   MouseEvent as ReactMouseEvent,
@@ -23,6 +30,7 @@ import {
   type ViewportTransform,
 } from '../../utils/forceFactorModel';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 /**
  * 标签宽度缓存（font + text → px）。
@@ -112,6 +120,9 @@ export function FactorForceCanvas({
   const [selectedFactor, setSelectedFactor] = useState<FactorKey | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
   const [frameStats, setFrameStats] = useState({ drawMs: 0, fps: 0 });
+  /** 键盘导航当前聚焦的节点 id 与读屏播报文案 */
+  const [keyboardNodeId, setKeyboardNodeId] = useState<string | null>(null);
+  const [keyboardMessage, setKeyboardMessage] = useState('');
 
   const graph = useMemo(
     () => buildFactorGraph(industries, stocks, factorModel, 1000),
@@ -183,7 +194,7 @@ export function FactorForceCanvas({
       const resolveColor = (color: string) => {
         if (!color.startsWith('var(')) return color;
         const variable = color.slice(4, -1).trim();
-        return wrapperStyle?.getPropertyValue(variable).trim() || '#58b7f5';
+        return wrapperStyle?.getPropertyValue(variable).trim() || palette('blue-30');
       };
       const progress = animationStartRef.current
         ? clamp((now - animationStartRef.current) / 520, 0, 1)
@@ -294,7 +305,7 @@ export function FactorForceCanvas({
         if (isSelected || isHovered) {
           ctx.beginPath();
           ctx.arc(screen.x, screen.y, paintRadius + 3, 0, Math.PI * 2);
-          ctx.strokeStyle = isHovered ? '#f8fbff' : 'rgba(244, 197, 94, 0.9)';
+          ctx.strokeStyle = isHovered ? palette('white-04') : 'rgba(244, 197, 94, 0.9)';
           ctx.lineWidth = isHovered ? 1.3 : 1;
           ctx.stroke();
         }
@@ -601,15 +612,9 @@ export function FactorForceCanvas({
     [],
   );
 
-  const handleClick = useCallback(
-    (event: ReactMouseEvent<HTMLCanvasElement>) => {
-      event.stopPropagation();
-      if (suppressClickRef.current) {
-        suppressClickRef.current = false;
-        return;
-      }
-      const node = hoverRef.current;
-      if (!node) return;
+  /** 激活节点：鼠标点击与键盘 Enter / 空格共用同一套语义。 */
+  const activateNode = useCallback(
+    (node: FactorGraphNode) => {
       if (node.kind === 'factor' && node.factorKey) {
         setSelectedFactor((current) =>
           current === node.factorKey ? null : node.factorKey || null,
@@ -625,6 +630,98 @@ export function FactorForceCanvas({
       }
     },
     [onSelectIndustry, onSelectStock],
+  );
+
+  const handleClick = useCallback(
+    (event: ReactMouseEvent<HTMLCanvasElement>) => {
+      event.stopPropagation();
+      if (suppressClickRef.current) {
+        suppressClickRef.current = false;
+        return;
+      }
+      const node = hoverRef.current;
+      if (!node) return;
+      activateNode(node);
+    },
+    [activateNode],
+  );
+
+  /** 键盘等价入口：把第 index 个节点设为当前焦点（复现鼠标悬停的提示与高亮）。 */
+  const focusNodeAt = useCallback(
+    (index: number) => {
+      const nodes = graph.nodes;
+      if (nodes.length === 0) return;
+      const wrapped = ((index % nodes.length) + nodes.length) % nodes.length;
+      const node = nodes[wrapped];
+      hoverRef.current = node;
+      const { width, height } = size;
+      const rotation = rotationRef.current;
+      const cosR = Math.cos(rotation);
+      const sinR = Math.sin(rotation);
+      const projected = worldToScreen(
+        node.x * cosR - node.y * sinR,
+        node.x * sinR + node.y * cosR,
+        width,
+        height,
+        viewportRef.current,
+      );
+      setHover({
+        node,
+        x: clamp(projected.x + 14, 8, Math.max(8, width - 238)),
+        y: clamp(projected.y + 14, 8, Math.max(8, height - 116)),
+      });
+      setKeyboardNodeId(node.id);
+      setKeyboardMessage(`节点 ${wrapped + 1}/${nodes.length}：${nodeLabel(node)}`);
+      scheduleDraw();
+    },
+    [graph.nodes, scheduleDraw, size],
+  );
+
+  const handleKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+      const nodes = graph.nodes;
+      if (nodes.length === 0) return;
+      const currentIndex = keyboardNodeId
+        ? nodes.findIndex((node) => node.id === keyboardNodeId)
+        : -1;
+      switch (event.key) {
+        case 'ArrowRight':
+        case 'ArrowDown':
+          event.preventDefault();
+          focusNodeAt(currentIndex < 0 ? 0 : currentIndex + 1);
+          break;
+        case 'ArrowLeft':
+        case 'ArrowUp':
+          event.preventDefault();
+          focusNodeAt(currentIndex < 0 ? nodes.length - 1 : currentIndex - 1);
+          break;
+        case 'Home':
+          event.preventDefault();
+          focusNodeAt(0);
+          break;
+        case 'End':
+          event.preventDefault();
+          focusNodeAt(nodes.length - 1);
+          break;
+        case 'Enter':
+        case ' ':
+          if (hoverRef.current) {
+            event.preventDefault();
+            activateNode(hoverRef.current);
+          }
+          break;
+        case 'Escape':
+          hoverRef.current = null;
+          setHover(null);
+          setKeyboardNodeId(null);
+          setKeyboardMessage('');
+          scheduleDraw();
+          break;
+        default:
+          break;
+      }
+    },
+    [activateNode, focusNodeAt, graph.nodes, keyboardNodeId, scheduleDraw],
   );
 
   const resetView = useCallback(() => {
@@ -646,8 +743,18 @@ export function FactorForceCanvas({
     >
       <canvas
         ref={canvasRef}
-        className="factor-force-canvas"
-        aria-label={`因子关联图谱，${graph.nodes.length} 个节点，${graph.edges.length} 条关联`}
+        className="factor-force-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        tabIndex={0}
+        role="application"
+        aria-label={`因子关联图谱，${graph.nodes.length} 个节点，${graph.edges.length} 条关联。方向键切换节点，Enter 选中，Esc 取消。`}
+        onKeyDown={handleKeyDown}
+        onBlur={() => {
+          hoverRef.current = null;
+          setHover(null);
+          setKeyboardNodeId(null);
+          setKeyboardMessage('');
+          scheduleDraw();
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -660,6 +767,15 @@ export function FactorForceCanvas({
         onClick={handleClick}
         onDoubleClick={resetView}
       />
+      {/* 键盘焦点变化时向读屏播报当前节点 */}
+      <span
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        data-testid="factor-force-keyboard-status"
+      >
+        {keyboardMessage}
+      </span>
       <div className="factor-stage-head">
         <span className="factor-stage-kicker">
           <Activity size={12} />

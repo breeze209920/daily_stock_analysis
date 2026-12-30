@@ -296,21 +296,25 @@ a:focus-visible {
   background: hsl(var(--card));
 }
 
-/* 统一图标按钮：方形柔角、单描边、无发光 */
-.ui-shell-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 2.5rem;
-  width: 2.5rem;
-  flex-shrink: 0;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: hsl(var(--card));
-  color: var(--text-secondary-text);
-  transition: background var(--duration-fast) var(--ease-standard),
-              color var(--duration-fast) var(--ease-standard),
-              border-color var(--duration-fast) var(--ease-standard);
+/* 统一图标按钮：方形柔角、单描边、无发光。
+   基础尺寸/显示放进 components 层，避免未分层规则压过 Tailwind utilities
+   （如 lg:hidden 在宽屏失效、sm:w-auto 被固定 2.5rem 宽度覆盖）。 */
+@layer components {
+  .ui-shell-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2.5rem;
+    width: 2.5rem;
+    flex-shrink: 0;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    background: hsl(var(--card));
+    color: var(--text-secondary-text);
+    transition: background var(--duration-fast) var(--ease-standard),
+                color var(--duration-fast) var(--ease-standard),
+                border-color var(--duration-fast) var(--ease-standard);
+  }
 }
 .ui-shell-icon-btn:hover {
   background: hsl(var(--primary) / 0.07);
@@ -401,4 +405,110 @@ a:focus-visible {
   .ui-shell-nav-item,
   .ui-shell-nav-item::before,
   .ui-shell-icon-btn { transition: none !important; }
+}
+
+/* =============================================================================
+   TYPOGRAPHY & SPACING SYSTEM · 全站排版规范体系（唯一执行层）
+   -----------------------------------------------------------------------------
+   与 index.css 的 DESIGN TOKEN FOUNDATION 一一对应，把「字号 / 行高 / 字重 /
+   字距 / 间距」固化为可复用的排版角色与间距节奏类，取代零散任意值组合。
+   所有角色遵循 4px 基线（--space-*）与 9 档字号阶梯（--font-size-*）。
+   ========================================================================== */
+
+/* ── 排版角色：字体层级 → 字号 · 行高 · 字重 · 字距 ─────────────────────
+   display   页面主标题 / 品牌   22px · 1.2  · 700 · -0.01em
+   h2        区块标题            20px · 1.2  · 600 · -0.01em
+   h3        面板 / 卡片标题     18px · 1.35 · 600 · 0
+   title     卡片副标题          17px · 1.35 · 600 · 0
+   body      正文默认            16px · 1.5  · 400 · 0
+   sub       卡片副文 / 按钮     15px · 1.5  · 400 · 0
+   label     表单标签 / 表头     14px · 1.5  · 500 · 0
+   caption   密排数字 / 表格     13px · 1.5  · 400 · tabular-nums
+   overline  大写分组标签        12px · 1.2  · 600 · 0.16em · uppercase
+   ─────────────────────────────────────────────────────────────────────── */
+.ui-type-display {
+  font-size: var(--font-size-4xl);
+  line-height: var(--line-height-tight);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--tracking-tight);
+}
+.ui-type-h2 {
+  font-size: var(--font-size-3xl);
+  line-height: var(--line-height-tight);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--tracking-tight);
+}
+.ui-type-h3 {
+  font-size: var(--font-size-2xl);
+  line-height: var(--line-height-snug);
+  font-weight: var(--font-weight-semibold);
+}
+.ui-type-title {
+  font-size: var(--font-size-lg);
+  line-height: var(--line-height-snug);
+  font-weight: var(--font-weight-semibold);
+}
+.ui-type-body {
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
+  font-weight: var(--font-weight-regular);
+}
+.ui-type-sub {
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  font-weight: var(--font-weight-regular);
+}
+.ui-type-label {
+  font-size: var(--font-size-label);
+  line-height: var(--line-height-base);
+  font-weight: var(--font-weight-medium);
+}
+.ui-type-caption {
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-base);
+  font-weight: var(--font-weight-regular);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.ui-type-overline {
+  font-size: var(--font-size-nano);
+  line-height: var(--line-height-tight);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+/* ── 间距节奏：垂直堆叠 / 行内簇 / 卡片内边距 / 区块间距 ─────────────────
+   统一从 --space-* 取值，避免卡片之间 padding/gap 各写各的。 */
+.ui-stack-xs { display: flex; flex-direction: column; gap: var(--space-1); }
+.ui-stack-sm { display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-stack-md { display: flex; flex-direction: column; gap: var(--space-3); }
+.ui-stack-lg { display: flex; flex-direction: column; gap: var(--space-4); }
+.ui-cluster-xs { display: inline-flex; align-items: center; gap: var(--space-1); }
+.ui-cluster-sm { display: inline-flex; align-items: center; gap: var(--space-2); }
+.ui-cluster-md { display: inline-flex; align-items: center; gap: var(--space-3); }
+.ui-card-pad { padding: var(--space-4); }
+.ui-card-pad-sm { padding: var(--space-3); }
+.ui-section-gap { margin-top: var(--space-6); }
+
+/* =============================================================================
+   SIMPLIFICATION · 装饰收敛（去渐变描边 / 顶部高光 / 毛玻璃）
+   -----------------------------------------------------------------------------
+   .terminal-card::before 已关闭；此处把同样会制造视觉噪音的
+   .dashboard-card / .glass-card 渐变描边与高光线统一收敛为实色单描边，
+   与 .terminal-card 保持一致的干净表面层级。仅覆盖外观，不改布局尺寸与行为。
+   ========================================================================== */
+.dashboard-card,
+.glass-card {
+  border-radius: var(--ui-card-radius);
+  border: 1px solid var(--border-default);
+  background: hsl(var(--card));
+  box-shadow: var(--ui-card-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.dashboard-card::before,
+.glass-card::before,
+.dashboard-card::after,
+.glass-card::after {
+  display: none;
 }

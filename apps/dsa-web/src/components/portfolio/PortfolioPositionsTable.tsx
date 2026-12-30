@@ -16,6 +16,7 @@ import {
   getPositionPriceLabel,
 } from '../../utils/portfolioFormat';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 interface PortfolioPositionsTableProps {
   positionRows: FlatPosition[];
@@ -199,12 +200,12 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                     fontSize: 11,
                     borderRadius: 6,
                     border: advisorySymbol === row.symbol
-                      ? '1px solid #f97316'
+                      ? `1px solid ${palette('orange-11')}`
                       : '1px solid rgba(249,115,22,0.4)',
                     background: advisorySymbol === row.symbol
                       ? 'rgba(249,115,22,0.2)'
                       : 'rgba(249,115,22,0.06)',
-                    color: '#fb923c',
+                    color: palette('orange-13'),
                     cursor: 'pointer',
                     fontWeight: 600,
                   }}

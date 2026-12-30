@@ -29,7 +29,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional
+from collections.abc import Mapping
+from typing import Any, Dict, List, Optional
 
 from src.utils.numbers import finite_float as _num
 
@@ -77,6 +78,12 @@ def build_direction_signal(
     data = forecast or {}
     mode = str(mode or "on").strip().lower()
     change = _num(data.get("change_pct")) or 0.0
+    if change == 0.0:
+        # 校准开启时收盘按 0.15 收缩，微小漂移更容易在分位舍入成 0：回退到未舍入的
+        # 生效漂移，避免「模型看涨但四舍五入为平」被误读成看跌。校准关闭时保持旧口径。
+        calibration = data.get("price_calibration")
+        if isinstance(calibration, Mapping) and calibration.get("mode") == "on":
+            change = _num(calibration.get("applied_drift_pct")) or 0.0
     base_label = "up" if change > 0 else "down"
     factors = data.get("factors") or {}
     reasoning = data.get("reasoning") or {}

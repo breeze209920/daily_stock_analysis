@@ -70,4 +70,40 @@ describe('IndustryCapitalFlowGraph', () => {
     fireEvent.click(screen.getByRole('button', { name: '暂停' }));
     expect(screen.getByRole('button', { name: '继续' })).toBeInTheDocument();
   });
+
+  it('画布提供键盘等价入口：方向键切换行业节点、选中并可 Esc 取消', () => {
+    render(
+      <IndustryCapitalFlowGraph data={flowData} period="1d" onPeriodChange={() => {}} />,
+    );
+    const canvas = screen.getByTestId('industry-flow-canvas');
+    const status = screen.getByTestId('industry-flow-keyboard-status');
+    expect(canvas).toHaveAttribute('tabindex', '0');
+    expect(canvas).toHaveAttribute('role', 'application');
+    expect(canvas.getAttribute('aria-label')).toContain('方向键切换行业节点');
+
+    fireEvent.keyDown(canvas, { key: 'ArrowRight' });
+    expect(status).toHaveTextContent('行业 1/2：电子');
+    expect(screen.getByText(/聚焦 电子/)).toBeInTheDocument();
+
+    fireEvent.keyDown(canvas, { key: 'ArrowRight' });
+    expect(status).toHaveTextContent('行业 2/2：银行');
+
+    fireEvent.keyDown(canvas, { key: 'ArrowLeft' });
+    expect(status).toHaveTextContent('行业 1/2：电子');
+
+    fireEvent.keyDown(canvas, { key: 'Escape' });
+    expect(status).toHaveTextContent('');
+    expect(screen.queryByText(/聚焦 电子/)).not.toBeInTheDocument();
+  });
+
+  it('键盘选中行业等价于点击节点：显示该行业明细 tooltip', () => {
+    render(
+      <IndustryCapitalFlowGraph data={flowData} period="1d" onPeriodChange={() => {}} />,
+    );
+    const canvas = screen.getByTestId('industry-flow-canvas');
+    fireEvent.keyDown(canvas, { key: 'ArrowRight' });
+    const tooltip = screen.getByTestId('industry-flow-tooltip');
+    expect(tooltip).toHaveTextContent('电子');
+    expect(tooltip).toHaveTextContent('成交额');
+  });
 });

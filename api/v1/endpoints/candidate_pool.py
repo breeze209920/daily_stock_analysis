@@ -20,14 +20,14 @@ _service = PlatformUserCandidatePoolService()
 
 
 @router.get("", summary="当日动态标的池（五维评分+噪音剔除）")
-async def get_pool(
+def get_pool(
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
     return {"success": True, **_service.ensure_today(int(actor.id))}
 
 
 @router.post("/refresh", summary="强制重建当日标的池")
-async def refresh_pool(
+def refresh_pool(
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
     return {"success": True, **_service.refresh(int(actor.id))}

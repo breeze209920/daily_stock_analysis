@@ -204,7 +204,7 @@ function toTimelineParams(filters: TimelineFilters): DecisionSignalListParams {
 
 const formatStatPercent = (value: number | null | undefined): string => formatPercent(value);
 
-const DecisionSignalsPage: React.FC = () => {
+const DecisionSignalsPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { t } = useUiLanguage();
   const actionLabels = useMemo(() => buildDecisionActionLabelMap(t), [t]);
   const [filters, setFilters] = useState<ListFilters>(() => getInitialFilters());
@@ -704,9 +704,10 @@ const DecisionSignalsPage: React.FC = () => {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <AppPage>
+    <AppPage embedded={embedded}>
       <div className="space-y-3">
         <PageHeader
+          compact={embedded}
           eyebrow={t('decisionSignals.activeOnly')}
           title={t('decisionSignals.title')}
           description={t('decisionSignals.description')}
@@ -1042,7 +1043,7 @@ const DecisionSignalsPage: React.FC = () => {
 
       {statusUpdating ? (
         <InlineAlert
-          className="fixed bottom-5 right-5 z-[60] max-w-sm"
+          className="fixed dock-safe-bottom right-4 z-toast max-w-sm lg:right-5"
           variant="info"
           title={t('common.processing')}
           message={t('decisionSignals.confirmStatusTitle')}

@@ -80,7 +80,7 @@ async def get_next_day_history(
 
 
 @router.get("/next-day-history.csv", summary="导出下一交易日预测台账 CSV")
-async def export_next_day_history_csv(
+def export_next_day_history_csv(
     days: int = Query(30, ge=1, le=30, description="回看天数"),
     code: str = Query("", description="可选：按标的过滤"),
 ):

@@ -1,5 +1,6 @@
 import type React from 'react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   createChart, ColorType, CrosshairMode, LineStyle,
   CandlestickSeries, LineSeries, AreaSeries, HistogramSeries, createSeriesMarkers,
@@ -27,6 +28,7 @@ import {
   normalizeOHLCBars,
 } from '../../utils/klineNormalize';
 import { formatTradingDateLabel } from '../../utils/nextDayProjection';
+import { AnchoredPortal } from '../common/AnchoredPortal';
 import { Maximize, Minimize, Eye, EyeOff, Bell, BellOff, AlertTriangle, TrendingUp, TrendingDown, X, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   CN_COLORS,
@@ -47,6 +49,7 @@ import {
   toChartTime,
 } from './multiPeriodKLineChartModel';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 function getCSSColor(varName: string, defaultColor: string): string {
   if (typeof window === 'undefined') return defaultColor;
@@ -101,9 +104,9 @@ const detachSeriesMarkers = (holder: { current: SeriesMarkersHandle | null }): v
 
 /** 主力吸筹区间专属配色（与 B/S、MA5 标记区分开）：弱/中/强 三档 */
 const ACCUMULATION_GRADE_COLORS: Record<string, string> = {
-  weak: '#38bdf8',
-  medium: '#8b5cf6',
-  strong: '#d946ef',
+  weak: palette('cyan-12'),
+  medium: palette('violet-04'),
+  strong: palette('purple-01'),
 };
 const ACCUMULATION_GRADE_LABELS: Record<string, string> = {
   weak: '弱',
@@ -245,7 +248,21 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const [showVolume, setShowVolume] = useState(true);
   const [alertPrice, setAlertPrice] = useState('');
   const [showAlertInput, setShowAlertInput] = useState(false);
+  const alertDialogId = useId();
+  const alertInputRef = useRef<HTMLInputElement | null>(null);
+  const alertAnchorRef = useRef<HTMLButtonElement | null>(null);
   const [alertLines, setAlertLines] = useState<Array<{ price: number; id: string }>>([]);
+  useEffect(() => {
+    if (!showAlertInput) return undefined;
+    alertInputRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setShowAlertInput(false);
+      alertAnchorRef.current?.focus();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [showAlertInput]);
   // 记住「做T系统分析」面板开关：上次展开过的会话/页面下次进来保持展开
   const [showTaoT, setShowTaoT] = useState(() => {
     try {
@@ -259,8 +276,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       localStorage.setItem('dsa-kline-show-t0-panel', showTaoT ? '1' : '0');
     } catch {/**/}
   }, [showTaoT]);
-  const activePeriod = activePeriodProp ?? (periods[0]?.period as KLinePeriod) ?? 'day';
-  const [selectedPeriod, setSelectedPeriod] = useState<KLinePeriod>(activePeriod);
+  const [uncontrolledPeriod, setUncontrolledPeriod] = useState<KLinePeriod>(
+    () => (periods[0]?.period as KLinePeriod) ?? 'day',
+  );
+  const selectedPeriod = activePeriodProp ?? uncontrolledPeriod;
   /** 主图右侧价格轴当前可见价格范围，用于筹码分布直方图按价格对齐叠加 */
   const [chipPriceRange, setChipPriceRange] = useState<{ min: number; max: number } | null>(null);
   const [tooltip, setTooltip] = useState<{
@@ -294,13 +313,13 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const isT0Enabled = useT0Store(s => s.isT0(stockCode));
   const dark = isDark ?? document.documentElement.classList.contains('dark');
   const bgColor = 'transparent';
-  const textColor = dark ? '#d1d5db' : '#374151';
+  const textColor = dark ? palette('slate-07') : palette('blue-22');
   const gridColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
 
   const { upColor, downColor } = useMemo(() => {
     const isUSOrHK = /^[A-Z]+$/.test(stockCode) || stockCode.toLowerCase().endsWith('.hk') || stockCode.toLowerCase().startsWith('hk');
-    const defaultUp = isUSOrHK ? '#26a69a' : '#ef5350';
-    const defaultDown = isUSOrHK ? '#ef5350' : '#26a69a';
+    const defaultUp = isUSOrHK ? palette('cyan-11') : palette('red-13');
+    const defaultDown = isUSOrHK ? palette('red-13') : palette('cyan-11');
     const up = getCSSColor('--home-price-up', defaultUp);
     const down = getCSSColor('--home-price-down', defaultDown);
     return { upColor: up, downColor: down };
@@ -427,8 +446,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       grid: { vertLines: { color: gridColor, style: LineStyle.SparseDotted }, horzLines: { color: gridColor, style: LineStyle.SparseDotted } },
       crosshair: { 
         mode: CrosshairMode.Normal,
-        vertLine: { width: 1, color: dark ? '#555' : '#aaa', style: LineStyle.Dashed, labelBackgroundColor: dark ? '#333' : '#666' },
-        horzLine: { width: 1, color: dark ? '#555' : '#aaa', style: LineStyle.Dashed, labelBackgroundColor: dark ? '#333' : '#666' }
+        vertLine: { width: 1, color: dark ? palette('slate-03') : palette('slate-06'), style: LineStyle.Dashed, labelBackgroundColor: dark ? palette('slate-01') : palette('slate-04') },
+        horzLine: { width: 1, color: dark ? palette('slate-03') : palette('slate-06'), style: LineStyle.Dashed, labelBackgroundColor: dark ? palette('slate-01') : palette('slate-04') }
       },
       rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.1, bottom: 0.1 } },
       leftPriceScale: { visible: true, borderColor: gridColor, scaleMargins: { top: 0.1, bottom: 0.1 } },
@@ -551,7 +570,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       const basePrice = validBars.length > 0 ? validBars[0].open! : 1;
 
       const areaSeries = chart.addSeries(AreaSeries, {
-        lineColor: '#2196f3',
+        lineColor: palette('blue-18'),
         topColor: 'rgba(33, 150, 243, 0.4)',
         bottomColor: 'rgba(33, 150, 243, 0.0)',
         lineWidth: 2,
@@ -581,9 +600,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       dummySeries.setData(areaData);
       
       // 均价线计算 (VWAP: sum(close*volume)/sum(volume)) - 黄色显示
-      // 主题适配：深色用亮金 #FFD700，浅色用深琥珀 #D97706（浅背景对比度更高，避免看不清）
+      // 主题适配：深色用亮金（amber-02），浅色用深琥珀（orange-03），浅背景对比度更高
       const vwapSeries = chart.addSeries(LineSeries, {
-        color: dark ? '#FFD700' : '#D97706',
+        color: dark ? palette('amber-02') : palette('orange-03'),
         lineWidth: 2,
         lineStyle: LineStyle.Solid,
         priceLineVisible: false,
@@ -609,7 +628,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         // 日内高低价线（做T高位/低位动态参考，随实时行情更新）
         dayHighLineRef.current = areaSeries.createPriceLine({
           price: Math.max(...validBars.map((b) => b.high)),
-          color: '#ef4444',
+          color: palette('red-09'),
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
@@ -617,7 +636,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         });
         dayLowLineRef.current = areaSeries.createPriceLine({
           price: Math.min(...validBars.map((b) => b.low)),
-          color: '#10b981',
+          color: palette('green-05'),
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
@@ -630,7 +649,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         try {
           areaSeries.createPriceLine({
             price: costPrice,
-            color: '#F59E0B',
+            color: palette('orange-05'),
             lineWidth: 2,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -670,7 +689,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         try {
           candle.createPriceLine({
             price: al.price,
-            color: '#faad14',
+            color: palette('orange-12'),
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -684,7 +703,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         try {
           candle.createPriceLine({
             price: costPrice,
-            color: '#F59E0B',
+            color: palette('orange-05'),
             lineWidth: 2,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -698,7 +717,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     if (selectedPeriod !== '1min') {
       // MA5（主力均线，始终显示，橙色加粗）
       const ma5Series = chart.addSeries(LineSeries, {
-        color: '#f97316', lineWidth: 2, lineStyle: LineStyle.Solid,
+        color: palette('orange-11'), lineWidth: 2, lineStyle: LineStyle.Solid,
         priceLineVisible: false, lastValueVisible: false,
       });
       ma5Ref.current = ma5Series;
@@ -708,7 +727,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
       // MA10
       const ma10Series = chart.addSeries(LineSeries, {
-        color: '#8b5cf6', lineWidth: 1, lineStyle: LineStyle.Dashed,
+        color: palette('violet-04'), lineWidth: 1, lineStyle: LineStyle.Dashed,
         priceLineVisible: false, lastValueVisible: false,
       });
       ma10Ref.current = ma10Series;
@@ -717,7 +736,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
       // MA20
       const ma20Series = chart.addSeries(LineSeries, {
-        color: '#06b6d4', lineWidth: 1, lineStyle: LineStyle.Dotted,
+        color: palette('cyan-05'), lineWidth: 1, lineStyle: LineStyle.Dotted,
         priceLineVisible: false, lastValueVisible: false,
       });
       ma20Ref.current = ma20Series;
@@ -737,8 +756,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       const taoTSigs = calcTaoTSignals(activePData.bars);
       // 做T入场：翠绿色向上箭头，位于 K 线下方
       // 做T离场：橙红色向下箭头，位于 K 线上方
-      const TAOT_ENTRY_COLOR = '#10d9a0'; // 亮翠绿
-      const TAOT_EXIT_COLOR  = '#ff6b6b'; // 柔红
+      const TAOT_ENTRY_COLOR = palette('green-08'); // 亮翠绿
+      const TAOT_EXIT_COLOR  = palette('red-24'); // 柔红
       taoTSigs.forEach((sig) => {
         allMarkers.push({
           time: toChartTime(sig.date, isMinute),
@@ -754,12 +773,12 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     // ── T+0 智能决策标记（仅1分钟且开启T0）──
     if (isT0Enabled && t0Result && isMinute) {
       t0Result.signals.forEach((sig) => {
-        let color = '#888';
+        let color = palette('slate-05');
         let shape: 'circle' | 'arrowUp' | 'arrowDown' = 'circle';
-        if (sig.type === 'SELL_T') { color = '#ef4444'; shape = 'arrowDown'; }
-        if (sig.type === 'BUY_T') { color = '#10b981'; shape = 'arrowUp'; }
-        if (sig.type === 'WATCH_SPIKE') { color = '#f59e0b'; shape = 'circle'; }
-        if (sig.type === 'BACK_VWAP') { color = '#3b82f6'; shape = 'circle'; }
+        if (sig.type === 'SELL_T') { color = palette('red-09'); shape = 'arrowDown'; }
+        if (sig.type === 'BUY_T') { color = palette('green-05'); shape = 'arrowUp'; }
+        if (sig.type === 'WATCH_SPIKE') { color = palette('orange-05'); shape = 'circle'; }
+        if (sig.type === 'BACK_VWAP') { color = palette('blue-23'); shape = 'circle'; }
         
         allMarkers.push({
           time: toChartTime(sig.date, true),
@@ -809,7 +828,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         try {
           series.createPriceLine({
             price: chip.avgCost,
-            color: '#F59E0B',
+            color: palette('orange-05'),
             lineWidth: 2,
             lineStyle: LineStyle.Solid,
             axisLabelVisible: true,
@@ -822,7 +841,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         try {
           series.createPriceLine({
             price: chip.cost90High,
-            color: '#EF4444',
+            color: palette('red-09'),
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -835,7 +854,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         try {
           series.createPriceLine({
             price: chip.cost90Low,
-            color: '#10B981',
+            color: palette('green-05'),
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -1026,7 +1045,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     if (volSeriesRef.current) volSeriesRef.current = null;
     if (!activePData || activePData.bars.length === 0) return;
 
-    const textColor = dark ? '#d1d5db' : '#374151';
+    const textColor = dark ? palette('slate-07') : palette('blue-22');
     const gridColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
     const vc = createChart(volContainerRef.current, {
       layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor, fontSize: 10, attributionLogo: false },
@@ -1046,7 +1065,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     volChartRef.current = vc;
 
     const volBars = activePData.bars.filter((b) => b.volume != null && b.open != null && b.close != null);
-    const volSeries = vc.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, color: '#26a69a' });
+    const volSeries = vc.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, color: palette('cyan-11') });
     volSeriesRef.current = volSeries;
     const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
     const volData = volBars.map((b) => ({
@@ -1099,8 +1118,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     predictedData.some((d) => d.volume != null && d.volume > 0)
   );
   const predColors = cnColorMode ? CN_COLORS : INTL_COLORS;
-  const predTextUpColor = cnColorMode ? '#E53935' : '#26A69A';
-  const predTextDownColor = cnColorMode ? '#00897B' : '#EF5350';
+  const predTextUpColor = cnColorMode ? palette('red-07') : palette('cyan-11');
+  const predTextDownColor = cnColorMode ? palette('cyan-01') : palette('red-13');
   const predChartTheme = dark ? DARK_CHART : LIGHT_CHART;
   const predPanesCount = (predHasVolume ? 1 : 0) + (showMACD ? 1 : 0) + (showRSI ? 1 : 0) + (showKDJ ? 1 : 0);
   // 高度充足时，副图占比调小至 15%，大幅放大 K 线主图
@@ -1195,7 +1214,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
     if (selectedPeriod === '1min') {
       histSeries = chart.addSeries(AreaSeries, {
-        lineColor: '#2196f3',
+        lineColor: palette('blue-18'),
         topColor: 'rgba(33, 150, 243, 0.4)',
         bottomColor: 'rgba(33, 150, 243, 0.0)',
         lineWidth: 2,
@@ -1206,7 +1225,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       // 均价线 (VWAP)：无论当前是否已有数据都先创建 Series，
       // 修复"直接切分时无均线、从5分/15分切回分时才显示"的首帧竞态
       const vwapSeries = chart.addSeries(LineSeries, {
-        color: dark ? '#FFD700' : '#D97706',
+        color: dark ? palette('amber-02') : palette('orange-03'),
         lineWidth: 2,
         lineStyle: 1,
         priceLineVisible: false,
@@ -1455,15 +1474,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       predMaSeriesMapRef.current = maSeriesMap;
     } else if (showBOLL && fullData.length > 0 && selectedPeriod !== '1min') {
       const bollData = calcBOLL(fullData, 20);
-      const bollMid = chart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
+      const bollMid = chart.addSeries(LineSeries, { color: palette('orange-05'), lineWidth: 1, crosshairMarkerVisible: false });
       bollMid.setData(bollData.mid);
       predBollMidRef.current = bollMid;
 
-      const bollUp = chart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false });
+      const bollUp = chart.addSeries(LineSeries, { color: palette('cyan-05'), lineWidth: 1, crosshairMarkerVisible: false });
       bollUp.setData(bollData.up);
       predBollUpRef.current = bollUp;
 
-      const bollDown = chart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false });
+      const bollDown = chart.addSeries(LineSeries, { color: palette('violet-04'), lineWidth: 1, crosshairMarkerVisible: false });
       bollDown.setData(bollData.down);
       predBollDownRef.current = bollDown;
     }
@@ -1567,15 +1586,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       const macdData = calcMACD(histData);
       const padMacd = (arr: any[]) => (selectedPeriod === '1min' ? padIntradayTail(arr) : arr);
 
-      const difSeries = macdChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
+      const difSeries = macdChart.addSeries(LineSeries, { color: palette('orange-05'), lineWidth: 1, crosshairMarkerVisible: false });
       difSeries.setData(padMacd(macdData.dif));
       predMacdDifRef.current = difSeries;
 
-      const deaSeries = macdChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false });
+      const deaSeries = macdChart.addSeries(LineSeries, { color: palette('cyan-05'), lineWidth: 1, crosshairMarkerVisible: false });
       deaSeries.setData(padMacd(macdData.dea));
       predMacdDeaRef.current = deaSeries;
 
-      const histSeriesForMacd = macdChart.addSeries(HistogramSeries, { color: '#26A69A' });
+      const histSeriesForMacd = macdChart.addSeries(HistogramSeries, { color: palette('cyan-11') });
       histSeriesForMacd.setData(padMacd(macdData.macd) as HistogramData[]);
       predMacdHistRef.current = histSeriesForMacd;
 
@@ -1624,15 +1643,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       const rsi12Data = calcRSI(histData, 12);
       const rsi24Data = calcRSI(histData, 24);
       const padRsi = (arr: any[]) => (selectedPeriod === '1min' ? padIntradayTail(arr) : arr);
-      const s6 = rsiChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
+      const s6 = rsiChart.addSeries(LineSeries, { color: palette('orange-05'), lineWidth: 1, crosshairMarkerVisible: false });
       s6.setData(padRsi(rsi6Data));
       predRsi6Ref.current = s6;
 
-      const s12 = rsiChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false });
+      const s12 = rsiChart.addSeries(LineSeries, { color: palette('cyan-05'), lineWidth: 1, crosshairMarkerVisible: false });
       s12.setData(padRsi(rsi12Data));
       predRsi12Ref.current = s12;
 
-      const s24 = rsiChart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false });
+      const s24 = rsiChart.addSeries(LineSeries, { color: palette('violet-04'), lineWidth: 1, crosshairMarkerVisible: false });
       s24.setData(padRsi(rsi24Data));
       predRsi24Ref.current = s24;
 
@@ -1679,15 +1698,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
       const kdjData = calcKDJ(histData);
       const padKdj = (arr: any[]) => (selectedPeriod === '1min' ? padIntradayTail(arr) : arr);
-      const kSeries = kdjChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
+      const kSeries = kdjChart.addSeries(LineSeries, { color: palette('orange-05'), lineWidth: 1, crosshairMarkerVisible: false });
       kSeries.setData(padKdj(kdjData.k));
       predKdjKRef.current = kSeries;
 
-      const dSeries = kdjChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false });
+      const dSeries = kdjChart.addSeries(LineSeries, { color: palette('cyan-05'), lineWidth: 1, crosshairMarkerVisible: false });
       dSeries.setData(padKdj(kdjData.d));
       predKdjDRef.current = dSeries;
 
-      const jSeries = kdjChart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false });
+      const jSeries = kdjChart.addSeries(LineSeries, { color: palette('violet-04'), lineWidth: 1, crosshairMarkerVisible: false });
       jSeries.setData(padKdj(kdjData.j));
       predKdjJRef.current = jSeries;
 
@@ -1973,8 +1992,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
         if (showTaoTProp) {
           const taoTSigs = calcTaoTSignals(histData as any);
-          const TAOT_ENTRY_COLOR = '#10d9a0';
-          const TAOT_EXIT_COLOR = '#ff6b6b';
+          const TAOT_ENTRY_COLOR = palette('green-08');
+          const TAOT_EXIT_COLOR = palette('red-24');
           const timeMap = new Map(histData.map((d: any) => [barDisplayKey(d), d.time ?? d.date]));
 
           taoTSigs.forEach((sig) => {
@@ -2000,8 +2019,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               position: isBuy ? ('belowBar' as const) : ('aboveBar' as const),
               shape: isBuy ? ('arrowUp' as const) : ('arrowDown' as const),
               color: isPred
-                ? (isBuy ? '#22d3ee' : '#fb923c')
-                : (isBuy ? '#10b981' : '#ef4444'),
+                ? (isBuy ? palette('cyan-10') : palette('orange-13'))
+                : (isBuy ? palette('green-05') : palette('red-09')),
               text: isPred ? (isBuy ? '预B' : '预S') : (isBuy ? 'B' : 'S'),
               size: isPred ? 1 : (sig.score >= 8 ? 1.5 : 1),
             });
@@ -2203,11 +2222,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     return () => window.clearTimeout(timer);
   }, [isPredictionMode, predReady, predictionViewportKey, predHistData.length, predictedData.length, predLen, selectedPeriod]);
 
-  // 同步外部 activePeriod
-  useEffect(() => {
-    if (activePeriodProp && activePeriodProp !== selectedPeriod) setSelectedPeriod(activePeriodProp);
-  }, [activePeriodProp, selectedPeriod]);
-
   const handleTooltipClick = useCallback(() => {
     if (tooltip && onAnnotationClick) {
       const bar = activePData?.bars.find((b) => b.date === tooltip.date);
@@ -2235,8 +2249,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const showCes = !!(strategy || latestAction);
   const showCompactStatus = showT0Radar || !!t0LiveStatus || showCes;
 
-  return (
-    <div className={`flex flex-col gap-2 ${isFullscreen ? 'fixed inset-0 z-50 bg-background p-4' : className}`}>
+  const chartContent = (
+    <div className={`flex flex-col gap-2 ${isFullscreen ? 'fixed inset-0 z-drawer bg-background p-4' : className}`}>
       {isPredictionMode ? (
         <div style={{ width: '100%', position: 'relative' }}>
           {/* 骨架屏：数据加载期间展示 */}
@@ -2396,9 +2410,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 <span
                   className="text-caption px-1 py-px rounded-full font-medium shrink-0"
                   style={{
-                    color: ces.riskLevel === 'low' ? '#10b981' : ces.riskLevel === 'high' ? '#ef4444' : '#f59e0b',
-                    background: ces.riskLevel === 'low' ? '#10b98114' : ces.riskLevel === 'high' ? '#ef444414' : '#f59e0b14',
-                    border: `1px solid ${ces.riskLevel === 'low' ? '#10b98135' : ces.riskLevel === 'high' ? '#ef444435' : '#f59e0b35'}`,
+                    color: ces.riskLevel === 'low' ? palette('green-05') : ces.riskLevel === 'high' ? palette('red-09') : palette('orange-05'),
+                    background: ces.riskLevel === 'low' ? palette('green-05a14') : ces.riskLevel === 'high' ? palette('red-09a14') : palette('orange-05a14'),
+                    border: `1px solid ${ces.riskLevel === 'low' ? palette('green-05a35') : ces.riskLevel === 'high' ? palette('red-09a35') : palette('orange-05a35')}`,
                   }}
                   data-tooltip={ces.confidenceLabel}
                 >{ces.riskLabel}</span>
@@ -2462,7 +2476,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                       data-tooltip={`${sig.desc} · ${sig.score}/${sig.maxScore}`}>
                       <span>{sigStatusIcon(sig.status)}</span>
                       <span className="font-medium"
-                        style={{ color: sig.status === 'positive' ? '#10b981' : sig.status === 'negative' ? '#f87171' : undefined }}
+                        style={{ color: sig.status === 'positive' ? palette('green-05') : sig.status === 'negative' ? palette('red-15') : undefined }}
                       >{sig.label}</span>
                     </span>
                   ))}
@@ -2494,7 +2508,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             return (
               <button
                 key={p.period} type="button"
-                onClick={() => setSelectedPeriod(p.period as KLinePeriod)}
+                onClick={() => setUncontrolledPeriod(p.period as KLinePeriod)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
                   isActive ? 'bg-primary/15 text-primary ring-1 ring-primary/40' : 'text-secondary-text hover:bg-hover hover:text-foreground'
                 }`}
@@ -2517,19 +2531,39 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
           {/* 预警设置 */}
           <div className="relative">
-            <button type="button" onClick={() => setShowAlertInput(!showAlertInput)}
+            <button
+              ref={alertAnchorRef}
+              type="button"
+              onClick={() => setShowAlertInput(!showAlertInput)}
+              aria-label={`${uiText('auto.components.127')}${alertLines.length > 0 ? `(${alertLines.length})` : ''}`}
+              aria-haspopup="dialog"
+              aria-expanded={showAlertInput}
               className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
                 alertLines.length > 0 ? 'bg-yellow-500/10 text-yellow-400 ring-yellow-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
               }`}>
               {alertLines.length > 0 ? <Bell className="h-3 w-3" /> : <BellOff className="h-3 w-3" />}
               <span className="hidden sm:inline">{uiText('auto.components.127')}{alertLines.length > 0 ? `(${alertLines.length})` : ''}</span>
             </button>
-            {showAlertInput && (
-              <div className="absolute right-0 top-7 z-20 rounded-xl border border-border bg-card shadow-xl p-3 w-52">
-                <div className="text-xs font-semibold mb-2">{uiText('auto.components.128')}</div>
+            {/* portal 到 body：图表卡片 overflow:hidden 会裁剪预警设置浮层 */}
+            <AnchoredPortal
+              open={showAlertInput}
+              anchorRef={alertAnchorRef}
+              align="right"
+              offset={4}
+              className="z-popover w-52 rounded-xl border border-border bg-card p-3 shadow-xl"
+            >
+              <div id={`${alertDialogId}-dialog`} role="dialog" aria-labelledby={`${alertDialogId}-title`}>
+                <div id={`${alertDialogId}-title`} className="text-xs font-semibold mb-2">{uiText('auto.components.128')}</div>
                 <div className="flex gap-1.5">
+                  <label className="sr-only" htmlFor={`${alertDialogId}-price`}>{uiText('auto.components.129')}</label>
                   <input
-                    type="number" step="0.01" placeholder={uiText('auto.components.129')}
+                    ref={alertInputRef}
+                    id={`${alertDialogId}-price`}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder={uiText('auto.components.129')}
                     value={alertPrice}
                     onChange={(e) => setAlertPrice(e.target.value)}
                     className="flex-1 rounded-lg border border-border bg-background px-2 py-1 text-xs"
@@ -2541,6 +2575,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                         setAlertLines((prev) => [...prev, { price: p, id: Date.now().toString() }]);
                         setAlertPrice('');
                         setShowAlertInput(false);
+                        alertAnchorRef.current?.focus();
                       }
                     }}
                     className="rounded-lg bg-primary/15 px-2 py-1 text-xs text-primary hover:bg-primary/25">
@@ -2552,14 +2587,18 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                     {alertLines.map((al) => (
                       <div key={al.id} className="flex items-center justify-between text-xs">
                         <span className="text-yellow-400">¥{al.price.toFixed(2)}</span>
-                        <button type="button" onClick={() => setAlertLines((prev) => prev.filter((a) => a.id !== al.id))}
-                          className="text-secondary-text hover:text-red-400">✕</button>
+                        <button
+                          type="button"
+                          aria-label={`删除价格预警 ¥${al.price.toFixed(2)}`}
+                          onClick={() => setAlertLines((prev) => prev.filter((a) => a.id !== al.id))}
+                          className="text-secondary-text hover:text-red-400"
+                        >✕</button>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
-            )}
+            </AnchoredPortal>
           </div>
 
           {/* 做T */}
@@ -2586,11 +2625,11 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       {/* 图例说明 */}
       <div className="flex flex-wrap items-center gap-3 px-1 text-xs text-secondary-text">
         {[
-          { color: '#ff4d4f', shape: '●', label: '大阳线(主力信号)' },
-          { color: '#52c41a', shape: '▲', label: '买点(回踩MA5)' },
-          { color: '#faad14', shape: '▼', label: '减仓一半' },
-          { color: '#ff7a00', shape: '▼', label: '跌破警告' },
-          { color: '#cf1322', shape: '▼', label: '清仓信号' },
+          { color: palette('red-22'), shape: '●', label: '大阳线(主力信号)' },
+          { color: palette('green-16'), shape: '▲', label: '买点(回踩MA5)' },
+          { color: palette('orange-12'), shape: '▼', label: '减仓一半' },
+          { color: palette('orange-15'), shape: '▼', label: '跌破警告' },
+          { color: palette('red-03'), shape: '▼', label: '清仓信号' },
         ].map((item) => (
           <span key={item.label} className="flex items-center gap-1">
             <span style={{ color: item.color }}>{item.shape}</span>
@@ -2642,13 +2681,16 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             ))}
           </div>
         )}
-        {/* 股票名称水印：右上角固定显示，方便随时确认当前标的 */}
+        {/* 股票名称水印：左下角固定显示，位于时间轴上方并避开左右价格刻度（含右侧涨跌幅标签） */}
         {(stockName || stockCode) && (
-          <div className="absolute right-2 top-2 z-10 pointer-events-none select-none flex items-center gap-1.5 rounded-lg bg-card/60 backdrop-blur-sm px-2 py-1 border border-border/30">
-            {stockName && (
-              <span className="text-smToken font-bold text-foreground/80 leading-none">{stockName}</span>
+          <div
+            data-testid="kline-stock-watermark"
+            className="absolute bottom-[30px] left-[64px] z-10 pointer-events-none select-none flex items-baseline gap-1.5 rounded-md border border-border/15 bg-card/25 px-2 py-1 backdrop-blur-[2px] opacity-75"
+          >
+            {stockName && stockName !== stockCode && (
+              <span className="text-smToken font-semibold leading-none text-foreground/60">{stockName}</span>
             )}
-            <span className="text-caption font-mono text-muted-text/70 leading-none">{stockCode}</span>
+            <span className="text-caption font-mono leading-none text-muted-text/55">{stockCode}</span>
           </div>
         )}
         {tooltip && (
@@ -2691,11 +2733,11 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 <span className="text-xs font-bold text-emerald-400">{uiText('auto.components.137')}</span>
               </div>
               <span className="flex items-center gap-1 text-caption">
-                <span className="font-black text-sm leading-none" style={{ color: '#10d9a0' }}>↑</span>
+                <span className="font-black text-sm leading-none" style={{ color: palette('green-08') }}>↑</span>
                 <span className="text-secondary-text">{uiText('auto.components.138')}</span>
               </span>
               <span className="flex items-center gap-1 text-caption">
-                <span className="font-black text-sm leading-none" style={{ color: '#ff6b6b' }}>↓</span>
+                <span className="font-black text-sm leading-none" style={{ color: palette('red-24') }}>↓</span>
                 <span className="text-secondary-text">{uiText('auto.components.139')}</span>
               </span>
             </div>
@@ -2713,18 +2755,18 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">📈</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#22c55e' }}>{uiText('auto.components.140')}</span>
-                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#16a34a', background: '#22c55e20', border: '1px solid #22c55e40' }}>{uiText('auto.components.141')}</span>
+                  <span className="text-xs font-bold" style={{ color: palette('green-10') }}>{uiText('auto.components.140')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: palette('green-09'), background: palette('green-11'), border: `1px solid ${palette('green-12')}` }}>{uiText('auto.components.141')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-caption">
-                    <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
-                    <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.142')}</span>
+                    <span className="font-black" style={{ color: palette('green-08') }}>↑</span>
+                    <span className="font-semibold" style={{ color: palette('green-08') }}>{uiText('auto.components.142')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.143')}</span>
                   </span>
                   <span className="flex items-center gap-0.5 text-caption">
-                    <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
-                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.144')}</span>
+                    <span className="font-black" style={{ color: palette('red-24') }}>↓</span>
+                    <span className="font-semibold" style={{ color: palette('red-24') }}>{uiText('auto.components.144')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.145')}</span>
                   </span>
                 </div>
@@ -2737,18 +2779,18 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">➡️</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#3b82f6' }}>{uiText('auto.components.146')}</span>
-                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#2563eb', background: '#3b82f620', border: '1px solid #3b82f640' }}>{uiText('auto.components.147')}</span>
+                  <span className="text-xs font-bold" style={{ color: palette('blue-23') }}>{uiText('auto.components.146')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: palette('blue-20'), background: palette('blue-24'), border: `1px solid ${palette('blue-25')}` }}>{uiText('auto.components.147')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-caption">
-                    <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
-                    <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.148')}</span>
+                    <span className="font-black" style={{ color: palette('green-08') }}>↑</span>
+                    <span className="font-semibold" style={{ color: palette('green-08') }}>{uiText('auto.components.148')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.149')}</span>
                   </span>
                   <span className="flex items-center gap-0.5 text-caption">
-                    <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
-                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.150')}</span>
+                    <span className="font-black" style={{ color: palette('red-24') }}>↓</span>
+                    <span className="font-semibold" style={{ color: palette('red-24') }}>{uiText('auto.components.150')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.145')}</span>
                   </span>
                 </div>
@@ -2761,18 +2803,18 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">📉</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#f87171' }}>{uiText('auto.components.151')}</span>
-                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#dc2626', background: '#f8717120', border: '1px solid #f8717140' }}>{uiText('auto.components.152')}</span>
+                  <span className="text-xs font-bold" style={{ color: palette('red-15') }}>{uiText('auto.components.151')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: palette('red-05'), background: palette('red-16'), border: `1px solid ${palette('red-17')}` }}>{uiText('auto.components.152')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-caption">
-                    <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
-                    <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.153')}</span>
+                    <span className="font-black" style={{ color: palette('green-08') }}>↑</span>
+                    <span className="font-semibold" style={{ color: palette('green-08') }}>{uiText('auto.components.153')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.154')}</span>
                   </span>
                   <span className="flex items-center gap-0.5 text-caption">
-                    <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
-                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.155')}</span>
+                    <span className="font-black" style={{ color: palette('red-24') }}>↓</span>
+                    <span className="font-semibold" style={{ color: palette('red-24') }}>{uiText('auto.components.155')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.156')}</span>
                   </span>
                 </div>
@@ -2785,13 +2827,13 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">🚀</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#f59e0b' }}>{uiText('auto.components.157')}</span>
-                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#d97706', background: '#f59e0b20', border: '1px solid #f59e0b40' }}>{uiText('auto.components.158')}</span>
+                  <span className="text-xs font-bold" style={{ color: palette('orange-05') }}>{uiText('auto.components.157')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: palette('orange-03'), background: palette('orange-07'), border: `1px solid ${palette('orange-08')}` }}>{uiText('auto.components.158')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-caption">
-                    <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
-                    <span className="font-semibold" style={{ color: '#10d9a0' }}>{uiText('auto.components.158')}</span>
+                    <span className="font-black" style={{ color: palette('green-08') }}>↑</span>
+                    <span className="font-semibold" style={{ color: palette('green-08') }}>{uiText('auto.components.158')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.159')}</span>
                   </span>
                 </div>
@@ -2804,8 +2846,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">🔍</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#a78bfa' }}>{uiText('auto.components.160')}</span>
-                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#7c3aed', background: '#a78bfa20', border: '1px solid #a78bfa40' }}>{uiText('auto.components.161')}</span>
+                  <span className="text-xs font-bold" style={{ color: palette('violet-06') }}>{uiText('auto.components.160')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: palette('violet-02'), background: palette('violet-07'), border: `1px solid ${palette('violet-08')}` }}>{uiText('auto.components.161')}</span>
                 </div>
                 <span className="text-caption text-secondary-text opacity-70">{uiText('auto.components.162')}</span>
               </div>
@@ -2817,13 +2859,13 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <span className="text-base leading-none mt-0.5 shrink-0">🚨</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-bold" style={{ color: '#ef4444' }}>{uiText('auto.components.163')}</span>
-                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: '#b91c1c', background: '#ef444420', border: '1px solid #ef444440' }}>{uiText('auto.components.164')}</span>
+                  <span className="text-xs font-bold" style={{ color: palette('red-09') }}>{uiText('auto.components.163')}</span>
+                  <span className="text-caption px-1 py-0.5 rounded font-medium" style={{ color: palette('red-01'), background: palette('red-11'), border: `1px solid ${palette('red-12')}` }}>{uiText('auto.components.164')}</span>
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <span className="flex items-center gap-0.5 text-caption">
-                    <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
-                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>{uiText('auto.components.164')}</span>
+                    <span className="font-black" style={{ color: palette('red-24') }}>↓</span>
+                    <span className="font-semibold" style={{ color: palette('red-24') }}>{uiText('auto.components.164')}</span>
                     <span className="text-secondary-text opacity-70">{uiText('auto.components.165')}</span>
                   </span>
                 </div>
@@ -2836,7 +2878,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       {/* 做T到价提醒浮窗（不遮挡K线图，6秒自动消失，B/S/关键位三态） */}
       {t0Toast && (
         <div
-          className={`fixed bottom-20 right-3 z-[95] max-w-[280px] rounded-xl border px-3 py-2 shadow-lg backdrop-blur-sm ${
+          className={`fixed bottom-20 right-3 z-toast max-w-[280px] rounded-xl border px-3 py-2 shadow-lg backdrop-blur-sm ${
             t0Toast.type === 'B'
               ? 'border-green-500/40 bg-green-500/10 text-green-400'
               : t0Toast.type === 'S'
@@ -2866,6 +2908,13 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       )}
     </div>
   );
+
+  // 全屏态 portal 到 body：避免被带 transform / overflow-hidden 的祖先裁剪或改变 fixed 定位基准，
+  // 同时用 --z-drawer 保证高于全局悬浮球（--z-floating）。
+  if (isFullscreen && typeof document !== 'undefined') {
+    return createPortal(chartContent, document.body);
+  }
+  return chartContent;
 };
 
 export default MultiPeriodKLineChart;

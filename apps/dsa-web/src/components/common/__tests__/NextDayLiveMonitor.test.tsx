@@ -780,6 +780,18 @@ describe('NextDayLiveMonitor', () => {
     expect(line).toHaveTextContent('boll_state +0.20');
   });
 
+  it('行情未对齐提示使用 data-tooltip 而非原生 title', async () => {
+    liveMock.mockResolvedValue({
+      items: [item({}, '600022', { quoteAligned: false, alignmentFlags: ['date_mismatch'] })],
+      missing: [],
+      fetchedAt: null,
+    });
+    render(<NextDayLiveMonitor stockCode="600022" />);
+    const badge = await screen.findByTestId('next-day-live-unaligned');
+    expect(badge).toHaveAttribute('data-tooltip', '对齐异常：date_mismatch');
+    expect(badge).not.toHaveAttribute('title');
+  });
+
   it('旧口径（无 pipeline）不渲染链路信息带，其它展示完全不受影响', async () => {
     liveMock.mockResolvedValue({ items: [item({}, '600021')], missing: [], fetchedAt: null });
     render(<NextDayLiveMonitor stockCode="600021" />);

@@ -36,7 +36,7 @@ const formatUpdatedAt = (iso: string | null, language: UiLanguage): string => {
  *
  * 只负责写纯文字：随账号走、跨设备同步，入口在侧边栏。
  */
-export const NotepadPage: React.FC = () => {
+export const NotepadPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { t, language } = useUiLanguage();
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
@@ -225,8 +225,9 @@ export const NotepadPage: React.FC = () => {
             : '';
 
   return (
-    <AppPage>
+    <AppPage embedded={embedded}>
       <PageHeader
+        compact={embedded}
         title={t('notepad.title')}
         description={t('notepad.description')}
         actions={
@@ -354,11 +355,6 @@ export const NotepadPage: React.FC = () => {
                 icon={<NotepadText className="h-8 w-8" aria-hidden="true" />}
                 title={t('notepad.emptyTitle')}
                 description={t('notepad.emptyDescription')}
-                action={
-                  <Button variant="secondary" size="sm" onClick={() => void createNote()}>
-                    {t('notepad.new')}
-                  </Button>
-                }
               />
             </div>
           )}

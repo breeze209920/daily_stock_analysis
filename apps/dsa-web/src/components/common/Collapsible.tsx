@@ -48,11 +48,17 @@ export const Collapsible: React.FC<CollapsibleProps> = ({
         </svg>
       </button>
 
+      {/* grid-rows 0fr→1fr 展开：不依赖 max-h 魔法值，内容超过 2000px 也不会被截断 */}
       <div
-        className={cn('overflow-hidden transition-all duration-300 ease-in-out', isOpen ? 'max-h-[2000px] opacity-100' : 'max-h-0 opacity-0')}
+        className={cn(
+          'grid transition-all duration-300 ease-in-out',
+          isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+        )}
       >
-        <div className="border-t border-subtle px-4 pb-4 pt-2">
-          {children}
+        <div className="min-h-0 overflow-hidden">
+          <div className="border-t border-subtle px-4 pb-4 pt-2">
+            {children}
+          </div>
         </div>
       </div>
     </div>

@@ -108,9 +108,18 @@ def _stage(key: str, label: str, started: float, status: str, detail: str) -> Di
 # ---------------------------------------------------------------------------
 
 def _ingest(quote: Mapping[str, Any], config: RealtimePipelineConfig,
-            *, now_ms: Optional[float] = None) -> Tuple[bool, List[Dict[str, str]], str]:
+            *, now_ms: Optional[float] = None,
+            expected_trade_date: Optional[str] = None) -> Tuple[bool, List[Dict[str, str]], str]:
     """数据源接入：校验 / 自洽 / 新鲜度 / 去重键 / 异常过滤。返回 (ok, alerts, dedup_key)。"""
     alerts: List[Dict[str, str]] = []
+    # 归属交易日一致性（2026-12-30 盘前事故）：错日快照的 OHLC 自洽检查必然通过，
+    # 必须在接入层直接拦截，否则错日数据会驱动特征、因子与信号。
+    q_date = str(quote.get("trade_date") or "")[:10]
+    exp_date = str(expected_trade_date or "")[:10]
+    if q_date and exp_date and q_date != exp_date:
+        alerts.append({"level": "warn", "code": "quote_date_mismatch",
+                       "text": "行情归属日 %s 与目标交易日 %s 不一致，信号已抑制" % (q_date, exp_date)})
+        return False, alerts, ""
     last = _pos(quote.get("last")) or _pos(quote.get("price"))
     if last is None:
         return False, [{"level": "info", "code": "quote_missing", "text": "实时行情无有效最新价，沿用既有口径"}], ""
@@ -125,9 +134,19 @@ def _ingest(quote: Mapping[str, Any], config: RealtimePipelineConfig,
     if not ohlc_ok:
         alerts.append({"level": "warn", "code": "ohlc_inconsistent",
                        "text": "行情 OHLC 自洽性异常，因子按可用字段降级计算"})
-    # 新鲜度：updated_at 为行情源本地时间（Asia/Shanghai），此处用单调时钟无关的粗判
-    stale = _num(quote.get("quote_age_ms"))
-    if stale is not None and stale > config.max_quote_age_ms:
+    # 新鲜度：updated_at 为真实行情时间（Asia/Shanghai），不再被上游改写成 now；
+    # 与 adapter 传入的 quote_age_ms 取较大者，避免「伪新鲜」绕过陈旧检查。
+    stale_ms = _num(quote.get("quote_age_ms"))
+    if quote.get("updated_at"):
+        try:
+            from src.services.next_day_live_monitor import quote_stale_seconds
+
+            sec = quote_stale_seconds(quote.get("updated_at"))
+            if sec is not None:
+                stale_ms = sec * 1000.0 if stale_ms is None else max(stale_ms, sec * 1000.0)
+        except Exception:  # noqa: BLE001 - 新鲜度解析失败沿用 quote_age_ms
+            pass
+    if stale_ms is not None and stale_ms > config.max_quote_age_ms:
         alerts.append({"level": "warn", "code": "quote_stale",
                        "text": "行情时间戳偏旧，预测置信度下调"})
     # 去重键：同一 (交易日, 更新时间, 最新价) 的重复帧不重复驱动信号
@@ -189,7 +208,7 @@ def _signal_score(snapshot: Mapping[str, Any], quote: Mapping[str, Any],
 
 def _risk_filter(snapshot: Mapping[str, Any], signal: Mapping[str, Any],
                  config: RealtimePipelineConfig, stages: Sequence[Mapping[str, Any]],
-                 *, ml_active: bool) -> Dict[str, Any]:
+                 *, ml_active: bool, ingest_ok: bool = True) -> Dict[str, Any]:
     """风控过滤：任一硬门槛不过即抑制信号（只影响信号/预警，不影响行情展示）。"""
     adaptation = snapshot.get("market_adaptation") or {}
     switches = adaptation.get("risk_switches") or {}
@@ -200,7 +219,7 @@ def _risk_filter(snapshot: Mapping[str, Any], signal: Mapping[str, Any],
     def check(key: str, passed: bool, detail: str) -> None:
         checks.append({"key": key, "passed": bool(passed), "detail": detail})
 
-    check("quote_ingest", all(s.get("status") != "failed" for s in stages),
+    check("quote_ingest", ingest_ok and all(s.get("status") != "failed" for s in stages),
           "行情接入与字段自洽")
     check("confidence_floor", signal.get("confidence", 0) >= config.min_confidence,
           "信号置信度 ≥ %.2f（当前 %.2f）" % (config.min_confidence, signal.get("confidence", 0)))
@@ -269,8 +288,14 @@ def run_realtime_pipeline(
     backtest_aggregate: Optional[Mapping[str, Any]] = None,
     live_aggregate: Optional[Mapping[str, Any]] = None,
     monitoring: Optional[Mapping[str, Any]] = None,
+    expected_trade_date: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """执行一次全链路实时处理，返回 adjustment / 信号 / 预警 / 校验 / 分段延迟。"""
+    """执行一次全链路实时处理，返回 adjustment / 信号 / 预警 / 校验 / 分段延迟。
+
+    ``expected_trade_date`` 是实时快照**应归属的当前交易日**（由调用方按交易日历给出），
+    不能拿 ``prediction["target_date"]`` 代替：固定预测的目标日通常是**下一交易日**，
+    与之不等只代表「不同会话」（见 build_live_monitor 的 different_session），并非错日。
+    """
     cfg = config or RealtimePipelineConfig()
     started_all = time.perf_counter()
     stages: List[Dict[str, Any]] = []
@@ -279,9 +304,10 @@ def run_realtime_pipeline(
 
     # 1) 数据源接入 ---------------------------------------------------------
     t = time.perf_counter()
-    ok, ingest_alerts, dedup = _ingest(q, cfg)
+    ok, ingest_alerts, dedup = _ingest(
+        q, cfg, expected_trade_date=expected_trade_date)
     alerts.extend(ingest_alerts)
-    stages.append(_stage("ingest", "数据源接入", t, "ok" if ok else "degraded",
+    stages.append(_stage("ingest", "数据源接入", t, "ok" if ok else "failed",
                          "字段校验 / OHLC 自洽 / 新鲜度 / 去重键"))
 
     # 2) 特征实时计算（增量） -----------------------------------------------
@@ -353,10 +379,16 @@ def run_realtime_pipeline(
         "schema_version": snap.get("schema_version"),
         "factor_derived": True,
     }
-    stages.append(_stage("predict", "规则/ML 预测", t, "ok",
-                         "规则给出有界 adjustment（extent_scale=%.3f, drift=%+.3f%%）；%s；%s" % (
+    if not ok:
+        # 接入校验失败（错日 / 缺价 / OHLC 严重不一致）：禁止用问题行情驱动因子修正，
+        # 保持中性 adjustment，并由风控 quote_ingest 门禁抑制信号（C-03）。
+        adjustment = {**adjustment, "extent_scale": 1.0, "close_drift_pct": 0.0,
+                      "confidence_delta": 0.0, "factor_derived": False}
+    stages.append(_stage("predict", "规则/ML 预测", t, "ok" if ok else "guarded",
+                         "规则给出有界 adjustment（extent_scale=%.3f, drift=%+.3f%%）；%s；%s%s" % (
                              adjustment["extent_scale"], adjustment["close_drift_pct"],
-                             ml_detail, rolling_detail)))
+                             ml_detail, rolling_detail,
+                             "；接入失败，已退回中性修正" if not ok else "")))
 
     # 4) 信号打分 -----------------------------------------------------------
     t = time.perf_counter()
@@ -395,7 +427,7 @@ def run_realtime_pipeline(
 
     # 6) 风控过滤 -----------------------------------------------------------
     t = time.perf_counter()
-    risk = _risk_filter(snap, score_obj, cfg, stages, ml_active=ml_active)
+    risk = _risk_filter(snap, score_obj, cfg, stages, ml_active=ml_active, ingest_ok=ok)
     stages.append(_stage("risk", "风控过滤", t, "ok" if risk["passed"] else "guarded",
                          "通过" if risk["passed"] else "拦截：%s" % ",".join(risk["blocked_by"])))
 
@@ -409,6 +441,7 @@ def run_realtime_pipeline(
     total_ms = (time.perf_counter() - started_all) * 1000.0
     return {
         "success": True,
+        "ingest_ok": ok,
         "stock_code": str(stock_code or ""),
         "dedup_key": dedup,
         "latency_ms": round(total_ms, 3),

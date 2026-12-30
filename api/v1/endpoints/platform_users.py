@@ -36,7 +36,7 @@ def _raise(exc: PlatformUserError) -> None:
 
 
 @router.get("", response_model=list[PlatformUserItem])
-async def list_platform_users(
+def list_platform_users(
     actor=Depends(require_platform_user),
 ) -> list[PlatformUserItem]:
     try:
@@ -47,7 +47,7 @@ async def list_platform_users(
 
 
 @router.post("", response_model=PlatformUserItem)
-async def create_platform_user(
+def create_platform_user(
     request: Request,
     body: PlatformUserCreateRequest,
     actor=Depends(require_platform_user),
@@ -69,7 +69,7 @@ async def create_platform_user(
 
 
 @router.patch("/{user_id}", response_model=PlatformUserItem)
-async def update_platform_user(
+def update_platform_user(
     user_id: int,
     request: Request,
     body: PlatformUserUpdateRequest,
@@ -92,7 +92,7 @@ async def update_platform_user(
 
 
 @router.post("/{user_id}/reset-password", status_code=204)
-async def reset_platform_user_password(
+def reset_platform_user_password(
     user_id: int,
     request: Request,
     body: PlatformUserResetPasswordRequest,

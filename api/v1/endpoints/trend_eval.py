@@ -83,7 +83,7 @@ def get_pred_verify_service() -> PredictionVerificationService:
 
 
 @router.post("/run")
-async def run_trend_eval_now(
+def run_trend_eval_now(
     force: bool = Query(False, description="忽略当日已有台账，强制重跑"),
     limit: Optional[int] = Query(None, ge=1, le=50, description="只回放前 N 只（控成本/调试用）"),
     actor=Depends(require_platform_user),
@@ -127,7 +127,7 @@ async def run_trend_eval_now(
 
 
 @router.get("/run-status")
-async def get_trend_eval_run_status(actor=Depends(require_platform_user)):
+def get_trend_eval_run_status(actor=Depends(require_platform_user)):
     """查询上一轮手动触发的状态与结果摘要。"""
     with _run_lock:
         return {"success": True, "data": dict(_run_state)}

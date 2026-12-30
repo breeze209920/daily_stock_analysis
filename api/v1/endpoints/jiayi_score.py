@@ -43,6 +43,10 @@ _DECISION_ASSIST_CACHE = TTLCache(ttl_seconds=60, max_entries=64)
 @router.get("/meta")
 async def get_meta():
     """快照元信息：数据时间、覆盖数量、TTL、权重与评级档。"""
+    return await run_in_threadpool(_get_meta_sync)
+
+
+def _get_meta_sync():
     try:
         return {"success": True, "data": snapshot_meta()}
     except Exception as exc:  # noqa: BLE001
@@ -52,6 +56,10 @@ async def get_meta():
 @router.get("/snapshot")
 async def get_snapshot(force: bool = Query(default=False, description="强制重算（慢）")):
     """全量综合评分快照。默认读缓存，毫秒级返回。"""
+    return await run_in_threadpool(_get_snapshot_sync, force)
+
+
+def _get_snapshot_sync(force: bool):
     try:
         snap = get_composite_snapshot(force=force)
         return {"success": bool(snap.get("items")), "data": snap}
@@ -127,7 +135,8 @@ async def get_live_monitor(
         prev_close=ref_prev_close, target_date=ref_target_date)
 
     try:
-        items = lookup_scores(wanted)   # 只读快照，未收录的代码不会出现在返回里
+        # Q-04：与 /stocks 一致放线程池，避免未来快照改为磁盘读时阻塞事件循环
+        items = await run_in_threadpool(lookup_scores, wanted)
 
         from src.services.kline_service import fetch_realtime_quote
 
@@ -147,11 +156,13 @@ async def get_live_monitor(
     # 与行情取数一样放线程池；单票失败只丢该票增强信息，monitor 仍按原口径返回。
     # 日线与校验结论在适配层带 TTL 缓存，8 秒级热路径不产生重复 IO。
     realtimes = {}
+    rejudge_inputs = {}
     try:
         from src.services import intraday_realtime_adapter as _rt
 
         def _realtime_batch():
             out = {}
+            rj = {}
             for c in wanted:
                 if c not in items:
                     continue
@@ -164,11 +175,17 @@ async def get_live_monitor(
                         stock_code=c, quote=quote_dict, prediction=pred, item=items.get(c))
                 except Exception:  # noqa: BLE001 - 单票降级
                     out[c] = None
-            return out
+                try:
+                    rj[c] = _rt.build_rejudge_inputs(
+                        stock_code=c, quote=quote_dict, item=items.get(c))
+                except Exception:  # noqa: BLE001 - 重判输入单票降级
+                    rj[c] = None
+            return out, rj
 
-        realtimes = await run_in_threadpool(_realtime_batch)
+        realtimes, rejudge_inputs = await run_in_threadpool(_realtime_batch)
     except Exception:  # noqa: BLE001 - 增强层整体降级，静默即可（绝不影响行情返回）
         realtimes = {}
+        rejudge_inputs = {}
 
     from datetime import datetime
 
@@ -188,7 +205,8 @@ async def get_live_monitor(
             prediction = reference if reference is not None else (item.get("prediction") or {})
             monitor = build_live_monitor(
                 prediction, quote_dict, band_warn_pct=band_warn_pct,
-                realtime=realtimes.get(code))
+                realtime=realtimes.get(code),
+                rejudge_inputs=rejudge_inputs.get(code))
         except Exception:  # noqa: BLE001 - 单票数据异常不影响整批
             missing.append(code)
             continue
@@ -201,18 +219,46 @@ async def get_live_monitor(
                 else item.get("trade_date")),
             "monitor": monitor,
         })
+        # 9:25 盘面重判结果留痕（含竞价等级）：只更新既有固定预测行，不新建预测行。
+        try:
+            if monitor.get("rejudge") and (monitor.get("dynamic") or {}).get("quote_aligned", True):
+                from src.services.kronos.next_day_ledger import record_rejudge
+
+                record_rejudge(
+                    stock_code=code,
+                    target_date=prediction.get("target_date")
+                    or (monitor.get("dynamic") or {}).get("trade_date"),
+                    rejudge=monitor["rejudge"],
+                    auction=(rejudge_inputs.get(code) or {}).get("auction"),
+                    now=fetched_at,
+                )
+        except Exception:  # noqa: BLE001 - 留痕失败不影响行情
+            pass
+
         # 盘中「动态四价」留痕（2026-10-16：这一组数此前从未落库 → 精度不可评估）。
         # 按 30 分钟检查点幂等写入，写失败静默（绝不影响行情返回）；抽样口径见
         # src/services/intraday_four_price_ledger.py 的 docstring。
         try:
             from src.services import intraday_four_price_ledger as _ifp
 
+            dyn = monitor.get("dynamic") or {}
+            dyn_flags = dyn.get("alignment_flags") or []
+            rollover_ok = (
+                monitor.get("session") == "postmarket"
+                and bool(prediction.get("target_date"))
+                and str(prediction.get("target_date"))[:10] > str(dyn.get("trade_date") or "")[:10]
+                and "anchor_mismatch" not in dyn_flags
+                and "premarket_closed_claim" not in dyn_flags
+            )
             _ifp.record_snapshot(
                 stock_code=code,
-                trade_date=monitor.get("dynamic", {}).get("trade_date"),
-                dynamic=monitor.get("dynamic") or {},
+                trade_date=dyn.get("trade_date"),
+                dynamic=dyn,
                 dynamic_forecast=monitor.get("dynamic_forecast") or {},
                 realtime=realtimes.get(code),
+                session=monitor.get("session"),
+                expected_trade_date=prediction.get("target_date"),
+                allow_closed_after_rollover=rollover_ok,
             )
         except Exception:  # noqa: BLE001 - 留痕失败不影响行情
             pass
@@ -258,8 +304,15 @@ async def get_decision_assist(
 
         frame, source = _fetch_daily_bars(key, 160)
         rows = _df_to_rows(frame)
+        try:
+            from src.core.trading_calendar import get_effective_trading_date
+
+            expected_latest = get_effective_trading_date("cn").isoformat()
+        except Exception:  # noqa: BLE001 - 日历不可用时不启用严格断档守卫
+            expected_latest = None
         assist = build_decision_assist(
-            rows, key, mode, horizon=horizon, latest_price=latest_price)
+            rows, key, mode, horizon=horizon, latest_price=latest_price,
+            expected_latest_date=expected_latest)
         assist["source"] = source
         return assist
 
@@ -377,6 +430,10 @@ async def export_four_price_rank_csv(
 @router.post("/refresh")
 async def post_refresh(force: bool = Query(default=True)):
     """同步触发一次重算（批量预测较慢，仅供排障/手动补算）。"""
+    return await run_in_threadpool(_post_refresh_sync)
+
+
+def _post_refresh_sync():
     try:
         # 后台线程重算，立即返回；60s 级模型推理绝不放请求路径（2026-10-10 事故教训）。
         result = refresh_composite_snapshot(force=True, async_refresh=True)

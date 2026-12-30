@@ -48,6 +48,39 @@ def test_decision_assist_adapter_with_insufficient_bars():
     assert result.warnings
 
 
+def test_decision_assist_adapter_forwards_stock_name(monkeypatch):
+    from src.services import trading_decision_assist
+
+    stock_names = []
+
+    def fake_build_decision_assist(bars, code, **kwargs):
+        stock_names.append(kwargs.get("name"))
+        return {
+            "available": False,
+            "reason": "stub",
+            "confidence": None,
+            "direction": {"abstain": True},
+        }
+
+    monkeypatch.setattr(
+        trading_decision_assist,
+        "build_decision_assist",
+        fake_build_decision_assist,
+    )
+    predictor = DecisionAssistPredictor()
+    bars = [{"date": "2026-12-24", "close": 10.0}]
+    result = predictor.predict(
+        PredictionContext(code="600000", stock_name="ST 测试股", bars=bars)
+    )
+    other_name_result = predictor.predict(
+        PredictionContext(code="600000", stock_name="测试股", bars=bars)
+    )
+
+    assert result.available is False
+    assert stock_names == ["ST 测试股", "测试股"]
+    assert result.prediction_id != other_name_result.prediction_id
+
+
 def test_global_registry_register_builtin():
     register_builtin_predictors(registry)
     assert "decision_assist" in registry.names()

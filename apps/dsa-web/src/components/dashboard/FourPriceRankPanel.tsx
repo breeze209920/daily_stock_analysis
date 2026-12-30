@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { ChevronDown, Download, Maximize2, Minimize2, RefreshCw, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react';
-import { Tooltip } from '../common';
+import { AnchoredPortal, DataFreshnessBadge, Tooltip } from '../common';
 import { cn } from '../../utils/cn';
-import { readPersistedFlag, writePersistedFlag } from '../../utils/persistedFlag';
+import { readFourPriceRankFirst, readPersistedFlag, writeFourPriceRankFirst, writePersistedFlag } from '../../utils/persistedFlag';
 import {
   fourPriceRankCsvUrl,
   getFourPriceRank,
@@ -271,6 +271,15 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   // 默认「综合强度」：三条涨幅百分位等权平均；要盯单一排序依据时从下拉入口切换。
   const [gainMode, setGainMode] = useState<GainDisplayMode>('composite');
   const gainMenuRef = useRef<HTMLDetailsElement>(null);
+  const gainSummaryRef = useRef<HTMLElement | null>(null);
+  /** 内容顺序：默认「先看榜单」，持仓汇总 / 候选池 / 临时持仓排到榜后；可一键切回先看持仓并记忆。 */
+  const [rankFirst, setRankFirst] = useState<boolean>(() => readFourPriceRankFirst());
+  const toggleViewOrder = () => {
+    const next = !rankFirst;
+    setRankFirst(next);
+    writeFourPriceRankFirst(next);
+  };
+  const [gainMenuOpen, setGainMenuOpen] = useState(false);
   const currentGainMode = GAIN_MODE_OPTIONS.find((option) => option.value === gainMode) ?? GAIN_MODE_OPTIONS[0];
   /** TOP10 展开开关：默认关闭 → 首屏只展示 TOP5 */
   const [expanded, setExpanded] = useState(false);
@@ -669,8 +678,10 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         className="relative"
         data-testid="four-price-gain-mode"
         aria-label={`${uiText('auto.components.651')} · ${uiText('auto.components.652')}`}
+        onToggle={(event) => setGainMenuOpen(event.currentTarget.open)}
       >
         <summary
+          ref={gainSummaryRef}
           className="flex cursor-pointer list-none items-center gap-1 rounded border border-border/50 px-1.5 py-0.5 text-caption font-bold text-muted-text transition-colors hover:text-foreground"
           data-testid="four-price-basis-menu"
           title="切换涨幅排序口径"
@@ -678,7 +689,15 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           <span>口径 · {currentGainMode.short}</span>
           <ChevronDown className="h-3 w-3" />
         </summary>
-        <div className="absolute right-0 z-20 mt-1 min-w-[190px] rounded border border-border/60 bg-card p-1">
+        {/* portal 到 body：根节点是 dashboard-card（overflow:hidden），绝对定位菜单会被裁剪 */}
+        <AnchoredPortal
+          open={gainMenuOpen}
+          anchorRef={gainSummaryRef}
+          align="right"
+          offset={4}
+          keepMounted
+          className="z-dropdown min-w-[190px] rounded border border-border/60 bg-card p-1"
+        >
           {GAIN_MODE_OPTIONS.map((option) => (
             <button
               type="button"
@@ -700,7 +719,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
               {option.label}
             </button>
           ))}
-        </div>
+        </AnchoredPortal>
       </details>
     </div>
   );
@@ -1061,42 +1080,9 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
     );
   };
 
-  return (
-    <div className={cn('dashboard-card p-2.5 md:p-3', className)} data-testid="four-price-rank-panel">
-      {/* 头两行：第一行标题 + 目标日 + 右侧图标；样本/覆盖/时间放第二行。
-          窄屏下如果全塞一行，时间串会把下载/刷新图标挤到下一行左侧，看起来像浮着一颗圆点。 */}
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 truncate text-sm font-bold text-foreground">{uiText('auto.components.655')}</span>
-        <span className="shrink-0 rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-caption text-muted-text">
-          {uiText('auto.components.289')} {data?.targetDate ?? '--'}
-        </span>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <FourPriceRankHelpButton
-            caliberText={helpCaliberText}
-            scopeText={helpScopeText}
-            fallbackText={helpFallbackText}
-          />
-          <Tooltip content={uiText('auto.components.661')}>
-            <a
-              href={fourPriceRankCsvUrl(data?.targetDate, 'all', rankBasis, accuracyFilter)}
-              download
-              data-testid="four-price-rank-csv"
-              aria-label={uiText('auto.components.662')}
-              className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
-            >
-              <Download className="h-3 w-3" />
-            </a>
-          </Tooltip>
-          <button
-            type="button"
-            onClick={() => void mutate()}
-            aria-label={uiText('auto.components.663')}
-            className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
-          >
-            <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} />
-          </button>
-        </div>
-      </div>
+  // 榜单 / 持仓两块互斥排序：DOM 顺序同步调换，保证键盘 Tab 顺序与视觉顺序一致
+  const holdingsBlock = (
+    <>
       {/* 持仓汇总：与其它三个面板同一数据源（useHoldingsOverview），展开即是持仓管理表 */}
       {/* 持仓明细直接常驻展开，不设展开 / 收起开关 */}
       <HoldingsSummaryBar
@@ -1114,6 +1100,11 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       {/* 每日强度前5临时持仓：待用户确认金额/数量，未确认次日失效重生成；个股入口与真实持仓一致走中控台浏览 */}
       <TempHoldingsPanel onSelectStock={onSelectStock} />
 
+    </>
+  );
+
+  const rankBlock = (
+    <>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-caption text-muted-text">
         <Tooltip content={uiText('auto.components.656')}>
           <span>
@@ -1125,6 +1116,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </span>
           </span>
         </Tooltip>
+        <DataFreshnessBadge date={data?.asOf} testId="four-price-stale-badge" />
         {poolStats?.universeSize ? (
           <Tooltip
             content={
@@ -1335,7 +1327,10 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
           {uiText('auto.components.2652')}{gainModeLabel}」TOP{visibleCount} {uiText('auto.components.2656')}
         </div>
       ) : (
-        <div className="mt-2 flex flex-col gap-2 lg:flex-row lg:items-start lg:gap-3">
+        <div
+          data-testid="four-price-rank-list"
+          className="mt-2 flex flex-col gap-2 lg:flex-row lg:items-start lg:gap-3"
+        >
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-center gap-1.5 text-caption font-bold text-danger">
               <TrendingUp className="h-3 w-3" />
@@ -1376,6 +1371,67 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
       {data?.caliber ? (
         <div className="mt-2 text-microToken leading-snug text-muted-text">{uiText('auto.components.669')}{data.caliber}</div>
       ) : null}
+    </>
+  );
+
+  return (
+    <div className={cn('dashboard-card p-2.5 md:p-3', className)} data-testid="four-price-rank-panel">
+      {/* 头两行：第一行标题 + 目标日 + 右侧图标；样本/覆盖/时间放第二行。
+          窄屏下如果全塞一行，时间串会把下载/刷新图标挤到下一行左侧，看起来像浮着一颗圆点。 */}
+      {/* 窄屏：标题 + 目标日占一行，右侧控件整组换行，避免按钮把标题挤成 0 宽或溢出卡片 */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="min-w-0 truncate text-sm font-bold text-foreground">{uiText('auto.components.655')}</span>
+        <span className="shrink-0 rounded border border-border/50 bg-surface/40 px-1.5 py-0.5 font-mono text-caption text-muted-text">
+          {uiText('auto.components.289')} {data?.targetDate ?? '--'}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            data-testid="four-price-view-order-toggle"
+            aria-label={rankFirst ? '当前先看榜单，点击切换为先看持仓' : '当前先看持仓，点击切换为先看榜单'}
+            data-tooltip={rankFirst ? '当前先看榜单，点击切换为先看持仓' : '当前先看持仓，点击切换为先看榜单'}
+            onClick={toggleViewOrder}
+            className="rounded-md border border-border/50 bg-background/60 px-1.5 py-1 text-caption font-semibold text-muted-text transition-colors hover:text-foreground"
+          >
+            {rankFirst ? '先看榜单' : '先看持仓'}
+          </button>
+          <FourPriceRankHelpButton
+            caliberText={helpCaliberText}
+            scopeText={helpScopeText}
+            fallbackText={helpFallbackText}
+          />
+          <Tooltip content={uiText('auto.components.661')}>
+            <a
+              href={fourPriceRankCsvUrl(data?.targetDate, 'all', rankBasis, accuracyFilter)}
+              download
+              data-testid="four-price-rank-csv"
+              aria-label={uiText('auto.components.662')}
+              className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
+            >
+              <Download className="h-3 w-3" />
+            </a>
+          </Tooltip>
+          <button
+            type="button"
+            onClick={() => void mutate()}
+            aria-label={uiText('auto.components.663')}
+            className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
+          >
+            <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} />
+          </button>
+        </div>
+      </div>
+      {rankFirst ? (
+        <>
+          {rankBlock}
+          {holdingsBlock}
+        </>
+      ) : (
+        <>
+          {holdingsBlock}
+          {rankBlock}
+        </>
+      )}
     </div>
   );
 };

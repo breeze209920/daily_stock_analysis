@@ -20,6 +20,8 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.db.sqlite_connect import connect_sqlite
+
 try:  # 行情时间戳一律按中国市场口径解释（与 data_provider 的 _CN_TZ 同义）
     from zoneinfo import ZoneInfo
 
@@ -59,15 +61,13 @@ def _db_path(db_path: Optional[str] = None) -> str:
 
 
 def _connect(db_path: Optional[str] = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(_db_path(db_path), timeout=5)
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute(
-            "PRAGMA busy_timeout=%d" % int(os.getenv("SQLITE_BUSY_TIMEOUT_MS", "3000") or 3000)
-        )
-    except sqlite3.Error:
-        pass
-    return conn
+    busy_timeout_ms = int(os.getenv("SQLITE_BUSY_TIMEOUT_MS", "3000") or 3000)
+    return connect_sqlite(
+        _db_path(db_path),
+        timeout=5,
+        pragmas=("PRAGMA journal_mode=WAL", f"PRAGMA busy_timeout={busy_timeout_ms}"),
+        ignore_pragma_errors=True,
+    )
 
 
 def _now_iso() -> str:
@@ -358,13 +358,26 @@ def pooled_quote_usable(
         if record:
             _bump_quote_stat("miss_no_price")
         return False, None
-    age = _age_seconds(stamp, now or datetime.now(_CN_TZ))
+    ref = now or datetime.now(_CN_TZ)
+    age = _age_seconds(stamp, ref)
     if age is None:
         if record:
             _bump_quote_stat("miss_empty")
         return False, None
     phase = str((payload or {}).get("market_phase") or "").strip().lower()
     closed = phase in ("postmarket", "non_trading", "lunch_break")
+    if closed:
+        # 收盘后 12h 放宽的前提是「同一交易日的收盘快照」；隔夜残留行即使仍标着
+        # postmarket，也不能在次日被当成当日已收盘数据秒回（2026-12-30 事故 C-01）。
+        try:
+            parsed_dt = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+            if parsed_dt.tzinfo is None:
+                parsed_dt = parsed_dt.replace(tzinfo=_CN_TZ)
+            ref_dt = ref if ref.tzinfo else ref.replace(tzinfo=_CN_TZ)
+            if parsed_dt.astimezone(_CN_TZ).date() != ref_dt.astimezone(_CN_TZ).date():
+                closed = False
+        except (TypeError, ValueError):
+            closed = False
     ttl = DEFAULT_QUOTE_FRESH_SECONDS_CLOSED if closed else DEFAULT_QUOTE_FRESH_SECONDS
     if age <= ttl:
         if record:

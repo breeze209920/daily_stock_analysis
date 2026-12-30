@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
+import { motion, useDragControls } from 'framer-motion';
 import { useRobotStore } from '../../stores/robotStore';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
-import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
 import {
   Activity,
   Bot,
@@ -17,7 +16,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
 import { wsClient } from '../../utils/wsClient';
-import { subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
+import { setFloatingWidgetExpanded, subscribeFloatingCollapse, subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
 import { Tooltip } from '../common';
 import { uiText } from '../../i18n/translate';
 
@@ -36,12 +35,11 @@ export const RobotFloatingWidget: React.FC = () => {
     activeTaskCount
   } = useRobotStore();
   const setWidgetExpanded = useRobotStore((state) => state.setWidgetExpanded);
-  // 移动端横排补位：助手浮标在横排中的位置
-  const mobileDockRight = useMobileDockRightClass('robot');
   const navigate = useNavigate();
   const [isCollapsed, setIsCollapsed] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [quickInput, setQuickInput] = useState('');
+  const dragControls = useDragControls();
 
   useEffect(() => {
     const unsubscribe = wsClient.subscribe((data) => {
@@ -71,60 +69,31 @@ export const RobotFloatingWidget: React.FC = () => {
   // 移动端入口收进页眉「更多」菜单，这里只响应展开请求
   useEffect(() => subscribeFloatingWidget('robot', () => setIsCollapsed(false)), []);
 
-  if (!isWidgetVisible) return null;
+  // 互斥展开：同一时刻只允许一个右下角浮窗处于展开态，避免互相覆盖
+  useEffect(() => {
+    setFloatingWidgetExpanded('robot', !isCollapsed);
+  }, [isCollapsed]);
+  useEffect(() => subscribeFloatingCollapse('robot', () => setIsCollapsed(true)), []);
+
+  // 收起态不再渲染悬浮球，常驻入口已移至左侧导航栏（SidebarQuickActions）。
+  if (!isWidgetVisible || isCollapsed) return null;
 
   return (
     <motion.div
       data-testid="robot-core-widget"
       drag
+      dragListener={false}
+      dragControls={dragControls}
       dragConstraints={{ left: 0, right: window.innerWidth - 80, top: 0, bottom: window.innerHeight - 80 }}
       initial={{ opacity: 0, scale: 0.8 }}
       animate={{ opacity: widgetOpacity, scale: 1 }}
-      className={clsx(
-        "fixed z-[100] flex flex-col gap-2 transition-all",
-        isCollapsed && "max-lg:hidden",
-        // 移动端（<lg）：右下角浮标改为底部横排（助手 / 权重 / 今日优选 / T+0），
-        // 统一贴底 4.5rem。助手排在最右；关闭时后续浮标补位，避免横排右侧留空。
-        // 桌面端（lg）：保持右侧竖列，助手在 T+0 浮标上方（7.75rem / 展开 8rem）。
-        // 展开态高度上限必须「连底部偏移一起」算进 85vh，否则面板顶部会被顶出屏幕；
-        // 故 max-height = 85vh - 底部偏移 - safe-area，配 overflow-y-auto 让超高内容可滚动。
-        isCollapsed
-          ? clsx(
-              "bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(7.75rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing",
-              mobileDockRight,
-              "lg:right-6",
-            )
-          : "right-6 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(8rem+env(safe-area-inset-bottom))] w-72 max-h-[calc(85vh-6.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(85vh-8rem-env(safe-area-inset-bottom))] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 p-4 shadow-2xl border border-white/20 dark:border-slate-700/50"
-      )}
-      style={{ touchAction: 'none' }}
+      className="widget-panel-left widget-panel-left-sm fixed z-floating flex flex-col gap-2 transition-all overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 p-4 shadow-2xl border border-white/20 dark:border-slate-700/50"
+      style={{ touchAction: 'auto' }}
     >
-      {isCollapsed ? (
-        <Tooltip content={uiText('auto.components.1972')} side="top">
-          <button
-            type="button"
-            onClick={() => setIsCollapsed(false)}
-            className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
-            aria-label={uiText('auto.components.1973')}
+          <div
+            className="flex items-center justify-between cursor-grab active:cursor-grabbing pb-2 border-b border-white/20 dark:border-white/10"
+            onPointerDown={(e) => dragControls.start(e)}
           >
-            <span
-              className={clsx(
-                "absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full",
-                robotStatus === 'alert' ? 'bg-rose-500 ring-2 ring-rose-500/20' :
-                robotStatus === 'scanning' ? 'bg-sky-400' :
-                'bg-emerald-400'
-              )}
-            />
-            <Bot className="w-4 h-4 text-indigo-400 group-hover:text-indigo-300 transition-colors shrink-0" />
-            {activeTaskCount > 0 && (
-              <span className="absolute -top-1 -right-1 px-1 min-w-4 h-4 flex items-center justify-center rounded-full bg-indigo-500 text-white text-microToken font-bold leading-none shadow-sm">
-                {activeTaskCount}
-              </span>
-            )}
-          </button>
-        </Tooltip>
-      ) : (
-        <>
-          <div className="flex items-center justify-between cursor-grab active:cursor-grabbing pb-2 border-b border-white/20 dark:border-white/10">
             <div className="flex items-center gap-2">
               <div className="relative">
                 <Bot className={clsx("w-6 h-6", 
@@ -266,8 +235,6 @@ export const RobotFloatingWidget: React.FC = () => {
             />
             <Search className="w-3 h-3 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer" />
           </div>
-        </>
-      )}
     </motion.div>
   );
 };

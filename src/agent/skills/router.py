@@ -89,6 +89,17 @@ class SkillRouter:
                 return "trending_up"
             if ma_alignment == "bearish" and trend_score <= 30:
                 return "trending_down"
+            # 放量震荡（均线中性 + 放量 + 趋势分居中）是独立的行情状态：
+            # 原先 `ma_alignment == "neutral"` 的无条件 sideways 分支会抢占它，
+            # 导致 volatile 策略族（chan_theory / wave_theory / event_driven 等）
+            # 在最典型的放量震荡行情里永远不会被路由到。这里让放量判定优先于
+            # sideways 的 neutral 分支，仅在方向明确（bullish/bearish）时仍走原逻辑。
+            if (
+                ma_alignment == "neutral"
+                and volume_status == "heavy"
+                and 30 < trend_score < 70
+            ):
+                return "volatile"
             if ma_alignment == "neutral" or 35 <= trend_score <= 65:
                 return "sideways"
             if volume_status == "heavy" and 30 < trend_score < 70:
@@ -109,7 +120,6 @@ class SkillRouter:
             logger.warning("Failed to get routing mode, falling back to auto", exc_info=True)
             return "auto"
 
-    @staticmethod
     @staticmethod
     def _get_available_skills() -> list:
         try:

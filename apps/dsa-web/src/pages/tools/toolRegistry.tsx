@@ -6,7 +6,8 @@ export type ToolItem = {
   path: string;
   label: string;
   hint: string;
-  Component: React.LazyExoticComponent<React.ComponentType>;
+  /** 内嵌组件统一接收 `embedded`：为 true 时不渲染 AppPage / PageHeader / min-h-screen / 自身滚动容器 */
+  Component: React.LazyExoticComponent<React.ComponentType<{ embedded?: boolean }>>;
 };
 
 /** 与 `app/navigation.ts` 的域划分保持一致，只保留承载内嵌控制台的低频工具域。 */

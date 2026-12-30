@@ -16,7 +16,6 @@ import { DataTooltipProvider } from './components/common/DataTooltipProvider';
 import { WebBrowserDeviceNotice } from './components/tasks/WebBrowserDeviceNotice';
 import { AuthorizationCapsule } from './components/tasks/AuthorizationCapsule';
 import { DeferredGlobalWidgets } from './components/layout/DeferredGlobalWidgets';
-import { GlobalFloatingToolbar } from './components/layout/GlobalFloatingToolbar';
 import { ReasoningHubProvider } from './contexts/ReasoningHubContext';
 import { useSyncManager } from './hooks/useSyncManager';
 import { useActivityTracker } from './hooks/useActivityTracker';
@@ -177,7 +176,6 @@ const AppContent: React.FC = () => {
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
-      <GlobalFloatingToolbar />
     </ReasoningHubProvider>
   );
 };

@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TodayRecommendWidget } from '../TodayRecommendWidget';
+import { SidebarQuickActions } from '../../layout/SidebarQuickActions';
 import { useRobotStore } from '../../../stores/robotStore';
+import { setFloatingWidgetExpanded } from '../../../utils/floatingWidgetBus';
 
 const { getMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
@@ -16,6 +18,7 @@ vi.mock('../../../api/index', () => ({
 
 describe('TodayRecommendWidget', () => {
   beforeEach(() => {
+    (['today', 'weight', 'robot'] as const).forEach((slot) => setFloatingWidgetExpanded(slot, false));
     getMock.mockReset();
     useRobotStore.setState({ isWidgetVisible: true });
     getMock.mockResolvedValue({
@@ -28,9 +31,10 @@ describe('TodayRecommendWidget', () => {
     });
   });
 
-  it('loads recommendations only after the user opens the widget', async () => {
+  it('loads recommendations only after the user opens the widget from the left sidebar', async () => {
     render(
       <MemoryRouter>
+        <SidebarQuickActions />
         <TodayRecommendWidget />
       </MemoryRouter>,
     );
@@ -46,34 +50,24 @@ describe('TodayRecommendWidget', () => {
     });
   });
 
-  it('收起态浮标：移动端并入底部横排（right 8rem），lg 起回到右侧竖列 13.5rem', () => {
+  it('收起态不渲染任何悬浮球，展开面板锚定左侧导航栏（widget-panel-left）', async () => {
     const { container } = render(
       <MemoryRouter>
+        <SidebarQuickActions />
         <TodayRecommendWidget />
       </MemoryRouter>,
     );
 
-    const root = container.firstElementChild as HTMLElement;
-    // 移动端与其它浮标同排贴底，避免竖排抬高后压住首屏天气面板
-    expect(root.className).toContain('right-[8rem]');
-    expect(root.className).toContain('bottom-[calc(4.5rem+env(safe-area-inset-bottom))]');
-    // lg 起恢复右侧竖列，位于权重浮标上方 13.5rem
-    expect(root.className).toContain('lg:right-6');
-    expect(root.className).toContain('lg:bottom-[calc(13.5rem+env(safe-area-inset-bottom))]');
-    // 旧值 7.5rem 与机器人 7.75rem 只差 4px，两个 36px 圆钮会直接叠住，锁死不要再改回去
-    expect(root.className).not.toContain('bottom-[calc(7.5rem+env(safe-area-inset-bottom))]');
-  });
+    // 收起态：今日优选不输出 fixed 浮球
+    expect(container.querySelector('.fixed')).toBeNull();
 
-  it('助手浮标关闭时右移补位，横排不再留空', () => {
-    useRobotStore.setState({ isWidgetVisible: false });
-    const { container } = render(
-      <MemoryRouter>
-        <TodayRecommendWidget />
-      </MemoryRouter>,
-    );
-    const root = container.firstElementChild as HTMLElement;
-    // 助手关闭：右侧只剩权重一格可见 → 4.75rem
-    expect(root.className).toContain('right-[4.75rem]');
-    expect(root.className).not.toContain('right-[8rem]');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '打开今日最佳买入推荐' }));
+    });
+
+    const panel = container.querySelector('.widget-panel-left') as HTMLElement;
+    expect(panel).toBeInTheDocument();
+    expect(panel.className).not.toContain('lg:right-6');
+    expect(screen.getByRole('button', { name: '打开今日最佳买入推荐' })).toHaveAttribute('aria-expanded', 'true');
   });
 });

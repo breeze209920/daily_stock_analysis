@@ -19,7 +19,7 @@ router = APIRouter()
 
 
 @router.get("", response_model=PlatformSyncVersionResponse)
-async def get_sync_versions(
+def get_sync_versions(
     actor=Depends(require_platform_user),
 ) -> PlatformSyncVersionResponse:
     """返回当前用户各数据域的版本戳，供跨端同步比对。"""

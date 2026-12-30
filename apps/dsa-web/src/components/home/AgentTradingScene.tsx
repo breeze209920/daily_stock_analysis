@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent, type ReactNode } from 'react';
 import { useTheme } from 'next-themes';
-import { useNavigate } from 'react-router-dom';
 
 import { klineApi, type KLineBar } from '../../api/kline';
 import type { AgentStatus, MonitorAgentRun } from '../../api/monitorAgents';
 import { useMonitorAgents } from '../../hooks/useMonitorAgents';
 import { AcceptanceConsole } from './AcceptanceConsole';
 import { AgentSkillConsole } from './AgentSkillConsole';
+import { formatForecastTextFromRun, forecastFromRun } from './agentSceneData';
+
+export { forecastFromRun } from './agentSceneData';
 import {
   reasoningHubStatusLabel,
   useOptionalReasoningHub,
@@ -78,7 +80,7 @@ const DEMO_SCENE: SceneData = {
   code: INDEX_CODE,
   name: INDEX_NAME,
   subtitle: '1D · 演示合成',
-  live: false,
+  realData: false,
   sourceLabel: '演示数据 · SIMULATED STREAM',
   candles: buildDemoCandles(96),
   forecast: null,
@@ -153,38 +155,53 @@ function buildSceneAgentView(run: MonitorAgentRun | null): SceneAgentView | null
 }
 
 /** 把接口返回的 KLineBar[] 映射成画布 Candle[]，成交量按区间最大值归一。 */
-function barsToScene(bars: KLineBar[], stockCode?: string, stockName?: string): SceneData | null {
-  const raw: SceneData['candles'] = [];
-  for (const bar of bars) {
-    if (bar.open == null || bar.high == null || bar.low == null || bar.close == null) continue;
-    raw.push({ o: bar.open, h: bar.high, l: bar.low, c: bar.close, v: bar.volume ?? 0 });
+export function barsToScene(
+  bars: KLineBar[],
+  stockCode?: string,
+  stockName?: string,
+  dataSource?: string,
+): SceneData | null {
+  const raw: Array<{ candle: SceneData['candles'][number]; date: string; order: number }> = [];
+  let asOfDate = '';
+  for (const [order, bar] of bars.entries()) {
+    if (
+      typeof bar.open !== 'number' || !Number.isFinite(bar.open)
+      || typeof bar.high !== 'number' || !Number.isFinite(bar.high)
+      || typeof bar.low !== 'number' || !Number.isFinite(bar.low)
+      || typeof bar.close !== 'number' || !Number.isFinite(bar.close)
+    ) continue;
+    if (
+      Math.min(bar.open, bar.high, bar.low, bar.close) <= 0
+      || bar.high < Math.max(bar.open, bar.close)
+      || bar.low > Math.min(bar.open, bar.close)
+      || bar.high < bar.low
+    ) continue;
+
+    const date = String(bar.date || '').slice(0, 10);
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+    const validDate = Number.isFinite(parsedDate) && new Date(parsedDate).toISOString().slice(0, 10) === date
+      ? date : '';
+    if (validDate) asOfDate = validDate > asOfDate ? validDate : asOfDate;
+    const volume = typeof bar.volume === 'number' && Number.isFinite(bar.volume) && bar.volume > 0
+      ? bar.volume : 0;
+    raw.push({ candle: { o: bar.open, h: bar.high, l: bar.low, c: bar.close, v: volume }, date: validDate, order });
   }
   if (raw.length === 0) return null;
-  const maxVolume = Math.max(...raw.map((candle) => candle.v), 1);
+  // The canvas has no date axis, so preserve the same chronological contract as the K-line chart.
+  // Keep undated legacy bars after dated data, retaining their input order.
+  raw.sort((a, b) => Number(!a.date) - Number(!b.date)
+    || (a.date && b.date ? a.date.localeCompare(b.date) : a.order - b.order));
+  const maxVolume = Math.max(...raw.map(({ candle }) => candle.v), 1);
   return {
     code: stockCode || INDEX_CODE,
     name: stockName || INDEX_NAME,
-    subtitle: '1D · 实时行情',
-    live: true,
-    sourceLabel: '实时行情 · AKSHARE',
-    candles: raw.map((candle) => ({ ...candle, v: candle.v / maxVolume })),
+    subtitle: '1D · 日线',
+    realData: true,
+    asOfDate: asOfDate || undefined,
+    sourceLabel: `日线来源 · ${dataSource?.trim() || '未标注'} · 截至 ${asOfDate || '日期未知'}`,
+    candles: raw.map(({ candle }) => ({ ...candle, v: candle.v / maxVolume })),
     forecast: null,
   };
-}
-
-/** 次日 OHLC 预测：只有四价都是有限数值时才上屏。 */
-function forecastFromRun(run: MonitorAgentRun | null): SceneData['forecast'] {
-  if (!run?.ohlc) return null;
-  const pick = (key: string): number | null => {
-    const value = run.ohlc?.[key];
-    return typeof value === 'number' && Number.isFinite(value) ? value : null;
-  };
-  const open = pick('open');
-  const high = pick('high');
-  const low = pick('low');
-  const close = pick('close');
-  if (open == null || high == null || low == null || close == null) return null;
-  return { o: open, h: high, l: low, c: close, v: 0 };
 }
 
 function toRouteView(value: HubRouteStatusValue): SceneRouteView {
@@ -207,13 +224,15 @@ const STATUS_TONE: Record<HubRouteStatus, string> = {
   unknown: 'border-border/50 bg-background/50 text-muted-foreground',
 };
 
-/** 工作台中的 DOM 路由矩阵：和画布同源数据，键盘可达、可点、显示真实端点。 */
+/** 工作台中的 DOM 路由矩阵：和画布同源数据，键盘可达，点击行查看接口探测详情。 */
 function HubRouteMatrix({
   value,
-  onNavigate,
+  selectedKey,
+  onSelectRoute,
 }: {
   value: HubRouteStatusValue;
-  onNavigate: (path: string) => void;
+  selectedKey: string | null;
+  onSelectRoute: (key: string | null) => void;
 }) {
   const summary = value.summary;
   return (
@@ -254,7 +273,7 @@ function HubRouteMatrix({
                   >
                     <button
                       type="button"
-                      onClick={() => onNavigate(route.path)}
+                      onClick={() => onSelectRoute(selectedKey === route.key ? null : route.key)}
                       title={`${route.hint} · ${route.endpoint}`}
                       className="min-w-0 shrink-0 truncate text-left text-labelToken font-semibold text-foreground underline-offset-2 hover:underline"
                     >
@@ -273,9 +292,29 @@ function HubRouteMatrix({
           </div>
         ))}
       </div>
+      {selectedKey ? (() => {
+        const detail = HUB_ROUTES.find((route) => route.key === selectedKey);
+        if (!detail) return null;
+        const status = value.statuses[detail.key] ?? (detail.probe ? 'unknown' : 'registered');
+        const latency = value.latencyMs[detail.key];
+        return (
+          <div data-testid="scene-hub-route-detail" className="mt-1.5 rounded border border-primary/30 bg-background/60 px-2 py-1.5 text-microToken text-muted-foreground">
+            <span className="font-semibold text-foreground">{detail.label}</span>
+            <span className="mx-1.5">·</span>
+            <span>{detail.hint}</span>
+            <span className="mx-1.5">·</span>
+            <span className="font-mono">{detail.path}</span>
+            <span className="mx-1.5">·</span>
+            <span className="font-mono">{detail.endpoint}</span>
+            {detail.probe ? <><span className="mx-1.5">·</span><span>探测 {detail.probe}</span></> : null}
+            <span className="mx-1.5">·</span>
+            <span>{hubRouteStatusLabel(status)}{latency != null && status !== 'unknown' ? ` ${latency}ms` : ''}</span>
+          </div>
+        );
+      })() : null}
       <p className="mt-1.5 text-microToken text-muted-foreground">
         节点颜色来自对应主接口的轻量 GET 探测；「已登记」表示该路由无轻量 GET，只登记不探测。
-        点击名称直接打开对应前端路由。
+        点击名称查看接口与探测详情；功能入口统一由左侧主导航与工具台提供。
       </p>
     </section>
   );
@@ -305,10 +344,11 @@ export function AgentTradingScene({
   workbenchOpen,
   onToggleWorkbench,
 }: AgentTradingSceneProps) {
-  const navigate = useNavigate();
   const [wrapRef, inView] = useInViewport<HTMLDivElement>({ rootMargin: '240px' });
   const [dockerOpen, setDockerOpen] = useState(false);
   const [agentPage, setAgentPage] = useState<string | null>(null);
+  /** 工作台中选中的路由详情键：中枢只做接口状态监视，不与主导航/工具台重复承担页面跳转。 */
+  const [selectedRouteKey, setSelectedRouteKey] = useState<string | null>(null);
   /** 显示器当前视图：路由中枢（默认）/ Agent 链路。只切内容，不切整个场景。 */
   const [hubView, setHubView] = useState<HubView>('routes');
   const { resolvedTheme } = useTheme();
@@ -407,7 +447,7 @@ export function AgentTradingScene({
       const data = sceneDataRef.current;
       const routes = routeViewRef.current;
       const sig = [
-        data.code, data.live ? 'live' : 'demo', data.candles.length,
+        data.code, data.realData ? 'real' : 'demo', data.candles.length,
         data.candles[data.candles.length - 1]?.c ?? 0, data.forecast?.c ?? 0,
         routes.checkedAt ?? 0, routes.summary.online,
         hubViewRef.current,
@@ -536,8 +576,13 @@ export function AgentTradingScene({
           fullHistory: true,
         });
         if (cancelled) return;
-        const bars = response.periods.find((item) => item.period === 'day')?.bars ?? [];
-        const scene = barsToScene(bars, response.stockCode, response.stockName);
+        const daily = response.periods.find((item) => item.period === 'day');
+        const scene = barsToScene(
+          daily?.bars ?? [],
+          response.stockCode,
+          response.stockName,
+          daily?.dataSource,
+        );
         if (!scene) return;
         sceneDataRef.current = { ...scene, forecast: sceneDataRef.current.forecast };
         redrawRef.current?.();
@@ -561,6 +606,7 @@ export function AgentTradingScene({
     : ambient.link === 'offline' ? 'bg-rose-400' : 'bg-amber-400';
 
   const agentSummary = agents.run?.summary ?? null;
+  const forecastText = formatForecastTextFromRun(agents.run);
   const agentHeadline = agents.disabled
     ? 'Agent 已停用'
     : agentSummary ? `Agent ${agentSummary.ok}/${agentSummary.total} 正常`
@@ -569,6 +615,10 @@ export function AgentTradingScene({
   const toggleWorkbench = () => {
     if (onToggleWorkbench) onToggleWorkbench();
     else setDockerOpen((prev) => !prev);
+  };
+  const openWorkbench = () => {
+    if (workbenchVisible) return;
+    toggleWorkbench();
   };
 
   const focusedSkill = agentPage ? SKILLS.find((skill) => skill.key === agentPage) ?? null : null;
@@ -583,7 +633,7 @@ export function AgentTradingScene({
       ))
     : [];
 
-  /** 点击命中：tab 切视图 / 路由节点跳前端路由 / Agent 节点开单元页。 */
+  /** 点击命中：tab 切视图 / 路由节点打开工作台接口详情 / Agent 节点开单元页。 */
   const handleCanvasClick = (event: MouseEvent<HTMLCanvasElement>) => {
     const point = clientToVirtual(event.clientX, event.clientY, event.currentTarget);
     if (!point) return;
@@ -594,11 +644,28 @@ export function AgentTradingScene({
     }
     if (hubViewRef.current === 'routes') {
       const index = hitTestRoute(point.vx, point.vy);
-      if (index != null) navigate(HUB_ROUTES[index].path);
+      if (index != null) {
+        setSelectedRouteKey(HUB_ROUTES[index].key);
+        openWorkbench();
+      }
       return;
     }
     const index = hitTestAgent(point.vx, point.vy);
     if (index != null) setAgentPage(SKILLS[index].key);
+  };
+
+  /** 键盘等价入口：选择路由 = 画布点击路由节点（选中详情并展开工作台） */
+  const handleKeyboardRouteSelect = (event: ChangeEvent<HTMLSelectElement>) => {
+    const key = event.target.value;
+    if (!key) return;
+    setSelectedRouteKey(key);
+    openWorkbench();
+  };
+  /** 键盘等价入口：选择 Agent 单元 = 画布点击 Agent 节点（打开单元详情） */
+  const handleKeyboardAgentSelect = (event: ChangeEvent<HTMLSelectElement>) => {
+    const key = event.target.value;
+    if (!key) return;
+    setAgentPage(key);
   };
 
   const handleCanvasMove = (event: MouseEvent<HTMLCanvasElement>) => {
@@ -628,10 +695,10 @@ export function AgentTradingScene({
     && routeStatus.summary.hasResult
     && (ambient.link !== 'online' || routeIssueCount > 0);
   const attentionText = ambient.link !== 'online' ? hubStatusText : `异常 ${routeIssueCount}`;
-  const hudTone = attention
-    ? 'border-amber-500/45 shadow-[0_0_14px_rgba(245,158,11,0.20)]'
-    : 'border-primary/30 shadow-[0_0_14px_rgba(56,225,255,0.16)]';
+  const hudTone = attention ? 'border-amber-500/45' : 'border-primary/30';
   const fullStatusText = `${hubStatusText} · ${agentHeadline} · ${routeSummaryText}`;
+  // 单一状态表达：异常/离线只在同一枚胶囊右侧显示一次，避免窄屏下多枚徽标并列挤压。
+  const hudStatusText = attention ? attentionText : hubStatusText;
   return (
     <div
       ref={wrapRef}
@@ -641,12 +708,82 @@ export function AgentTradingScene({
         <canvas
           ref={canvasRef}
           role="img"
-          aria-label={uiText('auto.components.1583')}
+          aria-label={`${uiText('auto.components.1583')}${forecastText ? `。预测 ${forecastText}` : ''}`}
           className="block aspect-[1280/560] max-h-[560px] w-full"
           onClick={handleCanvasClick}
           onMouseMove={handleCanvasMove}
           onMouseLeave={(event) => { event.currentTarget.style.cursor = ''; }}
         />
+
+        {/* 画布内交互区（视图 tab / 路由节点 / Agent 节点）的键盘等价入口：
+            默认仅读屏可达，Tab 聚焦后在画布左上角显形，不干扰鼠标用户。 */}
+        <div className="absolute left-2 top-2 z-40">
+          <div
+            data-testid="scene-keyboard-controls"
+            className="sr-only focus-within:not-sr-only focus-within:flex focus-within:flex-wrap focus-within:items-center focus-within:gap-1.5 focus-within:rounded-lg focus-within:border focus-within:border-border/60 focus-within:bg-background/95 focus-within:p-2 focus-within:text-caption focus-within:shadow-lg"
+          >
+            <span className="font-semibold text-foreground">画布键盘操作</span>
+            <button
+              type="button"
+              data-testid="scene-keyboard-view-routes"
+              aria-pressed={hubView === 'routes'}
+              onClick={() => setHubView('routes')}
+              className={`rounded border px-1.5 py-0.5 transition-colors ${
+                hubView === 'routes'
+                  ? 'border-primary/50 bg-primary/10 text-primary'
+                  : 'border-border/60 text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              路由接口视图
+            </button>
+            <button
+              type="button"
+              data-testid="scene-keyboard-view-agents"
+              aria-pressed={hubView === 'agents'}
+              onClick={() => setHubView('agents')}
+              className={`rounded border px-1.5 py-0.5 transition-colors ${
+                hubView === 'agents'
+                  ? 'border-primary/50 bg-primary/10 text-primary'
+                  : 'border-border/60 text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Agent 链路视图
+            </button>
+            {hubView === 'routes' ? (
+              <label className="flex items-center gap-1 text-muted-foreground">
+                <span>查看路由</span>
+                <select
+                  data-testid="scene-keyboard-route-select"
+                  aria-label="选择路由接口并打开探测详情"
+                  value={selectedRouteKey ?? ''}
+                  onChange={handleKeyboardRouteSelect}
+                  className="rounded border border-border/60 bg-background px-1 py-0.5 text-caption text-foreground"
+                >
+                  <option value="">选择路由接口…</option>
+                  {HUB_ROUTES.map((route) => (
+                    <option key={route.key} value={route.key}>{route.label} · {route.path}</option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="flex items-center gap-1 text-muted-foreground">
+                <span>打开单元</span>
+                <select
+                  data-testid="scene-keyboard-agent-select"
+                  aria-label="选择 Agent 单元并打开详情"
+                  value={agentPage ?? ''}
+                  onChange={handleKeyboardAgentSelect}
+                  className="rounded border border-border/60 bg-background px-1 py-0.5 text-caption text-foreground"
+                >
+                  <option value="">选择 Agent 单元…</option>
+                  {SKILLS.map((skill) => (
+                    <option key={skill.key} value={skill.key}>{skill.label} · {skill.sub}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        </div>
 
         {/*
          * 右上角统一状态条：锚在画布顶部留白（显示器上沿之上的平滑背景带），
@@ -679,7 +816,7 @@ export function AgentTradingScene({
               </span>
               <span className="shrink-0 font-semibold text-foreground">{uiText('auto.components.2629')}</span>
               <span className="hidden min-w-0 truncate text-muted-foreground sm:inline" data-tooltip={fullStatusText}>
-                {fullStatusText}
+                {agentHeadline} · {routeSummaryText}
               </span>
               <span className="inline-flex shrink-0 items-center gap-0.5 text-caption text-muted-foreground">
                 {uiText('auto.components.1936')}
@@ -687,26 +824,18 @@ export function AgentTradingScene({
               </span>
             </button>
 
-            {attention ? (
-              <button
-                type="button"
-                data-testid="scene-status-attention"
-                data-tooltip="点击展开工作台查看异常路由"
-                onClick={toggleWorkbench}
-                className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-microToken text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
-              >
-                {attentionText}
-              </button>
-            ) : null}
-
             <span aria-hidden className="h-3 w-px shrink-0 bg-border/50" />
 
-            <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground" data-tooltip={fullStatusText}>
+            <button
+              type="button"
+              data-testid={attention ? 'scene-status-attention' : undefined}
+              data-tooltip="点击展开工作台查看路由状态"
+              onClick={toggleWorkbench}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground transition-colors hover:text-foreground"
+            >
               <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
-              {/* 整段单文本节点，保证既有的 /推理中枢 · / 文案契约不被拆散；窄屏只收起前缀 */}
-              <span className="hidden sm:inline">{uiText('auto.components.1584')} {hubStatusText}</span>
-              <span className="sm:hidden">{hubStatusText}</span>
-            </span>
+              <span>{uiText('auto.components.1584')} {hudStatusText}</span>
+            </button>
           </div>
         </div>
 
@@ -743,7 +872,11 @@ export function AgentTradingScene({
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-2">
             {workbench ? <div>{workbench}</div> : null}
 
-            <HubRouteMatrix value={routeStatus} onNavigate={navigate} />
+            <HubRouteMatrix
+              value={routeStatus}
+              selectedKey={selectedRouteKey}
+              onSelectRoute={setSelectedRouteKey}
+            />
 
             <AgentSkillConsole
               run={agents.run}

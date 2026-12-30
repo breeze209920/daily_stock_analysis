@@ -353,3 +353,117 @@ def test_upsert_uses_named_columns_for_legacy_turnover_layout(
     assert row[2] is None
     assert row[3] is None
     assert row[4] is None
+
+
+def test_completion_check_flags_partial_coverage(tmp_path: Path, monkeypatch) -> None:
+    """C-02：覆盖率不足必须显式告警，不再静默留下缺口。"""
+    monkeypatch.setattr(warehouse, "REFRESH_STATUS_PATH", tmp_path / "refresh_status.json")
+    partial = {
+        "expected_trade_date": "2026-12-30",
+        "latest_complete_date": "2026-12-28",
+        "latest_complete_coverage": 2198,
+        "coverage_floor": 4000,
+        "codes": 5411,
+        "refresh_required": True,
+    }
+    check = warehouse.warehouse_completion_check(partial)
+    assert check["ok"] is False
+    assert check["level"] == "error"
+    assert check["coverage_pct"] == 40.6
+
+    complete = {**partial, "latest_complete_date": "2026-12-30",
+                "latest_complete_coverage": 5400, "refresh_required": False}
+    assert warehouse.warehouse_completion_check(complete)["ok"] is True
+
+
+def test_incremental_refresh_records_failure_status(tmp_path: Path, monkeypatch) -> None:
+    """C-02：DuckDB 被占用等中断异常必须落盘 failed 状态，便于运维感知。"""
+    status_path = tmp_path / "refresh_status.json"
+    monkeypatch.setattr(warehouse, "REFRESH_STATUS_PATH", status_path)
+
+    def _boom(**kwargs):
+        raise OSError("另一个程序正在使用此文件")
+
+    monkeypatch.setattr(warehouse, "_run_incremental_refresh_impl", _boom)
+    try:
+        warehouse.run_incremental_refresh()
+    except OSError:
+        pass
+    else:
+        raise AssertionError("expected OSError to propagate")
+
+    import json
+
+    saved = json.loads(status_path.read_text(encoding="utf-8"))
+    assert saved["status"] == "failed"
+    assert "另一个程序正在使用此文件" in saved["error"]
+
+
+def test_duck_lock_conflict_recognizes_windows_chinese_message() -> None:
+    """C-02：Windows 中文锁冲突文案必须进入有界重试，不能立即崩溃。"""
+    import duckdb
+
+    exc = duckdb.IOException(
+        'IO Error: Cannot open file "D://data//warehouse.duckdb": '
+        "另一个程序正在使用此文件，进程无法访问。"
+    )
+    assert warehouse._is_duck_lock_conflict(exc) is True
+    assert warehouse._is_duck_lock_conflict(RuntimeError("Conflicting lock is held")) is True
+    assert warehouse._is_duck_lock_conflict(RuntimeError("no such table")) is False
+
+
+def test_recent_internal_gap_codes_are_included_in_todo(tmp_path: Path, monkeypatch) -> None:
+    """C-02：12-30 补齐但 12-29 缺失的标的必须被纳入重拉，不能因 max_date 新鲜而跳过。"""
+    from datetime import date as _date
+
+    db = tmp_path / "gap.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute(
+        """
+        CREATE TABLE daily_bars (
+            code VARCHAR, trade_date DATE,
+            open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE,
+            volume DOUBLE, amount DOUBLE, pct_chg DOUBLE, turnover_rate DOUBLE,
+            ma5 DOUBLE, ma10 DOUBLE, ma20 DOUBLE, volume_ratio DOUBLE,
+            PRIMARY KEY (code, trade_date)
+        )
+        """
+    )
+    con.executemany(
+        "INSERT INTO daily_bars (code, trade_date) VALUES (?, ?)",
+        [("000001", d) for d in ("2026-12-28", "2026-12-29", "2026-12-30")]
+        + [("000002", d) for d in ("2026-12-28", "2026-12-30")]
+        + [("000003", d) for d in ("2026-12-28", "2026-12-29", "2026-12-30")],
+    )
+    gaps = warehouse._recent_internal_gap_codes(con, lookback=3)
+    con.close()
+    assert gaps == {"000002"}
+
+    pool = [{"code": "000001"}, {"code": "000002"}]
+    progress = {
+        "000001": {"bars": 200, "max_date": _date(2026, 12, 30)},
+        "000002": {"bars": 200, "max_date": _date(2026, 12, 30)},
+    }
+    todo, skipped = warehouse._compute_todo(
+        pool, progress, set(), _date(2026, 12, 30), internal_gap_codes=gaps)
+    assert [x["code"] for x in todo] == ["000002"]
+    assert skipped == 1
+
+
+def test_fetch_daily_frame_can_exclude_warehouse_source(monkeypatch) -> None:
+    """C-02：补仓库历史缺口时绕开 WarehouseFetcher，避免自证循环。"""
+    import pandas as pd
+
+    seen = {}
+
+    class _FakeManager:
+        def get_daily_data(self, code, days, end_date, require_end_date, bulk_mode,
+                           exclude_sources=None):
+            seen["exclude_sources"] = exclude_sources
+            return pd.DataFrame({"date": [end_date], "close": [1.0]}), "TencentFetcher"
+
+    monkeypatch.setattr("data_provider.base.DataFetcherManager", _FakeManager)
+    df, err = warehouse._fetch_daily_frame("688112", 15, "2026-12-30",
+                                           exclude_sources={"WarehouseFetcher"})
+    assert err is None and len(df) == 1
+    assert seen["exclude_sources"] == {"WarehouseFetcher"}

@@ -88,7 +88,7 @@ def _run_scan_background() -> None:
 
 
 @router.get("/daily-picks", response_model=DailyPicksResponse)
-async def get_daily_picks(force: bool = Query(False, description="强制重新扫描（忽略缓存）")):
+def get_daily_picks(force: bool = Query(False, description="强制重新扫描（忽略缓存）")):
     """
     获取今日精选：妖股 + 稳涨股 + 高股息红利防御股三轨精选推荐。
 
@@ -137,7 +137,7 @@ async def get_daily_picks(force: bool = Query(False, description="强制重新�
 
 
 @router.post("/refresh")
-async def refresh_daily_picks():
+def refresh_daily_picks():
     """
     手动触发全量市场扫描（后台异步执行，立即返回）。
     扫描约需 3-5 分钟，完成后 /daily-picks 会返回新结果。

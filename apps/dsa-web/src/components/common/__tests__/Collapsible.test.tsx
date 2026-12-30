@@ -10,11 +10,11 @@ describe('Collapsible', () => {
       </Collapsible>,
     );
 
-    const wrapper = screen.getByText('面板内容').closest('.overflow-hidden')!;
-    expect(wrapper).toHaveClass('max-h-0', 'opacity-0');
+    const wrapper = screen.getByText('面板内容').closest('.grid')!;
+    expect(wrapper).toHaveClass('grid-rows-[0fr]', 'opacity-0');
 
     fireEvent.click(screen.getByRole('button'));
-    expect(wrapper).toHaveClass('max-h-[2000px]', 'opacity-100');
+    expect(wrapper).toHaveClass('grid-rows-[1fr]', 'opacity-100');
     expect(container.querySelector('svg')).toHaveClass('rotate-180');
   });
 
@@ -25,7 +25,7 @@ describe('Collapsible', () => {
       </Collapsible>,
     );
 
-    expect(screen.getByText('默认展开').closest('.overflow-hidden')).toHaveClass('max-h-[2000px]');
+    expect(screen.getByText('默认展开').closest('.grid')).toHaveClass('grid-rows-[1fr]');
   });
 
   it('renders optional icon and custom className', () => {
@@ -47,6 +47,6 @@ describe('Collapsible', () => {
     );
 
     fireEvent.click(screen.getByRole('button'));
-    expect(screen.getByText('内容').closest('.overflow-hidden')).toHaveClass('max-h-0');
+    expect(screen.getByText('内容').closest('.grid')).toHaveClass('grid-rows-[0fr]');
   });
 });

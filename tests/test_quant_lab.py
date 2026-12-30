@@ -150,6 +150,27 @@ def test_walkforward_end_to_end():
     assert "before" in result["weights"] and "after" in result["weights"]
 
 
+def test_walkforward_rejects_invalid_or_nonchronological_dates():
+    frame = _synthetic_bars(40)
+
+    duplicate = frame.copy()
+    duplicate.loc[1, "date"] = duplicate.loc[0, "date"]
+    result = run_walkforward(duplicate, code="600519", min_history=30)
+    assert result["available"] is False
+    assert "重复交易日" in result["reason"]
+
+    unsorted = frame.iloc[::-1].reset_index(drop=True)
+    result = run_walkforward(unsorted, code="600519", min_history=30)
+    assert result["available"] is False
+    assert "升序排列" in result["reason"]
+
+    invalid = frame.copy()
+    invalid.loc[5, "date"] = "not-a-date"
+    result = run_walkforward(invalid, code="600519", min_history=30)
+    assert result["available"] is False
+    assert "无法解析" in result["reason"]
+
+
 def test_weight_state_roundtrip(tmp_path):
     path = save_weights({"trend": 0.5, "momentum": 0.3, "volume": 0.1, "volatility": 0.1}, tmp_path)
     assert path.exists()

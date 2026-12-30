@@ -422,6 +422,10 @@ class ForecastResponse(BaseModel):
         description="本系统引擎 v3.x 信号快照（评分/动作/偏置/climax 旗标），Tier 1 组合研判透传",
     )
     degraded_reason: Optional[str] = Field(None, description="降级原因（仅降级预测时存在）")
+    routing: Optional[Dict[str, Any]] = Field(
+        None,
+        description="动态路由决策快照（仅 FORECAST_AUTO_ROUTE=true 时存在）",
+    )
     as_of_date: Optional[str] = Field(
         None,
         description="本次预测实际采用的历史数据截止交易日",

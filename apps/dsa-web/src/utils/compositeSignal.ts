@@ -10,6 +10,7 @@
 
 import type { MA5StrategyResult } from './ma5Strategy';
 import type { ChipDistributionInfo } from '../api/kline';
+import { palette } from '../theme/tokens';
 
 /** 最新日线技术指标快照（MACD/RSI/KDJ），用于 MA5 策略缺失时的技术维度降级与关联性分析 */
 export interface TechIndicatorInput {
@@ -50,11 +51,11 @@ export interface CESResult {
 }
 
 const VERDICT_CONFIG: Record<CESVerdict, { label: string; color: string; haloColor: string }> = {
-  prime_entry: { label: '⚡ 优质入场机会', color: '#10b981', haloColor: 'rgba(16,185,129,0.55)' },
-  entry_ok:    { label: '✅ 可参考入场',   color: '#22c55e', haloColor: 'rgba(34,197,94,0.45)' },
-  conditional: { label: '🟡 条件性入场',   color: '#f59e0b', haloColor: 'rgba(245,158,11,0.40)' },
-  standby:     { label: '🟠 暂缓观望',     color: '#f97316', haloColor: 'rgba(249,115,22,0.40)' },
-  avoid:       { label: '🔴 回避风险',     color: '#ef4444', haloColor: 'rgba(239,68,68,0.45)' },
+  prime_entry: { label: '⚡ 优质入场机会', color: palette('green-05'), haloColor: 'rgba(16,185,129,0.55)' },
+  entry_ok:    { label: '✅ 可参考入场',   color: palette('green-10'), haloColor: 'rgba(34,197,94,0.45)' },
+  conditional: { label: '🟡 条件性入场',   color: palette('orange-05'), haloColor: 'rgba(245,158,11,0.40)' },
+  standby:     { label: '🟠 暂缓观望',     color: palette('orange-11'), haloColor: 'rgba(249,115,22,0.40)' },
+  avoid:       { label: '🔴 回避风险',     color: palette('red-09'), haloColor: 'rgba(239,68,68,0.45)' },
 };
 
 function scoreToVerdict(score: number): CESVerdict {

@@ -23,6 +23,7 @@ import type { HoldingView } from '../../hooks/useHoldingsOverview';
 import { cn } from '../../utils/cn';
 import { Tooltip } from '../common/Tooltip';
 import { fmtPrice, pctToneClass } from './formatters';
+import { palette } from '../../theme/tokens';
 
 export interface HoldingOhlcStripProps {
   forecast: OhlcForecast;
@@ -107,7 +108,7 @@ export function HoldingOhlcStrip({ forecast, holding }: HoldingOhlcStripProps) {
 
   // 只有真实存在的止损/止盈才进标记与图例，避免一排 "--"
   const markers: Marker[] = [
-    { key: 'cost', label: '成本', value: cost, className: 'bg-sky-400', color: '#38bdf8', title: `成本 ${fmtPrice(cost)}` },
+    { key: 'cost', label: '成本', value: cost, className: 'bg-sky-400', color: palette('cyan-12'), title: `成本 ${fmtPrice(cost)}` },
     { key: 'last', label: '现价', value: holding.price, className: 'bg-foreground/70', color: 'hsl(var(--foreground) / 0.7)', title: `现价 ${fmtPrice(holding.price)}` },
     { key: 'stop', label: '止损', value: holding.stopLoss, className: 'bg-success', color: 'hsl(var(--success))', title: `止损 ${fmtPrice(holding.stopLoss)}` },
     { key: 'target', label: '止盈', value: holding.takeProfit, className: 'bg-danger', color: 'hsl(var(--destructive))', title: `止盈 ${fmtPrice(holding.takeProfit)}` },
@@ -127,22 +128,22 @@ export function HoldingOhlcStrip({ forecast, holding }: HoldingOhlcStripProps) {
   return (
     <div data-testid={`holding-ohlc-${holding.code}`} className="min-w-0">
       {/* 第 1 行：结论 + 一行四价（旧版两行合并，纵向少一行） */}
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption">
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-caption">
         {vsCostPct != null ? (
           <span
-            className={cn('shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-xs font-bold', vsCostTone, 'bg-muted/40')}
+            className={cn('shrink-0 whitespace-nowrap rounded px-1 py-0.5 font-mono text-xs font-bold', vsCostTone, 'bg-muted/40')}
             data-tooltip="预测收盘相对我的成本价"
           >
             较成本 {fmtPctSafe(vsCostPct)}
           </span>
         ) : null}
-        <span className="shrink-0 whitespace-nowrap rounded bg-violet-500/15 px-1.5 py-0.5 font-medium text-violet-500">
-          预测 {targetLabel(forecast.target)}
+        <span className="inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap rounded bg-violet-500/15 px-1 py-0.5">
+          <span className="font-medium text-violet-500">预测 {targetLabel(forecast.target)}</span>
+          <span className={cn('font-mono text-labelToken font-semibold', closeTone)}>
+            {fmtPctSafe(forecast.changePct)}
+          </span>
         </span>
-        <span className={cn('shrink-0 whitespace-nowrap font-mono text-labelToken font-semibold', closeTone)}>
-          {fmtPctSafe(forecast.changePct)}
-        </span>
-        <span className="ml-auto flex flex-wrap items-baseline gap-x-1.5 text-caption">
+        <span className="ml-auto flex shrink-0 flex-wrap items-baseline gap-x-1.5 text-caption">
           {fields.map((f) => (
             <span key={f.key} className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
               <span className="text-muted-text">{f.label}</span>
@@ -160,7 +161,7 @@ export function HoldingOhlcStrip({ forecast, holding }: HoldingOhlcStripProps) {
       </div>
 
       {/* 第 2 行：紫带标尺。两端数字 = 预测低/高，粗块 = 预测收盘，◀/▶ = 区间外价位 */}
-      <div className="mt-1 flex min-w-0 items-center gap-1.5">
+      <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
         <span
           className={cn('shrink-0 font-mono text-microToken', hasLeftOut ? 'text-violet-500' : 'text-muted-text')}
           data-tooltip={hasLeftOut ? '预测低 · 紫带左端；◀ 表示有价位低于它' : '预测低 · 紫带左端'}
@@ -225,8 +226,8 @@ export function HoldingOhlcStrip({ forecast, holding }: HoldingOhlcStripProps) {
         </span>
       </div>
 
-      {/* 第 3 行：校验元信息 + 价位图例 + 停板，全部常驻 */}
-      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-microToken text-muted-text">
+      {/* 第 3 行：校验元信息 + 停板，宽度稳定不挤占图例 */}
+      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-microToken text-muted-text">
         <span
           className={cn('whitespace-nowrap rounded border px-1 py-px', confidenceTone(forecast.confidence?.level))}
           data-tooltip="置信度来自动量与研判一致性；低置信度仅作参考"
@@ -239,13 +240,24 @@ export function HoldingOhlcStrip({ forecast, holding }: HoldingOhlcStripProps) {
         ) : (
           <span className="whitespace-nowrap text-amber-500" data-tooltip={(forecast.issues ?? []).join('；')}>⚠校验</span>
         )}
-        <span className="h-2 w-px bg-border/50" aria-hidden="true" />
+        <span
+          className="ml-auto whitespace-nowrap"
+          data-tooltip={forecast.band ? '涨跌停边界，非预测区间' : '该市场或目标交易日无涨跌幅限制'}
+        >
+          {forecast.band
+            ? `停板 ${fmtPrice(forecast.band.low)}~${fmtPrice(forecast.band.high)}`
+            : '涨跌停 不适用'}
+        </span>
+      </div>
+
+      {/* 第 4 行：价位图例，独立一行；窄列两列排布，宽列一行排开，不出现孤立单个标记 */}
+      <div className="mt-0.5 grid grid-cols-2 items-center gap-x-1.5 gap-y-0.5 text-microToken text-muted-text xl:flex xl:flex-wrap">
         {markers.map((m) => {
           const arrow = m.side === 'left' ? '◀' : m.side === 'right' ? '▶' : '';
           if (!arrow) {
             return (
               <span key={m.key} className="whitespace-nowrap" data-tooltip={m.title}>
-                <i className={cn('mr-1 inline-block h-1.5 w-1.5 rounded-full', m.className)} />
+                <i className={cn('mr-0.5 inline-block h-1.5 w-1.5 rounded-full', m.className)} />
                 {m.label}{fmtPrice(m.value)}
               </span>
             );
@@ -257,15 +269,12 @@ export function HoldingOhlcStrip({ forecast, holding }: HoldingOhlcStripProps) {
                 data-testid={`holding-out-chip-${holding.code}-${m.key}`}
                 className="inline-flex cursor-help items-center whitespace-nowrap rounded border border-dashed border-violet-500/45 bg-violet-500/[0.06] px-1 py-px text-violet-500"
               >
-                <i className={cn('mr-1 inline-block h-1.5 w-1.5 rounded-full', m.className)} />
+                <i className={cn('mr-0.5 inline-block h-1.5 w-1.5 rounded-full', m.className)} />
                 {arrow}{m.label}{fmtPrice(m.value)}
               </span>
             </Tooltip>
           );
         })}
-        <span className="ml-auto whitespace-nowrap" data-tooltip="涨跌停边界，非预测区间">
-          停板 {fmtPrice(forecast.band?.low)}~{fmtPrice(forecast.band?.high)}
-        </span>
       </div>
     </div>
   );

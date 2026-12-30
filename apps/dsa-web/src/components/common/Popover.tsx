@@ -142,7 +142,7 @@ export const Popover: React.FC<PopoverProps> = ({
     <div
       ref={popoverRef}
       className={cn(
-        "fixed z-[9999] min-w-[240px] max-w-[min(320px,calc(100vw-20px))] bg-elevated border border-border/70 rounded-lg shadow-xl shadow-black/25 animate-in fade-in zoom-in-95 duration-150",
+        "fixed z-popover w-max min-w-0 max-w-[min(320px,calc(100vw-20px))] bg-elevated border border-border/70 rounded-lg shadow-xl shadow-black/25 animate-in fade-in zoom-in-95 duration-150",
         className
       )}
       style={{

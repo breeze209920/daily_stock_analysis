@@ -150,3 +150,47 @@ def test_record_snapshot_writes_complete_row_when_quote_missing():
     assert st["data_loss_pct"] == 0.0         # 四价不缺失 → 不算数据丢失
     assert st["upstream_missing_rows"] == 1   # 但上游缺失被单独观测
     assert st["degraded_rows"] == 1
+
+
+def test_complete_forecast_fills_missing_open_and_flags_fallback():
+    """C-04：open 缺失也必须补齐并标注降级，不得原样放行半成品。"""
+    out, reason = ifp.complete_forecast(
+        {"open": None, "high": 52.0, "low": 49.0, "close": 50.0},
+        {"last": 50.0})
+    assert reason == "no_quote_fallback"
+    assert out["open"] == 50.0
+    assert "no_quote_fallback" in out["method"]
+
+
+def test_complete_forecast_rejects_out_of_envelope_open():
+    """C-04：四价齐全但 open 越出 [low, high] 时拒绝写入，不污染精度分母。"""
+    out, reason = ifp.complete_forecast(
+        {"open": 11.56, "high": 57.535, "low": 56.465, "close": 57.0},
+        {"last": 57.0})
+    assert out is None and reason == "ohlc_invalid"
+
+
+def test_verified_rows_excludes_historical_out_of_envelope_samples():
+    """C-06：历史 0930 越界/半成品行保留审计，但不进入精度分母。"""
+    conn = ifp._connect()
+    try:
+        conn.execute(
+            "INSERT INTO intraday_four_price"
+            " (trade_date, checkpoint, stock_code, recorded_at, dyn_open, dyn_high,"
+            "  dyn_low, dyn_close, actual_open, actual_high, actual_low, actual_close)"
+            " VALUES ('2026-12-07', '0930', '688112', '2026-12-07T09:30:00',"
+            "         11.56, 57.535, 56.465, 57.0, 56.5, 57.6, 56.2, 57.1),"
+            "        ('2026-12-08', '0930', '600826', '2026-12-08T09:30:00',"
+            "         NULL, 9.911, 8.109, 8.97, 8.2, 9.95, 8.0, 8.9),"
+            "        ('2026-12-09', '1430', '600623', '2026-12-09T14:30:00',"
+            "         7.91, 7.95, 7.72, 7.86, 7.91, 7.95, 7.72, 7.86)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    rows = ifp.verified_rows()
+    assert len(rows) == 1 and rows[0]["stock_code"] == "600623"
+    assert len(ifp.verified_rows(strict_quality=False)) == 3
+    qs = ifp.quality_summary()
+    assert qs["valid_samples"] == 1 and qs["excluded_samples"] == 2
+    assert ifp.accuracy()["quality_filtered_rows"] == 2

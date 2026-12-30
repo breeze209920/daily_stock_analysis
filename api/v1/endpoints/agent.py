@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from src.config import get_config
 from src.services.agent_model_service import (
@@ -114,6 +115,10 @@ class AgentModelsResponse(BaseModel):
 @router.get("/models", response_model=AgentModelsResponse)
 async def get_agent_models():
     """Get configured Agent model deployments for frontend selection."""
+    return await run_in_threadpool(_get_agent_models_sync)
+
+
+def _get_agent_models_sync():
     config = get_config()
     availability = get_agent_model_availability(config)
     return AgentModelsResponse(
@@ -154,12 +159,16 @@ async def get_skills():
     """
     Get available agent strategy skills.
     """
-    return _build_skills_response(get_config())
+    return await run_in_threadpool(_build_skills_response, get_config())
 
 
 @router.get("/strategies", response_model=StrategiesResponse, include_in_schema=False)
 async def get_strategies():
     """Compatibility alias for legacy clients."""
+    return await run_in_threadpool(_get_strategies_sync)
+
+
+def _get_strategies_sync():
     payload = _build_skills_response(get_config())
     return StrategiesResponse(
         strategies=payload.skills,
@@ -237,6 +246,10 @@ async def list_chat_sessions(limit: int = 50, user_id: Optional[str] = None):
             include the platform prefix, e.g. ``telegram_12345``,
             ``feishu_ou_abc``.
     """
+    return await run_in_threadpool(_list_chat_sessions_sync, limit, user_id)
+
+
+def _list_chat_sessions_sync(limit: int = 50, user_id: Optional[str] = None):
     from src.storage import get_db
     scoped_prefix = get_user_session_prefix()
     if scoped_prefix is not None:
@@ -252,6 +265,10 @@ async def list_chat_sessions(limit: int = 50, user_id: Optional[str] = None):
 @router.get("/chat/sessions/{session_id}", response_model=SessionMessagesResponse)
 async def get_chat_session_messages(session_id: str, limit: int = 100):
     """获取单个会话的完整消息"""
+    return await run_in_threadpool(_get_chat_session_messages_sync, session_id, limit)
+
+
+def _get_chat_session_messages_sync(session_id: str, limit: int = 100):
     from src.storage import get_db
     if not user_owns_session_id(session_id):
         raise HTTPException(status_code=404, detail="Chat session not found")
@@ -262,6 +279,10 @@ async def get_chat_session_messages(session_id: str, limit: int = 100):
 @router.delete("/chat/sessions/{session_id}")
 async def delete_chat_session(session_id: str):
     """删除指定会话"""
+    return await run_in_threadpool(_delete_chat_session_sync, session_id)
+
+
+def _delete_chat_session_sync(session_id: str):
     from src.storage import get_db
     if not user_owns_session_id(session_id):
         raise HTTPException(status_code=404, detail="Chat session not found")

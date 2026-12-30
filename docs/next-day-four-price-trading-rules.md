@@ -272,14 +272,17 @@ KPI（n=3，§8 有样本量声明）：
 
 ## 11. 引擎层级与单一口径（2026-10-30，2026-11-24 更新）
 
-- **系统设置「次日预测口径」`FORECAST_ENGINE_MODE`（2026-11-24 起）**：三选一，单选且严格，
+- **系统设置「次日预测口径」`FORECAST_ENGINE_MODE`（2026-11-24 起）**：三选一，默认严格单选，
   作用于详情页预测、全量四价、次日台账与夜间全盘留存：
   - `kronos`：Tier 1 Kronos 大模型时序外推（`src/services/kronos/service.py`，需 torch），默认值；
   - `engine`：Tier 2 本地确定性引擎（`deterministic.py` `engine_forecast`，`engine-v3`）；
-  - `random`：EWMA 波动率随机游走基线（`fallback_forecast`，`fallback-v1`），仅作基线对照。
-- **严格不回退**：选中口径不可用时直接返回失败/缺失，不再静默改用其他口径；
+  - `random`：EWMA 波动率随机游走基线（`fallback_forecast`，`fallback-v1`），仅作基线，不是隐式降级目标。
+- **严格单选默认行为**：未开启动态路由时，选中口径不可用就返回失败/缺失，不静默换用其他口径；
   旧行为中的「面板失败自动降级 engine」「引擎失败自动落 listing-prior」只保留给
   显式传入档位的脚本与测试，生产链路统一走 `tier="auto"`。
+- **动态路由例外（`FORECAST_AUTO_ROUTE`，默认关闭）**：仅详情页 `/forecast` opt-in；开启后按行情、
+  用户层级与负载选路，`random` 可作为明确标记的基线候选。响应的 `routing.selected_mode` / `engine_tier`
+  标识实际口径；全量四价、夜间留存及其他 `FORECAST_ENGINE_MODE` 路径仍保持原单选契约。
 - **旧开关兼容**：未配置 `FORECAST_ENGINE_MODE` 时，`KRONOS_NEXT_DAY_FOURPRICE_TIER=engine`
   仍可作为回滚开关；一旦配置新键，新键优先。
 - **不是引擎档的降级层**：`listing-prior`（§10，新股统计先验）仍保留，
@@ -324,3 +327,129 @@ KPI（n=3，§8 有样本量声明）：
 - `NEXT_DAY_CATEGORY_ASSESSMENT_GATE=0`：关闭闸门（仅限离线预览 / 排障）。
 - `NEXT_DAY_CATEGORY_BIAS_ENABLED=0`：保留评估与校验，但不改价格。
 - 命令行预览可显式使用 `--no-assessment-gate`，生产任务不要带该参数。
+
+## 13. 缺口前收口径与质量标记（2026-12-29）
+
+- **基准前收解析顺序**（`src/services/ohlc_gap.py::detect_gaps`）：`pre_close`（交易所除权除息后的参考前收）→ `ref_prev_close` → `prev_close` → 上一根日线 `close`；解析结果写入 `prev_close` 与 `prev_close_source`，上一根日线收盘原值另存 `prev_bar_close`，用于识别除权导致的参考价跳变。
+- **质量标记 `quality_flags`**（只打标不丢弃，由消费方决定是否剔除）：
+  - `ex_rights`：`is_ex_dividend` / `ex_rights` 为真，或参考前收与上一根收盘相对差 > 0.2%，或 `adj_factor` 前后变化；
+  - `limit_open_up` / `limit_open_down`：开盘价等于 `limit_up` / `limit_down`（±0.005 元容差）；
+  - `suspended`：`suspended` / `is_suspended` 为真、`tradable=False` 或 `volume <= 0`；
+  - `new_listing`：`is_new_listing` 为真或 `listing_days <= 5`；
+  - `gap_outlier`：`|gap_pct| > 30%`。
+- **默认剔除口径**：`latest_gap()` 默认跳过 `ex_rights` 与 `suspended` 样本（`exclude_unusable=False` 可关闭）；`evaluate_gap_rule()` 同样剔除这两类并在返回 `excluded_flagged` 中计数。其他标记保留在样本内、供分层统计。
+- **9:25 开盘确认收紧**（`ohlc_rejudge.py::confirm_open`）：给出 `expected_trade_date` 而行情缺少 `trade_date`/`date` 时判 `trade_date_match` 不通过；未提供期望交易日时保持跳过比对。
+
+## 14. 涨跌停补算与开盘确认接入重判（2026-12-29）
+
+- **统一涨跌停口径补算**：`ohlc_gap.detect_gaps` / `latest_gap` 新增 `code`、`name` 入参；当 bar 未自带 `limit_up` / `limit_down` 时，按 `src/core/price_limit.py::board_limit_rate` 补算（主板 ±10%、主板 ST ±5%、创业板与科创板 ±20%、北交所 ±30%），用于判定 `limit_open_up` / `limit_open_down`。补算不改变 `gap_pct` 的计算口径。
+- **上市无涨跌幅窗口**：`price_limit.in_no_limit_window(code, as_of)` 为真时打 `new_listing` 标记，且不补算涨跌停（窗口内无涨跌幅限制）。为避免对老股逐根做日历换算，仅当今日上市交易日数与序列长度相比可能落入窗口时才逐根查询。
+- **下游透出**：`predictive_selection.score_candidate` 把 `code` 传入 `latest_gap`，返回的 `gap` 字典新增 `prev_close_source` 与 `quality_flags`；`ohlc_forecast.build_ohlc_forecast` 的缺口门控（`OHLC_GAP_AWARE`）同样传入 `code`。
+- **重判入口先做开盘确认**：`next_day_live_monitor.build_live_monitor` 的 9:25 重判分支先调用 `ohlc_rejudge.confirm_open`，校验开盘价为正、行情 `trade_date` 等于固定预测目标日（`prediction.target_date`）、开盘价在当日涨跌停区间内、行情年龄 ≤ 60 秒；任一项不通过时**不输出重判**（`rejudge` 保持 `None`），`dynamic_forecast` 保持原口径，并在 `warnings` 追加 `open_unconfirmed` 提示。
+- **已知局限**：`score_candidate` 没有股票名称入参，主板 ST 的 ±5% 需调用方显式传入 `name`（或由 bar 自带 `limit_up` / `limit_down`）；分红送转、配股、并股等公司行为仍未事件化，除权识别继续依赖参考前收与复权因子差异。
+
+## 15. 隔夜外盘快照的新鲜度与交易日一致性（P1-3，2026-12-30）
+
+- **逐指数记录来源与日期**：`src/services/pre_market_service.py::_yf_snapshot` 与 `data_provider/yfinance_fetcher.py::_fetch_yf_ticker_data` 在返回行里新增 `as_of`（最后一根日线的交易日期）与 `source="yfinance"`；`PreMarketAnalysisService._collect_indices` 为每条指数行补 `source`（缺省 `live`，数据层旧快照回退保留 `snapshot`）与 `fetched_at`；`_build_data_status` 的分组增加 `as_of`（组内最旧日期）与 `sources`。
+- **评估层保留元数据**：`category_impact_assessment._load_pre_market_snapshot` 新增 `collected_at`（取 `data_status.collected_at`）与 `index_details`（每个指数的 `change_pct` / `as_of` / `source` / `fetched_at` / `region`；宏观代理项按 `us` 交易日判定）；原有 `indices` 字段保留。
+- **强制新鲜度校验** `snapshot_freshness(pre_market, now)`：
+  - 记录日 `record_date` 必须等于今天（含）之前最近的 A 股交易日，否则 `snapshot_session_mismatch`；缺失 `record_date` 为 `snapshot_record_date_missing`；
+  - `collected_at` 或 `generated_at` 缺失判 `snapshot_timestamp_missing`，超过 `NEXT_DAY_CATEGORY_ASSESSMENT_MAX_AGE_HOURS`（默认 24 小时）判 `snapshot_expired`，晚于当前时间 15 分钟以上判 `snapshot_timestamp_future`；
+  - 以上阻断项命中时 `status="rejected"`，`build_assessment` 返回 `status="degraded"` 并带 `degraded_reason`（第一个命中原因），`categories={}`；`ensure_assessment` 据此返回 `(None, degraded_reason)`，闸门不再静默采用旧快照。
+  - 指数日期状态分为 `current`（与对应市场最近已收盘交易日一致）、`closed_no_update`（落后不超过 4 个自然日，更可能是休市未更新）、`stale`（落后更久）、`unknown`（数据源未给 `as_of`）；`data_status` 中 `unavailable` 的分组记入 `missing_groups`。这些作为非阻断 `warnings`（`index_groups_unavailable` / `index_data_stale` / `index_closed_no_update` / `index_as_of_unknown`），保留在评估载荷的 `freshness` 字段里供排查。
+- **向后兼容**：无 `as_of` 的旧版快照或非 yfinance 数据源不会被阻断，但会带 `index_as_of_unknown` / 空 `index_states`；仅在快照日期错配、时间戳缺失或过期时阻断。
+
+## 16. 隔夜信息分层与显式特征（P1-2，2026-12-30）
+
+- **三层归位**：盘前层（08:00–09:25 外盘指数与宏观代理）由新增 `src/services/overnight_context.py::build_overnight_context` 整理；9:15–09:25 竞价层仍由 `call_auction_service` + `rejudge_v1(auction=...)` 提供；9:25 后开盘价为已实现事实（`rejudge_v1` 的 `open_price`）。本模块只负责盘前层，不搬运竞价与开盘价。
+- **只读缓存校验**：`category_impact_assessment.load_fresh_assessment(now=None)` 只读已持久化评估，不触发重建、不落盘；报告缺失、状态非 `ready`、新鲜度校验为 `rejected` 或生成时间超过 `NEXT_DAY_CATEGORY_ASSESSMENT_MAX_AGE_HOURS` 时返回 `(None, reason)`（`assessment_missing` / `snapshot_*` / `assessment_expired`）。
+- **显式特征**：`index_returns`（逐指数 `change_pct`）、`macro_returns`（VIX / 美债 / 美元 / 原油 / 黄金，按 `MACRO_SYMBOLS` 识别，不混入区域均值）、`region_pct`（`us` / `hk` / `jp` / `kr` / `eu` 分组均值）、`category_code`、`category_bias_pct`（有效偏置，受 `bias_enabled()` 与 `bias_max_pct()` 约束）、`category_bias_raw_pct`、`warnings`（评估新鲜度告警）与扁平 `features`（含 `overnight_score`、`score_basis`、`us_index_pct` 等）。
+- **统一打分**：`overnight_score ∈ [-1, 1]`。有类目映射时 `score = clamp(bias_pct / bias_max_pct(), -1, 1)`，`score_basis="category_bias"`；无类目映射时退回区域外盘加权均值（权重对齐 `pre_market_service.INDEX_GROUPS.weight`：us 0.40 / kr 0.20 / hk 0.15 / jp 0.15 / eu 0.10，仅对存在区域重新归一），按 `_REGION_FALLBACK_SCALE_PCT = 2.0` 归一，`score_basis="region_index_mean"`。两者均为冷启动先验，待台账校准。
+- **接入 9:25 重判**：`intraday_realtime_adapter.build_rejudge_inputs` 在 `market` 上合并 `apply_overnight_market(...)` 生成的 `overnight_score` 与 `overnight` 明细，并在 `data_quality.overnight_available` 与返回的 `overnight` 字段留痕；`ohlc_rejudge._market_summary` 只在实时大盘（`index_change_pct`）与实时板块（`change_pct`）都缺失时用隔夜分（权重减半，`basis="overnight"`），任一实时存在时只作背景证据（`overnight_used=False`）。
+- **证据与质量标记**：重判 `evidence` 新增 `overnight`（「隔夜外盘」）：区域均值后备、带新鲜度告警或作为实时市场后备参与时标「代理」，其余标「真实」，无特征标「缺失」；`market` 证据在隔夜后备参与时 `level` 降为「代理」并给出依据文本；`data_quality.overnight ∈ {real, proxy, missing}`；输出新增顶层 `overnight: {available, score, used, market_basis, level, detail}`。前端 `NextDayLiveMonitor` 证据列表上限由 8 条提到 9 条。
+
+
+## 17. 缺口与隔夜评估台账及 A/B 对照（P2-1，2026-12-30）
+
+- **台账缺口 KPI**（`src/services/kronos/next_day_ledger.py::stats` 新增顶层 `gap`）：
+  - 口径：`pred_gap = (基准开盘 / anchor_close − 1) × 100`、`actual_gap = (actual_open / anchor_close − 1) × 100`；`gap_err_pct = |actual_open − pred_open| / pred_open × 100`（与 `ohlc_rejudge.prior_gate` 同名同义）；`gap_err_pp = |pred_gap − actual_gap|`；`open_mape_pct = |pred_open − actual_open| / actual_open × 100`。
+  - 分档：按实际缺口绝对值 `flat` (<0.5%) / `small` (0.5–2%) / `medium` (2–5%) / `large` (≥5%)，每档给出 `n`、开盘 MAPE、零缺口基线 MAPE、`beat_zero_gap_baseline_pct`、方向命中（实际|缺口| ≥0.2% 且预测|缺口| ≥0.05% 才计）。
+  - 样本门槛：`sufficient = 样本覆盖的目标日数 ≥ 20`（`min_target_days` 可调）；不足时 `verdict` 明确标注「仅作参考」。
+  - A/B 对照 `variants`：同一批样本上并列 `final`（台账最终口径，面板 `base_open` 优先）、`zero_gap_baseline`（零缺口基线 = 用 `anchor_close` 当开盘）、`raw_model`（`model_raw_open`，含 `calibration_beat_raw_pct`）。
+  - 质量标记 `quality_flags`：`ex_rights` 取台账已剔除的除权/行情错位行数，`limit_open_up` / `limit_open_down` 用 `src.core.price_limit.board_limit_rate`（主板 ±10%、主板 ST ±5%、创业板/科创板 ±20%、北交所 ±30%）对实际开盘价判定（±0.0051 元容差），`gap_outlier` 为 |实际缺口| > 30%。`prev_close_source` 记录 `anchor_source` 分布（fresh / stale / unknown）；台账未保存交易所 `pre_close`，这是前收来源的替代口径。
+  - 已知局限：台账没有上市日与竞价字段，新股无涨跌幅窗口内的开盘不会被标成涨跌停（会以 `gap_outlier` 体现），`auction_level` 不在本台账内。
+- **缺口样本质量汇总**（`src/services/ohlc_gap.py::gap_quality_summary`，并挂在 `evaluate_gap_rule` 返回的 `sample_quality`）：
+  - 假缺口率 `false_gap_rate_pct` = 带 `ex_rights` / `suspended` 标记的记录占比；`usable` / `unusable`、`flag_counts`、`prev_close_source` 分布同步给出。
+  - 回补率：可用样本上的 `fill_prev_close_rate_pct` / `fill_prev_range_rate_pct`，并按 `up` / `down` 方向给出数量、回补率与 `close_return_mean_pct`。
+  - 竞价相关：`detect_gaps` 透传 bar 的 `auction_volume_ratio`（兼容 `auction_ratio`）与 `auction_level`；`auction_level` 输出等级分布，`auction_ratio_relation` 按竞价量比中位数分高 / 低两组比较回补率与收盘收益，无量比字段时为 `None`。
+- **实测（本地台账，2026-12-30，`stats(days=30)`）**：样本 113,277 行、21 个目标日；最终开盘 MAPE 1.340%，零缺口基线 0.802%，`beat_zero_gap_baseline_pct` 27.43%，方向命中 51.05%（79,219 个有效方向样本），`gap_err_pct` 均值 1.332%；`raw_model` 开盘 MAPE 1.604%，校准后优于原始模型占 60.20%，但最终口径仍弱于零缺口基线。分档开盘 MAPE：平开 0.900% vs 基线 0.196%、小缺口 1.417% vs 1.010%、中缺口 3.085% vs 2.872%、大缺口 7.916% vs 7.822%。标记：`limit_open_up` 127、`limit_open_down` 120、`gap_outlier` 0、`ex_rights` 13。
+
+## 18. 实时开盘缺口异常检查（P2-2，2026-12-30）
+
+- **纯函数**（`src/services/ohlc_gap.py::assess_live_gap(open_price, prev_close, *, code, name, trade_date, limit_up, limit_down, anchor_prev_close, max_abs_gap_pct=30, large_gap_pct=5)`）：只针对「当日开盘价 + 实时前收」这一根样本，判断该缺口能否按常规缺口解读；不取数、不落库、不阻断下游。
+  - 输出：`available`、`open`、`prev_close`、`anchor_prev_close`、`anchor_diff_pct`、`gap_pct`（4 位小数）、`direction`（`up` / `down` / `flat`）、`flags`、`severity`（`none` / `info` / `warn`）、`limit_up` / `limit_down`、`new_listing_window`、`note`。
+  - 标记口径：`ex_rights` = 实时前收与 `anchor_prev_close`（固定预测的基准前收）相差超过 0.2%，疑似除权除息或参考价调整（`anchor_diff_pct = |实时前收 / 预测锚点 − 1| × 100`）；`limit_open_up` / `limit_open_down` = 开盘价距涨跌停价 ≤ 0.0051 元（优先用传入的涨跌停价，否则同 `detect_gaps` 按 `code` / `name` 用板块规则补算，上市无涨跌幅窗口内不补算，涨跌停价基于实时前收）；`gap_outlier` = |缺口| > 30%；`large_gap` = |缺口| ≥ 5%；`new_listing` = 上市初期无涨跌幅窗口；`prev_close_missing` / `open_missing` = 关键价格缺失。
+  - 严重度：存在 `ex_rights` / 涨跌停开盘 / `gap_outlier` 为 `warn`；仅缺前收或仅 `large_gap` 为 `info`；其余为 `none`。
+- **接入实时监控**（`src/services/next_day_live_monitor.py::build_live_monitor`）：有实时开盘价时计算 `gap_check` 并挂到返回顶层（无开盘价时为 `None`）；按标记追加提示，不改变 `rejudge` / `dynamic_forecast` 的任何数值：
+  - `gap_ex_rights`（`warn`）：提示实时前收与预测基准前收及其差异，说明固定预测价位与实时价不在同一尺度、缺口与重判按实时前收计算；
+  - `gap_limit_open`（`warn`）：提示开盘价、涨停价或跌停价与缺口幅度，说明价格与回补判断受涨跌停限制；
+  - `gap_outlier`（`warn`）：提示开盘缺口超过异常阈值，疑似行情错误或特殊情形；
+  - `gap_unverified`（`info`）：实时行情缺少前收价，无法校验缺口幅度。
+- **已知边界**：`anchor_prev_close` 来自固定预测的 `prev_close`；预测缺该字段时不做除权判定（不臆测）。实时前收本身若来自非交易所参考价口径，`ex_rights` 可能误报，提示文案只陈述「疑似」并给出两侧数值供核对。`gap_check` 不参与先验门控 `prior_gate`，也尚未写入评估台账。
+
+
+## 19. 公司行为日历（除权事件化，2026-12-30）
+
+- **模块**（`src/services/corporate_action_calendar.py`）：把「某只股票在某交易日除权除息」落成显式事件，补足仅靠价格反推 `ex_rights` 的两个盲区（小额分红造成的前收变化低于 0.2% 容差；数据源直接把前收改写成复权价时价格上看不出除权）。
+  - 存储：默认 `data/corporate_actions_calendar.json`，可用环境变量 `CORPORATE_ACTION_CALENDAR_PATH` 覆盖；结构 `{"version": 1, "updated_at": ..., "events": [{code, ex_date, action_type, cash_dividend_per_share, split_ratio, source, note}]}`。文件缺失、损坏或字段非法均按空日历处理；解析结果按文件 mtime / 大小在进程内缓存，外部改动下次读取自动重载。
+  - 查询：`lookup_ex_rights(code, trade_date)` 做**精确日期匹配**并返回主事件（同日多种行为按 `split_adjustment` > `rights_issue` > `cash_dividend` > `ex_rights` 取主事件，`events` 字段附带同日全部命中）；`is_ex_rights_day`、`list_events(code, start, end)` 提供布尔判定与区间筛选；代码经 `stock_code_utils.normalize_code` 归一（`sh600519` / `600519.SH` → `600519`）。
+  - 写入：`upsert_events(events, path, updated_at, source)` 以 `(code, ex_date, action_type)` 为唯一键合并，新事件非空字段覆盖旧值、空值不抹掉旧值，临时文件 + `os.replace` 原子落盘，返回 `added` / `updated` / `skipped` / `total` / `path`。`events_from_dividend_events(code, events)` 把分红明细转成事件：只收带明确 `ex_dividend_date` 的行（缺除权日的行不臆造、直接跳过），未来除权日一并保留。
+- **接入缺口识别**（`src/services/ohlc_gap.py`）：
+  - `detect_gaps` 传入 `code` 时逐根查日历，命中即打 `ex_rights`（即使 `pre_close` 与上一根收盘一致、无复权因子变化），记录新增 `corporate_action` 字段（未命中为 `None`）；`latest_gap` 与 `evaluate_gap_rule` 因此自动剔除事件化除权样本，`gap_quality_summary` 的假缺口率同步计入。
+  - `assess_live_gap` 新增 `corporate_action` 入参（不传时按 `code` + `trade_date` 自动查询）；日历命中或 `anchor_diff_pct` 超 0.2% 任一成立即打 `ex_rights`，`anchor_diff_pct` 只在锚点失配时给出；日历单独命中时 `note` 为「公司行为日历记录今日除权除息，缺口为除权参考价造成」。
+- **接入实时监控**（`src/services/next_day_live_monitor.py`）：`gap_ex_rights` 提示文本按来源拼接——日历命中写「公司行为日历记录今日除权事件（action_type）」，锚点失配写两侧前收与差异，两者同时命中同时列出；`gap_check.corporate_action` 透传事件明细。
+- **已知边界**：日历本身不自动拉取数据，需由 `upsert_events` 或 `events_from_dividend_events` 写入；现有 `data_provider/fundamental_adapter.py::_build_dividend_payload` 只保留 `event_date <= 今天` 的历史事件，不能直接提供未来除权日；事件仅按 `ex_date` 精确匹配，不处理除权日休市顺延。
+
+
+## 20. 重判结果与竞价等级进入预测台账（2026-12-30）
+
+- **增量列**（`src/services/kronos/next_day_ledger.py`）：`next_day_forecasts` 通过 `_MIGRATION_COLUMNS` 为老库补齐 12 列，新库由 `_SCHEMA` 直接声明：`auction_level`（`real` / `proxy` / `missing`）、`auction_source`、`rejudge_method`、`rejudge_checkpoint`（`9:25` / `closed`）、`rejudge_open` / `rejudge_high` / `rejudge_low` / `rejudge_close`、`rejudge_confidence`、`rejudge_gap_pct`、`rejudge_overnight`、`rejudge_at`。
+- **留痕函数** `record_rejudge(stock_code, target_date, rejudge, auction=None, now=None)`：只更新 `(stock_code, target_date)` 已存在的固定预测行，绝不新建预测行，也不改动 `pred_*` / `actual_*` / `dev_*`；同值重复调用不写库（幂等，避免轮询高频写）；`closed` 检查点不被盘中 `9:25` 结果覆盖，较早的 `rejudge_at` 不覆盖较晚留痕；`KRONOS_NEXT_DAY_LEDGER_DISABLE_WRITE=1` 时跳过。`auction_level` 优先取 `rejudge.data_quality.auction`，缺失时按 `auction.data_source` 与 `is_fallback` 回推（仅 `auction_data` 且非 fallback 为 `real`）。
+- **接口接入**（`api/v1/endpoints/jiayi_score.py::get_live_monitor`）：`build_live_monitor` 产出 `rejudge` 时即调用 `record_rejudge`，传入当前展示的固定预测 `target_date`、重判结果与 `rejudge_inputs.auction`；留痕失败静默降级，不影响行情返回。
+- **统计分层**（`next_day_ledger._gap_stats`）：顶层新增 `auction_level`（等级样本数）、`by_auction_level`（各等级固定预测开盘误差、零缺口基线胜率与方向命中）、`rejudge`（留痕覆盖率 `n` / `coverage_pct`、检查点分布、重判开盘/收盘 MAPE 与同批次固定预测对照 `rejudge_beat_fixed_pct`、按竞价等级分层对照）。历史行无留痕时记为 `unknown`、`rejudge.n = 0`，不臆造数据。
+- **已知边界**：留痕自本轮上线起累积，历史 113,277 行不含 `auction_level` 与重判四价，因此按竞价等级与重判对照的统计需等待新样本积累；`kronos_ledger` 的实时接口未传 `rejudge_inputs`，不产生重判留痕。
+
+
+## 21. 实时快照归属日、时段状态机与日线断档守卫（2026-12-30 事故复盘）
+
+- **事故与归因**：2026-12-30 00:00–02:47 的 4 条 `0930` 盘中台账把 12-29 实际 OHLC 当成 12-30 终值（`method=closed`）。首次出现在「数据回读」阶段，属于**原始数据**失真：`_build_quote` 无条件把 `trade_date=_get_trade_date()`、`updated_at=datetime.now()`，上游隔夜旧快照（12-29 `last/OHLC`、12-28 `pre_close`）被盖成 12-30 的 `postmarket` 实时行情；OHLC 自洽检查（`high<low`、`last` 越界）无法识别「整行错日」，因为旧价完美落在旧 high/low 内。同期日线仓库 12-29 增量刷新因 DuckDB 文件被占用中断（2198/5411 行），造成 `12-28 → 12-30` 断档并被决策辅助沿用。
+- **阶段 1 · 归属日与时段状态机**（`src/services/kline_service.py`、`src/schemas/realtime_quote.py`）：
+  - `RealtimeQuote` 新增 `provider_timestamp` 与 `quote_date_source`；`trade_date` 语义明确为**快照实际所属交易日**而非当前时钟日期。
+  - `_snapshot_date_and_stamp(unified_quote, market_phase)` 优先级：① 上游 `provider_timestamp` 可解析 → 换算上海时区，日期与时间均取上游；② 盘中阶段（`intraday` / `lunch_break` / `closing_auction`）→ 快照时刻当日（`intraday_clock`）；③ 盘前 / 盘后 / 非交易日 → 按**快照时刻**调用 `src.core.trading_calendar.get_effective_trading_date("cn")` 取最近已收盘交易日（`effective_trading_date`），异常回退自然日（`clock`）。`updated_at` 同步改用上游真实时间或 `fetched_at`，不再写 `now`。
+  - `_get_market_phase` 将 00:00–09:00 的缓存 `postmarket` 纠偏为 `premarket`，fallback 在 00:00–09:00 直接返回 `premarket`；盘前不可能产生当日收盘价。
+- **阶段 2 · OHLC 校验守卫**：
+  - `validate_snapshot_alignment(live, prediction, *, now, stale_after_seconds=120, anchor_tolerance_pct=0.5)` 输出 `aligned`、`date_mismatch`、`anchor_mismatch`（实时前收与固定预测基准前收相对差 >0.5%）、`premarket_closed_claim`、`stale`、`flags`、`reasons`。`aligned` 用于「当日已收盘 / 9:25 重判 / 台账留痕 / 区间可比」门禁；`stale` 只作告警与置信度折扣，不否决盘后正常收盘快照。
+  - `build_live_monitor` 传 `day_aligned` 给 `_dynamic_four_price` 与 `day_closed_for_rejudge`，`compare.comparable` 同步要求 `day_aligned`，`dynamic` 增加 `session` / `quote_aligned` / `alignment_flags` / `quote_date_source`；错日仍复用 `different_session`（升级为 `warn`），前收失配或盘前宣称收盘追加 `quote_anchor_mismatch` / `quote_not_closed`。
+  - `intraday_realtime_pipeline._ingest` 增加 `expected_trade_date` 错日拦截（直接 `degraded` 并抑制信号），并按真实 `updated_at` 与 `quote_age_ms` 的较大值复核 `quote_stale`。
+- **阶段 3 · 台账与回填**：
+  - `record_snapshot` 拒绝盘前 / 未对齐 / 错日快照（盘后预测已滚动至下一交易日且仅 `date_mismatch` 时，调用方可显式 `allow_closed_after_rollover` 保留 1430 收盘留痕）；检查点按行情 `updated_at` 而非 `datetime.now()` 分槽；`session` 支持顶层回退，修复此前读错层级导致全空。
+  - `verify_day` 改为双源幂等回填：从 `next_day_forecasts` 取 `actual_close IS NOT NULL OR actual_open IS NOT NULL` 的已核验行，再用只读 `daily_bars` 兜底补齐未核验标的；用 `COALESCE` 更新，不覆盖已有非空值，返回新增回填行数。
+- **阶段 4 · 日线断档守卫**：`trading_decision_assist.assess_daily_bar_gaps(bars, expected_latest_date)` 检测末根滞后（`missing_latest`）与最近 5 个相邻 K 线间的跳日（`internal_gaps`，交易日按 `src.core.trading_calendar.is_market_open("cn")` 判定）；`/api/v1/jiayi-score/decision-assist` 传入 `get_effective_trading_date("cn")`，任一缺口即 `available=False` / `actionable=False` / `feasibility=insufficient`，并在 `data_gaps` 列出缺失交易日。不传 `expected_latest_date` 时行为完全不变（回测兼容）。
+- **已知边界**：本轮修复阻断后续错日样本进入台账与决策辅助，但**不会自动修复已落库的历史污染行**（12-30 的 4 条 0930 行仍有错误四价，需人工核对后清理）；日线仓库 12-29 的 2198/5411 行缺口需独占 DuckDB 后执行 `python scripts/build_daily_warehouse.py --incremental` 补齐；停牌造成的相邻 K 线跳日也会被记为 `internal_gaps` 并保守降级。
+
+
+## 22. 全系统二次核查问题闭环（C-01～C-11，2026-12-30）
+
+- **C-01 池分支错日复现（高）**：`kline_service._pooled_quote` 不再透传池 payload 里可能残留的昨夜 `market_phase`/`trade_date`，改为复用 `_get_market_phase` + `_snapshot_date_and_stamp` 按当前时钟与交易日历推导归属日、时段、时间戳与 `quote_date_source`；`stock_pool.pooled_quote_usable` 禁止跨自然日的收盘行沿用 12h 放宽窗口；`validate_snapshot_alignment` 增加 `quote_date_unknown`（归属日缺失即 `aligned=False`）与「盘前 00:00–09:00 宣称 postmarket」守卫，告警码分别为 `quote_date_unknown` / `quote_not_closed`（仅实时行情可用时发）。
+- **C-03 接入失败未接风控门禁（中高）**：`_ingest` 失败时阶段标 `failed`、`adjustment` 退回中性、`_risk_filter` 接收 `ingest_ok` 并真正阻断信号（返回 `ingest_ok`、`suppressed_by=["quote_ingest"]`）。修正 `expected_trade_date` 语义：`run_realtime_pipeline` 显式接收当前交易日，不再拿 `prediction["target_date"]`（通常为下一交易日）误判错日；适配层传 `_get_trade_date()`。
+- **C-04 / C-05 半成品与占位行情（中）**：`complete_forecast` 补齐 `open` 缺项，要求四价齐全且 `high>=low`、`open/close∈[low,high]` 才早退，否则返回 `ohlc_invalid` 拒绝入库；`_unavailable_quote` 改为 `trade_date=None`、`updated_at=""`、`quote_date_source="unavailable"`，杜绝伪造今日新鲜行情。
+- **C-02 日线仓库断档与刷新自检（中高）**：`scripts/build_daily_warehouse.py` 新增 `warehouse_completion_check`（覆盖 `expected_trade_date`、最新完整交易日、覆盖率百分比与覆盖线，不达标记 `logger.error`）、`run_incremental_refresh` 包裹异常状态落盘 `data/warehouse_refresh_status.json`（running/ok/incomplete/failed + error），CLI 退出码保持断点续传语义；`_is_duck_lock_conflict` 覆盖 Windows 中文文案「另一个程序正在使用此文件」，使有界重试真正生效（此前因此立即崩溃）。
+- **C-06 台账历史数据质量（中）**：`intraday_four_price_ledger.verified_rows` 默认过滤动态四价不自洽样本（历史 6 条 `dyn_open` 越界 + 2 条半产品），原始行保留供审计；`quality_summary` 与 `accuracy().quality_filtered_rows` 提供可观测计数；`iterative_calibration` 同步受益。历史 2701 行 `session` 为空属既有字段缺失，不伪造回填，新行已修复顶层回退。
+- **C-07～C-11 接口/口径/安全/前端**：`error_handler` 计费正则改词边界（排除 `imbalance`/`rebalance`）；`ohlc_gap.DEFAULT_ANCHOR_TOLERANCE_PCT=0.5` 成为前收容差单一来源、`build_live_monitor` 显式透传 `stale_after_seconds` 给 `confirm_open`；`StockRepository` 拼接前白名单校验代码/日期/limit、`DataWarehouseSyncEngine` ATTACH 路径限定 `data/` 内并转义单引号；`api/app.py` 对 `CORS_ALLOW_ALL=true` + 非回环监听增加启动告警；前端 `JiayiLiveDynamic` 补 `session/quoteAligned/alignmentFlags/quoteDateSource`、`DecisionAssist` 补 `dataGaps`，实时监视卡片显示「行情未对齐」徽标。
+- **验证**：25 个相关测试文件 332 例全部通过，`py_compile` 通过，前端 `tsc --noEmit` 0 错。
+
+### 22.1 补数过程中新发现的深层根因与修复（C-02 续）
+
+- **新发现 1 · 增量刷新只判「末根新鲜」**：首轮 12-30 补齐 5413 根后，`_compute_todo` 因 `max_date >= target_date` 把 12-29 缺 3215 根的标的判为「已达标跳过」。已新增 `_recent_internal_gap_codes(con, lookback=3)`，按交易日历（而非覆盖率阈值，否则 40% 覆盖的 12-29 会被误排除）找出近 3 个交易日有内部缺日的标的，一并纳入重拉；`_compute_todo` 增加 `internal_gap_codes` 可选参数兼容旧调用。
+- **新发现 2 · 补仓库缺口被 WarehouseFetcher「自证循环」挡住**：`DataFetcherManager` 首选 `WarehouseFetcher`（直接从 `daily_bars` 读），因此补跑 3215 只时读回的仍是仓库里缺 12-29 的 22 行，累计写 70543 根后 12-29 覆盖仍停在 2198。已给 `DataFetcherManager.get_daily_data` 增加 `exclude_sources`，`_fetch_daily_frame` / `_fetch_loop` / `_fetch_with_retries` 逐层透传；仅对「内部缺口」批次传 `{"WarehouseFetcher"}`，强制走联网源（腾讯/Akshare），常规批次仍保留仓库毫秒级快速路径。单只实测：688112 排除前 22 行无 12-29，排除后 23 行含 12-29（0.30s）。
+- **验证**：`tests/test_build_daily_warehouse_refresh.py` 增补内部缺口纳入 todo 与 `exclude_sources` 透传用例；`warehouse_status`、刷新状态文件与 `_is_duck_lock_conflict` 在两轮补数中均生效（Windows 中文锁冲突重试第 1/2 次后成功抢锁）。

@@ -29,6 +29,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -55,6 +56,11 @@ POOL_META_PATH = ROOT / "data" / "a_share_pool.meta.json"
 # 不设该变量时行为完全不变（仍直接写线上库）。
 WAREHOUSE_PATH = Path(
     os.getenv("DSA_WAREHOUSE_DB_PATH") or (ROOT / "data" / "warehouse.duckdb")
+)
+# 刷新完成率自检留痕：DuckDB 被占用/中断导致静默留缺口时，运维与健康检查可据此告警（C-02）。
+REFRESH_STATUS_PATH = Path(
+    os.getenv("WAREHOUSE_REFRESH_STATUS_PATH")
+    or (ROOT / "data" / "warehouse_refresh_status.json")
 )
 
 # 沪深京 A 股代码前缀白名单（3 位前缀）：
@@ -238,9 +244,20 @@ def build_a_share_pool(force: bool = False) -> List[Dict[str, str]]:
 
 
 def _is_duck_lock_conflict(exc: Exception) -> bool:
-    """是否 DuckDB 文件锁冲突（单写多读：其它进程持有读连接时会挡住写连接）。"""
-    text = str(exc)
-    return "Conflicting lock" in text or "Could not set lock" in text
+    """是否 DuckDB 文件锁冲突（单写多读：其它进程持有读连接时会挡住写连接）。
+
+    2026-12-30 实测：Windows 中文系统报的是
+    ``IO Error: Cannot open file "...": 另一个程序正在使用此文件，进程无法访问。``，
+    不含英文 "Conflicting lock"，导致有界重试直接失效、整轮刷新立即崩溃。
+    """
+    text = str(exc).lower()
+    markers = (
+        "conflicting lock", "could not set lock",
+        "另一个程序正在使用此文件", "另一个程序正在使用",
+        "another program is using this file", "being used by another process",
+        "file is locked", "lock is held",
+    )
+    return any(marker in text for marker in markers)
 
 
 def _duck_connect_with_retry():
@@ -477,6 +494,59 @@ def get_warehouse_freshness() -> Dict[str, Any]:
     return warehouse_status()
 
 
+def _write_refresh_status(**fields: Any) -> None:
+    """原子写刷新状态文件（失败静默，绝不影响刷新主流程）。"""
+    try:
+        path = Path(REFRESH_STATUS_PATH)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"updated_at": datetime.now().isoformat(timespec="seconds"), **fields}
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception as exc:  # noqa: BLE001 - 状态留痕不得阻断刷新
+        logger.debug("刷新状态留痕失败: %s", exc)
+
+
+def warehouse_completion_check(status: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """刷新完成率自检：目标交易日覆盖率是否达到全市场阈值。
+
+    2026-12-30 04:59 事故：增量刷新因 DuckDB 被占用中断，12-29 只入库 2198/5411 行
+    （约 40.6%），而 CLI 仅记 warning 且退出码 0，缺口静默留到次日盘前。
+    本检查把「未达标 / 文件占用中断」显式升级为 error 日志 + 状态文件标记。
+    """
+    st = status or warehouse_status()
+    expected = st.get("expected_trade_date")
+    latest_complete = st.get("latest_complete_date")
+    coverage = int(st.get("latest_complete_coverage") or 0)
+    floor = int(st.get("coverage_floor") or 0)
+    pool_size = max(1, int(st.get("codes") or 0))
+    coverage_pct = round(coverage / pool_size * 100.0, 1)
+    ok = not bool(st.get("refresh_required")) and latest_complete is not None
+    reason = (
+        "目标交易日 %s 已达全市场覆盖线 %d/%d（%.1f%%）" % (expected, coverage, floor, coverage_pct)
+        if ok else
+        "最新完整交易日 %s 落后于目标 %s，覆盖 %d/%d（%.1f%%，覆盖线 %d）"
+        % (latest_complete, expected, coverage, pool_size, coverage_pct, floor)
+    )
+    check = {
+        "ok": ok,
+        "level": "info" if ok else "error",
+        "reason": reason,
+        "expected_trade_date": expected,
+        "latest_complete_date": latest_complete,
+        "coverage": coverage,
+        "coverage_floor": floor,
+        "pool_size": pool_size,
+        "coverage_pct": coverage_pct,
+        "refresh_required": bool(st.get("refresh_required")),
+    }
+    if ok:
+        logger.info("[WarehouseCheck] %s", reason)
+    else:
+        logger.error("[WarehouseCheck] 数据仓刷新未完成：%s；需独占 DuckDB 后续传", reason)
+    return check
+
+
 def _existing_progress(con) -> Dict[str, Dict[str, Any]]:
     rows = con.execute("""
         SELECT code, COUNT(*), MAX(trade_date)
@@ -604,6 +674,8 @@ def _upsert_batch(con, df: pd.DataFrame, code: str) -> int:
     oldest_new_close = float(d[d["trade_date"] == oldest_new_date]["close"].iloc[0])
     
     try:
+        if not re.fullmatch(r"(?:[0-9]{6}|[0-9]{6}\.(?:SH|SZ|BJ))", str(code)):
+            raise ValueError("非法股票代码: %r" % (code,))
         db_row = con.execute(f"SELECT close FROM daily_bars WHERE code='{code}' AND trade_date='{oldest_new_date}'").fetchone()
         if db_row and db_row[0]:
             db_close = float(db_row[0])
@@ -1251,6 +1323,7 @@ def _fetch_daily_frame(
     code: str,
     days: int,
     end_date: Optional[str] = None,
+    exclude_sources: Optional[set] = None,
 ) -> tuple[Optional[pd.DataFrame], Optional[str]]:
     """并发阶段只做网络取数，不打开 DuckDB 写连接。"""
     try:
@@ -1262,6 +1335,7 @@ def _fetch_daily_frame(
             end_date=end_date,
             require_end_date=bool(end_date),
             bulk_mode=True,
+            exclude_sources=exclude_sources,
         )
         if df is None or df.empty:
             return None, "empty daily data"
@@ -1476,14 +1550,47 @@ def _backfill_turnover_main(args) -> int:
     return 0
 
 
+def _recent_internal_gap_codes(con, lookback: int = 3) -> set:
+    """最近 lookback 个交易日内存在内部缺日的代码集合（C-02）。
+
+    2026-12-30 补跑仅看 `max_date >= target_date`，12-30 补齐 5413 根后
+    12-29 的 2198/5411 缺口被判「已达标跳过」，导致决策辅助仍因 12-28→12-30
+    跳日降级。按交易日历而非覆盖率界定应有交易日（否则 40% 覆盖的 12-29 会被
+    误排除），把缺日标的纳入重拉（幂等覆盖，停牌股也会重拉）。
+    """
+    from src.core.trading_calendar import is_market_open
+
+    expected_days: List[date] = []
+    cursor = _expected_trade_date()
+    while len(expected_days) < lookback:
+        try:
+            open_day = is_market_open("cn", cursor)
+        except Exception:  # noqa: BLE001 - 日历异常时按工作日兜底
+            open_day = cursor.weekday() < 5
+        if open_day:
+            expected_days.append(cursor)
+        cursor -= timedelta(days=1)
+    if not expected_days:
+        return set()
+    placeholders = ",".join(["?"] * len(expected_days))
+    rows = con.execute(
+        "SELECT code, COUNT(DISTINCT trade_date) AS c FROM daily_bars"
+        " WHERE trade_date IN (%s) GROUP BY code" % placeholders,
+        expected_days,
+    ).fetchall()
+    return {str(r[0]) for r in rows if int(r[1] or 0) < len(expected_days)}
+
+
 def _compute_todo(
     pool: List[Dict[str, str]],
     progress: Dict[str, Dict[str, Any]],
     missing_turn: set,
     target_date: Optional[date] = None,
+    internal_gap_codes: Optional[set] = None,
 ) -> tuple:
-    """按“足够样本 + 最新日期新鲜 + 有换手率”规则筛选需拉取的标的。"""
+    """按“足够样本 + 最新日期新鲜 + 无内部缺日 + 有换手率”规则筛选需拉取的标的。"""
     target_date = target_date or _expected_trade_date()
+    gap_codes = internal_gap_codes or set()
     todo: List[Dict[str, str]] = []
     skipped = 0
     for stk in pool:
@@ -1491,7 +1598,8 @@ def _compute_todo(
         if p and p["bars"] >= MIN_BARS:
             last = p["max_date"]
             fresh = last is not None and last >= target_date
-            if fresh and stk["code"] not in missing_turn:
+            if (fresh and stk["code"] not in missing_turn
+                    and stk["code"] not in gap_codes):
                 skipped += 1
                 continue
         todo.append(stk)
@@ -1504,6 +1612,7 @@ def _fetch_loop(
     workers: int,
     shard_gap: float,
     end_date: Optional[str] = None,
+    exclude_sources: Optional[set] = None,
 ) -> Dict[str, Any]:
     """并发拉取并入库（含换手率覆盖），返回统计。"""
     ok = fail = total_bars = 0
@@ -1531,7 +1640,11 @@ def _fetch_loop(
         with ThreadPoolExecutor(max_workers=workers) as ex:
             futures = {}
             for stk in chunk_todo:
-                fut = ex.submit(_fetch_daily_frame, stk["code"], days, end_date)
+                if exclude_sources:
+                    fut = ex.submit(_fetch_daily_frame, stk["code"], days, end_date,
+                                    exclude_sources)
+                else:
+                    fut = ex.submit(_fetch_daily_frame, stk["code"], days, end_date)
                 futures[fut] = stk
                 time.sleep(shard_gap)
             for i, fut in enumerate(as_completed(futures), 1):
@@ -1620,6 +1733,7 @@ def _fetch_with_retries(
     retry_attempts: int,
     retry_base_delay: float,
     end_date: Optional[str] = None,
+    exclude_sources: Optional[set] = None,
 ) -> Dict[str, Any]:
     """执行首轮拉取，并仅对失败股票做有界指数退避重试。
 
@@ -1637,7 +1751,10 @@ def _fetch_with_retries(
     for round_index in range(max_attempts):
         attempted = len(pending)
         round_started = time.time()
-        stats = _fetch_loop(pending, days, workers, shard_gap, end_date)
+        if exclude_sources:
+            stats = _fetch_loop(pending, days, workers, shard_gap, end_date, exclude_sources)
+        else:
+            stats = _fetch_loop(pending, days, workers, shard_gap, end_date)
         rounds += 1
         if round_index == 0:
             first_round_ok = int(stats["ok"])
@@ -1737,7 +1854,7 @@ def _sync_listing_calendar() -> None:
         logger.warning("[增量] 上市日/交易日日历同步失败: %s", exc)
 
 
-def run_incremental_refresh(
+def _run_incremental_refresh_impl(
     days: int = INCREMENTAL_DAYS,
     workers: int = 8,
     shard_gap: float = 0.02,
@@ -1746,33 +1863,40 @@ def run_incremental_refresh(
     retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY,
     limit: int = 0,
 ) -> Dict[str, Any]:
-    """盘后增量刷新入口：只拉过期标的短窗口，并对失败股票分批重试。"""
+    """盘后增量刷新实现：只拉过期标的短窗口，并对失败股票分批重试。"""
     pool = build_a_share_pool()
     if limit > 0:
         pool = pool[:limit]
     con = _duck_conn()
     progress = _existing_progress(con)
     missing_turn = _missing_turnover_codes(con)
+    internal_gaps = _recent_internal_gap_codes(con)
     con.close()
     target_date = _expected_trade_date()
     refresh_days = days
     if not progress:
         refresh_days = max(days, 250)
         logger.warning("数据仓为空，启动补跑自动升级为 %d 日历史建仓", refresh_days)
-    todo, skipped = _compute_todo(pool, progress, missing_turn, target_date)
+    if internal_gaps:
+        logger.info("[增量] 检测到 %d 只标的近 3 个完整交易日存在内部缺口，纳入重拉", len(internal_gaps))
+    todo, skipped = _compute_todo(pool, progress, missing_turn, target_date, internal_gaps)
     # 仓库里零 K 线记录的新标的（新纳入股票池的新股）必须用大窗口回补，
     # 否则短窗口只拉到最近 15 天、丢掉上市初期 K 线，会被误判成与交易所名录冲突。
     new_todo = [stk for stk in todo if stk["code"] not in progress]
     existing_todo = [stk for stk in todo if stk["code"] in progress]
+    # 补历史缺口的标的必须绕开 WarehouseFetcher（否则从仓库读回同样的缺口，恒不自愈）
+    gap_todo = [stk for stk in existing_todo if stk["code"] in internal_gaps]
+    normal_todo = [stk for stk in existing_todo if stk["code"] not in internal_gaps]
     new_days = max(days, 250) if new_todo else refresh_days
     logger.info(
         "[增量] 目标交易日 %s，需拉取 %d 只（零K线新标的 %d 只按 %d 天窗口，"
-        "存量 %d 只按 %d 天窗口；workers=%d，重试 %d 次），已达标跳过 %d 只",
+        "内部缺口 %d 只走联网源，常规存量 %d 只按 %d 天窗口；workers=%d，重试 %d 次），已达标跳过 %d 只",
         target_date,
         len(todo),
         len(new_todo),
         new_days,
-        len(existing_todo),
+        len(gap_todo),
+        len(normal_todo),
         refresh_days,
         workers,
         max(0, int(retry_attempts)),
@@ -1781,7 +1905,11 @@ def run_incremental_refresh(
 
     _begin_baostock_run()
     stats_parts: List[Dict[str, Any]] = []
-    for batch, batch_days in ((new_todo, new_days), (existing_todo, refresh_days)):
+    for batch, batch_days, exclude in (
+        (new_todo, new_days, None),
+        (gap_todo, refresh_days, {"WarehouseFetcher"}),
+        (normal_todo, refresh_days, None),
+    ):
         if not batch:
             continue
         stats_parts.append(
@@ -1793,6 +1921,7 @@ def run_incremental_refresh(
                 retry_attempts=retry_attempts,
                 retry_base_delay=retry_base_delay,
                 end_date=target_date.isoformat(),
+                exclude_sources=exclude,
             )
         )
     stats = _merge_fetch_stats(stats_parts)
@@ -1829,6 +1958,44 @@ def run_incremental_refresh(
         "days": refresh_days,
         "warehouse": st,
     }
+
+
+def run_incremental_refresh(
+    days: int = INCREMENTAL_DAYS,
+    workers: int = 8,
+    shard_gap: float = 0.02,
+    *,
+    retry_attempts: int = DEFAULT_RETRY_ATTEMPTS,
+    retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY,
+    limit: int = 0,
+) -> Dict[str, Any]:
+    """增量刷新公开入口：包裹完成率自检与异常留痕（不破坏断点续传语义）。"""
+    _write_refresh_status(status="running", started_at=datetime.now().isoformat(timespec="seconds"))
+    try:
+        result = _run_incremental_refresh_impl(
+            days=days, workers=workers, shard_gap=shard_gap,
+            retry_attempts=retry_attempts, retry_base_delay=retry_base_delay,
+            limit=limit,
+        )
+    except Exception as exc:  # noqa: BLE001 - 先把失败原因留痕，再原样抛出
+        _write_refresh_status(
+            status="failed",
+            finished_at=datetime.now().isoformat(timespec="seconds"),
+            error="%s: %s" % (type(exc).__name__, str(exc)[:300]),
+        )
+        logger.error("[WarehouseCheck] 增量刷新异常中断（常见原因：DuckDB 被其他进程占用）: %s", exc)
+        raise
+    check = warehouse_completion_check(result.get("warehouse"))
+    _write_refresh_status(
+        status="ok" if check["ok"] else "incomplete",
+        finished_at=datetime.now().isoformat(timespec="seconds"),
+        target_date=result.get("target_date"),
+        ok=result.get("ok"),
+        fail=result.get("fail"),
+        retry_ok=result.get("retry_ok"),
+        coverage_check=check,
+    )
+    return {**result, "completion_check": check}
 
 
 # ---------------------------------------------------------------------------
@@ -2089,12 +2256,15 @@ def main() -> int:
             )
             return 1
         if st.get("refresh_required"):
-            logger.warning(
-                "数据仓尚未达标（最新完整交易日=%s / 期望=%s），本轮已产出 %s 只，"
-                "余下由下一轮 timer 续传",
+            check = result.get("completion_check") or warehouse_completion_check(st)
+            logger.error(
+                "数据仓尚未达标（最新完整交易日=%s / 期望=%s / 覆盖率=%.1f%%），本轮已产出 %s 只，"
+                "余下由下一轮 timer 续传；详见 %s",
                 st.get("latest_complete_date"),
                 st.get("expected_trade_date"),
+                float(check.get("coverage_pct") or 0.0),
                 result.get("ok"),
+                REFRESH_STATUS_PATH,
             )
         return 0
 
@@ -2110,11 +2280,15 @@ def main() -> int:
     progress = _existing_progress(con)
     # 老库回填：最新一根换手率缺失且有成交的标的视为未达标，本次强制重拉补齐（停牌股除外）
     missing_turn = _missing_turnover_codes(con)
+    internal_gaps = _recent_internal_gap_codes(con)
     con.close()
     if missing_turn:
         logger.info("检测到 %d 只标的缺换手率（老库回填），本次将强制刷新", len(missing_turn))
+    if internal_gaps:
+        logger.info("检测到 %d 只标的近 3 个完整交易日存在内部缺口，本次将重拉", len(internal_gaps))
 
-    todo, skipped = _compute_todo(pool, progress, missing_turn)
+    todo, skipped = _compute_todo(pool, progress, missing_turn,
+                                  internal_gap_codes=internal_gaps)
     logger.info("需拉取 %d 只，已达标跳过 %d 只", len(todo), skipped)
 
     _begin_baostock_run()

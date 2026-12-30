@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from src.services.ohlc_gap import DEFAULT_ANCHOR_TOLERANCE_PCT
 
 #: 实时价距预测上/下沿不足该比例（%）时给「接近」提示
 DEFAULT_BAND_WARN_PCT = 0.3
@@ -138,6 +140,90 @@ def session_progress(now: Optional[datetime] = None) -> float:
 def quote_stale_seconds(updated_at: Any, now: Optional[datetime] = None) -> Optional[float]:
     """公开口径：行情时间戳距现在的秒数（供实时链路的新鲜度门禁复用）。"""
     return _stale_seconds(updated_at, now)
+
+
+def validate_snapshot_alignment(
+    live: Optional[Mapping[str, Any]],
+    prediction: Optional[Mapping[str, Any]],
+    *,
+    now: Optional[datetime] = None,
+    stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
+    anchor_tolerance_pct: float = DEFAULT_ANCHOR_TOLERANCE_PCT,
+) -> Dict[str, Any]:
+    """校验实时快照与固定预测是否同一交易日、同一前收尺度，并可被当作当日终值。
+
+    2026-12-30 盘前事故（00:00~02:47）：上游返回的是 12-29 收盘快照，旧链路把
+    `trade_date` 写成 12-30、`market_phase` 判成 postmarket，OHLC 自洽检查（high<low /
+    last 越界）完全通过，于是 4 条 0930 动态四价把昨日 OHLC 当成今日终值。
+    本函数把「交易日归属 / 基准前收尺度 / 盘前不得宣称收盘」显式提升为校验门禁。
+
+    返回 ``aligned`` 表示可用于「当日已收盘、9:25 重判、盘中台账留痕」；
+    ``stale`` 只作为置信度与告警信号，不否决盘后正常收盘快照。
+    """
+    live_map = live or {}
+    pred_map = prediction or {}
+    live_date = str(live_map.get("trade_date") or "")[:10] or None
+    pred_date = str(pred_map.get("target_date") or "")[:10] or None
+    live_prev = _num(live_map.get("prev_close"))
+    pred_prev = _num(pred_map.get("prev_close"))
+    stale = _stale_seconds(live_map.get("updated_at"), now)
+    session = str(live_map.get("market_phase") or "unknown")
+    is_trading = bool(live_map.get("is_trading"))
+
+    flags: List[str] = []
+    reasons: List[str] = []
+    date_unknown = live_date is None
+    if date_unknown:
+        flags.append("quote_date_unknown")
+        reasons.append("实时快照缺少可验证的归属交易日，不得当作当日终值")
+    date_mismatch = bool(live_date and pred_date and live_date != pred_date)
+    if date_mismatch:
+        flags.append("date_mismatch")
+        reasons.append(f"实时快照属于 {live_date}，固定预测目标日为 {pred_date}")
+
+    anchor_diff_pct: Optional[float] = None
+    anchor_mismatch = False
+    if live_prev and pred_prev and live_prev > 0:
+        anchor_diff_pct = round((live_prev - pred_prev) / pred_prev * 100.0, 3)
+        if abs(anchor_diff_pct) > anchor_tolerance_pct:
+            anchor_mismatch = True
+            flags.append("anchor_mismatch")
+            reasons.append(f"实时前收 {live_prev:.2f} 与固定预测基准前收 {pred_prev:.2f} "
+                           f"相差 {anchor_diff_pct:+.2f}%")
+
+    stale_flag = stale is not None and stale > stale_after_seconds
+    if stale_flag:
+        flags.append("stale")
+        reasons.append(f"行情时间戳距今 {stale:.0f}s，超过 {stale_after_seconds:.0f}s")
+
+    ref = now or datetime.now(_QUOTE_TZ)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=_QUOTE_TZ)
+    else:
+        ref = ref.astimezone(_QUOTE_TZ)
+    # 池分支曾透传昨夜残留的 postmarket，凌晨 00:00~09:00 不可能产生当日收盘价
+    premarket_closed_claim = (not is_trading) and (
+        session == "premarket" or (ref.hour * 60 + ref.minute < 9 * 60 and session == "postmarket")
+    )
+    if premarket_closed_claim:
+        flags.append("premarket_closed_claim")
+        reasons.append("盘前阶段不可能产生当日收盘价")
+
+    aligned = not (date_unknown or date_mismatch or anchor_mismatch or premarket_closed_claim)
+    return {
+        "aligned": aligned,
+        "date_unknown": date_unknown,
+        "date_mismatch": date_mismatch,
+        "anchor_mismatch": anchor_mismatch,
+        "anchor_diff_pct": anchor_diff_pct,
+        "stale": stale_flag,
+        "stale_seconds": stale,
+        "premarket_closed_claim": premarket_closed_claim,
+        "flags": flags,
+        "reasons": reasons,
+        "quote_trade_date": live_date,
+        "expected_trade_date": pred_date,
+    }
 
 
 def _estimate_close(
@@ -338,6 +424,7 @@ def _dynamic_four_price(
     exp: float = DEFAULT_REMAINING_RANGE_EXP,
     adjustment: Optional[Dict[str, Any]] = None,
     stale_seconds: Optional[float] = None,
+    day_aligned: bool = True,
 ) -> Dict[str, Any]:
     """当日四价的**实时预测**（与「收盘后生成、当天不再变」的固定预测是两回事）。
 
@@ -366,7 +453,9 @@ def _dynamic_four_price(
     realized_high = max(realized_candidates) if realized_candidates else None
     realized_low = min(realized_candidates) if realized_candidates else None
 
-    day_closed = (not is_trading) and session in ("postmarket", "non_trading")
+    # day_aligned=False 表示快照与预测目标日/前收尺度不一致（或盘前误报收盘），
+    # 即使 session=postmarket 也不得把旧行情的 H/L 当成当日终值。
+    day_closed = day_aligned and (not is_trading) and session in ("postmarket", "non_trading")
     # 当日净涨跌幅（由最新价与昨收直接算，不依赖上游是否传 change_pct）——它是当日振幅的下界
     day_move_pct: Optional[float] = None
     if last is not None and prev_close:
@@ -535,6 +624,7 @@ def build_live_monitor(
     band_warn_pct: float = DEFAULT_BAND_WARN_PCT,
     stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS,
     realtime: Optional[Dict[str, Any]] = None,
+    rejudge_inputs: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """把「固定预测」与「实时动态」组装成给前端的一段结构化数据（含风险提示）。
 
@@ -544,6 +634,10 @@ def build_live_monitor(
         realtime: 可选，``intraday_realtime_pipeline.run_realtime_pipeline`` 的结果。
             传入后把因子 adjustment 用于四价动态预测，并把链路延迟、五层证据链、
             校验与风控信号透传给前端；不传时输出与迭代前完全一致。
+        rejudge_inputs: 可选，9:25 盘面重判的输入（atr_pct / prev_amplitude_pct /
+            recent_mape_pct / auction / accumulation / market / data_quality）。
+            传入且开盘价可用时，输出追加 ``rejudge`` 段，并在未收盘时用重判结果覆盖
+            ``dynamic_forecast`` 的四价；不传时行为与迭代前完全一致。
     """
     warnings: List[Dict[str, str]] = []
     pred_open = _num((prediction or {}).get("open"))
@@ -564,6 +658,30 @@ def build_live_monitor(
     is_trading = bool((live or {}).get("is_trading"))
     stale = _stale_seconds((live or {}).get("updated_at"), now)
     progress = _session_progress(now)
+    # 快照对齐校验：错日 / 前收尺度不一致 / 盘前误宣称收盘时，禁止进入
+    # 「当日已收盘」或「9:25 重判」分支，也禁止写入当日盘中台账。
+    alignment = validate_snapshot_alignment(
+        live, prediction, now=now, stale_after_seconds=stale_after_seconds)
+    day_aligned = bool(alignment["aligned"])
+
+    # 开盘缺口异常检查（P2-2）：实时前收 vs 固定预测基准前收、涨跌停开盘、异常缺口。
+    # 只产出标记与提示，不阻断重判或动态四价；失败时静默为 None。
+    gap_check: Optional[Dict[str, Any]] = None
+    if live_open is not None:
+        try:
+            from src.services.ohlc_gap import assess_live_gap
+
+            gap_check = assess_live_gap(
+                live_open,
+                live_prev_close,
+                code=live_code,
+                name=str((live or {}).get("stock_name")
+                         or (prediction or {}).get("stock_name") or ""),
+                trade_date=live_trade_date or pred_target,
+                anchor_prev_close=_num((prediction or {}).get("prev_close")),
+            )
+        except Exception:  # noqa: BLE001 - 缺口异常检查失败只降级
+            gap_check = None
 
     # 当日均价（VWAP）：单位由 _vwap_from_quote 用当日高低区间自校验（源口径不一致）
     vwap = _vwap_from_quote(
@@ -587,7 +705,113 @@ def build_live_monitor(
         change_pct=live_change_pct,
         adjustment=(realtime or {}).get("adjustment"),
         stale_seconds=stale,
+        day_aligned=day_aligned,
     )
+
+    # ── 9:25 盘面重判（可选）：以已实现开盘价为硬锚，重估当日 H/L/C ──
+    # 不传 rejudge_inputs 时 rejudge_state 为 None，下方一切行为与迭代前完全一致。
+    rejudge_state: Optional[Dict[str, Any]] = None
+    open_confirm_failed: List[str] = []
+    day_closed_for_rejudge = day_aligned and (not is_trading) and session in ("postmarket", "non_trading")
+    if rejudge_inputs is not None and live_open is not None:
+        try:
+            from src.services.ohlc_rejudge import confirm_open, rejudge_v1, roll_update
+
+            rj_in = dict(rejudge_inputs or {})
+            lu_rj, ld_rj = _day_price_limits(
+                live_code, live_prev_close, as_of=live_trade_date or pred_target,
+                name=(live or {}).get("stock_name") or (prediction or {}).get("stock_name"))
+            # 开盘价确认（P0-2）：交易日一致 / 涨跌停区间内 / 新鲜度；未确认时不输出重判
+            open_confirm = confirm_open(
+                {
+                    "open": live_open,
+                    "trade_date": live_trade_date,
+                    "stale_seconds": stale,
+                },
+                expected_trade_date=pred_target,
+                limit_up=lu_rj,
+                limit_down=ld_rj,
+                stale_after_seconds=stale_after_seconds,
+            )
+            if not open_confirm.get("confirmed"):
+                open_confirm_failed = list(open_confirm.get("reasons") or [])
+                base_state = None
+            else:
+                base_state = rejudge_v1(
+                    open_price=live_open, prev_close=live_prev_close,
+                    pred_open=pred_open, pred_high=pred_high, pred_low=pred_low,
+                    pred_close=pred_close,
+                    atr_pct=rj_in.get("atr_pct"),
+                    prev_amplitude_pct=rj_in.get("prev_amplitude_pct"),
+                    recent_mape_pct=rj_in.get("recent_mape_pct"),
+                    auction=rj_in.get("auction"),
+                    accumulation=rj_in.get("accumulation"),
+                    market=rj_in.get("market"),
+                    order_book=rj_in.get("order_book"),
+                    fund_flow=rj_in.get("fund_flow"),
+                    quote_profile=rj_in.get("quote_profile"),
+                    params=rj_in.get("params"),
+                    limit_up=lu_rj, limit_down=ld_rj,
+                    progress=progress,
+                    data_quality=rj_in.get("data_quality"),
+                )
+            if base_state and base_state.get("available"):
+                if day_closed_for_rejudge:
+                    # 收盘后以实际值定型：重判段保留口径与证据，四价取实际
+                    rejudge_state = dict(base_state)
+                    rejudge_state.update({
+                        "checkpoint": "closed", "method": "closed", "closed": True,
+                        "progress": 1.0,
+                        "high": max([v for v in (live_high, live_open, live_last) if v is not None]),
+                        "low": min([v for v in (live_low, live_open, live_last) if v is not None]),
+                        "close": live_last if live_last is not None else base_state.get("close"),
+                        "confidence": 0.95,
+                    })
+                else:
+                    if progress > 0.02:
+                        rejudge_state = roll_update(
+                            base_state, last=live_last,
+                            realized_high=live_high, realized_low=live_low,
+                            progress=progress, vwap=vwap,
+                            market=rj_in.get("market"),
+                            accumulation=rj_in.get("accumulation"),
+                            order_book=rj_in.get("order_book"),
+                            limit_up=lu_rj, limit_down=ld_rj,
+                        )
+                    else:
+                        rejudge_state = dict(base_state)
+                    # 未收盘时用重判结果接管「动态四价预测」，固定预测只作对照
+                    amp_price = float(rejudge_state.get("amplitude_price") or 0.0)
+                    remaining = rejudge_state.get("remaining_extent")
+                    if remaining is None:
+                        remaining = round(
+                            (amp_price / 2.0) * (max(0.0, 1.0 - progress) ** DEFAULT_REMAINING_RANGE_EXP), 4)
+                    conf_pct = round(float(rejudge_state.get("confidence") or 0.0) * 100.0, 1)
+                    dyn = dict(dynamic_forecast)
+                    dyn.update({
+                        "open": rejudge_state.get("open"),
+                        "high": rejudge_state.get("high"),
+                        "low": rejudge_state.get("low"),
+                        "close": rejudge_state.get("close"),
+                        "remaining_extent": remaining,
+                        "amplitude": round(float(rejudge_state.get("high") or 0)
+                                           - float(rejudge_state.get("low") or 0), 4),
+                        "amplitude_source": "rejudge",
+                        "sigma_remaining": rejudge_state.get(
+                            "sigma_remaining", rejudge_state.get("sigma")),
+                        "method": rejudge_state.get("method") or "rejudge_v1",
+                        "closed": False,
+                        "caliber": rejudge_state.get("caliber") or dyn.get("caliber"),
+                        "confidence": {
+                            "open": 95.0, "high": conf_pct, "low": conf_pct,
+                            "close": conf_pct, "overall": conf_pct,
+                            "note": "9:25 盘面重判置信度（由证据等级、门控与时段决定，代理数据封顶 60）",
+                        },
+                        "rejudge_applied": True,
+                    })
+                    dynamic_forecast = dyn
+        except Exception:  # noqa: BLE001 - 重判失败只降级，保持旧口径
+            rejudge_state = None
 
     # 当天涨跌预判：以「动态预估收盘」对昨收的偏离为准（口径=预估，不是固定预测）
     today_change_pct = None
@@ -651,9 +875,73 @@ def build_live_monitor(
         warnings.append({
             "level": "info", "code": "outside_fixed_band", "text": str(breakout["note"]),
         })
+    if live_available and (alignment["premarket_closed_claim"] or alignment["date_unknown"]
+                           or (alignment["anchor_mismatch"] and not alignment["date_mismatch"])):
+        warnings.append({
+            "level": "warn",
+            "code": ("quote_not_closed" if alignment["premarket_closed_claim"]
+                     else "quote_date_unknown" if alignment["date_unknown"]
+                     else "quote_anchor_mismatch"),
+            "text": "实时快照与预测不对齐（%s），已禁止按当日收盘口径输出四价与留痕"
+                    % "；".join(alignment["reasons"]),
+        })
+    if open_confirm_failed:
+        warnings.append({
+            "level": "info", "code": "open_unconfirmed",
+            "text": "开盘价待确认（%s），9:25 盘面重判暂不输出，固定预测与动态四价仍按原口径"
+                    % "；".join(open_confirm_failed),
+        })
+    if gap_check:
+        gap_flags = set(gap_check.get("flags") or [])
+        gap_pct_text = f"{float(gap_check.get('gap_pct') or 0.0):+.2f}%"
+        if "ex_rights" in gap_flags:
+            action = gap_check.get("corporate_action") or {}
+            reasons: List[str] = []
+            if action:
+                reasons.append("公司行为日历记录今日除权事件（%s）" % action.get("action_type"))
+            if gap_check.get("anchor_diff_pct") is not None and gap_check.get("anchor_prev_close"):
+                reasons.append("实时前收 %.2f 与固定预测基准前收 %.2f 相差 %.2f%%" % (
+                    float(gap_check["prev_close"]), float(gap_check["anchor_prev_close"]),
+                    float(gap_check.get("anchor_diff_pct") or 0.0)))
+            if not reasons:
+                reasons.append("实时前收与固定预测基准前收不一致")
+            warnings.append({
+                "level": "warn", "code": "gap_ex_rights",
+                "text": "；".join(reasons) + "（疑似除权除息或参考价调整），"
+                        "固定预测价位与实时价不在同一尺度，缺口与重判按实时前收计算",
+            })
+        if "limit_open_up" in gap_flags or "limit_open_down" in gap_flags:
+            is_up = "limit_open_up" in gap_flags
+            limit_price = gap_check.get("limit_up") if is_up else gap_check.get("limit_down")
+            warnings.append({
+                "level": "warn", "code": "gap_limit_open",
+                "text": "开盘 %.2f 触及%s %.2f（缺口 %s），价格与回补判断受涨跌停限制" % (
+                    float(gap_check["open"]), "涨停价" if is_up else "跌停价",
+                    float(limit_price or 0.0), gap_pct_text),
+            })
+        if "gap_outlier" in gap_flags:
+            warnings.append({
+                "level": "warn", "code": "gap_outlier",
+                "text": "开盘缺口 %s 超过异常阈值，疑似行情错误或特殊情形，请核对后再参考"
+                        % gap_pct_text,
+            })
+        if "prev_close_missing" in gap_flags:
+            warnings.append({
+                "level": "info", "code": "gap_unverified",
+                "text": "实时行情缺少前收价，无法校验开盘缺口幅度",
+            })
+    if rejudge_state:
+        gate_info = rejudge_state.get("gate") or {}
+        if gate_info.get("status") == "failed":
+            reasons = "；".join(str(r) for r in (gate_info.get("reasons") or [])) or "先验误差超阈值"
+            warnings.append({
+                "level": "warn", "code": "prior_stale_rejudge",
+                "text": "固定预测先验失准（%s），当日四价改按 9:25 盘面重判，固定预测仅作对照" % reasons,
+            })
 
-    # 可比性：只有「预测目标日 == 实时行情所属交易日」才做区间对照
-    comparable = bool(pred_target and live_trade_date and pred_target == live_trade_date)
+    # 可比性：必须同时满足「快照对齐」与「预测目标日 == 实时行情所属交易日」，
+    # 否则前收尺度不同，区间对照会给出误导性百分比。
+    comparable = bool(day_aligned and pred_target and live_trade_date and pred_target == live_trade_date)
     if pred_high is None or pred_low is None:
         warnings.append({
             "level": "info", "code": "prediction_unavailable",
@@ -661,8 +949,10 @@ def build_live_monitor(
         })
     elif live_available and pred_target and live_trade_date and not comparable:
         warnings.append({
-            "level": "info", "code": "different_session",
-            "text": f"固定预测目标日为 {pred_target}，实时动态属于 {live_trade_date}，两者不可直接比对",
+            "level": "warn" if alignment["date_mismatch"] else "info",
+            "code": "different_session",
+            "text": f"固定预测目标日为 {pred_target}，实时动态属于 {live_trade_date}，两者不可直接比对"
+                    + ("；已禁止按当日收盘口径输出四价与留痕" if alignment["date_mismatch"] else ""),
         })
 
     compare: Dict[str, Any] = {
@@ -752,6 +1042,10 @@ def build_live_monitor(
             "close_estimate_method": est_method,
             "close_estimate_note": _estimate_note(est_method, progress),
             "trade_date": live_trade_date,
+            "session": session,
+            "quote_aligned": day_aligned,
+            "quote_date_source": (live or {}).get("quote_date_source"),
+            "alignment_flags": list(alignment["flags"]),
             "updated_at": (live or {}).get("updated_at"),
             "stale_seconds": stale,
             "data_source": (live or {}).get("data_source"),
@@ -769,6 +1063,10 @@ def build_live_monitor(
             "close_pct": _pct(dynamic_forecast.get("close"), pred_close),
             "comparable": bool(pred_target and live_trade_date and pred_target == live_trade_date),
         },
+        # 9:25 盘面重判段（可选）：未传 rejudge_inputs 时为 None，前端自动隐藏
+        "rejudge": rejudge_state,
+        # 开盘缺口异常检查（可选）：无开盘价时为 None
+        "gap_check": gap_check,
         "warnings": warnings,
         # ── 实时动态板块迭代（可选）：不传 realtime 时这些键为 None/空，前端自动隐藏 ──
         "engine": (realtime or {}).get("engine"),

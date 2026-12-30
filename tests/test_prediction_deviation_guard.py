@@ -85,6 +85,52 @@ def test_evaluate_deviation_normal_case_not_triggered():
     assert result["reasons"] == []
 
 
+def test_evaluate_deviation_uses_live_trade_date_and_stock_name(monkeypatch):
+    calls = []
+
+    def _limits(code, prev_close, as_of=None, name=None):
+        calls.append((code, prev_close, as_of, name))
+        return None, None
+
+    monkeypatch.setattr("src.core.price_limit.limit_prices", _limits)
+    prediction = _prediction(target_date="2026-10-30")
+    live = {
+        "stock_code": "600519",
+        "stock_name": "行情名称",
+        "trade_date": "2026-10-29",
+        "open": 10.2,
+        "high": 10.45,
+        "low": 10.0,
+        "price": 10.3,
+        "prev_close": 10.0,
+    }
+
+    guard.evaluate_deviation(prediction, live)
+
+    assert calls == [("600519", 10.0, "2026-10-29", "测试标的")]
+
+
+def test_prior_limit_down_count_uses_each_ledger_target_date(monkeypatch):
+    calls = []
+    rows = [{
+        "target_date": "2026-10-29",
+        "anchor_close": 10.0,
+        "actual_close": 9.0,
+        "stock_name": "测试标的",
+    }]
+
+    monkeypatch.setattr("src.services.kronos.next_day_ledger.list_recent", lambda **kwargs: rows)
+
+    def _limits(code, prev_close, as_of=None, name=None):
+        calls.append((code, prev_close, as_of, name))
+        return 10.0, 9.0
+
+    monkeypatch.setattr("src.core.price_limit.limit_prices", _limits)
+
+    assert guard._prior_limit_down_days("600519", "2026-10-30") == 1
+    assert calls == [("600519", 10.0, "2026-10-29", "测试标的")]
+
+
 def test_evaluate_deviation_limit_down_mismatch_is_critical():
     """典型场景：前一日跌停后建仓，次日预测给反弹，实际再次跌停。"""
     live = {

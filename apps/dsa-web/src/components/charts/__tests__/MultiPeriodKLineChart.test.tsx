@@ -203,6 +203,21 @@ describe('MultiPeriodKLineChart', () => {
     expect(screen.getByRole('button', { name: /周线/ })).toHaveClass('bg-primary/15');
   });
 
+  it('activePeriod 作为受控值时直接响应父级变更', async () => {
+    const { rerender } = render(
+      <MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} activePeriod="day" />,
+    );
+    await flush();
+
+    fireEvent.click(screen.getByRole('button', { name: /周线/ }));
+    expect(screen.getByRole('button', { name: /日线/ })).toHaveClass('bg-primary/15');
+    expect(screen.getByRole('button', { name: /周线/ })).not.toHaveClass('bg-primary/15');
+
+    rerender(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} activePeriod="1min" />);
+    await flush();
+    expect(screen.getByRole('button', { name: /分时/ })).toHaveClass('bg-primary/15');
+  });
+
   it('预测数据异步到位后默认展示最近历史K线与完整N日预测', async () => {
     const historicalData = Array.from({ length: 60 }, (_, index) => {
       const date = new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10);
@@ -442,9 +457,27 @@ describe('MultiPeriodKLineChart', () => {
 
     // 重新打开面板删除预警
     fireEvent.click(screen.getByRole('button', { name: /预警\(1\)/ }));
-    fireEvent.click(screen.getByRole('button', { name: '✕' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除价格预警 ¥12.50' }));
     await flush();
     expect(screen.getByRole('button', { name: /预警$/ })).toBeInTheDocument();
+  });
+
+  it('价格预警弹层可访问并支持 Escape 关闭', async () => {
+    render(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} />);
+    await flush();
+
+    const trigger = screen.getByRole('button', { name: '预警' });
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole('dialog', { name: '设置价格预警' });
+    const input = screen.getByRole('spinbutton', { name: '目标价格' });
+    expect(dialog).toBeInTheDocument();
+    expect(input).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '设置价格预警' })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('无效预警价格不添加', async () => {
@@ -490,16 +523,17 @@ describe('MultiPeriodKLineChart', () => {
   });
 
   it('全屏切换', async () => {
-    const { container } = render(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} />);
+    render(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} />);
     await flush();
 
     fireEvent.click(screen.getByRole('button', { name: /全屏/ }));
     await flush();
-    expect(container.firstChild).toHaveClass('fixed inset-0 z-50 bg-background p-4');
+    // 全屏态 portal 到 body，层级走 --z-drawer 令牌
+    expect(document.body.querySelector('.fixed.inset-0')).toHaveClass('z-drawer', 'bg-background', 'p-4');
 
     fireEvent.click(screen.getByRole('button', { name: /退出/ }));
     await flush();
-    expect(container.firstChild).not.toHaveClass('fixed');
+    expect(document.body.querySelector('.fixed.inset-0')).toBeNull();
   });
 
   it('预测警报横幅按级别渲染', async () => {

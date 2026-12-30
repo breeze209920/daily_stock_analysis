@@ -55,6 +55,11 @@ export interface HomeOverviewCardsProps {
   onOpenTopPick?: (pick: { code: string; name?: string | null }) => void;
   /** 按需取数进行中 */
   signalsLoading?: boolean;
+  /**
+   * 「任务预警」卡片点击动作：打开任务管理抽屉。
+   * 未提供时回退为旧行为（打开 tasks 模块），兼容未接线的调用方。
+   */
+  onOpenTaskDrawer?: () => void;
   className?: string;
 }
 
@@ -173,6 +178,7 @@ export const HomeOverviewCards: React.FC<HomeOverviewCardsProps> = ({
   onLoadSignals,
   onOpenTopPick,
   signalsLoading = false,
+  onOpenTaskDrawer,
   className = '',
 }) => {
   const score = typeof market.score === 'number' && Number.isFinite(market.score) ? market.score : null;
@@ -251,6 +257,8 @@ export const HomeOverviewCards: React.FC<HomeOverviewCardsProps> = ({
           )
         }
         onOpen={onOpenModule}
+        onAction={onOpenTaskDrawer}
+        hint={onOpenTaskDrawer ? '打开任务管理抽屉' : undefined}
       />
     </div>
   );

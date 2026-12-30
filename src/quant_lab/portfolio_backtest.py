@@ -85,18 +85,6 @@ def _week_key(day: str) -> str:
     return f"{iso.year}-W{iso.week:02d}"
 
 
-def _price_limit_pct(code: str) -> float:
-    """与 ohlc_forecast.price_limit_pct_for 对齐：20cm/30cm 按代码前缀推断。"""
-    digits = "".join(ch for ch in str(code) if ch.isdigit())
-    if digits.startswith(("30", "68")):
-        return 20.0
-    if digits.startswith(("8", "4", "92")):
-        return 30.0
-    if digits.startswith("ST"):
-        return 5.0
-    return 10.0
-
-
 def _cost_buy(shares: int, price: float, cfg: RiskConfig) -> float:
     return shares * price * (1.0 + cfg.commission_rate + cfg.slippage_bps / 10000.0)
 
@@ -120,15 +108,35 @@ def _fill_price(bar: pd.Series, side: str, cfg: RiskConfig) -> float:
 
 
 def _limit_blocked(bar: pd.Series, side: str, code: str) -> bool:
-    limit = _price_limit_pct(code)
+    """按统一 A 股规则过滤不可成交的方向性一字板开盘。"""
+    from src.core.price_limit import limit_prices
+
     prev_close = float(bar.get("prev_close", 0.0) or 0.0)
     if prev_close <= 0:
         prev_close = float(bar["close"])  # 兜底：以当日收盘近似，宁可错过不可追板
     open_price = float(bar["open"])
-    if prev_close <= 0 or limit <= 0:
+    if prev_close <= 0 or open_price <= 0:
         return False
-    change = abs(open_price / prev_close - 1.0) * 100.0
-    return change >= limit - 0.2
+
+    name = bar.get("name")
+    if name is None or pd.isna(name):
+        name = bar.get("stock_name")
+    if name is None or pd.isna(name):
+        name = ""
+    limit_up, limit_down = limit_prices(
+        code,
+        prev_close,
+        as_of=bar.get("date"),
+        name=str(name),
+    )
+    # 买单只会因接近涨停而无法成交；卖单只会因接近跌停而无法成交。
+    # 把反方向的停板也视为不可成交会错误地撤掉可成交订单。
+    tolerance = 0.002  # 距理论停板 0.2% 以内
+    if side == "buy" and limit_up is not None:
+        return open_price >= float(limit_up) * (1.0 - tolerance)
+    if side == "sell" and limit_down is not None:
+        return open_price <= float(limit_down) * (1.0 + tolerance)
+    return False
 
 
 def run_portfolio_backtest(

@@ -381,6 +381,34 @@ def test_converged_source_matches_rank_single_source(tmp_path, monkeypatch):
             assert item[field] == pytest.approx(float(row[field]), abs=0.001)
 
 
+def test_load_predictions_caches_and_invalidates_on_file_change(tmp_path, monkeypatch):
+    """预测加载按文件签名缓存：同签名直接复用，台账更新后自动失效重读。"""
+    from src.services.trading_monitor import predictions
+
+    pred_ledger, pred_artifact = _make_prediction_fixtures(tmp_path)
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(pred_ledger))
+    monkeypatch.setenv("NEXT_DAY_FOUR_PRICE_ALL_PATH", str(pred_artifact))
+    monkeypatch.delenv("DSA_TRADING_MONITOR_PRED_SOURCE", raising=False)
+
+    day, items, stale, gen = predictions.load_predictions("2026-12-14")
+    assert items["000001"]["close"] == pytest.approx(10.8)
+    # 同签名第二次调用命中缓存（返回同一 dict 对象，不再查库）
+    _, items2, _, _ = predictions.load_predictions("2026-12-14")
+    assert items2 is items
+
+    # 台账更新 → 文件签名变化 → 缓存失效，读到新值
+    conn = sqlite3.connect(str(pred_ledger))
+    conn.execute(
+        "UPDATE next_day_forecasts SET pred_close = 11.5 "
+        "WHERE stock_code = '000001' AND predicted_at = '2026-12-13T21:00:00'"
+    )
+    conn.commit()
+    conn.close()
+    _, items3, _, _ = predictions.load_predictions("2026-12-14")
+    assert items3["000001"]["close"] == pytest.approx(11.5)
+    assert items3 is not items
+
+
 # ── 三轮打磨：方向命中率口径守卫 ──────────────────────────────────────────
 def _make_direction_db(tmp_path):
     """构造可控台账：flat 行的 close 微小符号与实际方向相反（噪声）。"""

@@ -197,7 +197,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[StockBasicRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 code = str(row.get("ts_code", ""))
                 records.append({
                     "ts_code": code,
@@ -250,7 +250,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[DailyRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 records.append({
                     "ts_code": str(row.get("ts_code", "")),
                     "trade_date": str(row.get("trade_date", "")),
@@ -304,7 +304,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[DailyBasicRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 # Tushare 市值单位是万元，转换为亿元
                 total_mv_wan = self._safe_float(row.get("total_mv"))
                 circ_mv_wan = self._safe_float(row.get("circ_mv"))
@@ -373,7 +373,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 )
 
                 if df is not None and not df.empty:
-                    for _, row in df.iterrows():
+                    for row in df.to_dict("records"):
                         ts_code = row.get("TS_CODE") or row.get("ts_code", "")
                         if ts_code:
                             code6 = self._extract_code(ts_code)
@@ -420,7 +420,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
             )
 
             if df is not None and not df.empty:
-                for _, row in df.iterrows():
+                for row in df.to_dict("records"):
                     ts_code = row.get("TS_CODE") or row.get("ts_code", "")
                     if ts_code:
                         result[ts_code] = {
@@ -616,7 +616,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[MoneyflowRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 records.append({
                     "ts_code": str(row.get("ts_code", "")),
                     "trade_date": str(row.get("trade_date", "")),
@@ -667,7 +667,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[MoneyflowRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 records.append({
                     "ts_code": str(row.get("ts_code", "")),
                     "trade_date": str(row.get("trade_date", "")),
@@ -758,7 +758,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[LimitListRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 records.append({
                     "ts_code": str(row.get("ts_code", "")),
                     "trade_date": str(row.get("trade_date", "")),
@@ -832,7 +832,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[IndexBasicRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 records.append({
                     "ts_code": str(row.get("ts_code", "")),
                     "name": str(row.get("name", "")),
@@ -878,7 +878,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[IndexDailyRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 records.append({
                     "ts_code": str(row.get("ts_code", "")),
                     "trade_date": str(row.get("trade_date", "")),
@@ -1011,7 +1011,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[NewsRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 records.append({
                     "ts_code": ts_code or "",
                     "title": str(row.get("title", "")),
@@ -1088,7 +1088,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
             tcol = 'trade_time' if 'trade_time' in df.columns else 'trade_date'
             df = df.sort_values(tcol)
 
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 items.append({
                     "time": str(row.get(tcol)),
                     "open": self._safe_float(row.get('open')),

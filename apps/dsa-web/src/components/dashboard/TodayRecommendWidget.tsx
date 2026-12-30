@@ -1,16 +1,14 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, useDragControls } from 'framer-motion';
-import { LineChart, Zap, TrendingUp, RefreshCw, ChevronDown, ChevronUp, AlertCircle, ExternalLink, Sparkles } from 'lucide-react';
+import { LineChart, Zap, TrendingUp, RefreshCw, ChevronDown, ChevronUp, AlertCircle, ExternalLink } from 'lucide-react';
 import clsx from 'clsx';
 import api from '../../api/index';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { summarizeDailyPicks, useRecommendationSignalStore } from '../../stores/recommendationSignalStore';
 import { areStockCodesEquivalent, normalizeStockCode } from '../../utils/stockCode';
 import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../../utils/stockCategoryHelper';
-import { Tooltip } from '../common';
-import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
-import { subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
+import { setFloatingWidgetExpanded, subscribeFloatingCollapse, subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
 import { uiText } from '../../i18n/translate';
 
 
@@ -251,8 +249,6 @@ export const TodayRecommendWidget: React.FC = () => {
   const navigate = useNavigate();
   const dragControls = useDragControls();
   const pinnedStocks = useStockPoolStore((state) => state.pinnedStocks);
-  // 助手浮标关闭时右移补位
-  const mobileDockRight = useMobileDockRightClass('today');
   // 取数成功后同步给首页「今日信号」概览卡（该卡被动读取，不自己发请求）
   const setDailySignals = useRecommendationSignalStore((state) => state.setDailySignals);
 
@@ -297,6 +293,12 @@ export const TodayRecommendWidget: React.FC = () => {
   // 移动端入口收进页眉「更多」菜单，这里只响应展开请求
   useEffect(() => subscribeFloatingWidget('today', openWidget), [openWidget]);
 
+  // 互斥展开：同一时刻只允许一个右下角浮窗处于展开态，避免互相覆盖
+  useEffect(() => {
+    setFloatingWidgetExpanded('today', !isMinimized);
+  }, [isMinimized]);
+  useEffect(() => subscribeFloatingCollapse('today', () => setIsMinimized(true)), []);
+
   /* ── 点击股票卡片 ── */
   const handleStockClick = useCallback((stock: RecommendStock) => {
     const store = useStockPoolStore.getState();
@@ -336,43 +338,18 @@ export const TodayRecommendWidget: React.FC = () => {
     : null;
 
   /* ─────────────── render ─────────────── */
+  // 收起态不再渲染悬浮球，常驻入口已移至左侧导航栏（SidebarQuickActions）。
+  if (isMinimized) return null;
+
   return (
     <motion.div
       drag
       dragControls={dragControls}
-      dragListener={isMinimized}
+      dragListener={false}
       dragConstraints={{ left: 0, right: window.innerWidth - 60, top: 0, bottom: window.innerHeight - 60 }}
-      className={clsx(
-        'fixed z-[90] transition-all duration-300',
-        // 桌面端（lg）仍在右侧竖列最上方：T+0 1.25rem → 助手 7.75rem → 权重 10.5rem → 本浮标 13.5rem。
-        // 曾出现 7.5rem 与助手 7.75rem 叠住的问题，故桌面间距由测试锁死。
-        // 移动端（<lg）：收起态入口已并入页眉「更多」菜单，浮标只在桌面竖列显示。
-        isMinimized && 'max-lg:hidden',
-        isMinimized
-          ? `${mobileDockRight} bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-[calc(13.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing`
-          : 'right-6 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(4rem+env(safe-area-inset-bottom))] w-[400px] rounded-2xl bg-white/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-amber-500/25 shadow-[0_8px_32px_rgba(0,0,0,0.18)] overflow-hidden flex flex-col max-h-[calc(82vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(82vh-4rem-env(safe-area-inset-bottom))]',
-      )}
-      style={{ opacity, touchAction: isMinimized ? 'none' : 'auto' }}
+      className="widget-panel-left fixed z-floating transition-all duration-300 rounded-2xl bg-white/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-amber-500/25 shadow-2xl overflow-hidden flex flex-col"
+      style={{ opacity, touchAction: 'auto' }}
     >
-      {/* ── 收起态：胶囊按钮 ── */}
-      {isMinimized ? (
-        <Tooltip content={uiText('auto.components.1340')} side="top">
-          <button
-            type="button"
-            onClick={openWidget}
-            className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
-            aria-label={uiText('auto.components.1341')}
-          >
-            <Sparkles className="w-4 h-4 text-amber-400 group-hover:text-amber-300 transition-colors shrink-0" />
-            {data?.stocks?.length ? (
-              <span className="absolute -top-1 -right-1 px-1 min-w-4 h-4 flex items-center justify-center rounded-full bg-amber-500 text-slate-950 text-microToken font-bold leading-none shadow-sm">
-                {data.stocks.length}
-              </span>
-            ) : null}
-          </button>
-        </Tooltip>
-      ) : (
-        <>
           {/* ── Header ── */}
           <div
             className="bg-gradient-to-r from-amber-500/15 to-transparent px-4 py-2.5 border-b border-amber-500/15 flex items-center justify-between cursor-grab active:cursor-grabbing shrink-0"
@@ -522,8 +499,6 @@ export const TodayRecommendWidget: React.FC = () => {
               </div>
             )}
           </div>
-        </>
-      )}
     </motion.div>
   );
 };

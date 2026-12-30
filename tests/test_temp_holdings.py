@@ -106,6 +106,9 @@ def service(monkeypatch):
         return {"target_date": "2026-12-16", "gainers": FAKE_GAINERS}
 
     monkeypatch.setattr(rank_mod, "rank", fake_rank)
+    monkeypatch.setattr(
+        rank_mod, "resolve_universe", lambda: {"target_date": "2026-12-16"}
+    )
     fake_portfolio = FakePortfolioService()
     return PlatformUserTempHoldingsService(
         database=fake_db, portfolio_service=fake_portfolio
@@ -129,6 +132,41 @@ def test_generate_then_idempotent(service):
     assert r2["generated"] == 0
     assert len(r2["items"]) == 5
     assert r2["items"][0]["predClose"] == 60.54  # 回填不覆盖已有值
+
+
+def test_pending_candidates_follow_target_date_change(service):
+    """同一自然交易日内台账目标日推进：未确认候选换快照，已确认行保持原决策。"""
+    svc, monkeypatch = service
+    svc.ensure_today(1)
+    svc.confirm(1, "300820", 10000.0, 1000)
+
+    import src.services.ledger_four_price_rank as rank_mod
+
+    next_day = [
+        _gainer("300820", "英杰电气", 97.1, 7.1, high=62.10, low=56.10,
+                close=61.10, op=57.10, expected=5.20),
+        _gainer("600673", "东阳光", 99.4, 9.30, high=21.10, low=19.20,
+                close=20.80, op=19.50, expected=5.42),
+        *FAKE_GAINERS[2:],
+    ]
+    monkeypatch.setattr(rank_mod, "rank", lambda *, limit, basis, accuracy: {
+        "target_date": "2026-12-17", "gainers": next_day,
+    })
+    monkeypatch.setattr(rank_mod, "resolve_universe", lambda: {"target_date": "2026-12-17"})
+
+    result = svc.ensure_today(1)
+    pending = next(i for i in result["items"] if i["code"] == "300820" and i["status"] == STATUS_CONFIRMED)
+    # 已确认行是用户当时的决策依据，不能被新目标日覆盖
+    assert pending["targetDate"] == "2026-12-16"
+    assert pending["predClose"] == 60.54
+
+    fresh = [i for i in result["items"] if i["status"] == STATUS_PENDING]
+    assert len(fresh) == 4
+    # 其余未确认行要整体切到新目标日，不能混着旧四价
+    assert {i["targetDate"] for i in fresh} == {"2026-12-17"}
+    assert all(i["predClose"] is not None for i in fresh)
+    refreshed = next(i for i in fresh if i["code"] == "600673")
+    assert refreshed["predClose"] == 20.80 and refreshed["expectedPct"] == 5.42
 
 
 def test_backfill_decision_fields_keeps_confirmed_status(service):

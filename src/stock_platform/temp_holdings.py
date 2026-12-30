@@ -419,12 +419,27 @@ class PlatformUserTempHoldingsService:
             generated = 0
             error = None
             error_code = None
-            # 3) 生成当日强度前5；或对已有行回填决策字段（老库升级场景）
+            # 3) 生成当日强度前5；或对已有行回填决策字段（老库升级场景）。
             #    两种情况都需要榜单数据，故统一取一次：无候选时不发多余请求。
+            #    另外，同一「自然交易日」内台账目标日仍可能推进（例：盘后全量批次
+            #    把 target_date 从 T 推到 T+1）；未确认候选必须跟着刷新，否则卡片
+            #    会拿旧预测四价和最新个股卡对不上。已确认行保留当时决策快照，不回写。
             need_rank = not existing or any(
                 r.pred_high is None or r.pred_low is None or r.pred_close is None
                 or r.expected_pct is None for r in existing
             )
+            if existing and not need_rank:
+                try:
+                    from src.services.ledger_four_price_rank import resolve_universe
+
+                    current_target = str(resolve_universe().get("target_date") or "")
+                except Exception as exc:  # noqa: BLE001 - 探测失败沿用原幂等行为
+                    logger.debug("[temp-holdings] 目标日探测失败，跳过刷新检查: %s", exc)
+                    current_target = ""
+                need_rank = bool(current_target) and any(
+                    r.status == STATUS_PENDING and r.target_date != current_target
+                    for r in existing
+                )
             if need_rank:
                 try:
                     from src.services.ledger_four_price_rank import rank
@@ -460,14 +475,72 @@ class PlatformUserTempHoldingsService:
                                 )
                                 generated += 1
                         else:
-                            # 3b) 回填：只补决策字段，绝不动 status / amount / confirmed_at
+                            # 3b) 回填：只补决策字段/未确认行的目标日快照，
+                            #     绝不动 status / amount / confirmed_at。
+                            rank_by_code = {
+                                str(it.get("stock_code") or ""): position
+                                for position, it in enumerate(gainers, 1)
+                            }
+                            target_refresh = bool(target_date) and any(
+                                r.status == STATUS_PENDING and r.target_date != target_date
+                                for r in existing
+                            )
+                            if target_refresh:
+                                # 目标日推进后，未入选新榜单的 pending 行必须退出当日候选，
+                                # 否则会带着旧四价混在“强度前5”里。
+                                for row in existing:
+                                    if row.status == STATUS_PENDING and row.code not in by_code:
+                                        row.status = STATUS_EXPIRED
+                                        row.note = "目标日更新，未进入新强度榜"
+                                        expired_count += 1
                             for row in existing:
                                 item = by_code.get(row.code)
                                 if not item:
                                     continue
+                                # 已确认行是用户当时的决策依据：缺字段的历史库仍允许补列，
+                                # 但不跟随目标日刷新；只有 pending 行才换目标日快照。
+                                target_changed = bool(
+                                    target_refresh
+                                    and row.status == STATUS_PENDING
+                                    and row.target_date != target_date
+                                )
+                                if target_changed:
+                                    label, acc_pct, verified = _accuracy_label(item)
+                                    row.target_date = target_date
+                                    row.rank = int(rank_by_code.get(row.code) or row.rank or 0)
+                                    row.composite_score = item.get("composite_score")
+                                    row.low_to_close_pct = item.get("low_to_close_pct")
+                                    row.recent_accurate_pct = acc_pct
+                                    row.recent_verified = verified
+                                    row.accuracy_label = label
+                                    row.note = ""
                                 for field, value in _decision_fields(item).items():
-                                    if getattr(row, field) is None and value is not None:
+                                    if target_changed or (getattr(row, field) is None and value is not None):
                                         setattr(row, field, value)
+                            if target_refresh:
+                                existing_codes = {r.code for r in existing}
+                                for position, item in enumerate(gainers, 1):
+                                    code = str(item.get("stock_code") or "")
+                                    if not code or code in existing_codes:
+                                        continue
+                                    label, acc_pct, verified = _accuracy_label(item)
+                                    session.add(
+                                        UserDailyCandidate(
+                                            trade_date=today,
+                                            target_date=target_date,
+                                            code=code,
+                                            name=str(item.get("stock_name") or "") or None,
+                                            rank=int(position),
+                                            composite_score=item.get("composite_score"),
+                                            low_to_close_pct=item.get("low_to_close_pct"),
+                                            recent_accurate_pct=acc_pct,
+                                            recent_verified=verified,
+                                            accuracy_label=label,
+                                            status=STATUS_PENDING,
+                                            **_decision_fields(item),
+                                        )
+                                    )
+                                    generated += 1
 
                         if not gainers:
                             error = "强度榜当日无可用候选（台账未生成或高精度过滤后为空）"

@@ -231,7 +231,7 @@ function MonitorQuickMenu({
   const left = typeof window === 'undefined' ? state.x : Math.min(state.x, window.innerWidth - 244);
   const top = typeof window === 'undefined' ? state.y : Math.min(state.y, window.innerHeight - 320);
   return createPortal(
-    <div className="fixed inset-0 z-[120]" onPointerDown={onClose}>
+    <div className="fixed inset-0 z-modal" onPointerDown={onClose}>
       <div
         role="dialog"
         aria-label={`${state.item.name || state.item.code} 快捷操作`}

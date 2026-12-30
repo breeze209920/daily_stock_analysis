@@ -47,7 +47,7 @@ const formatPercent = (value: number | null) =>
 const formatPlainPercent = (value: number | null) =>
   value === null || value === undefined ? '—' : `${value.toFixed(2)}%`;
 
-export const RobotDashboardPage: React.FC = () => {
+export const RobotDashboardPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { 
     recommendations, setRecommendations,
     robotStatus, setRobotStatus,
@@ -228,9 +228,9 @@ export const RobotDashboardPage: React.FC = () => {
   );
 
   return (
-    <div className="flex flex-col lg:flex-row h-auto lg:h-[calc(100vh-4rem)] bg-slate-50/50 dark:bg-[#0a0e17]">
+    <div className={clsx("flex flex-col lg:flex-row bg-slate-50/50 dark:bg-[var(--palette-blue-10)]", embedded ? "h-auto" : "h-auto lg:h-full")}>
       {/* 极左侧：任务日志（仅展示真实请求状态，不做模拟推演文案） */}
-      <div className="w-full max-h-48 shrink-0 overflow-hidden lg:max-h-none lg:w-64 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800/60 bg-slate-900 text-slate-300 flex flex-col shadow-[inset_-10px_0_20px_-10px_rgba(0,0,0,0.3)]">
+      <div className={clsx("w-full max-h-48 shrink-0 overflow-hidden lg:w-64 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800/60 bg-slate-900 text-slate-300 flex flex-col shadow-[inset_-10px_0_20px_-10px_rgba(0,0,0,0.3)]", embedded ? "lg:max-h-[420px]" : "lg:max-h-none")}>
         <div className="p-4 border-b border-slate-800 flex items-center gap-2">
           <Terminal className="w-5 h-5 text-emerald-400" />
           <span className="font-mono font-semibold text-sm tracking-wide text-emerald-400">TASK_LOG</span>
@@ -259,7 +259,7 @@ export const RobotDashboardPage: React.FC = () => {
 
       {/* 主界面：核心推荐阵列 */}
       <div className={clsx("flex w-full flex-col transition-all duration-500", selectedStock ? "lg:w-[30%] lg:min-w-[400px]" : "lg:flex-1")}>
-        <div className="p-6 border-b border-slate-200 dark:border-slate-800/60 flex items-center justify-between bg-white/80 dark:bg-slate-900/80 backdrop-blur-md sticky top-0 z-10">
+        <div className={clsx("p-6 border-b border-slate-200 dark:border-slate-800/60 flex items-center justify-between bg-white/80 dark:bg-slate-900/80 backdrop-blur-md", !embedded && "sticky top-0 z-10")}>
           <div className="flex items-center gap-4">
             <div className="p-2.5 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl shadow-lg shadow-blue-500/20">
               <Bot className="w-6 h-6 text-white" />
@@ -293,20 +293,13 @@ export const RobotDashboardPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto p-6 space-y-8">
+        <div className={clsx("flex-1 p-6 space-y-8", !embedded && "overflow-auto")}>
           {!hasData ? (
             robotStatus === 'scanning' ? (
               <div className="text-center py-20 text-slate-500 font-medium">{uiText('auto.pages.314')}</div>
             ) : (
-              <div className="flex flex-col items-center gap-4 py-20 text-center">
+              <div className="py-20 text-center">
                 <p className="text-slate-500 font-medium">{uiText('auto.pages.316')}</p>
-                <button
-                  type="button"
-                  onClick={handleStartScan}
-                  className="flex items-center gap-2 px-5 py-2 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-sm font-bold shadow-lg hover:shadow-xl transition-all"
-                >
-                  <Play className="w-4 h-4" /> {uiText('auto.pages.736')}
-                </button>
               </div>
             )
           ) : (
@@ -358,7 +351,7 @@ export const RobotDashboardPage: React.FC = () => {
             initial={{ width: 0, opacity: 0 }}
             animate={{ width: '100%', maxWidth: '900px', opacity: 1 }}
             exit={{ width: 0, opacity: 0 }}
-            className="h-full flex-1 bg-white dark:bg-[#0f172a] border-l border-slate-200/60 dark:border-slate-800 shadow-2xl flex flex-col z-20"
+            className="h-full flex-1 bg-white dark:bg-[var(--palette-blue-14)] border-l border-slate-200/60 dark:border-slate-800 shadow-2xl flex flex-col z-20"
           >
             <div className="p-4 border-b border-slate-200/60 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-900">
               <div>
@@ -399,7 +392,7 @@ export const RobotDashboardPage: React.FC = () => {
             
             <div className="flex-1 overflow-hidden flex flex-col lg:flex-row">
               {/* 左半部分：图表与推演文档 */}
-              <div className="w-full lg:w-[60%] max-h-[55vh] lg:max-h-none border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-auto bg-white dark:bg-[#0f172a]">
+              <div className="w-full lg:w-[60%] max-h-[55vh] lg:max-h-none border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-auto bg-white dark:bg-[var(--palette-blue-14)]">
                 
                 {/* 真实日 K 线 */}
                 <div className="p-4 border-b border-slate-100 dark:border-slate-800/50">
@@ -449,7 +442,7 @@ export const RobotDashboardPage: React.FC = () => {
               </div>
 
               {/* 右半部分：个股交互拷问区 */}
-              <div className="w-full lg:w-[40%] flex flex-col bg-slate-50 dark:bg-[#0a0e17]">
+              <div className="w-full lg:w-[40%] flex flex-col bg-slate-50 dark:bg-[var(--palette-blue-10)]">
                 <div className="p-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex justify-between items-center">
                   <h3 className="font-bold text-sm text-slate-800 dark:text-slate-200 flex items-center gap-2"><Terminal className="w-4 h-4 text-indigo-500"/> {uiText('auto.pages.328')}</h3>
                 </div>

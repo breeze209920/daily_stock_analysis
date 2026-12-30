@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.services import dashboard_features
 from src.services.batch_singleflight import BatchSingleFlight
-from src.services.ohlc_forecast import build_ohlc_forecast, price_limit_pct_for
+from src.services.ohlc_forecast import build_ohlc_forecast
 from src.services.weekly_report import (
     DEFAULT_TTL_SECONDS,
     build_weekly_report,
@@ -183,7 +183,6 @@ def _build_forecast(code: str) -> Dict[str, Any]:
         rows,
         reasoning,
         code=code,
-        price_limit_pct=price_limit_pct_for(code),
         market_bars=market_rows,
         market_code=market_code,
     )

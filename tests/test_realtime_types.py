@@ -5,7 +5,12 @@ import threading
 import time
 import unittest
 
-from data_provider.realtime_types import CircuitBreaker, RealtimeSource, UnifiedRealtimeQuote
+from data_provider.realtime_types import (
+    CircuitBreaker,
+    RealtimeSource,
+    UnifiedRealtimeQuote,
+    safe_int,
+)
 
 
 class UnifiedRealtimeQuoteMetadataTestCase(unittest.TestCase):
@@ -166,6 +171,16 @@ class CircuitBreakerConcurrencyTestCase(unittest.TestCase):
         breaker.record_success("src")
         breaker.record_inconclusive("src")
         self.assertEqual(breaker.get_status()["src"], CircuitBreaker.CLOSED)
+
+
+class SafeIntNonFiniteTestCase(unittest.TestCase):
+    def test_infinite_and_nan_fall_back_to_default(self):
+        """非有限浮点（INF/NaN）不得触发 int() 溢出，应回退到默认值。"""
+        self.assertIsNone(safe_int("INF"))
+        self.assertIsNone(safe_int("-inf"))
+        self.assertIsNone(safe_int("nan"))
+        self.assertEqual(safe_int("INF", 0), 0)
+        self.assertEqual(safe_int("42.9"), 42)
 
 
 if __name__ == "__main__":

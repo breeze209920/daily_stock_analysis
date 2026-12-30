@@ -206,17 +206,33 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
   const isAll = scope === 'all';
   const viewError = isAll ? allError : error;
   const viewLoading = isAll ? allLoading : isLoading;
+  const viewEnabled = isAll ? (allData?.enabled ?? data?.enabled) : data?.enabled;
+
+  // 是否处于实时交易会话：这是「能否展示强信号评测结果」的唯一真值。
+  // 后端旧版本/缓存快照可能不带 sessionActive，不能依赖它；以前端算出的
+  // liveSession 为准（缺失时回退 false，fail-closed：宁可不展示，也不把
+  // 上一交易日收盘价评测出的信号当实时结果）。
+  const liveSession = isAll
+    ? (allData?.sessionActive ?? data?.sessionActive ?? false)
+    : (data?.sessionActive ?? false);
+
+  // 非交易时段无实时现价，任何强信号都是旧收盘价评测的产物，一律不展示。
+  const rows = liveSession
+    ? isAll
+      ? allSignals
+      : data?.signals ?? []
+    : [];
 
   // 顶部概览：关注池用 counts，全量视图强信号只保留强信号维度。
   const summary = useMemo(() => {
     if (isAll) {
-      const total = allData?.strongTotal ?? 0;
+      const total = liveSession ? (allData?.strongTotal ?? 0) : 0;
       return [
         { key: 'strong_signal', label: '强信号', value: total, tone: 'text-danger' },
         {
           key: 'shown',
           label: strongLimit === 0 ? '全部展示' : `展示 TOP${strongLimit}`,
-          value: allSignals.length,
+          value: liveSession ? allSignals.length : 0,
           tone: 'text-foreground',
         },
       ];
@@ -229,11 +245,20 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
       { key: 'entry', label: '入场', value: counts.entry ?? 0, tone: 'text-success' },
       { key: 'exit', label: '抛售', value: counts.exit ?? 0, tone: 'text-danger' },
     ];
-  }, [isAll, allData?.strongTotal, strongLimit, allSignals.length, data?.counts]);
+  }, [isAll, allData?.strongTotal, strongLimit, allSignals.length, liveSession, data?.counts]);
 
   // 概览卡：两种模式字段不同，统一成数组后用同一套紧凑布局渲染。
+  // 非交易时段全量维度一律置为「—」，不展示旧收盘价评测出的统计。
   const statsCards = useMemo(() => {
     if (isAll) {
+      if (!liveSession) {
+        return [
+          { label: '全市场 / 有报价', value: '—' },
+          { label: '已评测', value: '—' },
+          { label: '强信号', value: '—' },
+          { label: '数据年龄', value: '—' },
+        ];
+      }
       return [
         { label: '全市场 / 有报价', value: `${allData?.universe ?? 0} / ${allData?.quoted ?? 0}` },
         { label: '已评测', value: String(allData?.evaluated ?? 0) },
@@ -250,10 +275,7 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
       { label: '平均匹配度', value: fmtPct(data?.stats?.avgMatch, 0) },
       { label: 'LC 中位（低→收）', value: fmtPct(data?.stats?.medianLcPct) },
     ];
-  }, [isAll, allData, data]);
-
-  const viewEnabled = isAll ? (allData?.enabled ?? data?.enabled) : data?.enabled;
-  const rows = isAll ? allSignals : data?.signals ?? [];
+  }, [isAll, allData, data, liveSession]);
 
   return (
     <section
@@ -275,7 +297,7 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
                 : 'border-border/50 bg-background/60 text-muted-foreground',
             )}
           >
-            {viewEnabled ? (isAll ? '全量扫描' : data?.sessionActive ? '运行中' : '非交易时段') : '未启用'}
+            {viewEnabled ? (liveSession ? (isAll ? '全量扫描' : '运行中') : '非交易时段') : '未启用'}
           </span>
           <div
             className="flex items-center rounded-md border border-border/50 bg-background/50 p-0.5"
@@ -375,7 +397,17 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         </div>
       ) : null}
 
-      {isAll ? (
+      {isAll && !liveSession ? (
+        <div
+          className="mb-2 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-caption text-amber-500"
+          data-testid="tm-non-trading-banner"
+        >
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          <span data-testid="tm-non-trading-note">
+            {allData?.note || '非交易时段无实时现价，已跳过强信号评测；行情价仅为上一交易日收盘'}
+          </span>
+        </div>
+      ) : isAll && liveSession ? (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-danger/30 bg-danger/5 px-2 py-1.5 text-caption">
           <span className="font-semibold text-danger">全量已扫描</span>
           <span className="text-muted-foreground">
@@ -412,7 +444,7 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
         ))}
       </div>
 
-      {isAll && (allData?.strongTotal ?? 0) > STRONG_LIMIT_THRESHOLD ? (
+      {isAll && liveSession && (allData?.strongTotal ?? 0) > STRONG_LIMIT_THRESHOLD ? (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 text-caption">
           <span className="text-muted-foreground">命中较多，限制展示</span>
           <div
@@ -461,10 +493,14 @@ export const TradingMonitorPanel: React.FC<TradingMonitorPanelProps> = ({
           {isAll
             ? allLoading
               ? '正在扫描全市场强交易信号…'
-              : '全市场当前无强交易信号'
-            : viewEnabled
-              ? '当前没有达到阈值的标的'
-              : '启用后展示 LC 与预测偏差信号'}
+              : !liveSession
+                ? '非交易时段不生成实时强信号'
+                : '全市场当前无强交易信号'
+            : !liveSession
+              ? '非交易时段不生成实时信号'
+              : viewEnabled
+                ? '当前没有达到阈值的标的'
+                : '启用后展示 LC 与预测偏差信号'}
         </div>
       )}
 

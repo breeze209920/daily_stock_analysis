@@ -1175,7 +1175,7 @@ const SettingsPage: React.FC = () => {
         />
       ))}
       {promptCacheAdvancedItems.length ? (
-        <details className="group/prompt-cache rounded-[1.15rem] border border-[var(--settings-border)] bg-[var(--settings-surface)] p-4 shadow-soft-card transition-[background-color,border-color,box-shadow] duration-200 hover:border-[var(--settings-border-strong)] hover:bg-[var(--settings-surface-hover)]">
+        <details className="group/prompt-cache rounded-2xl border border-[var(--settings-border)] bg-[var(--settings-surface)] p-4 shadow-soft-card transition-[background-color,border-color,box-shadow] duration-200 hover:border-[var(--settings-border-strong)] hover:bg-[var(--settings-surface-hover)]">
           <summary className="flex cursor-pointer list-none items-start justify-between gap-3 [&::-webkit-details-marker]:hidden">
             <div className="min-w-0 space-y-1">
               <p className="text-sm font-semibold text-foreground">
@@ -1212,7 +1212,7 @@ const SettingsPage: React.FC = () => {
 
   return (
     <div className="settings-page min-h-full px-3 pb-4 pt-3 md:px-4">
-      <div className="mb-3 rounded-2xl border settings-border bg-card/94 px-4 py-3.5 shadow-soft-card-strong backdrop-blur-sm">
+      <div className="mb-3 rounded-2xl border settings-border bg-card px-4 py-3.5 shadow-soft-card">
         <div className="mb-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label={uiText('auto.pages.348')}>
           {[
             { id: 'config' as const, label: t('settings.tab.config') },
@@ -1449,7 +1449,7 @@ const SettingsPage: React.FC = () => {
               >
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                   <div className="rounded-2xl border settings-border bg-background/40 px-4 py-3">
-                    <p className="text-labelToken font-semibold uppercase tracking-[0.18em] text-muted-text">
+                    <p className="text-labelToken font-semibold uppercase tracking-label text-muted-text">
                       {t('settings.versionWebui')}
                     </p>
                     <p className="mt-2 break-all font-mono text-sm text-foreground">
@@ -1457,7 +1457,7 @@ const SettingsPage: React.FC = () => {
                     </p>
                   </div>
                   <div className="rounded-2xl border settings-border bg-background/40 px-4 py-3">
-                    <p className="text-labelToken font-semibold uppercase tracking-[0.18em] text-muted-text">
+                    <p className="text-labelToken font-semibold uppercase tracking-label text-muted-text">
                       {t('settings.versionBuildId')}
                     </p>
                     <p className="mt-2 break-all font-mono text-sm text-foreground">
@@ -1465,7 +1465,7 @@ const SettingsPage: React.FC = () => {
                     </p>
                   </div>
                   <div className="rounded-2xl border settings-border bg-background/40 px-4 py-3">
-                    <p className="text-labelToken font-semibold uppercase tracking-[0.18em] text-muted-text">
+                    <p className="text-labelToken font-semibold uppercase tracking-label text-muted-text">
                       {t('settings.versionBuildTime')}
                     </p>
                     <p className="mt-2 break-all font-mono text-sm text-foreground">
@@ -1685,7 +1685,7 @@ const SettingsPage: React.FC = () => {
       {settingsSection === 'prompt' ? <PromptTemplatePanel /> : null}
 
       {toast ? (
-        <div className="fixed bottom-5 right-5 z-50 w-[320px] max-w-[calc(100vw-24px)]">
+        <div className="fixed dock-safe-bottom right-4 z-toast w-[320px] max-w-[calc(100vw-24px)] lg:right-5">
           {toast.type === 'success'
             ? (
                 <SettingsAlert

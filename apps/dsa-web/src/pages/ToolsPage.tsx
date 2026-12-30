@@ -84,7 +84,7 @@ export const ToolsPage: React.FC = () => {
           className={cn(
             'rounded-full border px-3 py-1.5 text-sm transition-colors',
             isActive
-              ? 'border-[var(--nav-active-border)] bg-[var(--nav-active-bg)] font-medium text-[hsl(var(--primary))]'
+              ? 'border-[var(--nav-active-border)] bg-[var(--nav-active-bg)] font-medium text-primary'
               : 'border-border/60 bg-card/60 text-secondary-text hover:bg-hover hover:text-foreground',
           )}
         >
@@ -97,7 +97,6 @@ export const ToolsPage: React.FC = () => {
   return (
     <AppPage className="space-y-3">
       <PageHeader
-        eyebrow="工具"
         title={uiText('auto.pages.457')}
         description={uiText('auto.pages.458')}
       />
@@ -116,7 +115,7 @@ export const ToolsPage: React.FC = () => {
       <nav className="space-y-2" aria-label={uiText('auto.pages.459')}>
         {!query.trim() && recentTools.length > 0 ? (
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-            <span className="shrink-0 text-labelToken font-semibold uppercase tracking-[0.18em] text-secondary-text sm:w-16">
+            <span className="shrink-0 whitespace-nowrap text-labelToken font-semibold uppercase tracking-label text-secondary-text sm:w-24">
               {uiText('layout.tools.recent')}
             </span>
             <div className="flex flex-wrap gap-1.5">{recentTools.map(renderChip)}</div>
@@ -125,7 +124,7 @@ export const ToolsPage: React.FC = () => {
 
         {filteredGroups.map((group) => (
           <div key={group.domain} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-            <span className="shrink-0 text-labelToken font-semibold uppercase tracking-[0.18em] text-secondary-text sm:w-16">
+            <span className="shrink-0 whitespace-nowrap text-labelToken font-semibold uppercase tracking-label text-secondary-text sm:w-24">
               {group.domain}
             </span>
             <div className="flex flex-wrap gap-1.5">{group.items.map(renderChip)}</div>
@@ -137,7 +136,7 @@ export const ToolsPage: React.FC = () => {
         ) : null}
       </nav>
 
-      <div className="min-w-0 flex-1 rounded-lg border border-border/55 bg-card/45">
+      <div className="min-w-0 flex-1 rounded-lg border border-border/55 bg-card/45 p-3 sm:p-4">
         <Suspense
           fallback={(
             <div className="px-4 py-10 text-sm text-secondary-text sm:px-6 lg:px-8">
@@ -145,7 +144,7 @@ export const ToolsPage: React.FC = () => {
             </div>
           )}
         >
-          {active ? <active.Component /> : null}
+          {active ? <active.Component embedded /> : null}
         </Suspense>
       </div>
     </AppPage>

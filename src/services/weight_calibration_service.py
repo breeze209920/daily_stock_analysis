@@ -25,14 +25,19 @@ import logging
 import os
 import tempfile
 from datetime import date, timedelta
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence, Tuple
 
-from sqlalchemy import select
-
-from src.services.pre_market_service import today_cn
-from src.storage import DatabaseManager, TrendEvalRecord
+if TYPE_CHECKING:  # 仅类型标注；运行期按需惰性导入，避免热路径首次加载 ~1s 重依赖
+    from src.storage import DatabaseManager
 
 logger = logging.getLogger(__name__)
+
+
+def _today_cn() -> date:
+    """惰性获取北京时间今天（避免模块导入时级联 pre_market_service / storage）。"""
+    from src.services.pre_market_service import today_cn
+
+    return today_cn()
 
 # 滚动窗口与保守门槛（样本不足 / 差异不足时不提案）
 DEFAULT_WINDOW_DAYS = 60
@@ -75,30 +80,54 @@ def _step_for_delta(delta_pp: Optional[float]) -> int:
     return 0
 
 
+_CALIBRATION_CACHE: Dict[str, Any] = {"entry": (None, {})}
+
+
 def load_calibration(path: Optional[str] = None) -> Dict[str, Dict[str, int]]:
-    """读取已落地的权重校准（{1d: {维度: 步进}, 5d: {...}}）；无文件返回空。"""
+    """读取已落地的权重校准（{1d: {维度: 步进}, 5d: {...}}）；无文件返回空。
+
+    按「路径 + mtime_ns + size」缓存解析结果：``KLinePredictor`` 每只票构造时都会读一次
+    （全市场扫描 1900+ 只 → 1900+ 次磁盘打开，Windows 上单次 0.1~0.7ms），而校准文件只在
+    CLI/自动落地时原子替换。文件被替换（mtime/size 变化）或删除时自动失效；返回值始终是
+    新字典，避免调用方原地修改污染缓存。缓存项用单次元组赋值写入（多线程扫描下无撕裂）。
+    """
     p = path or _default_state_file()
     try:
-        with open(p, encoding="utf-8") as fh:
-            raw = json.load(fh)
-    except (OSError, ValueError):
-        return {}
+        stat = os.stat(p)
+        key: Any = (p, stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        key = (p, 0, 0)
+    cached_key, cached_value = _CALIBRATION_CACHE["entry"]
+    if cached_key == key:
+        return {horizon: dict(mapping) for horizon, mapping in cached_value.items()}
     out: Dict[str, Dict[str, int]] = {}
-    for horizon in (HORIZON_1D, HORIZON_5D):
-        mapping = raw.get(horizon) or {}
-        out[horizon] = {
-            str(k): int(v)
-            for k, v in mapping.items()
-            if str(k) in DIMENSIONS and isinstance(v, (int, float))
-        }
-    return out
+    if key[1]:
+        try:
+            with open(p, encoding="utf-8") as fh:
+                raw = json.load(fh)
+        except (OSError, ValueError):
+            raw = None
+        if isinstance(raw, dict):
+            for horizon in (HORIZON_1D, HORIZON_5D):
+                mapping = raw.get(horizon) or {}
+                out[horizon] = {
+                    str(k): int(v)
+                    for k, v in mapping.items()
+                    if str(k) in DIMENSIONS and isinstance(v, (int, float))
+                }
+    _CALIBRATION_CACHE["entry"] = (key, out)
+    return {horizon: dict(mapping) for horizon, mapping in out.items()}
 
 
 class WeightCalibrationService:
     """基于滚动台账窗口的权重微调（报告 + 可选落地）。"""
 
-    def __init__(self, db_manager: Optional[DatabaseManager] = None):
-        self.db = db_manager or DatabaseManager.get_instance()
+    def __init__(self, db_manager: Optional["DatabaseManager"] = None):
+        if db_manager is None:
+            from src.storage import DatabaseManager
+
+            db_manager = DatabaseManager.get_instance()
+        self.db = db_manager
 
     # ------------------------------------------------------------------
     # 台账聚合（与 recalibration_advice 同口径，另累计 5 日命中）
@@ -145,7 +174,11 @@ class WeightCalibrationService:
         min_delta_pp: float = MIN_DELTA_PP,
     ) -> Dict[str, Any]:
         """滚动窗口权重校准：短期（1 日）/ 中期（5 日）分维度提案。"""
-        until_date = until or today_cn()
+        from sqlalchemy import select
+
+        from src.storage import TrendEvalRecord
+
+        until_date = until or _today_cn()
         window_days = max(1, int(window_days))
         start = until_date - timedelta(days=window_days)
         with self.db.get_session() as session:
@@ -450,7 +483,7 @@ def main() -> None:
     parser.add_argument("--file", default="", help="状态文件路径（默认 data/weight_calibration.json）")
     args = parser.parse_args()
 
-    until = date.fromisoformat(args.until) if args.until else today_cn()
+    until = date.fromisoformat(args.until) if args.until else _today_cn()
     service = WeightCalibrationService()
     report = service.calibrate(
         window_days=args.window_days,

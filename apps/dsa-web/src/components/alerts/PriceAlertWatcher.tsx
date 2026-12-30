@@ -4,6 +4,7 @@ import { BellRing, Info, VolumeX, X } from 'lucide-react';
 
 import { alertsApi } from '../../api/alerts';
 import type { AlertTriggerItem } from '../../types/alerts';
+import { ALERT_POPUPS_CLEARED_EVENT, readAlertPopupEnabled } from '../../utils/persistedFlag';
 import { pollIntervalMs } from '../../utils/realtime';
 import { Button } from '../common/Button';
 import { uiText } from '../../i18n/translate';
@@ -104,6 +105,8 @@ export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs }) => 
         if (!fresh.length) return;
         lastIdRef.current = Math.max(lastIdRef.current, newest);
         writeNumber(SEEN_KEY, lastIdRef.current);
+        // 预警弹窗总开关关闭：游标照常前进（不补弹旧提醒），仅不弹浮窗
+        if (!readAlertPopupEnabled()) return;
         if (Date.now() < readNumber(MUTE_KEY)) return;
         fresh.forEach(push);
       } catch {
@@ -126,6 +129,13 @@ export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs }) => 
       if (timer) window.clearTimeout(timer);
     };
   }, [resolvedPollMs, push]);
+
+  // 页眉关闭「预警弹窗」总开关时，立即收起已展示的提醒卡片
+  useEffect(() => {
+    const handleCleared = () => setQueue([]);
+    window.addEventListener(ALERT_POPUPS_CLEARED_EVENT, handleCleared);
+    return () => window.removeEventListener(ALERT_POPUPS_CLEARED_EVENT, handleCleared);
+  }, []);
 
   useEffect(() => {
     if (!queue.length) return;
@@ -156,7 +166,7 @@ export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs }) => 
   return (
     <div
       data-testid="price-alert-popup"
-      className="pointer-events-none fixed right-3 top-3 z-[200] flex w-[min(92vw,26rem)] flex-col gap-2"
+      className="pointer-events-none fixed right-3 top-3 z-[calc(var(--z-toast)+10)] flex w-[min(92vw,26rem)] flex-col gap-2"
     >
       {queue.map((trigger) => {
         const name = stockNameOf(trigger);

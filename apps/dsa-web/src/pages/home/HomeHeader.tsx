@@ -17,21 +17,10 @@ import { StockAutocomplete } from '../../components/StockAutocomplete';
 import type { AlertLogItem } from '../../stores/alertLogStore';
 import type { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { uiText } from '../../i18n/translate';
-import { openFloatingWidget, type FloatingWidgetSlot } from '../../utils/floatingWidgetBus';
 import { cn } from '../../utils/cn';
 import { HeaderAlertTicker } from './HeaderAlertTicker';
 
 type Translate = ReturnType<typeof useUiLanguage>['t'];
-
-/** 移动端「更多」菜单里的浮标入口：底部浮动行已移除，入口统一收在这里。 */
-const FLOATING_MENU_ENTRIES: Array<{
-  slot: FloatingWidgetSlot;
-  labelKey: 'home.moreToday' | 'home.moreRobot' | 'home.moreWeight';
-}> = [
-  { slot: 'today', labelKey: 'home.moreToday' },
-  { slot: 'robot', labelKey: 'home.moreRobot' },
-  { slot: 'weight', labelKey: 'home.moreWeight' },
-];
 
 export interface HomeStrategyOption {
   id: string;
@@ -120,7 +109,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
     <header
       data-fullscreen={isFullscreenOrMaximized ? 'true' : 'false'}
       className={cn(
-        'ui-shell-header sticky top-0 z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible',
+        'ui-shell-header z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible',
         'transform-gpu transition-all duration-300 ease-in-out',
         isFullscreenOrMaximized
           ? 'px-3 py-2.5 md:px-5 md:py-3.5'
@@ -130,15 +119,19 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
       <div className="flex min-w-0 flex-1 flex-row items-center gap-2 lg:gap-3">
         {/* ── 区 1：搜索与主键操作 ─────────────────────────────────────── */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 lg:flex-none lg:gap-2.5">
-          <button
-            onClick={onOpenSidebar}
-            className="ui-shell-icon-btn lg:hidden"
-            aria-label={t('home.historyButton')}
-          >
-            <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-          </button>
+          {/* 个股栏在桌面宽屏常驻，展开/隐藏入口只在窄屏（< lg）提供 */}
+          <div className="shrink-0 lg:hidden">
+            <button
+              type="button"
+              onClick={onOpenSidebar}
+              className="ui-shell-icon-btn"
+              aria-label={t('home.historyButton')}
+            >
+              <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+          </div>
 
           <div
             className={cn(
@@ -180,7 +173,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
                   role="menu"
                   aria-labelledby="strategy-menu-button"
                   onKeyDown={onStrategyMenuKeyDown}
-                  className="absolute right-0 top-11 z-[120] max-h-80 w-[min(18rem,calc(100vw-1.5rem))] overflow-y-auto rounded-lg border border-subtle bg-elevated p-1.5 text-sm text-foreground shadow-2xl"
+                  className="absolute right-0 top-11 z-popover max-h-80 w-[min(18rem,calc(100vw-1.5rem))] overflow-y-auto rounded-lg border border-subtle bg-elevated p-1.5 text-sm text-foreground shadow-2xl"
                 >
                   {strategyOptions.map((option, index) => {
                     const selected = selectedStrategyId === option.id;
@@ -234,17 +227,6 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
               closeOnSelect
               content={(
                 <div className="flex flex-col p-1 text-xs">
-                  {FLOATING_MENU_ENTRIES.map((entry) => (
-                    <button
-                      key={entry.slot}
-                      type="button"
-                      onClick={() => openFloatingWidget(entry.slot)}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-foreground transition-colors hover:bg-hover"
-                    >
-                      {uiText(entry.labelKey)}
-                    </button>
-                  ))}
-                  <div className="my-1 h-px bg-border/60" aria-hidden="true" />
                   <button
                     type="button"
                     onClick={onToggleNotifications}

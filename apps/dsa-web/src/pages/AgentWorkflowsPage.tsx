@@ -38,7 +38,7 @@ interface StreamEvent {
   receivedAt?: number;
 }
 
-export function AgentWorkflowsPage() {
+export function AgentWorkflowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [selectedWorkflow, setSelectedWorkflow] = useState<string>('market_review');
   const [stockCode, setStockCode] = useState<string>('');
   const [isRunning, setIsRunning] = useState(false);
@@ -140,11 +140,17 @@ export function AgentWorkflowsPage() {
   };
 
   return (
-    <div className="flex h-full flex-col p-4 space-y-4 max-w-5xl mx-auto overflow-y-auto">
-      <div className="flex flex-col space-y-2">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{uiText('auto.pages.112')}</h1>
-        <p className="text-gray-500 dark:text-gray-400">{uiText('auto.pages.113')}</p>
-      </div>
+    <div className={embedded ? "flex w-full flex-col space-y-4" : "mx-auto flex w-full max-w-5xl flex-col space-y-4 p-4"}>
+      {embedded ? (
+        <div className="flex items-center gap-2">
+          <h2 className="min-w-0 truncate text-base font-semibold text-foreground">{uiText('auto.pages.112')}</h2>
+        </div>
+      ) : (
+        <div className="flex flex-col space-y-2">
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{uiText('auto.pages.112')}</h1>
+          <p className="text-gray-500 dark:text-gray-400">{uiText('auto.pages.113')}</p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {WORKFLOWS.map((workflow) => (

@@ -89,7 +89,7 @@ async def get_value_assessments(codes: str = Query("", description="逗号分隔
 
 
 @router.get("/value-assessments/progress")
-async def get_assessment_progress():
+def get_assessment_progress():
     """实时评估进度，供前端轮询使用（评估进行中每 2s 轮询一次即可）"""
     return {
         "is_running": _GLOBAL_RUNNING,
@@ -98,7 +98,7 @@ async def get_assessment_progress():
 
 
 @router.post("/value-assessments/refresh")
-async def refresh_value_assessments(payload: ValueAssessmentRefreshRequest):
+def refresh_value_assessments(payload: ValueAssessmentRefreshRequest):
     service = StockValueService()
     codes = payload.codes or None
     session = payload.session or None
@@ -139,7 +139,7 @@ def _observe_assess_task(task: "asyncio.Task") -> None:
 
 
 @router.delete("/value-assessments/running")
-async def force_release_assessment_running():
+def force_release_assessment_running():
     """强制复位评估运行状态（紧急解锁用，对齐 market-review 的 force-release）。
 
     场景：后台评估任务异常退出但 ``_GLOBAL_RUNNING`` 未复位（/progress 永远

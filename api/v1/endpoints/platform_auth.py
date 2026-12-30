@@ -1010,32 +1010,33 @@ def _platform_rebind_current_device_sync(
 
 
 async def _report_heartbeat(user, machine_code: str) -> None:
-    # 离线部署跳过所有授权中心/中控外呼：解析授权与上报都会访问远端，
-    # 此前每次心跳因此阻塞 4~5s（实测 p50 4.12s）。
-    if license_center_offline():
-        return
+    # 授权中心离线时跳过 entitlement 解析（避免访问不可达的 5041 阻塞心跳 4~5s），
+    # 但本地中控监控心跳（STOCK_PLATFORM_MONITOR_API_URL）仍须继续上报，
+    # 否则中控面板会把股票系统判定为心跳中断。
+    offline = license_center_offline()
     service = PlatformUserService()
     access = service.access_info(user)
     license_service = LicenseActivationService()
     app_code = license_service.app_code()
-    try:
-        from src.stock_platform.license_guard import PlatformLicenseGuard
+    if not offline:
+        try:
+            from src.stock_platform.license_guard import PlatformLicenseGuard
 
-        resolution = await asyncio.to_thread(
-            PlatformLicenseGuard().resolve_entitlement,
-            user,
-            current_machine_code=machine_code,
-        )
-        if resolution.error:
-            raise LicenseActivationError(resolution.error)
-        resolved = resolution.payload
-        machine_code = resolution.machine_code
-        app_code = str(
-            _field(resolved, "legacyAppCode", resolved.get("appCode", app_code))
-            or app_code
-        )
-    except LicenseActivationError:
-        pass
+            resolution = await asyncio.to_thread(
+                PlatformLicenseGuard().resolve_entitlement,
+                user,
+                current_machine_code=machine_code,
+            )
+            if resolution.error:
+                raise LicenseActivationError(resolution.error)
+            resolved = resolution.payload
+            machine_code = resolution.machine_code
+            app_code = str(
+                _field(resolved, "legacyAppCode", resolved.get("appCode", app_code))
+                or app_code
+            )
+        except LicenseActivationError:
+            pass
     if not await _should_report_heartbeat(
         user_id=int(user.id),
         machine_code=machine_code,

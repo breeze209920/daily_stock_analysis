@@ -149,14 +149,30 @@ def resolve_bars_path(input_path: Optional[str], code: Optional[str], state_dir:
 
 
 def frame_to_records(frame: pd.DataFrame) -> List[Dict[str, float]]:
-    """DataFrame → 纯 Python 记录（供纯计算模块使用，避免依赖 pandas 类型）。"""
+    """DataFrame → 纯 Python 记录（供纯计算模块使用，避免依赖 pandas 类型）。
+
+    逐列 ``tolist()`` 后按行组装（替代 ``to_dict("records")`` 的逐行 Series 装箱）：
+    语义保持一致——``date`` 转字符串，其余仅保留有限数值并转 float，NaN/Inf/非数列丢弃。
+    """
+    if frame is None or frame.empty:
+        return []
+    columns = list(frame.columns)
+    date_values = frame["date"].astype(str).tolist() if "date" in columns else None
+    numeric = {
+        column: frame[column].to_numpy(dtype=float).tolist()
+        for column in columns
+        if column != "date" and pd.api.types.is_numeric_dtype(frame[column])
+    }
+    keys = list(numeric)
+    finite = math.isfinite
     records: List[Dict[str, float]] = []
-    for row in frame.to_dict("records"):
+    for index in range(len(frame)):
         record: Dict[str, float] = {}
-        for key, value in row.items():
-            if key == "date":
-                record[key] = str(value)
-            elif isinstance(value, (int, float)) and math.isfinite(float(value)):
-                record[key] = float(value)
+        if date_values is not None:
+            record["date"] = date_values[index]
+        for key in keys:
+            value = numeric[key][index]
+            if finite(value):
+                record[key] = value
         records.append(record)
     return records

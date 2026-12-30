@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { createChart, ColorType, AreaSeries } from 'lightweight-charts';
 import type { IChartApi } from 'lightweight-charts';
 import { useTheme } from 'next-themes';
+import { palette } from '../../theme/tokens';
 
 export interface EquityDataPoint {
   date: string;
@@ -31,7 +32,7 @@ export const EquityCurveChart: React.FC<EquityCurveChartProps> = ({ data, height
     const chartOptions = {
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: isDark ? '#d1d5db' : '#374151',
+        textColor: isDark ? palette('slate-07') : palette('blue-22'),
         attributionLogo: false,
       },
       grid: {
@@ -56,7 +57,7 @@ export const EquityCurveChart: React.FC<EquityCurveChartProps> = ({ data, height
 
     // 添加 AreaSeries
     const areaSeries = chart.addSeries(AreaSeries, {
-      lineColor: '#3b82f6', // primary blue
+      lineColor: palette('blue-23'), // primary blue
       topColor: 'rgba(59, 130, 246, 0.4)',
       bottomColor: 'rgba(59, 130, 246, 0.0)',
       lineWidth: 2,

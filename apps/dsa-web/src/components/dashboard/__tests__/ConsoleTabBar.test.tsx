@@ -121,4 +121,21 @@ describe('ConsoleTabBar', () => {
     render(<ConsoleTabBar tabs={TABS} activeId="sector" onChange={() => {}} />);
     expect(screen.getByTestId('console-tab-bar').childElementCount).toBe(1);
   });
+
+  it('页签横向溢出时在右侧显示渐隐提示，滚到末尾后提示消失', () => {
+    render(<ConsoleTabBar tabs={TABS} activeId="sector" onChange={() => {}} />);
+    const list = screen.getByRole('tablist');
+    Object.defineProperty(list, 'scrollWidth', { value: 600, configurable: true });
+    Object.defineProperty(list, 'clientWidth', { value: 200, configurable: true });
+    Object.defineProperty(list, 'scrollLeft', { value: 0, writable: true, configurable: true });
+
+    fireEvent.scroll(list);
+    expect(screen.getByTestId('console-tab-overflow-right')).toBeInTheDocument();
+    expect(screen.queryByTestId('console-tab-overflow-left')).toBeNull();
+
+    list.scrollLeft = 400;
+    fireEvent.scroll(list);
+    expect(screen.queryByTestId('console-tab-overflow-right')).toBeNull();
+    expect(screen.getByTestId('console-tab-overflow-left')).toBeInTheDocument();
+  });
 });

@@ -404,14 +404,20 @@ def test_shared_indicators_delegate_to_canonical_and_are_actually_used():
     import re
 
     from src.utils import shared_indicators as si
-    from src.utils.indicators import atr as canonical_atr
-    from src.utils.indicators import macd as canonical_macd
+    from src.utils.indicators import atr_array as canonical_atr_array
+    from src.utils.indicators import kdj_arrays as canonical_kdj_arrays
+    from src.utils.indicators import macd_arrays as canonical_macd_arrays
     from src.utils.indicators import rolling_mean as canonical_rm
     from src.utils.indicators import rolling_std as canonical_rs
+    from src.utils.indicators import wilder_rsi_array as canonical_rsi_array
 
     # ① 共享层 = canonical 的转调，不新造公式
-    assert si.atr is canonical_atr
-    assert si.macd is canonical_macd
+    # 热路径直接走 ndarray 版（atr_array / macd_arrays / wilder_rsi_array / kdj_arrays），
+    # 与 Series 版 atr / macd / wilder_rsi 共用同一实现（前者不构造 Series）。
+    assert si.atr_array is canonical_atr_array
+    assert si.macd_arrays is canonical_macd_arrays
+    assert si.wilder_rsi_array is canonical_rsi_array
+    assert si.kdj_arrays is canonical_kdj_arrays
     assert si.rolling_mean is canonical_rm
     assert si.rolling_std is canonical_rs
 

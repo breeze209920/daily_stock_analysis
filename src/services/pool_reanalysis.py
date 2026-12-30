@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from src.db.sqlite_connect import connect_sqlite
 from src.storage import DatabaseManager, PoolAnalysis, pool_code_key
 
 logger = logging.getLogger(__name__)
@@ -59,12 +60,13 @@ def _resolve(db_path: Optional[str]) -> str:
 
 def _connect(db_path: Optional[str] = None) -> sqlite3.Connection:
     path = Path(_resolve(db_path))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    return conn
+    return connect_sqlite(
+        path,
+        timeout=30,
+        row_factory=True,
+        ensure_parent=True,
+        pragmas=("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL"),
+    )
 
 
 def ensure_schema(db_path: Optional[str] = None) -> None:

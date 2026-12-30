@@ -293,6 +293,9 @@ const MarketForceContextDetails: React.FC<{
     },
   ] : [];
 
+  // 八类指标全部没有数据时，整排「--」只会制造噪音；收敛为一行提示。
+  const allRowsMissing = rows.length > 0 && rows.every((row) => row.source === 'none');
+
   return (
     <section
       data-testid="market-force-context-panel"
@@ -364,6 +367,13 @@ const MarketForceContextDetails: React.FC<{
       ) : error || !snapshot ? (
         <div className="border-t border-border/35 px-2.5 py-2 text-caption text-muted-text">
           {uiText('auto.components.869')}
+        </div>
+      ) : allRowsMissing ? (
+        <div
+          data-testid="market-force-context-empty"
+          className="border-t border-border/35 px-2.5 py-2 text-caption text-muted-text"
+        >
+          资金画像 8 项指标暂无数据（主力、游资、机构、公募/私募、外资、高管、融资、大宗待数据源接入）
         </div>
       ) : (
         <>

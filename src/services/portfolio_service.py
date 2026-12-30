@@ -22,6 +22,7 @@ from src.repositories.portfolio_repo import (
     DuplicateTradeDedupHashError,
     DuplicateTradeUidError,
     PortfolioRepository,
+    is_valid_portfolio_symbol,
 )
 from src.repositories.portfolio_repo import (
     PortfolioBusyError as RepoPortfolioBusyError,
@@ -1297,11 +1298,17 @@ class PortfolioService:
 
     @staticmethod
     def _normalize_symbol_for_storage(symbol: str) -> str:
-        return canonical_stock_code(symbol)
+        normalized = canonical_stock_code(symbol)
+        if normalized and not is_valid_portfolio_symbol(normalized):
+            raise ValueError("symbol contains invalid characters")
+        return normalized
 
     @staticmethod
     def _normalize_symbol_for_position(symbol: str) -> str:
         if not (symbol or "").strip():
+            return ""
+
+        if not is_valid_portfolio_symbol(symbol):
             return ""
 
         raw = canonical_stock_code(symbol)

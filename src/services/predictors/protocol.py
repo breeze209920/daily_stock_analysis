@@ -14,6 +14,7 @@ class PredictionContext(BaseModel):
     """预测输入：历史 bar + 最小上下文字段。"""
 
     code: str = Field(..., min_length=1, max_length=32)
+    stock_name: Optional[str] = None
     bars: Sequence[Mapping[str, Any]] = Field(default_factory=tuple)
     target_date: Optional[str] = None
     as_of_date: Optional[str] = None

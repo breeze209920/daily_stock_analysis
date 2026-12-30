@@ -231,7 +231,7 @@ async def get_audit(
 
 
 @router.get("/config", summary="策略口径与配置说明")
-async def get_config() -> Dict[str, Any]:
+def get_config() -> Dict[str, Any]:
     """给前端帮助弹窗用：明确口径，不返回任何策略信号。"""
     return {
         "selection": SelectionConfig().__dict__,

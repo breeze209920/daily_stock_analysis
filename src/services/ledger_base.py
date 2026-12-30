@@ -22,6 +22,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from src.db.sqlite_connect import connect_sqlite
+
 _SAFE_TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -33,10 +35,13 @@ def connect_ledger(
 ) -> sqlite3.Connection:
     """按台账统一口径建立连接并初始化表结构。"""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn = connect_sqlite(
+        path,
+        timeout=10,
+        row_factory=True,
+        ensure_parent=True,
+        pragmas=("PRAGMA journal_mode=WAL",),
+    )
     conn.executescript(schema)
     if ensure_columns is not None:
         ensure_columns(conn)

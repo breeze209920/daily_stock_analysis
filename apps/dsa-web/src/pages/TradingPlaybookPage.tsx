@@ -18,56 +18,53 @@ interface TabConfig {
 const TrendContent = () => (
   <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-      <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-md rounded-2xl border border-[hsl(var(--border))]/50 hover:border-emerald-500/50 hover:shadow-[0_8px_30px_rgb(16_185_129/0.15)] hover:-translate-y-1 transition-all duration-300">
-        <div className="flex items-center gap-3 mb-3 text-[hsl(var(--primary))]">
-          <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-500 group-hover:scale-110 transition-transform">
+      <div className="group p-5 rounded-xl border border-border/60 bg-card/60 hover:border-emerald-500/50 transition-colors">
+        <div className="mb-3 flex items-center gap-3 text-emerald-600 dark:text-emerald-400">
+          <div className="rounded-lg bg-emerald-500/10 p-2 text-emerald-600 dark:text-emerald-400">
             <TrendingUp className="h-5 w-5" />
           </div>
-          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-emerald-500 to-emerald-300">{uiText('auto.pages.589')}</h4>
+          <h4 className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{uiText('auto.pages.589')}</h4>
         </div>
-        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">{uiText('auto.pages.590')}</p>
-        <ul className="text-sm space-y-2.5 text-[hsl(var(--secondary-foreground))] font-medium">
+        <p className="text-sm text-muted-foreground mb-4">{uiText('auto.pages.590')}</p>
+        <ul className="text-sm space-y-2.5 text-secondary-foreground font-medium">
           <li className="flex gap-2 items-center"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />短期 &gt; 中期 &gt; 长期</li>
           <li className="flex gap-2 items-center"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />{uiText('auto.pages.591')}</li>
         </ul>
       </div>
       
-      <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-md rounded-2xl border border-[hsl(var(--border))]/50 hover:border-rose-500/50 hover:shadow-[0_8px_30px_rgb(244_63_94/0.15)] hover:-translate-y-1 transition-all duration-300">
-        <div className="flex items-center gap-3 mb-3 text-rose-500">
-          <div className="p-2 rounded-xl bg-rose-500/10 text-rose-500 group-hover:scale-110 transition-transform">
+      <div className="group p-5 rounded-xl border border-border/60 bg-card/60 hover:border-rose-500/50 transition-colors">
+        <div className="mb-3 flex items-center gap-3 text-rose-600 dark:text-rose-400">
+          <div className="rounded-lg bg-rose-500/10 p-2 text-rose-600 dark:text-rose-400">
             <ArrowDownRight className="h-5 w-5" />
           </div>
-          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-rose-500 to-rose-300">{uiText('auto.pages.592')}</h4>
+          <h4 className="text-lg font-bold text-rose-600 dark:text-rose-400">{uiText('auto.pages.592')}</h4>
         </div>
-        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">{uiText('auto.pages.593')}</p>
-        <ul className="text-sm space-y-2.5 text-[hsl(var(--secondary-foreground))] font-medium">
+        <p className="text-sm text-muted-foreground mb-4">{uiText('auto.pages.593')}</p>
+        <ul className="text-sm space-y-2.5 text-secondary-foreground font-medium">
           <li className="flex gap-2 items-center"><XCircle className="h-4 w-4 text-rose-500 shrink-0" />短期 &lt; 中期 &lt; 长期</li>
           <li className="flex gap-2 items-center"><XCircle className="h-4 w-4 text-rose-500 shrink-0" />{uiText('auto.pages.594')}</li>
         </ul>
       </div>
 
-      <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-md rounded-2xl border border-[hsl(var(--border))]/50 hover:border-amber-500/50 hover:shadow-[0_8px_30px_rgb(245_158_11/0.15)] hover:-translate-y-1 transition-all duration-300">
-        <div className="flex items-center gap-3 mb-3 text-amber-500">
-          <div className="p-2 rounded-xl bg-amber-500/10 text-amber-500 group-hover:scale-110 transition-transform">
+      <div className="group p-5 rounded-xl border border-border/60 bg-card/60 hover:border-amber-500/50 transition-colors">
+        <div className="mb-3 flex items-center gap-3 text-amber-600 dark:text-amber-400">
+          <div className="rounded-lg bg-amber-500/10 p-2 text-amber-600 dark:text-amber-400">
             <Activity className="h-5 w-5" />
           </div>
-          <h4 className="font-bold text-lg bg-clip-text text-transparent bg-gradient-to-r from-amber-500 to-amber-300">{uiText('auto.pages.595')}</h4>
+          <h4 className="text-lg font-bold text-amber-600 dark:text-amber-400">{uiText('auto.pages.595')}</h4>
         </div>
-        <p className="text-sm text-[hsl(var(--muted-foreground))] mb-4">{uiText('auto.pages.596')}</p>
-        <ul className="text-sm space-y-2.5 text-[hsl(var(--secondary-foreground))] font-medium">
+        <p className="text-sm text-muted-foreground mb-4">{uiText('auto.pages.596')}</p>
+        <ul className="text-sm space-y-2.5 text-secondary-foreground font-medium">
           <li className="flex gap-2 items-center"><Info className="h-4 w-4 text-amber-500 shrink-0" />{uiText('auto.pages.597')}</li>
           <li className="flex gap-2 items-center"><Info className="h-4 w-4 text-amber-500 shrink-0" />{uiText('auto.pages.598')}</li>
         </ul>
       </div>
     </div>
 
-    <div className="p-6 bg-gradient-to-br from-[hsl(var(--card))] to-[hsl(var(--background))] rounded-2xl border border-[hsl(var(--border))]/60 shadow-sm relative overflow-hidden">
-      <div className="absolute top-0 right-0 p-8 opacity-5 text-[hsl(var(--primary))] rotate-12 scale-150 pointer-events-none">
-        <Info className="w-32 h-32" />
-      </div>
-      <h3 className="text-lg font-bold mb-6 flex items-center gap-2 relative z-10">
+    <div className="p-6 rounded-xl border border-border/60 bg-card/60 shadow-sm">
+      <h3 className="text-lg font-bold mb-6 flex items-center gap-2">
         <div className="p-1.5 rounded-lg bg-[hsl(var(--primary))]/10">
-          <Info className="h-5 w-5 text-[hsl(var(--primary))]" />
+          <Info className="h-5 w-5 text-primary" />
         </div>
         {uiText('auto.pages.599')}
       </h3>
@@ -76,7 +73,7 @@ const TrendContent = () => (
           <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--primary))]"></span>{uiText('auto.pages.600')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed pl-3.5">
+          <p className="text-sm text-muted-foreground leading-relaxed pl-3.5">
             {uiText('auto.pages.601')}
           </p>
         </div>
@@ -84,7 +81,7 @@ const TrendContent = () => (
           <h4 className="font-bold text-sm text-foreground flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--primary))]"></span>{uiText('auto.pages.602')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed pl-3.5">
+          <p className="text-sm text-muted-foreground leading-relaxed pl-3.5">
             {uiText('auto.pages.603')}
           </p>
         </div>
@@ -105,14 +102,14 @@ const SignalContent = () => (
             <span className="px-2 py-0.5 rounded text-caption font-black uppercase tracking-wider bg-emerald-500 text-white">{uiText('auto.pages.605')}</span>
             {uiText('auto.pages.606')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.607')}</p>
+          <p className="text-sm text-muted-foreground leading-relaxed">{uiText('auto.pages.607')}</p>
         </div>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-[hsl(var(--border))]/60 hover:border-[hsl(var(--primary))]/50 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3">
             <span className="px-2 py-0.5 rounded text-caption font-black uppercase tracking-wider bg-[hsl(var(--primary))] text-white">{uiText('auto.pages.608')}</span>
             {uiText('auto.pages.609')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.610')}</p>
+          <p className="text-sm text-muted-foreground leading-relaxed">{uiText('auto.pages.610')}</p>
         </div>
       </div>
       
@@ -125,14 +122,14 @@ const SignalContent = () => (
             <span className="px-2 py-0.5 rounded text-caption font-black uppercase tracking-wider bg-rose-500 text-white">{uiText('auto.pages.612')}</span>
             {uiText('auto.pages.613')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.614')}</p>
+          <p className="text-sm text-muted-foreground leading-relaxed">{uiText('auto.pages.614')}</p>
         </div>
         <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-sm rounded-2xl border border-[hsl(var(--border))]/60 hover:border-amber-500/50 hover:shadow-md transition-all">
           <h4 className="font-bold text-sm flex items-center gap-2 mb-3">
             <span className="px-2 py-0.5 rounded text-caption font-black uppercase tracking-wider bg-amber-500 text-white">{uiText('auto.pages.615')}</span>
             {uiText('auto.pages.616')}
           </h4>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{uiText('auto.pages.617')}</p>
+          <p className="text-sm text-muted-foreground leading-relaxed">{uiText('auto.pages.617')}</p>
         </div>
       </div>
     </div>
@@ -170,12 +167,12 @@ const RulesContent = () => (
         { title: '盈亏同源，坦然接受止损', desc: '放弃对 100% 胜率的追求，依靠高盈亏比实现系统性复利；盈利拉开空间后，必须及时推升保护性止损位 (Trailing Stop) 保住利润。' },
       ].map((rule, idx) => (
         <div key={idx} className="group flex gap-5 p-5 bg-[hsl(var(--card))]/50 backdrop-blur-sm rounded-2xl border border-[hsl(var(--border))]/50 hover:border-[hsl(var(--primary))]/40 hover:bg-[hsl(var(--primary))]/5 hover:shadow-sm transition-all duration-300 items-start cursor-default">
-          <div className="flex-none flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[hsl(var(--primary))] to-[hsl(var(--primary))]/70 text-[hsl(var(--primary-foreground))] font-black shadow-[0_4px_10px_var(--primary-shadow)] group-hover:scale-110 transition-transform">
+          <div className="flex-none flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[hsl(var(--primary))] to-[hsl(var(--primary))]/70 text-primary-foreground font-black shadow-[0_4px_10px_var(--primary-shadow)] group-hover:scale-110 transition-transform">
             {idx + 1}
           </div>
           <div className="pt-0.5">
-            <h4 className="font-bold text-foreground mb-1.5 text-base group-hover:text-[hsl(var(--primary))] transition-colors">{rule.title}</h4>
-            <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed">{rule.desc}</p>
+            <h4 className="font-bold text-foreground mb-1.5 text-base group-hover:text-primary transition-colors">{rule.title}</h4>
+            <p className="text-sm text-muted-foreground leading-relaxed">{rule.desc}</p>
           </div>
         </div>
       ))}
@@ -185,25 +182,22 @@ const RulesContent = () => (
 
 const T0Content = () => (
   <div className="space-y-4 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
-    <div className="p-6 md:p-8 bg-gradient-to-br from-[hsl(var(--card))] to-[hsl(var(--background))] rounded-2xl border border-[hsl(var(--border))]/60 shadow-sm relative overflow-hidden">
-      <div className="absolute top-0 right-0 p-8 opacity-[0.03] text-[hsl(var(--foreground))] pointer-events-none">
-        <Clock className="w-48 h-48 -mt-10 -mr-10" />
-      </div>
+    <div className="p-6 md:p-8 rounded-xl border border-border/60 bg-card/60 shadow-sm">
       <h3 className="text-xl font-bold mb-3 flex items-center gap-3">
-        <div className="p-2 rounded-xl bg-[hsl(var(--primary))]/10 text-[hsl(var(--primary))]"><Clock className="h-6 w-6" /></div>
+        <div className="p-2 rounded-xl bg-[hsl(var(--primary))]/10 text-primary"><Clock className="h-6 w-6" /></div>
         {uiText('auto.pages.622')}
       </h3>
-      <p className="text-sm text-[hsl(var(--muted-foreground))] mb-8 max-w-3xl leading-relaxed">
+      <p className="text-sm text-muted-foreground mb-8 max-w-3xl leading-relaxed">
         {uiText('auto.pages.623')}
       </p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 relative z-10">
         <div className="bg-[hsl(var(--background))]/50 p-5 rounded-xl border border-[hsl(var(--border))]/40">
           <h4 className="font-bold text-sm mb-4 flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>{uiText('auto.pages.624')}</h4>
-          <ul className="text-sm space-y-3 text-[hsl(var(--muted-foreground))]">
+          <ul className="text-sm space-y-3 text-muted-foreground">
             <li className="flex gap-2.5 items-start"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" /> <span>{uiText('auto.pages.625')}</span></li>
             <li className="flex gap-2.5 items-start"><XCircle className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" /> <span className="text-rose-500/90 font-medium">{uiText('auto.pages.626')}</span></li>
-            <li className="flex gap-2.5 items-start"><Info className="h-4 w-4 text-[hsl(var(--primary))] shrink-0 mt-0.5" /> <span>{uiText('auto.pages.627')}</span></li>
+            <li className="flex gap-2.5 items-start"><Info className="h-4 w-4 text-primary shrink-0 mt-0.5" /> <span>{uiText('auto.pages.627')}</span></li>
             <li className="flex gap-2.5 items-start"><AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" /> <span className="font-medium text-amber-600/90 dark:text-amber-400/90">{uiText('auto.pages.628')}</span></li>
           </ul>
         </div>
@@ -221,24 +215,22 @@ const T0Content = () => (
 
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <div className="group p-6 bg-[hsl(var(--card))]/80 backdrop-blur-md rounded-2xl border border-[hsl(var(--border))]/50 hover:border-emerald-500/40 hover:shadow-lg transition-all duration-300 relative overflow-hidden cursor-default">
-        <div className="absolute -top-6 -right-6 p-4 opacity-[0.03] group-hover:opacity-10 text-emerald-500 group-hover:scale-110 transition-all duration-500 rotate-12"><TrendingUp className="h-40 w-40" /></div>
         <div className="flex items-center gap-3 mb-4 relative z-10">
           <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500"><TrendingUp className="h-5 w-5" /></div>
           <h4 className="font-black text-lg text-emerald-600 dark:text-emerald-400">{uiText('auto.pages.633')} <span className="text-sm font-medium opacity-70 ml-1">{uiText('auto.pages.634')}</span></h4>
         </div>
-        <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed relative z-10">
+        <p className="text-sm text-muted-foreground leading-relaxed relative z-10">
           {uiText('auto.pages.635')} <strong className="text-emerald-600 dark:text-emerald-400">2%</strong> {uiText('auto.pages.636')}<br/>
           {uiText('auto.pages.637')} <strong className="text-emerald-600 dark:text-emerald-400">1.5%</strong> {uiText('auto.pages.638')}
         </p>
       </div>
 
       <div className="group p-6 bg-[hsl(var(--card))]/80 backdrop-blur-md rounded-2xl border border-[hsl(var(--border))]/50 hover:border-rose-500/40 hover:shadow-lg transition-all duration-300 relative overflow-hidden cursor-default">
-        <div className="absolute -top-6 -right-6 p-4 opacity-[0.03] group-hover:opacity-10 text-rose-500 group-hover:scale-110 transition-all duration-500 -rotate-12"><Activity className="h-40 w-40" /></div>
         <div className="flex items-center gap-3 mb-4 relative z-10">
           <div className="p-2 rounded-lg bg-rose-500/10 text-rose-500"><Activity className="h-5 w-5" /></div>
           <h4 className="font-black text-lg text-rose-600 dark:text-rose-400">{uiText('auto.pages.639')} <span className="text-sm font-medium opacity-70 ml-1">{uiText('auto.pages.640')}</span></h4>
         </div>
-        <p className="text-sm text-[hsl(var(--muted-foreground))] leading-relaxed relative z-10">
+        <p className="text-sm text-muted-foreground leading-relaxed relative z-10">
           {uiText('auto.pages.641')}<br/>
           {uiText('auto.pages.642')}
         </p>
@@ -254,10 +246,10 @@ const CapitalContent = () => {
     <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
         <div>
-          <h2 className="text-xl font-bold text-[hsl(var(--foreground))]">{uiText('auto.pages.643')}</h2>
-          <p className="text-sm text-[hsl(var(--muted-foreground))] mt-1">{uiText('auto.pages.644')}</p>
+          <h2 className="text-xl font-bold text-foreground">{uiText('auto.pages.643')}</h2>
+          <p className="text-sm text-muted-foreground mt-1">{uiText('auto.pages.644')}</p>
         </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 bg-[hsl(var(--primary))]/10 rounded-lg text-[hsl(var(--primary))] font-medium text-sm">
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-[hsl(var(--primary))]/10 rounded-lg text-primary font-medium text-sm">
           <Wallet className="h-4 w-4" /> {uiText('auto.pages.645')} {strategy.label}
         </div>
       </div>
@@ -280,13 +272,13 @@ const CapitalContent = () => {
             >
               {isActive && (
                 <div className="absolute top-4 right-4">
-                  <CheckCircle2 className="h-5 w-5 text-[hsl(var(--primary))]" />
+                  <CheckCircle2 className="h-5 w-5 text-primary" />
                 </div>
               )}
               
               <div className={cn(
                 "w-12 h-12 rounded-xl flex items-center justify-center mb-4 transition-colors",
-                isActive ? "bg-[hsl(var(--primary))]/10 text-[hsl(var(--primary))]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] group-hover:text-[hsl(var(--primary))] group-hover:bg-[hsl(var(--primary))]/5"
+                isActive ? "bg-[hsl(var(--primary))]/10 text-primary" : "bg-[hsl(var(--muted))] text-muted-foreground group-hover:text-primary group-hover:bg-[hsl(var(--primary))]/5"
               )}>
                 {scale === 'SMALL' && <Target className="h-6 w-6" />}
                 {scale === 'MEDIUM' && <Activity className="h-6 w-6" />}
@@ -294,25 +286,25 @@ const CapitalContent = () => {
                 {scale === 'WHALE' && <BarChart3 className="h-6 w-6" />}
               </div>
               
-              <h3 className={cn("text-lg font-bold mb-2", isActive ? "text-[hsl(var(--foreground))]" : "text-[hsl(var(--muted-foreground))] group-hover:text-[hsl(var(--foreground))]")}>
+              <h3 className={cn("text-lg font-bold mb-2", isActive ? "text-foreground" : "text-muted-foreground group-hover:text-foreground")}>
                 {config.label.split(' ')[0]}
               </h3>
-              <div className="text-sm text-[hsl(var(--muted-foreground))] mb-4 font-mono bg-[hsl(var(--muted))]/50 px-2 py-1 rounded inline-block">
+              <div className="text-sm text-muted-foreground mb-4 font-mono bg-[hsl(var(--muted))]/50 px-2 py-1 rounded inline-block">
                 {config.label.split(' ')[1]} {config.label.split(' ')[2]} {config.label.split(' ')[3]}
               </div>
               
               <ul className="space-y-3 text-sm">
                 <li className="flex items-start gap-2">
                   <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />
-                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">{uiText('auto.pages.646')}</span> {config.maxPositionPct}%</span>
+                  <span className="text-secondary-foreground"><span className="font-medium">{uiText('auto.pages.646')}</span> {config.maxPositionPct}%</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">{uiText('auto.pages.647')}</span> {uiText('auto.pages.648')} {config.t0BatchPct}%</span>
+                  <span className="text-secondary-foreground"><span className="font-medium">{uiText('auto.pages.647')}</span> {uiText('auto.pages.648')} {config.t0BatchPct}%</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
-                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">{uiText('auto.pages.649')}</span> {config.stopLossAtrMultiplier.toFixed(1)} {uiText('auto.pages.650')}</span>
+                  <span className="text-secondary-foreground"><span className="font-medium">{uiText('auto.pages.649')}</span> {config.stopLossAtrMultiplier.toFixed(1)} {uiText('auto.pages.650')}</span>
                 </li>
               </ul>
             </div>
@@ -323,22 +315,22 @@ const CapitalContent = () => {
       <div className="p-6 bg-gradient-to-br from-[hsl(var(--card))] to-[hsl(var(--background))] rounded-2xl border border-[hsl(var(--border))]/60 shadow-sm">
         <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
           <div className="p-1.5 rounded-lg bg-[hsl(var(--primary))]/10">
-            <Info className="h-5 w-5 text-[hsl(var(--primary))]" />
+            <Info className="h-5 w-5 text-primary" />
           </div>
           {uiText('auto.pages.651')}
         </h3>
         <div className="grid md:grid-cols-3 gap-6">
           <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/10">
             <h4 className="font-bold text-emerald-600 dark:text-emerald-400 mb-2 flex items-center gap-2"><TrendingUp className="h-4 w-4" /> {uiText('auto.pages.652')}</h4>
-            <p className="text-sm text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.653')}</p>
+            <p className="text-sm text-muted-foreground">{uiText('auto.pages.653')}</p>
           </div>
           <div className="p-4 rounded-xl bg-amber-500/5 border border-amber-500/10">
             <h4 className="font-bold text-amber-600 dark:text-amber-400 mb-2 flex items-center gap-2"><Activity className="h-4 w-4" /> {uiText('auto.pages.654')}</h4>
-            <p className="text-sm text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.655')}</p>
+            <p className="text-sm text-muted-foreground">{uiText('auto.pages.655')}</p>
           </div>
           <div className="p-4 rounded-xl bg-rose-500/5 border border-rose-500/10">
             <h4 className="font-bold text-rose-600 dark:text-rose-400 mb-2 flex items-center gap-2"><ArrowDownRight className="h-4 w-4" /> {uiText('auto.pages.656')}</h4>
-            <p className="text-sm text-[hsl(var(--muted-foreground))]">{uiText('auto.pages.657')}</p>
+            <p className="text-sm text-muted-foreground">{uiText('auto.pages.657')}</p>
           </div>
         </div>
       </div>
@@ -346,7 +338,7 @@ const CapitalContent = () => {
   );
 };
 
-export const TradingPlaybookPage: React.FC = () => {
+export const TradingPlaybookPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [activeTab, setActiveTab] = useState<TabId>('trend');
 
   const tabs: TabConfig[] = [
@@ -360,21 +352,30 @@ export const TradingPlaybookPage: React.FC = () => {
   ];
 
   return (
-    <div className="w-full h-full min-h-screen bg-[hsl(var(--background))]">
-      <div className="px-4 py-4 sm:px-6 lg:px-8 max-w-[1600px] mx-auto">
-        <header className="mb-6 flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary-gradient shadow-sm text-[hsl(var(--primary-foreground))]">
-            <BookOpen className="h-6 w-6" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[hsl(var(--foreground))] sm:text-3xl">
+    <div className={embedded ? 'w-full' : 'w-full min-h-full bg-[hsl(var(--background))]'}>
+      <div className={embedded ? 'w-full' : 'mx-auto max-w-[1600px] px-4 py-4 sm:px-6 lg:px-8'}>
+        {embedded ? (
+          <header className="mb-4 flex items-center gap-2">
+            <BookOpen className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <h2 className="min-w-0 truncate text-base font-semibold text-foreground">
               {uiText('auto.pages.658')}
-            </h1>
-            <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))] max-w-2xl">
-              {uiText('auto.pages.659')}
-            </p>
-          </div>
-        </header>
+            </h2>
+          </header>
+        ) : (
+          <header className="mb-6 flex items-center gap-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary-gradient shadow-sm text-primary-foreground">
+              <BookOpen className="h-6 w-6" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                {uiText('auto.pages.658')}
+              </h1>
+              <p className="mt-2 text-sm text-muted-foreground max-w-2xl">
+                {uiText('auto.pages.659')}
+              </p>
+            </div>
+          </header>
+        )}
 
         <div className="w-full">
           <p className="sr-only">{uiText('auto.pages.660')}</p>
@@ -390,13 +391,13 @@ export const TradingPlaybookPage: React.FC = () => {
                     className={cn(
                       'group inline-flex items-center gap-2 border-b-2 py-4 px-1 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer',
                       isActive
-                        ? 'border-[hsl(var(--primary))] text-[hsl(var(--primary))]'
-                        : 'border-transparent text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--border))] hover:text-[hsl(var(--foreground))]'
+                        ? 'border-[hsl(var(--primary))] text-primary'
+                        : 'border-transparent text-muted-foreground hover:border-[hsl(var(--border))] hover:text-foreground'
                     )}
                   >
                     <Icon className={cn(
                       'h-4 w-4',
-                      isActive ? 'text-[hsl(var(--primary))]' : 'text-[hsl(var(--muted-foreground))] group-hover:text-[hsl(var(--foreground))]'
+                      isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'
                     )} />
                     {tab.label}
                   </button>

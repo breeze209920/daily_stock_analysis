@@ -63,6 +63,7 @@ class TradingMonitorService:
         notifier: Optional[Any] = None,
         predictions_loader: Optional[Callable[[], Any]] = None,
         universe_provider: Optional[UniverseProvider] = None,
+        session_checker: Optional[Callable[[], bool]] = None,
     ) -> None:
         self.config = config or load_config()
         self.predictions_loader = predictions_loader or load_predictions
@@ -74,6 +75,8 @@ class TradingMonitorService:
         self.now_provider = now_provider
         self.notifier = notifier
         self.universe_provider = universe_provider or UniverseProvider(self.config)
+        # 可注入以便测试固定交易时段；生产默认按北京时间判断。
+        self.session_checker = session_checker or is_trading_session
         self._lock = threading.RLock()
         self._last_level: Dict[str, int] = {}
         self._last_emit_at: Dict[tuple, float] = {}
@@ -192,6 +195,39 @@ class TradingMonitorService:
         - ``top_n`` 在返回侧截断（5/10/全部），缓存始终保存完整排序结果，
           切换数量开关不会再触发全市场重扫。
         """
+        # 非交易时段行情里的 price 只是上一交易日收盘价，不能当「实时价」评测
+        # 下一交易日预测，更不能据此生成强信号/入场提示。优先于缓存判断，
+        # 收盘后即使 TTL 未到也必须作废盘中缓存。
+        if not self.session_checker():
+            with self._lock:
+                self._all_strong_cache = None
+                self._all_strong_cache_at = 0.0
+                self._last_all_market_snapshot = None
+            target_date, all_predictions, stale, generated_at = self.predictions_loader()
+            data = {
+                "enabled": self.config.enabled,
+                "session_active": False,
+                "target_date": target_date,
+                "prediction_stale": stale,
+                "predictions_generated_at": generated_at,
+                "scope": "all",
+                "universe_total": len(all_predictions),
+                "universe": len(all_predictions),
+                "quoted": 0,
+                "evaluated": 0,
+                "strong_total": 0,
+                "signals": [],
+                "data_age_ms": None,
+                "snapshot_at": None,
+                "last_run_at": _iso(self.now_provider()),
+                "interval_ms": self.config.interval_ms,
+                "cache_ttl_s": self.config.all_strong_cache_s,
+                "fallback_scope": None,
+                "error": None,
+                "note": "非交易时段无实时现价，已跳过强信号评测；行情价仅为上一交易日收盘",
+            }
+            return self._truncate_strong(data, top_n, cache_hit=False)
+
         now_ts = self.now_provider()
         with self._lock:
             cached = self._all_strong_cache
@@ -210,6 +246,7 @@ class TradingMonitorService:
         target_date, all_predictions, stale, generated_at = self.predictions_loader()
         base: Dict[str, Any] = {
             "enabled": self.config.enabled,
+            "session_active": True,
             "target_date": target_date,
             "prediction_stale": stale,
             "predictions_generated_at": generated_at,
@@ -359,11 +396,13 @@ class TradingMonitorService:
                 })
             return self.latest()
         # 不原地修改 predictions_loader 的返回（调用方可能复用同一份缓存 dict），
-        # 浅拷贝后再注入来源标签，避免跨轮污染。
-        predictions = {
-            code: {**item, "watch_source": watch.sources.get(code, "")}
-            for code, item in predictions.items()
-        }
+        # 浅拷贝后再注入来源标签，避免跨轮污染。全市场模式没有来源标签（watch.sources 为空），
+        # 跳过逐只浅拷贝（5400 只 × 1s 一轮的固定开销，且 evaluate 不读 watch_source）。
+        if watch.sources:
+            predictions = {
+                code: {**item, "watch_source": watch.sources.get(code, "")}
+                for code, item in predictions.items()
+            }
 
         snapshot = self.provider.fetch(predictions.keys())
         now_ts = self.now_provider()
@@ -412,6 +451,7 @@ class TradingMonitorService:
 
     def _emit_alerts(self, results: List[Dict[str, Any]], now_ts: float) -> int:
         emitted = 0
+        pending: List[Dict[str, Any]] = []
         # 留痕去重按北京时间交易日隔离：换日清空已写键（服务常驻跨日时不会漏写）。
         day = (_iso(now_ts) or "")[:10]
         if self.config.journal_dedupe and day != self._journal_day:
@@ -442,7 +482,7 @@ class TradingMonitorService:
                 self.config.journal_dedupe and self._journal_seen.get(key) == day
             )
             if need_write:
-                journal.append(self.config.alert_log_path, record)
+                pending.append(record)
                 if self.config.journal_dedupe:
                     self._journal_seen[key] = day
             # 只有等级**升高**到强信号时才推送；同一等级在冷却后重复留痕但不重复打扰
@@ -452,6 +492,10 @@ class TradingMonitorService:
                 and self.config.notify_strong
             ):
                 self._notify(record)
+        # 一轮的留痕合并为一次落盘：逐条 open/close 在 Windows 上 ~4.7ms/条，
+        # 全市场一轮数千条会阻塞监控线程数十秒。
+        if pending:
+            journal.append_many(self.config.alert_log_path, pending)
         return emitted
 
     def _build_record(self, item: Dict[str, Any], now_ts: float) -> Dict[str, Any]:

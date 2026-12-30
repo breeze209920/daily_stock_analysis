@@ -1,8 +1,10 @@
 import type { FC, ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { uiText } from '../../i18n/translate';
+import { lockAppScroll } from '../../utils/scrollRoot';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 export interface ModalProps {
   title?: ReactNode;
@@ -37,6 +39,28 @@ export const Modal: FC<ModalProps> & { confirm?: (config: any) => void } = ({
   size = 'default',
 }) => {
   const isOpen = open !== undefined ? open : visible;
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+
+  useFocusTrap(dialogRef, Boolean(isOpen));
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const releaseScrollLock = lockAppScroll();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onCancelRef.current?.();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      releaseScrollLock();
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const isLarge = size === 'large';
@@ -44,23 +68,26 @@ export const Modal: FC<ModalProps> & { confirm?: (config: any) => void } = ({
 
   const modal = (
     <div
-      className="fixed inset-0 z-[180] flex items-center justify-center overflow-hidden bg-black/60 p-2 sm:p-4"
+      className="fixed inset-0 z-modal flex items-center justify-center overflow-hidden bg-black/60 p-2 sm:p-4"
       onClick={maskClosable ? onCancel : undefined}
     >
       <div 
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        className={`relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card text-foreground shadow-2xl ${className}`}
+        aria-labelledby={title ? titleId : undefined}
+        tabIndex={-1}
+        className={`relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card text-foreground shadow-2xl outline-none ${className}`}
         style={{
           width: resolvedWidth,
           maxWidth: '96vw',
-          height: isLarge ? 'min(92vh, 920px)' : undefined,
-          maxHeight: '92vh',
+          height: isLarge ? 'min(92dvh, 920px)' : undefined,
+          maxHeight: '92dvh',
         }}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-card/95 px-4 py-3 sm:px-6 sm:py-4">
-          <h3 className="min-w-0 text-base font-semibold sm:text-lg">{title}</h3>
+          <h3 id={title ? titleId : undefined} className="min-w-0 text-base font-semibold sm:text-lg">{title}</h3>
           <button
             onClick={onCancel}
             aria-label={uiText('auto.components.207')}
@@ -72,7 +99,7 @@ export const Modal: FC<ModalProps> & { confirm?: (config: any) => void } = ({
           </button>
         </div>
         
-        <div className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-6 sm:py-4 ${bodyClassName}`}>
+        <div className={`min-h-0 flex-1 overflow-y-auto overflow-x-auto px-3 py-3 sm:px-6 sm:py-4 ${bodyClassName}`}>
           {children}
         </div>
         
@@ -119,14 +146,20 @@ interface ModalConfirmConfig {
 /** 主题化确认弹窗：原生 window.confirm 不跟随深浅主题、按钮文案也不可控 */
 const ThemedConfirm: FC<{ config: ModalConfirmConfig; onClose: () => void }> = ({ config, onClose }) => {
   const [submitting, setSubmitting] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const isDanger = config.danger ?? config.okType === 'danger';
+  useFocusTrap(dialogRef, true);
 
   useEffect(() => {
+    const releaseScrollLock = lockAppScroll();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      releaseScrollLock();
+    };
   }, [onClose]);
 
   const handleConfirm = async () => {
@@ -143,14 +176,16 @@ const ThemedConfirm: FC<{ config: ModalConfirmConfig; onClose: () => void }> = (
 
   return (
     <div
-      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-confirm flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       role="presentation"
       onClick={config.maskClosable === false ? undefined : onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-sm rounded-2xl border border-border/70 bg-card p-5 text-foreground shadow-2xl sm:p-6"
+        tabIndex={-1}
+        className="w-full max-w-sm rounded-2xl border border-border/70 bg-card p-5 text-foreground shadow-2xl outline-none sm:p-6"
         onClick={(event) => event.stopPropagation()}
       >
         {config.title ? (

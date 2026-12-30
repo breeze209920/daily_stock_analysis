@@ -65,11 +65,6 @@ export const AccumMonitorPanel = lazyHomePanel(() =>
     default: m.AccumMonitorPanel,
   })), { minHeight: 240 });
 
-export const AllGoodZhuangPanel = lazyHomePanel(() =>
-  import('../../components/dashboard/AllGoodZhuangPanel').then((m) => ({
-    default: m.AllGoodZhuangPanel,
-  })));
-
 export const FundManagementPanel = lazyHomePanel(() =>
   import('../../components/dashboard/FundManagementPanel').then((m) => ({
     default: m.FundManagementPanel,
@@ -141,11 +136,6 @@ export const MarketQuantPanel = lazyHomePanel(() =>
 export const PreMarketAnalysisPanel = lazyHomePanel(() =>
   import('../../components/dashboard/PreMarketAnalysisPanel').then((m) => ({
     default: m.PreMarketAnalysisPanel,
-  })));
-
-export const SectorHeatmap = lazyHomePanel(() =>
-  import('../../components/dashboard/SectorHeatmap').then((m) => ({
-    default: m.SectorHeatmap,
   })));
 
 export const SystemControlCenter = lazyHomePanel(() =>

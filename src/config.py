@@ -1065,6 +1065,9 @@ class Config:
     sqlite_busy_timeout_ms: int = 5000
     sqlite_write_retry_max: int = 3
     sqlite_write_retry_base_delay: float = 0.1
+    # 文件 SQLite 连接池（复用已初始化 pager 的连接；关闭后回退 NullPool 旧行为）
+    sqlite_pool_enabled: bool = True
+    sqlite_pool_size: int = 8
 
     # 多用户身份与按用户数据隔离（登录、会话、用户配置）。
     stock_platform_enabled: bool = True
@@ -2068,6 +2071,13 @@ class Config:
                 0.1,
                 field_name='SQLITE_WRITE_RETRY_BASE_DELAY',
                 minimum=0.0,
+            ),
+            sqlite_pool_enabled=os.getenv('SQLITE_POOL_ENABLED', 'true').lower() == 'true',
+            sqlite_pool_size=parse_env_int(
+                os.getenv('SQLITE_POOL_SIZE'),
+                8,
+                field_name='SQLITE_POOL_SIZE',
+                minimum=1,
             ),
             stock_platform_enabled=os.getenv('STOCK_PLATFORM_ENABLED', 'true').lower() == 'true',
             stock_platform_database_url=os.getenv('STOCK_PLATFORM_DATABASE_URL') or None,

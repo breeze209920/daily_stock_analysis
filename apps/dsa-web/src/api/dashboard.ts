@@ -200,8 +200,9 @@ export interface OhlcForecast {
   close: number;
   changePct: number;
   rangePct: number;
-  limitPct: number;
-  band: { low: number; high: number };
+  limitPct: number | null;
+  limitAsOf?: string | null;
+  band: { low: number; high: number } | null;
   confidence: { level: string; score: number };
   method: string;
   reasoning: ForecastReasoning;

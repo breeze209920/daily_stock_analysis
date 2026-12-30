@@ -499,6 +499,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
       );
       notification.warning({
         message: `${row.name}（${row.code}）${row.signal?.label ?? '交易信号'}`,
+        alert: true,
         description: `建议${sideText} ${fmtQty(row.suggestQuantity)} 股 @ ${fmt2(row.price)}｜触发条件：${row.signal?.reason ?? '-'}`,
         duration: 6,
         onClick: onSelectStock ? () => onSelectStock(row.code) : undefined,
@@ -560,6 +561,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
     const notify = allFilled ? notification.success : notification.info;
     notify({
       message: `模拟盘成交 ${fresh.length} 笔`,
+      alert: true,
       description: lines.join('；'),
       duration: 6,
     });

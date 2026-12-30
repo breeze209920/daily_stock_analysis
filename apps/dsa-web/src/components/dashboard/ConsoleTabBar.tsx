@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '../../utils/cn';
 import { uiText } from '../../i18n/translate';
 
@@ -51,6 +51,16 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
   className = '',
 }) => {
   const listRef = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState({ left: false, right: false });
+
+  const syncOverflow = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const maxScrollLeft = Math.max(0, list.scrollWidth - list.clientWidth);
+    const left = list.scrollLeft > 4;
+    const right = list.scrollLeft < maxScrollLeft - 4;
+    setOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
 
   // 选中项滚入视野：窄屏横向滚动时，键盘 / 代码切换后不能停在可视区外
   useEffect(() => {
@@ -59,7 +69,22 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
     const active = list.querySelector<HTMLElement>('[data-console-tab-active="true"]');
     // jsdom 未实现 scrollIntoView，用可选调用兜底，避免测试环境报错
     active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [activeId]);
+    syncOverflow();
+  }, [activeId, syncOverflow]);
+
+  // 窗口宽度变化会改变可滚动距离，补一次测量；窄屏溢出时显示左右渐隐提示
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return undefined;
+    syncOverflow();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', syncOverflow);
+      return () => window.removeEventListener('resize', syncOverflow);
+    }
+    const observer = new ResizeObserver(syncOverflow);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [syncOverflow, tabs.length]);
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -91,16 +116,18 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
         className,
       )}
     >
-      <div
-        ref={listRef}
-        role="tablist"
-        aria-label={uiText('auto.components.558')}
-        onKeyDown={handleKeyDown}
-        className={cn(
-          'flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain',
-          '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-        )}
-      >
+      <div className="relative min-w-0 flex-1">
+        <div
+          ref={listRef}
+          role="tablist"
+          aria-label={uiText('auto.components.558')}
+          onKeyDown={handleKeyDown}
+          onScroll={syncOverflow}
+          className={cn(
+            'flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain',
+            '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          )}
+        >
         {tabs.map((tab) => {
           const active = tab.id === activeId;
           return (
@@ -108,6 +135,7 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
               key={tab.id}
               type="button"
               role="tab"
+              data-compact
               id={`${panelIdPrefix}-tab-${tab.id}`}
               aria-label={tab.label}
               aria-selected={active}
@@ -140,6 +168,21 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
             </button>
           );
         })}
+        </div>
+        {overflow.left ? (
+          <span
+            aria-hidden="true"
+            data-testid="console-tab-overflow-left"
+            className="pointer-events-none absolute inset-y-0 left-0 w-6 rounded-l-lg bg-gradient-to-r from-card to-transparent"
+          />
+        ) : null}
+        {overflow.right ? (
+          <span
+            aria-hidden="true"
+            data-testid="console-tab-overflow-right"
+            className="pointer-events-none absolute inset-y-0 right-0 w-6 rounded-r-lg bg-gradient-to-l from-card to-transparent"
+          />
+        ) : null}
       </div>
       {trailing ? <div className="flex shrink-0 items-center">{trailing}</div> : null}
     </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { palette } from '../../theme/tokens';
 
 type LogEntry = {
   timestamp: string;
@@ -114,20 +115,20 @@ export const DebugConsole: React.FC = () => {
           left: '5%',
           width: '90%',
           height: '90%',
-          backgroundColor: '#1e1e1e',
-          color: '#fff',
-          zIndex: 10000,
+          backgroundColor: palette('black-02'),
+          color: palette('white-07'),
+          zIndex: 'var(--z-toast)',
           borderRadius: '8px',
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 0 20px rgba(0,0,0,0.8)',
           fontFamily: 'monospace'
         }}>
-          <div style={{ padding: '12px', borderBottom: '1px solid #444', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ padding: '12px', borderBottom: `1px solid ${palette('slate-02')}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <strong>Debug Console</strong>
             <div>
-              <button onClick={() => setLogs([])} style={{ marginRight: '12px', padding: '4px 8px', background: '#444', color: 'white', border: 'none', borderRadius: '4px' }}>Clear</button>
-              <button onClick={() => setIsOpen(false)} style={{ padding: '4px 8px', background: '#d9534f', color: 'white', border: 'none', borderRadius: '4px' }}>Close</button>
+              <button onClick={() => setLogs([])} style={{ marginRight: '12px', padding: '4px 8px', background: palette('slate-02'), color: 'white', border: 'none', borderRadius: '4px' }}>Clear</button>
+              <button onClick={() => setIsOpen(false)} style={{ padding: '4px 8px', background: palette('red-04'), color: 'white', border: 'none', borderRadius: '4px' }}>Close</button>
             </div>
           </div>
           <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: '12px' }}>
@@ -135,16 +136,16 @@ export const DebugConsole: React.FC = () => {
               <div key={`${log.timestamp}-${i}`} style={{
                 marginBottom: '8px', 
                 paddingBottom: '8px',
-                borderBottom: '1px solid #333',
-                color: log.level === 'error' ? '#ff6b6b' : log.level === 'warn' ? '#feca57' : '#c8d6e5',
+                borderBottom: `1px solid ${palette('slate-01')}`,
+                color: log.level === 'error' ? palette('red-24') : log.level === 'warn' ? palette('orange-14') : palette('blue-43'),
                 wordBreak: 'break-all',
                 whiteSpace: 'pre-wrap'
               }}>
-                <span style={{ color: '#888', marginRight: '8px', fontSize: 'var(--font-size-nano)' }}>[{log.timestamp}]</span>
+                <span style={{ color: palette('slate-05'), marginRight: '8px', fontSize: 'var(--font-size-nano)' }}>[{log.timestamp}]</span>
                 {log.message}
               </div>
             ))}
-            {logs.length === 0 && <div style={{ color: '#666', textAlign: 'center', marginTop: '20px' }}>No logs yet</div>}
+            {logs.length === 0 && <div style={{ color: palette('slate-04'), textAlign: 'center', marginTop: '20px' }}>No logs yet</div>}
           </div>
         </div>
       )}

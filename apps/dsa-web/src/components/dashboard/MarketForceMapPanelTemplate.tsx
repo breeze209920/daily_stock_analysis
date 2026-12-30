@@ -38,6 +38,7 @@ import {
 import './industryForceTemplate.css';
 import './industryForceTemplateOverrides.css';
 import { uiText } from '../../i18n/translate';
+import { DataFreshnessBadge, evaluateDataFreshness } from '../common';
 
 const SANS = 'Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif';
 
@@ -1449,6 +1450,10 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   const partialCategories = categories.filter(
     (category) => category.status === 'partial',
   ).length;
+  // 统一过期口径（与量化雷达、行业热力图共用 DataFreshnessBadge 阈值）
+  const snapshotFreshness = evaluateDataFreshness(snapshot?.tradeDate);
+  const snapshotStaleDays = snapshotFreshness.days;
+  const snapshotIsStale = snapshotFreshness.stale;
 
   if (!snapshot) {
     return (
@@ -1491,6 +1496,11 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                     aria-label={isTrading ? uiText('auto.components.2521') : uiText('auto.components.2522')}
                   />
                   <span className="trade-date">{snapshot.tradeDate}</span>
+                  <DataFreshnessBadge
+                    date={snapshot.tradeDate}
+                    testId="industry-force-map-stale-badge"
+                    className="trade-date-stale"
+                  />
                 </div>
                 <p>{uiText('auto.components.890')} {industries.length} / {subIndustryCount} {uiText('auto.components.891')} {universe.toLocaleString()} {uiText('auto.components.74')}</p>
               </div>
@@ -2235,7 +2245,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
 
                   <div className={`stage-status ${isTrading ? 'is-live' : ''}`}>
                     <span className="status-dot" />
-                    <span>{isTrading ? 'LIVE' : 'SNAPSHOT'} · {snapshot.tradeDate}</span>
+                    <span>{isTrading ? 'LIVE' : 'SNAPSHOT'} · {snapshot.tradeDate}{snapshotIsStale ? `（距今 ${snapshotStaleDays} 天）` : ''}</span>
                     <span className="status-divider" />
                     <span>{isTrading ? `UI 250ms · ${latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : uiText('auto.components.918')}</span>
                     <span className="status-divider" />
@@ -2459,7 +2469,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
           </main>
 
           <footer className="method-foot">
-            <span><Database size={12} />{uiText('auto.components.941')} {snapshot.tradeDate} {uiText('auto.components.891')} {universe} {uiText('auto.components.942')}</span>
+            <span><Database size={12} />{uiText('auto.components.941')} {snapshot.tradeDate}{snapshotIsStale ? `（距今 ${snapshotStaleDays} 天，已过期）` : ''} {uiText('auto.components.891')} {universe} {uiText('auto.components.942')}</span>
             <span>{snapshot.methodology || uiText('auto.components.943')}</span>
             <span>{uiText('auto.components.20')} {availableSources}/{statusEntries.length} {uiText('auto.components.944')} {partialCategories} {uiText('auto.components.192')}</span>
           </footer>

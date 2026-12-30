@@ -13,6 +13,7 @@ import { useT0Store } from '../../stores/t0Store';
 import { Modal, notification } from '../common';
 import { ChevronRight, ChevronDown } from 'lucide-react';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 export const LockedStocksPanel: React.FC = () => {
   const [stocks, setStocks] = useState<LockedStock[]>([]);
@@ -312,14 +313,14 @@ export const LockedStocksPanel: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <div className="flex items-center justify-between mb-4">
-        <div>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <h2 className="text-lg font-bold text-foreground">{uiText('auto.components.1831')}</h2>
-          <p className="text-sm text-secondary-text mt-1">
+          <p className="mt-1 text-sm text-secondary-text">
             {uiText('auto.components.1832')}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={handleGenerateSignals}>
             {uiText('auto.components.1833')}
           </Button>
@@ -336,7 +337,7 @@ export const LockedStocksPanel: React.FC = () => {
       </div>
 
       {/* 顶部过滤标签栏 */}
-      <div className="px-4 py-2 bg-muted/10 border-b border-border flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-muted/10 px-4 py-2">
         <div className="flex items-center gap-2">
           <span className="text-sm text-muted-foreground">{uiText('auto.components.1836')}</span>
           <Button variant={filterLevel === 'all' ? 'primary' : 'ghost'} size="sm" onClick={() => setFilterLevel('all')}>{uiText('auto.components.79')}</Button>
@@ -351,8 +352,8 @@ export const LockedStocksPanel: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-4 flex gap-4 relative">
-        <div className="flex-1 flex flex-col gap-4">
+      <div className="relative flex flex-1 flex-col gap-4 overflow-auto p-4 lg:flex-row">
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
           {/* N1 Alerts Block */}
           <AnimatePresence>
             {n1Alerts.length > 0 && (
@@ -434,7 +435,7 @@ export const LockedStocksPanel: React.FC = () => {
           {/* Table */}
           <Card className="flex-1 min-h-[300px] overflow-hidden flex flex-col glass-panel-sm border-border/50 shadow-sm">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
+              <table className="table-min-w-lg w-full whitespace-nowrap text-left border-collapse text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/30">
                     <th className="p-3 w-10"></th>
@@ -661,7 +662,7 @@ export const LockedStocksPanel: React.FC = () => {
               animate={{ x: 0, opacity: 1 }} 
               exit={{ x: 400, opacity: 0 }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="w-96 flex flex-col gap-4 z-10"
+              className="z-10 flex w-full shrink-0 flex-col gap-4 lg:w-96"
             >
               <Card className="flex-1 flex flex-col p-4 overflow-hidden shadow-2xl border-primary/20 backdrop-blur-md bg-base/80">
                 <div className="flex justify-between items-center mb-4">
@@ -700,8 +701,8 @@ export const LockedStocksPanel: React.FC = () => {
                           <AreaChart data={reconciliations} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                             <defs>
                               <linearGradient id="colorPnl" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                                <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                                <stop offset="5%" stopColor={palette('green-05')} stopOpacity={0.3}/>
+                                <stop offset="95%" stopColor={palette('green-05')} stopOpacity={0}/>
                               </linearGradient>
                             </defs>
                             <CartesianGrid strokeDasharray="3 3" opacity={0.2} vertical={false} />
@@ -714,7 +715,7 @@ export const LockedStocksPanel: React.FC = () => {
                               ]}
                               labelFormatter={(label: any) => `日期: ${label}`}
                             />
-                            <Area type="monotone" dataKey="cumulative_pct_chg" stroke="#10b981" strokeWidth={2} fillOpacity={1} fill="url(#colorPnl)" />
+                            <Area type="monotone" dataKey="cumulative_pct_chg" stroke={palette('green-05')} strokeWidth={2} fillOpacity={1} fill="url(#colorPnl)" />
                           </AreaChart>
                         </ResponsiveContainer>
                       </div>

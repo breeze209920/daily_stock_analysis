@@ -21,6 +21,8 @@ import {
   type Viewport,
 } from '../../utils/forceClusterLayout';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
+import { DataFreshnessBadge } from '../common/DataFreshnessBadge';
 
 export interface IndustryForceGalaxyPanelProps {
   selectedStockCode?: string;
@@ -65,13 +67,13 @@ function withAlpha(color: string, alpha: number): string {
 
 function readPalette(): Palette {
   return {
-    up: readCssColor('--kline-up', '#ff2d2d'),
-    down: readCssColor('--kline-down', '#00e676'),
-    flat: readCssColor('--muted-text', '#94a3b8'),
-    text: readCssColor('--foreground', '#d7dbe5'),
-    border: readCssColor('--border', '#2a3344'),
-    bg: readCssColor('--card', '#111827'),
-    accent: readCssColor('--primary', '#38bdf8'),
+    up: readCssColor('--kline-up', palette('red-20')),
+    down: readCssColor('--kline-down', palette('green-01')),
+    flat: readCssColor('--muted-text', palette('blue-39')),
+    text: readCssColor('--foreground', palette('blue-47')),
+    border: readCssColor('--border', palette('blue-21')),
+    bg: readCssColor('--card', palette('blue-15')),
+    accent: readCssColor('--primary', palette('cyan-12')),
   };
 }
 
@@ -830,6 +832,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
               ? `${snapshot.tradeDate || ''} · 一级 ${snapshot.industries.filter((i) => i.level === 1).length} / 二级 ${snapshot.industries.filter((i) => i.level === 2).length}`
               : uiText('auto.components.333')}
           </span>
+          <DataFreshnessBadge date={snapshot?.tradeDate} testId="industry-galaxy-stale-badge" />
         </div>
         <div className="no-scrollbar flex w-full shrink-0 flex-nowrap items-center justify-end gap-1 overflow-x-auto md:w-auto md:flex-wrap md:overflow-visible">
           <button
@@ -922,7 +925,7 @@ export const IndustryForceGalaxyPanel: React.FC<IndustryForceGalaxyPanelProps> =
 
         <div
           ref={tooltipRef}
-          className="pointer-events-none fixed left-0 top-0 z-[70] max-w-[220px] rounded-lg border border-border/60 bg-card/95 px-2.5 py-1.5 text-labelToken shadow-lg backdrop-blur"
+          className="pointer-events-none fixed left-0 top-0 z-floating max-w-[220px] rounded-lg border border-border/60 bg-card/95 px-2.5 py-1.5 text-labelToken shadow-lg backdrop-blur"
           style={{ opacity: 0 }}
         />
       </div>

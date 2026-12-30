@@ -98,7 +98,6 @@ export const HomeOverlays: React.FC<HomeOverlaysProps> = ({
         onClose={onCloseRunFlowDrawer}
         title={t('runFlow.drawerTitle')}
         width="max-w-[96vw]"
-        zIndex={80}
       >
         <Suspense fallback={null}>
           <RunFlowPanel

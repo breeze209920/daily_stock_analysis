@@ -11,6 +11,7 @@ import type { SeriesMarker, Time } from 'lightweight-charts';
 import type { KLinePeriod } from '../api/kline';
 import { calcMA5Strategy, type BarSignal } from './ma5Strategy';
 import { barDisplayKey } from './klineNormalize';
+import { palette } from '../theme/tokens';
 
 
 /** K 线周期全集与中文标签（单一事实源：K线抽屉/历史趋势抽屉共用） */
@@ -30,11 +31,11 @@ export const MA5_MARKER_SHAPES: Record<string, 'circle' | 'arrowUp' | 'arrowDown
 };
 
 export const MA5_MARKER_COLORS: Record<string, string> = {
-  big_yang: '#ff4d4f',   // 大阳线：红
-  buy_point: '#52c41a',  // 买点：绿
-  half_sell: '#faad14',  // 减仓：橙
-  break_ma5: '#ff7a00',  // 破位：橘红警示
-  clear_all: '#cf1322',  // 清仓：红
+  big_yang: palette('red-22'),   // 大阳线：红
+  buy_point: palette('green-16'),  // 买点：绿
+  half_sell: palette('orange-12'),  // 减仓：橙
+  break_ma5: palette('orange-15'),  // 破位：橘红警示
+  clear_all: palette('red-03'),  // 清仓：红
 };
 
 function timeCompare(a: unknown, b: unknown): number {
@@ -72,7 +73,7 @@ export function buildMa5Markers(
         time: (timeMap.get(date) ?? timeFor(date)) as Time,
         position: s.type === 'buy_point' || s.type === 'big_yang' ? 'belowBar' : 'aboveBar',
         shape: MA5_MARKER_SHAPES[s.type] ?? 'circle',
-        color: MA5_MARKER_COLORS[s.type] ?? '#888',
+        color: MA5_MARKER_COLORS[s.type] ?? palette('slate-05'),
         text: '',
         size: s.type === 'buy_point' || s.type === 'clear_all' ? 1.5 : 1,
       });

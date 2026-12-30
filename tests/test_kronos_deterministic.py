@@ -97,6 +97,51 @@ class TestProjectPaths:
         assert captured["daily_max_pct"] >= 3.0
         assert captured["daily_max_pct"] <= upper
 
+    def test_target_day_rules_are_applied_per_bar_and_scenario(self, monkeypatch) -> None:
+        """IPO豁免期内只用模型护栏，恢复常规规则的目标日按板块限幅。"""
+        from src.services import ohlc_forecast
+
+        target_dates = pd.to_datetime(["2026-06-01", "2026-06-02"])
+        monkeypatch.setattr(
+            ohlc_forecast,
+            "price_limit_pct_for",
+            lambda code, name=None, as_of=None: (
+                None if pd.Timestamp(as_of) == target_dates[0] else 20.0
+            ),
+        )
+        df = _synthetic_df()
+        alternating = np.where(np.arange(len(df)) % 2 == 0, 100.0, 110.0)
+        df["close"] = alternating
+        df["open"] = alternating
+        df["high"] = alternating * 1.01
+        df["low"] = alternating * 0.99
+
+        paths = KLinePredictor(rr_threshold=1.5).project_paths(
+            df,
+            pred_len=2,
+            apply_price_limit=True,
+            stock_code="301686",
+            stock_name="测试股票",
+            target_dates=target_dates,
+            seed=17,
+        )
+        assert 20.0 < paths["daily_max_pcts"][0] <= 30.0
+        assert paths["daily_max_pcts"][1] == 20.0
+
+        for key in ("base", "optimistic", "pessimistic"):
+            prev_close = float(df["close"].iloc[-1])
+            for idx, row in paths[key].iterrows():
+                cap = paths["daily_max_pcts"][idx] / 100.0
+                lower, upper = prev_close * (1.0 - cap), prev_close * (1.0 + cap)
+                for column in ("open", "high", "low", "close"):
+                    assert lower - 1e-6 <= float(row[column]) <= upper + 1e-6
+                assert float(row["high"]) >= max(float(row["open"]), float(row["close"]))
+                assert float(row["low"]) <= min(float(row["open"]), float(row["close"]))
+                prev_close = float(row["close"])
+
+        assert (paths["optimistic"]["close"] >= paths["base"]["close"]).all()
+        assert (paths["base"]["close"] >= paths["pessimistic"]["close"]).all()
+
     def test_predicted_ohlc_respects_daily_limit_band(self) -> None:
         """开/高/低/收都必须落在当日涨跌停区间内（此前只裁收盘价）。"""
         rng = np.random.default_rng(11)

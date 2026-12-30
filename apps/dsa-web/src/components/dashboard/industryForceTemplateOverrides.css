@@ -6,10 +6,10 @@
   --ifx-font-body: 0.9375rem;
   --ifx-font-title: 1.125rem;
   --ifx-font-display: 1.25rem;
-  --text: #d7e2ee;
-  --text-soft: #a8b8c9;
-  --muted: #8798ab;
-  --muted-2: #72859a;
+  --text: var(--ifx-dark-text);
+  --text-soft: var(--ifx-dark-text-soft);
+  --muted: var(--ifx-dark-muted);
+  --muted-2: var(--ifx-dark-muted-2);
   /* 字体继承全局 :root sans 栈（index.css），不再重复声明第三套字体栈 */
   font-size: var(--ifx-font-body);
   font-weight: 400;
@@ -1222,28 +1222,28 @@
 
 /* Light theme: map the template's dark palette onto the app's light theme. */
 html:not(.dark) .ifx-template {
-  --bg: #f6f8fb;
-  --bg-deep: #eef2f7;
-  --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --surface-3: #e2e8f0;
+  --bg: var(--ifx-light-bg);
+  --bg-deep: var(--ifx-light-bg-deep);
+  --surface: var(--ifx-light-surface);
+  --surface-2: var(--ifx-light-surface-2);
+  --surface-3: var(--ifx-light-surface-3);
   --line: rgba(15, 23, 42, 0.1);
   --line-strong: rgba(15, 23, 42, 0.18);
-  --text: #324155;
-  --text-soft: #526273;
-  --muted: #607183;
-  --muted-2: #627385;
-  --rise: #dc2626;
-  --rise-bright: #dc2626;
+  --text: var(--ifx-light-text);
+  --text-soft: var(--ifx-light-text-soft);
+  --muted: var(--ifx-light-muted);
+  --muted-2: var(--ifx-light-muted-2);
+  --rise: var(--ifx-light-rise);
+  --rise-bright: var(--ifx-light-rise-bright);
   --rise-soft: rgba(220, 38, 38, 0.08);
-  --fall: #059669;
-  --fall-bright: #047857;
+  --fall: var(--ifx-light-fall);
+  --fall-bright: var(--ifx-light-fall-bright);
   --fall-soft: rgba(5, 150, 105, 0.08);
-  --gold: #b45309;
+  --gold: var(--ifx-light-gold);
   --gold-soft: rgba(180, 83, 9, 0.08);
-  --cyan: #0284c7;
+  --cyan: var(--ifx-light-cyan);
   --cyan-soft: rgba(2, 132, 199, 0.08);
-  --flat: #64748b;
+  --flat: var(--ifx-light-flat);
   --shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
 }
 
@@ -1267,7 +1267,7 @@ html:not(.dark) .ifx-template .visual-stage {
     linear-gradient(rgba(15, 23, 42, 0.035) 1px, transparent 1px),
     linear-gradient(90deg, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
     radial-gradient(circle at 50% 0%, rgba(2, 132, 199, 0.08), transparent 45%),
-    #f8fafc;
+    var(--ifx-light-stage-bg);
   background-size: 32px 32px, 32px 32px, auto, auto;
 }
 
@@ -1309,7 +1309,7 @@ html:not(.dark) .ifx-template .factor-force-stage {
     radial-gradient(circle at 50% 48%, rgba(2, 132, 199, 0.08), transparent 38%),
     linear-gradient(rgba(15, 23, 42, 0.035) 1px, transparent 1px),
     linear-gradient(90deg, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
-    #f8fafc;
+    var(--ifx-light-stage-bg);
   background-size: auto, 32px 32px, 32px 32px, auto;
 }
 
@@ -1330,7 +1330,7 @@ html:not(.dark) .ifx-template .current-stock-dock {
 
 html:not(.dark) .ifx-template .factor-contribution-row,
 html:not(.dark) .ifx-template .four-price-cell {
-  color: #334155;
+  color: var(--ifx-light-row-text);
 }
 
 html:not(.dark) .ifx-template .market-core {
@@ -1362,7 +1362,7 @@ html:not(.dark) .ifx-template .seat-card {
 }
 
 html:not(.dark) .ifx-template .heat-child {
-  color: #0f172a;
+  color: var(--palette-blue-14);
 }
 
 html:not(.dark) .ifx-template .method-foot,

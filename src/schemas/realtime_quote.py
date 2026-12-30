@@ -32,10 +32,13 @@ class RealtimeQuote(BaseModel):
     turnover_rate: Optional[float] = Field(None, description="换手率 %")
     volume_ratio: Optional[float] = Field(None, description="量比")
     market_phase: Optional[str] = Field(None, description="当前市场阶段：premarket/intraday/postmarket/non_trading")
-    trade_date: Optional[str] = Field(None, description="当前市场所处交易日 YYYY-MM-DD（上海时区）")
+    trade_date: Optional[str] = Field(None, description="快照所属交易日 YYYY-MM-DD（行情实际归属日，非当前时钟日期）")
+    quote_date_source: Optional[str] = Field(
+        None, description="trade_date 推导来源：provider_timestamp/intraday_clock/effective_trading_date/clock")
 
     is_trading: bool = Field(False, description="当前是否在交易时间内")
-    updated_at: str = Field(..., description="行情更新时间")
+    updated_at: str = Field(..., description="行情真实更新时间（优先上游时间戳）")
+    provider_timestamp: Optional[str] = Field(None, description="上游行情时间戳（ISO 8601）；缺失时为空")
     data_source: Optional[str] = Field(None, description="数据来源")
 
 

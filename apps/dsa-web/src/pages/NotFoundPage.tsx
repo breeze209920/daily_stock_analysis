@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { uiText } from '../i18n/translate';
+import { palette } from '../theme/tokens';
 
 const NotFoundPage: React.FC = () => {
   const navigate = useNavigate();
@@ -18,7 +19,7 @@ const NotFoundPage: React.FC = () => {
         <span 
           className="text-8xl font-bold text-transparent bg-clip-text"
           style={{
-            backgroundImage: 'linear-gradient(135deg, #00d4ff 0%, #a855f7 100%)',
+            backgroundImage: `linear-gradient(135deg, ${palette('cyan-04')} 0%, ${palette('violet-09')} 100%)`,
           }}
         >
           404

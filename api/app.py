@@ -297,6 +297,19 @@ def _warn_if_open_cors_without_auth() -> None:
     )
 
 
+def _warn_if_open_cors_on_public_bind() -> None:
+    """CORS_ALLOW_ALL=true 又监听非回环地址时给出显式部署风险告警（C-10）。"""
+    host = os.environ.get("WEBUI_HOST", "127.0.0.1").strip().lower()
+    if host in {"127.0.0.1", "localhost", "::1"}:
+        return
+    logger.warning(
+        "CORS_ALLOW_ALL=true with WEBUI_HOST=%s (non-loopback bind). "
+        "For production set CORS_PRODUCTION_LOCKDOWN=true, CORS_ALLOW_ALL=false "
+        "and an explicit CORS_ORIGINS whitelist.",
+        host,
+    )
+
+
 def _assert_cors_production_lockdown() -> None:
     """生产锁定：显式开启时禁止以 CORS_ALLOW_ALL=true 启动，强制走白名单。"""
     lockdown = os.getenv("CORS_PRODUCTION_LOCKDOWN", "").strip().lower()
@@ -1264,6 +1277,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     allow_credentials = not allow_all_origins
     if allow_all_origins:
         _warn_if_open_cors_without_auth()
+        _warn_if_open_cors_on_public_bind()
         allowed_origins = ["*"]
 
     app.add_middleware(

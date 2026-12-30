@@ -12,6 +12,7 @@ import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert } fr
 import { ConflictSignalAdvisory } from '../components/portfolio/ConflictSignalAdvisory';
 import { PortfolioRiskCards } from '../components/portfolio/PortfolioRiskCards';
 import { PortfolioPositionsTable } from '../components/portfolio/PortfolioPositionsTable';
+import { palette } from '../theme/tokens';
 import type { FlatPosition } from '../components/portfolio/PortfolioPositionsTable';
 import { PortfolioImportPanel } from '../components/portfolio/PortfolioImportPanel';
 import { LockedStocksPanel } from '../components/portfolio/LockedStocksPanel';
@@ -53,7 +54,7 @@ import { parseDecisionSignalDate } from '../utils/decisionSignalTime';
 import { uiText } from '../i18n/translate';
 
 
-const PIE_COLORS = ['#00d4ff', '#00ff88', '#ffaa00', '#ff7a45', '#7f8cff', '#ff4466'];
+const PIE_COLORS = [palette('cyan-04'), palette('green-02'), palette('orange-17'), palette('orange-16'), palette('blue-35'), palette('red-21')];
 const DEFAULT_PAGE_SIZE = 20;
 const PORTFOLIO_SIGNAL_LOOKUP_CONCURRENCY = 6;
 

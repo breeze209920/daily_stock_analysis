@@ -149,6 +149,32 @@ describe('MarketForceContextHeader', () => {
     expect(screen.getByText(/当前价格已同步/)).toBeInTheDocument();
   });
 
+  it('八类资金画像全部缺失时收敛为单行提示，不渲染整排占位格', async () => {
+    getStocksMock.mockResolvedValue({});
+    getMock.mockResolvedValue({
+      success: true,
+      data: {
+        schemaVersion: 1,
+        generatedAt: '2026-10-19T14:44:00+08:00',
+        tradeDate: '2026-10-19',
+        center: { id: 'market', label: '全市场' },
+        categories: [],
+        industries: [],
+        edges: [],
+        stocks: {},
+        dataSources: {},
+      },
+    });
+    renderHeader(
+      <MarketForceContextHeader stockCode="002076" stockName="星光股份" currentPrice={2.45} changePct={1.2} />,
+    );
+
+    const empty = await screen.findByTestId('market-force-context-empty');
+    expect(empty).toHaveTextContent('资金画像 8 项指标暂无数据');
+    expect(screen.queryByText('游资热钱')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('market-force-context-meta')).not.toBeInTheDocument();
+  });
+
   it('TTM 为正时即便静态 PE 为负也不能显示亏损', async () => {
     // 科翔股份 300903 实测：静态 PE -133.38（上年报亏损），TTM 279.41（滚动已盈利）
     getValuationMock.mockResolvedValue({

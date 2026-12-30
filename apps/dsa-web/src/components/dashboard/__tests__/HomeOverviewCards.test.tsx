@@ -27,6 +27,21 @@ describe('HomeOverviewCards', () => {
     expect(onOpenModule).toHaveBeenLastCalledWith('tasks');
   });
 
+  it('提供任务抽屉回调时，点任务预警卡打开抽屉而不是打开不存在的 tasks 模块', () => {
+    const onOpenModule = vi.fn();
+    const onOpenTaskDrawer = vi.fn();
+    render(
+      <HomeOverviewCards
+        {...baseProps}
+        onOpenModule={onOpenModule}
+        onOpenTaskDrawer={onOpenTaskDrawer}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('home-overview-card-tasks'));
+    expect(onOpenTaskDrawer).toHaveBeenCalledTimes(1);
+    expect(onOpenModule).not.toHaveBeenCalled();
+  });
+
   it('指数分数保留一位小数，趋势文案拼进副信息', () => {
     render(<HomeOverviewCards {...baseProps} onOpenModule={() => {}} />);
     expect(screen.getByText('62.4')).not.toBeNull();

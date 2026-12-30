@@ -96,6 +96,46 @@ class TestOhlcForecast:
         assert price_limit_pct_for("688981") == 20.0
         assert price_limit_pct_for("830799") == 30.0
 
+    def test_price_limit_delegates_market_suffix_and_st_rules(self) -> None:
+        assert price_limit_pct_for("600519.SH", name="*ST 示例") == 5.0
+        assert price_limit_pct_for("300750.SZ", name="ST 示例") == 20.0
+        assert price_limit_pct_for("HK00700") is None
+        assert price_limit_pct_for("AAPL") is None
+
+    def test_unknown_forecast_target_does_not_guess_next_session(self) -> None:
+        from src.services.ohlc_forecast import _forecast_limit_date
+
+        assert _forecast_limit_date(_daily(), "unknown-target") is None
+
+    def test_forecast_leaves_non_cn_and_no_limit_window_uncapped(self, monkeypatch) -> None:
+        from datetime import date
+
+        import src.core.price_limit as core_price_limit
+        import src.services.ohlc_forecast as forecast_module
+
+        target_date = date(2026, 12, 21)
+        monkeypatch.setattr(
+            forecast_module, "_forecast_limit_date", lambda bars, target: target_date
+        )
+        seen = {}
+
+        def in_window(code, as_of=None):
+            seen["code"] = code
+            seen["as_of"] = as_of
+            return code == "301686"
+
+        monkeypatch.setattr(core_price_limit, "in_no_limit_window", in_window)
+        ipo = build_ohlc_forecast(_daily(), {"score": 90}, code="301686")
+        overseas = build_ohlc_forecast(_daily(), {"score": 90}, code="AAPL")
+
+        assert seen == {"code": "301686", "as_of": target_date}
+        assert ipo["limit_pct"] is None
+        assert ipo["band"] is None
+        assert ipo["valid"] is True
+        assert overseas["limit_pct"] is None
+        assert overseas["band"] is None
+        assert overseas["valid"] is True
+
     def test_validate_rejects_broken_ohlc(self) -> None:
         issues = validate_ohlc({"open": 10, "high": 9, "low": 11, "close": 10, "prev_close": 10})
         assert issues

@@ -13,7 +13,8 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from collections.abc import Mapping
+from typing import Any, Dict, List, Optional, Sequence
 
 # 默认观察窗口与最小样本数：样本不足时不做状态判断（weight=1.0）
 DEFAULT_LOOKBACK = 20

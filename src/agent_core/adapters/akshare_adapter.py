@@ -138,7 +138,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[StockBasicRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 symbol = str(row.get("symbol", "")).zfill(6)
                 records.append({
                     "ts_code": self._normalize_ts_code(symbol),
@@ -216,7 +216,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                 return []
 
             records: List[DailyRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 close_val = self._safe_float(row.get('收盘') or row.get('close'))
                 pre_close = self._safe_float(row.get('昨收') or row.get('pre_close'))
                 change = None
@@ -289,7 +289,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                 return []
 
             info_dict = {}
-            for _, row in info.iterrows():
+            for row in info.to_dict("records"):
                 item = row.get('item', '')
                 value = row.get('value', '')
                 info_dict[item] = value
@@ -373,7 +373,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
 
             result: Dict[str, RealtimeQuoteRecord] = {}
 
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 code_raw = row.get(code_col)
                 if not code_raw:
                     continue
@@ -441,7 +441,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
             df = df.head(limit)
 
             news_list: List[NewsRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 news_list.append({
                     "ts_code": symbol,
                     "title": str(row.get("新闻标题", "")),
@@ -528,7 +528,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
 
                 df = df.tail(limit)
 
-                for _, row in df.iterrows():
+                for row in df.to_dict("records"):
                     items.append({
                         "time": str(row.get('日期') or row.get('date', '')),
                         "open": self._safe_float(row.get('开盘') or row.get('open')),
@@ -559,7 +559,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
 
                 df = df.tail(limit)
 
-                for _, row in df.iterrows():
+                for row in df.to_dict("records"):
                     items.append({
                         "time": str(row.get('时间') or row.get('day', '')),
                         "open": self._safe_float(row.get('开盘') or row.get('open')),
@@ -598,7 +598,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
 
             # 转换为 YYYYMMDD 格式并过滤
             dates = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 d = row.get('trade_date')
                 if d:
                     d_str = str(d).replace('-', '')[:8]
@@ -659,7 +659,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
             if not code_col or not price_col:
                 return {}
 
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 code = str(row.get(code_col, ""))
                 if code in target_codes:
                     ts_code = target_codes[code]
@@ -710,7 +710,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
             the_trade_date = trade_date or datetime.now().strftime("%Y%m%d")
 
             records: List[MoneyflowRecord] = []
-            for _, row in df.iterrows():
+            for row in df.to_dict("records"):
                 name = str(row.get("名称", "") or row.get("name", ""))
                 # 用行业名称作为 ts_code（稳定且唯一）
                 ts_code = name if name else "UNKNOWN"
@@ -778,7 +778,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
             records: List[LimitListRecord] = []
 
             if df_up is not None and not df_up.empty:
-                for _, row in df_up.iterrows():
+                for row in df_up.to_dict("records"):
                     code = str(row.get("代码", "")).zfill(6)
                     records.append({
                         "ts_code": self._normalize_ts_code(code),
@@ -802,7 +802,7 @@ class AKShareAdapter(AsyncDataSourceAdapter):
                     })
 
             if df_down is not None and not df_down.empty:
-                for _, row in df_down.iterrows():
+                for row in df_down.to_dict("records"):
                     code = str(row.get("代码", "")).zfill(6)
                     records.append({
                         "ts_code": self._normalize_ts_code(code),

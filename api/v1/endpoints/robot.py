@@ -108,7 +108,7 @@ def _empty_data() -> Dict[str, List[Dict[str, Any]]]:
 
 
 @router.get("/recommendations")
-async def get_robot_recommendations() -> Dict[str, Any]:
+def get_robot_recommendations() -> Dict[str, Any]:
     """返回真实扫描缓存中的三轨精选；无缓存时返回明确空态。"""
     try:
         from src.services.market_scan_service import get_cached_picks, is_scanning

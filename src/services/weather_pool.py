@@ -39,6 +39,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from src.db.sqlite_connect import connect_sqlite
+
 logger = logging.getLogger(__name__)
 
 #: 池内快照的 key（写读两端都用常量，避免字符串拼错导致"永远读不到"）
@@ -114,12 +116,13 @@ def ttl_for(key: str) -> int:
 
 def _connect() -> sqlite3.Connection:
     path = _pool_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.Error:  # noqa: BLE001 - WAL 不可用不影响读写
-        pass
+    conn = connect_sqlite(
+        path,
+        timeout=10,
+        ensure_parent=True,
+        pragmas=("PRAGMA journal_mode=WAL",),
+        ignore_pragma_errors=True,
+    )
     key = str(path)
     if key not in _schema_ready_paths:
         with _schema_lock:

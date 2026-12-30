@@ -168,6 +168,7 @@ describe('FourPriceRankPanel 持仓联动', () => {
     touchQuotesRef.current = new Map();
     window.localStorage.removeItem('dsa_four_price_hl_touch_alert');
     window.localStorage.removeItem('dsa_four_price_accuracy_high');
+    window.localStorage.removeItem('dsa_four_price_rank_first');
     getFourPriceRankMock.mockReset().mockResolvedValue({
       basis: 'low_to_close',
       targetDate: '2026-10-19',
@@ -275,7 +276,7 @@ describe('FourPriceRankPanel 持仓联动', () => {
     expect(onSelectStock).toHaveBeenCalledWith('301041', '甲');
   });
 
-  it('操作条上移到个股卡标题条：阈值与快捷动作与股票名同一行，底部操作整行已删除', async () => {
+  it('操作条上移到个股卡标题条：身份 → 决策徽标 → 阈值/快捷动作同一行，底部操作整行已删除', async () => {
     renderPanel();
     await screen.findByTestId('four-price-rank-gainers');
 
@@ -285,12 +286,12 @@ describe('FourPriceRankPanel 持仓联动', () => {
     const insight = screen.getByTestId('holding-insight-pair-301041');
     const header = stock.parentElement;
 
-    // 股票名 / 操作条 / 决策徽标同属标题条，顺序固定；洞察卡不在标题条内
+    // 股票名 / 决策徽标 / 操作条同属标题条，徽标紧跟名称、操作条居右；洞察卡不在标题条内
     expect(actions.parentElement).toBe(header);
     expect(badge.parentElement).toBe(header);
     const children = Array.from(header?.children ?? []);
-    expect(children.indexOf(stock)).toBeLessThan(children.indexOf(actions));
-    expect(children.indexOf(actions)).toBeLessThan(children.indexOf(badge));
+    expect(children.indexOf(stock)).toBeLessThan(children.indexOf(badge));
+    expect(children.indexOf(badge)).toBeLessThan(children.indexOf(actions));
     expect(header?.contains(insight)).toBe(false);
 
     // 操作条内确有阈值与快捷按钮；洞察卡之后只剩「分时图」开关区（不再有底部操作行）
@@ -346,6 +347,21 @@ describe('FourPriceRankPanel 持仓联动', () => {
     expect(within(strip).getByText(/现价11.00/)).toBeInTheDocument();
     expect(within(strip).queryByText(/止损--/)).not.toBeInTheDocument();
     expect(within(strip).getByText(/停板 10.20~11.90/)).toBeInTheDocument();
+  });
+
+  it('无涨跌幅限制时持仓预测明确显示不适用，不渲染伪停板区间', async () => {
+    ohlcByCodeRef.current = new Map([['301041', {
+      ...makeForecast(),
+      limitPct: null,
+      band: null,
+    }]]);
+
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+
+    const strip = screen.getByTestId('holding-ohlc-301041');
+    expect(within(strip).getByText('涨跌停 不适用')).toBeInTheDocument();
+    expect(within(strip).queryByText(/停板 --~--/)).not.toBeInTheDocument();
   });
 
   it('实时价触及预测高点 H → 整行红闪 + 触高角标', async () => {
@@ -515,6 +531,35 @@ describe('FourPriceRankPanel 持仓联动', () => {
     expect(within(stripA).getByText(detailRow)).toBeInTheDocument();
     expect(within(stripB).getByText(detailRow)).toBeInTheDocument();
     expect(screen.queryByTestId('holdings-detail-toggle')).not.toBeInTheDocument();
+  });
+
+  it('默认先看榜单：榜单在 DOM 中先于持仓汇总；切换「先看持仓」后顺序对调并记忆', async () => {
+    const { unmount } = renderPanel();
+    const gainers = await screen.findByTestId('four-price-rank-gainers');
+    const holdingRow = screen.getByTestId('holding-stock-301041');
+    // 默认先看榜单：榜单节点在文档顺序上位于持仓汇总之前
+    expect(gainers.compareDocumentPosition(holdingRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const toggle = screen.getByTestId('four-price-view-order-toggle');
+    expect(toggle).toHaveTextContent('先看榜单');
+    expect(toggle).toHaveAttribute('aria-label', '当前先看榜单，点击切换为先看持仓');
+
+    fireEvent.click(toggle);
+
+    expect(screen.getByTestId('four-price-view-order-toggle')).toHaveTextContent('先看持仓');
+    const holdingsAfter = screen.getByTestId('holding-stock-301041');
+    const gainersAfter = screen.getByTestId('four-price-rank-gainers');
+    expect(holdingsAfter.compareDocumentPosition(gainersAfter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(window.localStorage.getItem('dsa_four_price_rank_first')).toBe('false');
+
+    // 重新挂载仍保持用户上次选择的顺序
+    unmount();
+    renderPanel();
+    await screen.findByTestId('four-price-rank-gainers');
+    expect(screen.getByTestId('four-price-view-order-toggle')).toHaveTextContent('先看持仓');
+    const holdingsRemembered = screen.getByTestId('holding-stock-301041');
+    const gainersRemembered = screen.getByTestId('four-price-rank-gainers');
+    expect(holdingsRemembered.compareDocumentPosition(gainersRemembered) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
 });

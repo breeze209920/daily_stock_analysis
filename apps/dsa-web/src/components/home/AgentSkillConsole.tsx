@@ -8,6 +8,7 @@ import type {
 } from '../../api/monitorAgents';
 import { Tooltip } from '../common';
 import { uiText } from '../../i18n/translate';
+import { formatForecastTextFromRun } from './agentSceneData';
 
 export interface AgentSkillConsoleProps {
   run: MonitorAgentRun | null;
@@ -229,10 +230,7 @@ export function AgentSkillConsole({
       ? `${summary.ok}/${summary.total} 正常 · 共识 ${scoreText(summary.score)} · ${BIAS_LABEL[summary.bias] ?? summary.bias}`
       : loading ? '加载中…' : '暂无链路结果';
 
-  const ohlc = run?.ohlc as Record<string, unknown> | null;
-  const forecastText = ohlc && typeof ohlc.close === 'number'
-    ? `OHLC ${Number(ohlc.open).toFixed(2)}/${Number(ohlc.high).toFixed(2)}/${Number(ohlc.low).toFixed(2)}/${Number(ohlc.close).toFixed(2)}`
-    : null;
+  const forecastText = formatForecastTextFromRun(run);
 
   return (
     <section

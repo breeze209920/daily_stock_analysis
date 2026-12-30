@@ -2,6 +2,7 @@ import React from 'react';
 import useSWR from 'swr';
 import { klineApi } from '../../api/kline';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 interface TrendSparklineProps {
   stockCode: string;
@@ -41,7 +42,7 @@ export const TrendSparkline: React.FC<TrendSparklineProps> = ({ stockCode }) => 
   const lastVal = chartData[chartData.length - 1]?.val || 0;
   
   const isUp = lastVal >= firstVal;
-  const color = isUp ? '#ef4444' : '#10b981'; // Red for up, green for down in Chinese market
+  const color = isUp ? palette('red-09') : palette('green-05'); // Red for up, green for down in Chinese market
 
   // 内联 SVG：迷你走势只要一根折线，没必要为它拉 99KB 的 recharts。
   const width = 96;

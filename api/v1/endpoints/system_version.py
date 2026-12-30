@@ -77,7 +77,7 @@ def _load_deploy_info() -> Dict[str, Any]:
 
 @router.get("", response_model=SystemVersionResponse, tags=["System"])
 @router.get("/", response_model=SystemVersionResponse, include_in_schema=False)
-async def system_version() -> SystemVersionResponse:
+def system_version() -> SystemVersionResponse:
     """返回系统版本与部署指纹（无需鉴权，供部署验证与监控使用）。"""
     info = _load_deploy_info()
     return SystemVersionResponse(

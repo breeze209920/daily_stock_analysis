@@ -1,4 +1,5 @@
 import type { CandlestickData, HistogramData, LineData } from 'lightweight-charts';
+import { palette } from '../theme/tokens';
 
 export interface KLineData extends CandlestickData {
   time: string;
@@ -66,7 +67,7 @@ export function calcMACD(data: KLineData[]) {
     resultMacd.push({ 
       time, 
       value: parseFloat(macdVal.toFixed(4)), 
-      color: macdVal >= 0 ? '#E5393599' : '#00897B99' 
+      color: macdVal >= 0 ? palette('red-08') : palette('cyan-02')
     });
   }
   return { dif: resultDif, dea: resultDea, macd: resultMacd };

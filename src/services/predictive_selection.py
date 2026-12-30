@@ -110,7 +110,7 @@ def score_candidate(
     consistency = max(0.0, min(100.0, float(mid["positive_share"]) * 100.0))
     vol_penalty = _tanh_score(-float(mid["daily_vol_pct"]), 2.0)
 
-    gap = latest_gap(rows)
+    gap = latest_gap(rows, code=code)
     if gap is None:
         gap_score = 50.0
     else:
@@ -139,6 +139,8 @@ def score_candidate(
             "gap_atr": gap["gap_atr"],
             "filled_prev_close": gap["filled_prev_close"],
             "close_return_pct": gap["close_return_pct"],
+            "prev_close_source": gap.get("prev_close_source"),
+            "quality_flags": list(gap.get("quality_flags") or []),
         } if gap else None,
         "regime": gate,
         "reason": "scored",

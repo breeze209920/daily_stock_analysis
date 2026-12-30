@@ -15,10 +15,11 @@ K 线接口（``api/v1/endpoints/kline.py``）与主力吸筹数据层
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+
+from src.db.sqlite_connect import connect_sqlite
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def load_local_daily_rows(stock_code: str, limit: int) -> Optional[List[Dict[str
     if not DB_PATH.is_file():
         return None
     try:
-        connection = sqlite3.connect(str(DB_PATH), timeout=1.0)
+        connection = connect_sqlite(DB_PATH, timeout=1.0)
         try:
             rows = connection.execute(
                 """

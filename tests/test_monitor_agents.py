@@ -90,6 +90,34 @@ class TestPipeline:
         assert forecast["optimizer"]["consensus_bias"] in {"bullish", "bearish", "neutral"}
         assert payload["validation"]["verdict"] in {"pass", "warn"}
 
+    def test_context_resolves_stock_name_for_st_price_limit_rules(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "src.data.stock_index_loader.get_index_stock_name",
+            lambda code: "*ST 示例" if code == "600000" else None,
+        )
+        pipeline = MonitorAgentPipeline()
+        try:
+            context = pipeline.build_context(
+                "600000",
+                bars=_bars(),
+                market_bars=[],
+                calibration={},
+                kronos_reference={},
+            )
+            explicit = pipeline.build_context(
+                "600000",
+                bars=_bars(),
+                market_bars=[],
+                calibration={},
+                kronos_reference={},
+                name="ST 显式名称",
+            )
+        finally:
+            pipeline.close()
+
+        assert context.name == "*ST 示例"
+        assert explicit.name == "ST 显式名称"
+
     def test_ohlc_optimizer_exposes_per_unit_drift_contributions(self) -> None:
         pipeline = MonitorAgentPipeline()
         payload = pipeline.run("SH000001", bars=_bars(), market_bars=[], calibration={})

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from starlette.concurrency import run_in_threadpool
 
 from api.deps import require_platform_user
 from api.v1.schemas.platform import (
@@ -24,7 +25,9 @@ async def get_user_settings(
 ) -> PlatformUserSettingsResponse:
     """Return only the authenticated user's private settings."""
     try:
-        payload = PlatformUserSettingsService().get_settings(int(actor.id))
+        payload = await run_in_threadpool(
+            PlatformUserSettingsService().get_settings, int(actor.id)
+        )
     except PlatformUserDataError as exc:
         raise HTTPException(status_code=409, detail={"error": "user_data_unavailable", "message": str(exc)}) from exc
     return PlatformUserSettingsResponse.model_validate(payload)
@@ -37,7 +40,8 @@ async def update_user_settings(
 ) -> PlatformUserSettingsResponse:
     """Update only the authenticated user's private settings."""
     try:
-        payload = PlatformUserSettingsService().update_settings(
+        payload = await run_in_threadpool(
+            PlatformUserSettingsService().update_settings,
             int(actor.id),
             items=[item.model_dump() for item in body.items],
             expected_version=body.config_version,

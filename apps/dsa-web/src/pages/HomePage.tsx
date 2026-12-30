@@ -11,6 +11,7 @@ import { ApiErrorAlert } from '../components/common/ApiErrorAlert';
 import { Button } from '../components/common/Button';
 import { InlineAlert } from '../components/common/InlineAlert';
 import { DashboardStateBlock } from '../components/dashboard/DashboardStateBlock';
+import { lockAppScroll } from '../utils/scrollRoot';
 
 /**
  * 首屏瘦身（2026-10-17）：重面板一律按需加载。
@@ -32,6 +33,7 @@ import type { RunFlowDrawerState } from './home/HomeOverlays';
 import { HomePanelSkeleton, prefetchMultiStockMonitorPanel, prefetchSimFollowPanel } from './home/lazyHomePanels';
 import { HomeSidebarContent } from './home/HomeSidebarContent';
 import {
+  DEFAULT_CONSOLE_TAB,
   useHomeConsoleNavigation,
 } from './home/useHomeConsoleNavigation';
 import { useHomeInsights } from './home/useHomeInsights';
@@ -83,6 +85,9 @@ type StockAnalysisNavigationState = {
 };
 
 const DUPLICATE_BANNER_AUTO_DISMISS_MS = 5000;
+
+/** 最近一次全局刷新完成时间的本地存储键：工具栏常驻刷新按钮据此显示「更新 HH:mm」。 */
+const GLOBAL_REFRESH_AT_STORAGE_KEY = 'dsa:last-global-refresh-at';
 
 /**
  * 首屏稳定后按顺序预热多少只"池里已有"的个股报告（2026-10-17）。
@@ -168,14 +173,9 @@ const HomePage: React.FC = () => {
   const { isFullscreenOrMaximized } = useScreenMode();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   useEffect(() => {
-    if (sidebarOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
+    if (!sidebarOpen) return undefined;
+    // 首页滚动发生在 dashboard section 内，body 本身不滚动；统一走 lockAppScroll 锁定真实滚动容器
+    return lockAppScroll();
   }, [sidebarOpen]);
 
   const [weatherRefreshKey, setWeatherRefreshKey] = useState(0); // 系统控制中心刷新按钮 → 天气雷达刷新信号
@@ -320,12 +320,21 @@ const HomePage: React.FC = () => {
     if (id === 'follow') prefetchSimFollowPanel();
   }, []);
 
+  /** 当前页签的展示名（含页签条之外的隐藏模块）：用于报告区顶部标注「下方为 XX 模块」 */
+  const activeConsoleTabLabel = useMemo(() => {
+    const matched = consoleTabs.find((tab) => tab.id === activeConsoleTab);
+    if (matched) return matched.label;
+    if (activeConsoleTab === 'pre-market') return '开盘前研判';
+    if (activeConsoleTab === 'review') return '大盘复盘';
+    if (activeConsoleTab === 'tasks') return '任务';
+    return activeConsoleTab;
+  }, [consoleTabs, activeConsoleTab]);
+
   const {
     mergedStockBarItems,
     marketScore,
     marketTrend,
     marketHistoryScores,
-    marketSectors,
     taskProgressByCode,
     overviewWatchlist,
     dailySignals,
@@ -841,6 +850,33 @@ const HomePage: React.FC = () => {
   );
 
   /**
+   * 「当前查看」置顶卡点击 → 一键回到中控台（用户 2026-12-26 定稿）。
+   *
+   * 与「重新点一次股票」的区别：这里不重新拉取报告、不重置选中态，
+   * 只复用中控台滚动定位（markConsoleNav）；若当前停在大盘复盘页签，
+   * 先切回默认页签，等页签渲染出中控台后再触发定位。
+   */
+  const handleReturnToConsole = useCallback(() => {
+    setSidebarOpen(false);
+    if (activeConsoleTab === 'review') {
+      openConsoleTab(DEFAULT_CONSOLE_TAB);
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          useStockPoolStore.getState().markConsoleNav();
+        });
+      });
+      return;
+    }
+    useStockPoolStore.getState().markConsoleNav();
+  }, [activeConsoleTab, openConsoleTab]);
+
+  /** 「最近查看」标题行点击 → 打开该股中控台（复用只浏览不强制分析的入口） */
+  const handleSelectRecentStock = useCallback((code: string, name?: string) => {
+    setSidebarOpen(false);
+    void handleBrowseStock(code, name);
+  }, [handleBrowseStock]);
+
+  /**
    * 其它页面（如模拟盘持仓）带代码跳进来时：
    * `openConsole` → 直接打开该股中控台（池优先、没有报告才提交分析）；
    * `autoAnalyze` → 保持旧语义，强制提交一次分析。
@@ -921,14 +957,41 @@ const HomePage: React.FC = () => {
   const [isTaskDrawerOpen, setIsTaskDrawerOpen] = useState(false);
   /** 大屏工作台展开态：中枢/天气、系统控制中心等模块收进大屏卡片，默认只露一行状态。 */
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  /** 最近一次全局刷新完成时间（毫秒）：工具栏常驻刷新按钮旁展示「更新 HH:mm」，跨刷新保留。 */
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(GLOBAL_REFRESH_AT_STORAGE_KEY);
+      const parsed = raw ? Number(raw) : NaN;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  const [globalRefreshing, setGlobalRefreshing] = useState(false);
+  const globalRefreshBusyRef = useRef(false);
 
   const handleSystemControlRefreshAll = useCallback(async () => {
-    setWeatherRefreshKey((k) => k + 1);
-    await Promise.all([
-      refreshMarketReviewHistory(true),
-      refreshStockBar(),
-      refreshActiveTasks(),
-    ]);
+    if (globalRefreshBusyRef.current) return;
+    globalRefreshBusyRef.current = true;
+    setGlobalRefreshing(true);
+    try {
+      setWeatherRefreshKey((k) => k + 1);
+      await Promise.all([
+        refreshMarketReviewHistory(true),
+        refreshStockBar(),
+        refreshActiveTasks(),
+      ]);
+      const now = Date.now();
+      setLastRefreshedAt(now);
+      try {
+        window.localStorage.setItem(GLOBAL_REFRESH_AT_STORAGE_KEY, String(now));
+      } catch {
+        /* 本地存储不可用时仅不持久化，不影响刷新结果 */
+      }
+    } finally {
+      globalRefreshBusyRef.current = false;
+      setGlobalRefreshing(false);
+    }
   }, [refreshMarketReviewHistory, refreshStockBar, refreshActiveTasks]);
 
   const marketWeatherRadarWidget = (
@@ -946,6 +1009,7 @@ const HomePage: React.FC = () => {
       activeTaskCount={activeTasks.length}
       onOpenTaskDrawer={() => setIsTaskDrawerOpen(true)}
       onRefreshAll={handleSystemControlRefreshAll}
+      isRefreshing={globalRefreshing}
       onNavigateWorkflows={() => navigate('/workflows')}
       onOpenPreMarket={() => openConsoleTab('pre-market')}
       preMarketActive={activeConsoleTab === 'pre-market'}
@@ -1060,6 +1124,8 @@ const HomePage: React.FC = () => {
               isDeletingStock={isDeletingStock}
               items={mergedStockBarItems}
               onBrowseStock={handleBrowseStock}
+              onReturnConsole={handleReturnToConsole}
+              onSelectRecentStock={handleSelectRecentStock}
               onOpenTaskRunFlow={openTaskRunFlow}
               pendingConsoleTarget={pendingConsoleTarget}
               selectedReport={selectedReport}
@@ -1069,6 +1135,7 @@ const HomePage: React.FC = () => {
 
           <section
             ref={dashboardScrollRef}
+            data-scroll-root="home-dashboard"
             data-testid="home-dashboard-scroll"
             className={`animate-fade-in flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y transition-all duration-300 ease-in-out pb-0 ${
               isFullscreenOrMaximized
@@ -1110,6 +1177,11 @@ const HomePage: React.FC = () => {
               activeConsoleTab={activeConsoleTab}
               onOpenConsoleTab={openConsoleTab}
               onPrefetchConsoleTab={handlePrefetchConsoleTab}
+              onOpenTaskDrawer={() => setIsTaskDrawerOpen(true)}
+              onBackToDefaultTab={() => openConsoleTab(DEFAULT_CONSOLE_TAB)}
+              onRefreshAll={handleSystemControlRefreshAll}
+              refreshing={globalRefreshing}
+              lastRefreshedAt={lastRefreshedAt}
               hasCollapsedModule={hasCollapsedModule}
               onRestoreWeather={() => {
                 weatherVis.backToAuto();
@@ -1148,7 +1220,6 @@ const HomePage: React.FC = () => {
 
               <ConsolePanelStack
                 activeConsoleTab={activeConsoleTab}
-                marketSectors={marketSectors ?? undefined}
                 consoleStockCode={consoleStockCode}
                 consoleStockName={consoleStockName}
                 onSelectStock={handleBrowseStock}
@@ -1306,6 +1377,7 @@ const HomePage: React.FC = () => {
                   consoleStockCode={consoleStockCode}
                   consoleStockPrice={consoleStockPrice}
                   consoleStockChangePct={consoleStockChangePct}
+                  activeTabLabel={activeConsoleTabLabel}
                   isMarketReviewHistoryReport={isMarketReviewHistoryReport}
                   isAnalyzing={isAnalyzing}
                   isMarketReviewRunning={isMarketReviewRunning}

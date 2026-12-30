@@ -130,7 +130,7 @@ def _authorized_sessions(user, machine_code: str, override: int | None = None) -
     response_model=list[InternalStockMemberItem],
     dependencies=[Depends(require_internal_bridge_token)],
 )
-async def list_stock_members(
+def list_stock_members(
     query: str = "",
     include_trials: bool = False,
     limit: int = 500,
@@ -168,7 +168,7 @@ async def list_stock_members(
     status_code=204,
     dependencies=[Depends(require_internal_bridge_token)],
 )
-async def reset_stock_member_password(
+def reset_stock_member_password(
     user_id: int,
     request: Request,
     body: PlatformUserResetPasswordRequest,
@@ -190,7 +190,7 @@ async def reset_stock_member_password(
     response_model=InternalStockMemberSessionLimitResponse,
     dependencies=[Depends(require_internal_bridge_token)],
 )
-async def update_stock_member_max_sessions(
+def update_stock_member_max_sessions(
     user_id: int,
     body: InternalStockMemberSessionLimitRequest,
 ) -> InternalStockMemberSessionLimitResponse:

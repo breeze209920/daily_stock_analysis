@@ -171,6 +171,32 @@ def test_dirty_ohlc_rows_are_dropped():
     assert all(v is None or v > 0 for v in (target["open"], target["high"], target["low"], target["close"]))
 
 
+def test_date_hint_prefers_calendar_resolved_forecast_target(monkeypatch):
+    forecast = {
+        "available": True,
+        "open": 10.0,
+        "high": 10.5,
+        "low": 9.5,
+        "close": 10.1,
+        "change_pct": 1.0,
+        "as_of": "2026-12-24",
+        "limit_as_of": "2026-12-31",
+        "inputs": {"prev_close": 10.0},
+        "direction": {},
+        "confidence": {},
+        "method": "test",
+    }
+    monkeypatch.setattr(
+        tda,
+        "_build_short",
+        lambda bars, code, *, name=None: forecast,
+    )
+
+    result = tda.build_decision_assist(_bars(5), "600000", "short")
+
+    assert result["target"]["date_hint"] == "2026-12-31"
+
+
 def test_date_hint_is_target_not_first_bar():
     """P09：date_hint 必须是目标日（末根顺延），不是历史首根 K 线日期。"""
     bars = _bars(30)  # 2026-11-01 ~ 2026-11-30
@@ -200,10 +226,74 @@ def _t2_stub(*, high, low, close, atr_pct):
 
 
 def _stub_forecast_chain(monkeypatch, t1, t2):
-    def fake_forecast(bars, code, target):
+    def fake_forecast(bars, code, target, *, name=None):
         return t1 if target == "t1" else t2
 
     monkeypatch.setattr(tda, "_forecast", fake_forecast)
+
+
+def test_short_limit_guard_uses_target_date_and_stock_name(monkeypatch):
+    from src.services import ohlc_forecast
+
+    t1 = _t1_stub()
+    t2 = _t2_stub(high=10.4, low=9.6, close=10.2, atr_pct=2.0)
+    t2["limit_as_of"] = "2026-12-29"
+    forecast_calls = []
+    limit_calls = []
+
+    def fake_forecast(bars, code, target, *, name=None):
+        forecast_calls.append((target, name))
+        return t1 if target == "t1" else t2
+
+    def fake_limit(code, *, name=None, as_of=None):
+        limit_calls.append((code, name, as_of))
+        return 5.0
+
+    monkeypatch.setattr(tda, "_forecast", fake_forecast)
+    monkeypatch.setattr(ohlc_forecast, "price_limit_pct_for", fake_limit)
+
+    result = tda._build_short(_bars(5), "600000", name="ST 测试股")
+
+    assert forecast_calls == [("t1", "ST 测试股"), ("t2", "ST 测试股")]
+    assert limit_calls == [("600000", "ST 测试股", "2026-12-29")]
+    assert result["high"] <= 10.5 + 1e-9
+    assert result["low"] >= 9.5 - 1e-9
+    assert result["high"] >= max(result["open"], result["close"])
+    assert result["low"] <= min(result["open"], result["close"])
+
+
+def test_decision_assist_infers_stock_name_from_bars(monkeypatch):
+    captured = {}
+
+    def fake_short(bars, code, *, name=None):
+        captured["name"] = name
+        return {"available": False, "reason": "test stub"}
+
+    monkeypatch.setattr(tda, "_build_short", fake_short)
+    rows = _bars(5)
+    rows[-1]["stock_name"] = "ST 测试股"
+
+    result = tda.build_decision_assist(rows, "600000", "short")
+
+    assert result["available"] is False
+    assert captured["name"] == "ST 测试股"
+
+
+def test_forecast_passes_stock_name_to_ohlc_builder(monkeypatch):
+    from src.services import ohlc_forecast
+
+    captured = {}
+
+    def fake_builder(bars, **kwargs):
+        captured.update(kwargs)
+        return {"available": True}
+
+    monkeypatch.setattr(ohlc_forecast, "build_ohlc_forecast", fake_builder)
+
+    tda._forecast(_bars(5), "600000", "t1", name="ST 测试股")
+
+    assert captured["name"] == "ST 测试股"
+    assert captured["target"] == "t1"
 
 
 def test_t2_widening_never_shrinks_existing_envelope(monkeypatch):

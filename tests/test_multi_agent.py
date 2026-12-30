@@ -602,6 +602,35 @@ class TestStrategyRouter(unittest.TestCase):
         regime = router._detect_regime(ctx)
         self.assertIsNone(regime)
 
+    def test_detect_regime_volatile_on_neutral_heavy_volume(self):
+        """放量震荡（均线中性 + 放量 + 趋势分居中）应判 volatile，
+        而非被 sideways 的无条件 neutral 分支抢占。否则 volatile 策略族
+        （chan_theory/wave_theory/event_driven 等）在真实放量震荡行情中
+        永不被路由到。"""
+        from src.agent.strategies.router import StrategyRouter
+        router = StrategyRouter()
+        for score in (45, 50, 55, 60):
+            ctx = AgentContext()
+            ctx.add_opinion(AgentOpinion(
+                agent_name="technical",
+                signal="hold",
+                confidence=0.6,
+                raw_data={"ma_alignment": "neutral", "trend_score": score, "volume_status": "heavy"},
+            ))
+            self.assertEqual(router._detect_regime(ctx), "volatile", f"score={score}")
+
+    def test_detect_regime_sideways_on_neutral_normal_volume(self):
+        """均线中性 + 非放量仍应保持 sideways（避免上一测试过度放宽）。"""
+        from src.agent.strategies.router import StrategyRouter
+        router = StrategyRouter()
+        for vol in ("normal", "light"):
+            ctx = AgentContext()
+            ctx.add_opinion(AgentOpinion(
+                agent_name="technical",
+                raw_data={"ma_alignment": "neutral", "trend_score": 50, "volume_status": vol},
+            ))
+            self.assertEqual(router._detect_regime(ctx), "sideways", f"vol={vol}")
+
 
 # ============================================================
 # StrategyAggregator

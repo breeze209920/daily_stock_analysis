@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """量化模拟交易 API（``/api/v1/sim``）。
 
 覆盖：资金账户与出入金、人工下单/撤单、持仓与成交、绩效与净值、
@@ -158,7 +158,7 @@ def _raise(exc: Exception) -> None:
 # 策略目录
 # --------------------------------------------------------------------------- #
 @router.get("/strategies/catalog", response_model=list[SimStrategyCatalogItem])
-async def strategy_catalog(actor=Depends(require_platform_user)) -> list[SimStrategyCatalogItem]:
+def strategy_catalog(actor=Depends(require_platform_user)) -> list[SimStrategyCatalogItem]:
     return [SimStrategyCatalogItem(**item) for item in catalog_payload()]
 
 
@@ -166,13 +166,13 @@ async def strategy_catalog(actor=Depends(require_platform_user)) -> list[SimStra
 # 资金账户
 # --------------------------------------------------------------------------- #
 @router.get("/accounts", response_model=list[SimAccountItem])
-async def list_accounts(actor=Depends(require_platform_user)) -> list[SimAccountItem]:
+def list_accounts(actor=Depends(require_platform_user)) -> list[SimAccountItem]:
     rows = SimAccountService().list_accounts(user_id=int(actor.id))
     return [SimAccountItem(**row) for row in rows]
 
 
 @router.get("/account", response_model=SimAccountItem)
-async def get_current_account(actor=Depends(require_platform_user)) -> SimAccountItem:
+def get_current_account(actor=Depends(require_platform_user)) -> SimAccountItem:
     """当前登录账号的模拟账户：不存在则自动开通（不再要求手动新建）。"""
     try:
         row = SimAccountService().ensure_account(user_id=int(actor.id))
@@ -576,7 +576,7 @@ def stop_auto(actor=Depends(require_platform_user)) -> SimAutoStatusResponse:
 
 
 @router.post("/accounts", response_model=SimAccountItem)
-async def create_account(
+def create_account(
     body: SimAccountCreateRequest, actor=Depends(require_platform_user)
 ) -> SimAccountItem:
     try:
@@ -593,7 +593,7 @@ async def create_account(
 
 
 @router.get("/accounts/{account_id}", response_model=SimAccountItem)
-async def get_account(
+def get_account(
     account_id: int, actor=Depends(require_platform_user)
 ) -> SimAccountItem:
     try:
@@ -604,7 +604,7 @@ async def get_account(
 
 
 @router.patch("/accounts/{account_id}", response_model=SimAccountItem)
-async def update_account(
+def update_account(
     account_id: int,
     body: SimAccountUpdateRequest,
     initial_capital: Optional[float] = Query(
@@ -628,7 +628,7 @@ async def update_account(
 
 
 @router.delete("/accounts/{account_id}", status_code=204)
-async def delete_account(account_id: int, actor=Depends(require_platform_user)) -> None:
+def delete_account(account_id: int, actor=Depends(require_platform_user)) -> None:
     try:
         SimAccountService().delete_account(account_id=account_id, user_id=int(actor.id))
     except SimAccountError as exc:
@@ -636,7 +636,7 @@ async def delete_account(account_id: int, actor=Depends(require_platform_user)) 
 
 
 @router.post("/accounts/{account_id}/init", response_model=SimAccountItem)
-async def init_account(
+def init_account(
     account_id: int,
     initial_capital: Optional[float] = Query(
         None, gt=0, description="同时改写初始资金；不传则沿用账户原初始资金"
@@ -662,7 +662,7 @@ async def init_account(
 
 
 @router.post("/accounts/init-all")
-async def init_all_accounts(
+def init_all_accounts(
     initial_capital: Optional[float] = Query(
         None, gt=0, description="统一改写初始资金；不传则各自沿用原初始资金"
     ),
@@ -680,7 +680,7 @@ async def init_all_accounts(
 
 
 @router.post("/auto/enabled-all")
-async def set_all_auto_enabled(
+def set_all_auto_enabled(
     enabled: bool = Query(..., description="true=全部启动自动操盘；false=全部暂停"),
     actor=Depends(sim_admin_actor),
 ) -> dict:
@@ -689,7 +689,7 @@ async def set_all_auto_enabled(
 
 
 @router.post("/accounts/{account_id}/deposit", response_model=SimAccountItem)
-async def deposit(
+def deposit(
     account_id: int, body: SimCashAdjustRequest, actor=Depends(require_platform_user)
 ) -> SimAccountItem:
     try:
@@ -702,7 +702,7 @@ async def deposit(
 
 
 @router.post("/accounts/{account_id}/withdraw", response_model=SimAccountItem)
-async def withdraw(
+def withdraw(
     account_id: int, body: SimCashAdjustRequest, actor=Depends(require_platform_user)
 ) -> SimAccountItem:
     try:
@@ -715,7 +715,7 @@ async def withdraw(
 
 
 @router.get("/accounts/{account_id}/ledger", response_model=list[SimCashLedgerItem])
-async def list_ledger(
+def list_ledger(
     account_id: int,
     limit: int = Query(200, ge=1, le=1000),
     actor=Depends(require_platform_user),
@@ -730,7 +730,7 @@ async def list_ledger(
 
 
 @router.get("/accounts/{account_id}/reconcile")
-async def reconcile(account_id: int, actor=Depends(require_platform_user)) -> dict:
+def reconcile(account_id: int, actor=Depends(require_platform_user)) -> dict:
     try:
         return SimAccountService().verify_invariant(
             account_id=account_id, user_id=int(actor.id)
@@ -758,7 +758,7 @@ def _t0_payload(trader: SimT0Trader, account_id: int, user_id: int, limit: int =
 
 
 @router.get("/accounts/{account_id}/t0/records", response_model=SimT0Overview)
-async def list_t0_records(
+def list_t0_records(
     account_id: int,
     trade_date: Optional[str] = Query(None, description="交易日 YYYY-MM-DD"),
     symbol: Optional[str] = Query(None, description="标的代码"),
@@ -777,7 +777,7 @@ async def list_t0_records(
 
 
 @router.post("/accounts/{account_id}/t0/run", response_model=SimT0Overview)
-async def run_t0_now(account_id: int, actor=Depends(require_platform_user)) -> SimT0Overview:
+def run_t0_now(account_id: int, actor=Depends(require_platform_user)) -> SimT0Overview:
     """立即执行一次自动做 T（人工验证或补跑用；需已开启做 T）。"""
     try:
         trader = SimT0Trader()
@@ -792,7 +792,7 @@ async def run_t0_now(account_id: int, actor=Depends(require_platform_user)) -> S
 # 持仓 / 订单 / 成交
 # --------------------------------------------------------------------------- #
 @router.get("/accounts/{account_id}/positions", response_model=list[SimPositionItem])
-async def list_positions(
+def list_positions(
     account_id: int, actor=Depends(require_platform_user)
 ) -> list[SimPositionItem]:
     try:
@@ -803,7 +803,7 @@ async def list_positions(
 
 
 @router.post("/accounts/{account_id}/positions/refresh", response_model=list[SimPositionItem])
-async def refresh_positions(
+def refresh_positions(
     account_id: int, actor=Depends(require_platform_user)
 ) -> list[SimPositionItem]:
     try:
@@ -816,7 +816,7 @@ async def refresh_positions(
 
 
 @router.get("/accounts/{account_id}/orders", response_model=list[SimOrderItem])
-async def list_orders(
+def list_orders(
     account_id: int,
     status: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
@@ -833,7 +833,7 @@ async def list_orders(
 
 
 @router.post("/accounts/{account_id}/orders", response_model=SimOrderItem)
-async def create_order(
+def create_order(
     account_id: int,
     body: SimOrderCreateRequest,
     actor=Depends(require_platform_user),
@@ -859,7 +859,7 @@ async def create_order(
 
 
 @router.post("/accounts/{account_id}/orders/{order_id}/cancel", response_model=SimOrderItem)
-async def cancel_order(
+def cancel_order(
     account_id: int,
     order_id: int,
     actor=Depends(require_platform_user),
@@ -874,7 +874,7 @@ async def cancel_order(
 
 
 @router.post("/accounts/{account_id}/orders/settle")
-async def settle_orders(account_id: int, actor=Depends(require_platform_user)) -> dict:
+def settle_orders(account_id: int, actor=Depends(require_platform_user)) -> dict:
     try:
         return SimOrderService().settle_pending_orders(
             account_id=account_id, user_id=int(actor.id)
@@ -995,7 +995,7 @@ async def clear_follow_plans(
 
 
 @router.get("/accounts/{account_id}/trades", response_model=list[SimTradeItem])
-async def list_trades(
+def list_trades(
     account_id: int,
     limit: int = Query(200, ge=1, le=2000),
     actor=Depends(require_platform_user),
@@ -1013,7 +1013,7 @@ async def list_trades(
 # 绩效 / 干预对比
 # --------------------------------------------------------------------------- #
 @router.get("/accounts/{account_id}/equity", response_model=SimEquityCurveResponse)
-async def equity_curve(
+def equity_curve(
     account_id: int,
     limit: int = Query(500, ge=1, le=2000),
     actor=Depends(require_platform_user),
@@ -1028,7 +1028,7 @@ async def equity_curve(
 
 
 @router.get("/accounts/{account_id}/performance")
-async def performance(account_id: int, actor=Depends(require_platform_user)) -> dict:
+def performance(account_id: int, actor=Depends(require_platform_user)) -> dict:
     try:
         return SimPerformanceService().summary(account_id=account_id, user_id=int(actor.id))
     except SimAccountError as exc:
@@ -1037,7 +1037,7 @@ async def performance(account_id: int, actor=Depends(require_platform_user)) -> 
 
 
 @router.get("/accounts/{account_id}/interventions", response_model=list[SimInterventionItem])
-async def list_interventions(
+def list_interventions(
     account_id: int,
     limit: int = Query(200, ge=1, le=1000),
     actor=Depends(require_platform_user),
@@ -1052,7 +1052,7 @@ async def list_interventions(
 
 
 @router.get("/accounts/{account_id}/intervention-report", response_model=SimInterventionReport)
-async def intervention_report(
+def intervention_report(
     account_id: int,
     limit: int = Query(100, ge=1, le=500),
     actor=Depends(require_platform_user),
@@ -1070,7 +1070,7 @@ async def intervention_report(
 # 策略与自动操盘
 # --------------------------------------------------------------------------- #
 @router.get("/accounts/{account_id}/strategies", response_model=list[SimStrategyItem])
-async def list_strategies(
+def list_strategies(
     account_id: int, actor=Depends(require_platform_user)
 ) -> list[SimStrategyItem]:
     try:
@@ -1081,7 +1081,7 @@ async def list_strategies(
 
 
 @router.post("/accounts/{account_id}/strategies", response_model=SimStrategyItem)
-async def create_strategy(
+def create_strategy(
     account_id: int,
     body: SimStrategyCreateRequest,
     actor=Depends(require_platform_user),
@@ -1108,7 +1108,7 @@ async def create_strategy(
     "/accounts/{account_id}/strategies/{strategy_id}/duplicate",
     response_model=SimStrategyItem,
 )
-async def duplicate_strategy(
+def duplicate_strategy(
     account_id: int,
     strategy_id: int,
     actor=Depends(require_platform_user),
@@ -1153,7 +1153,7 @@ async def tune_strategy_params(
 
 
 @router.patch("/accounts/{account_id}/strategies/{strategy_id}", response_model=SimStrategyItem)
-async def update_strategy(
+def update_strategy(
     account_id: int,
     strategy_id: int,
     body: SimStrategyUpdateRequest,
@@ -1178,7 +1178,7 @@ async def update_strategy(
 
 
 @router.delete("/accounts/{account_id}/strategies/{strategy_id}", status_code=204)
-async def delete_strategy(
+def delete_strategy(
     account_id: int, strategy_id: int, actor=Depends(require_platform_user)
 ) -> None:
     try:
@@ -1190,7 +1190,7 @@ async def delete_strategy(
 
 
 @router.post("/accounts/{account_id}/strategies/{strategy_id}/status", response_model=SimStrategyItem)
-async def set_strategy_status(
+def set_strategy_status(
     account_id: int,
     strategy_id: int,
     body: SimStrategyStatusRequest,
@@ -1209,7 +1209,7 @@ async def set_strategy_status(
 
 
 @router.get("/accounts/{account_id}/signals", response_model=list[SimStrategySignalItem])
-async def list_signals(
+def list_signals(
     account_id: int,
     strategy_id: Optional[int] = Query(None, ge=1),
     limit: int = Query(100, ge=1, le=500),
@@ -1225,7 +1225,7 @@ async def list_signals(
 
 
 @router.post("/accounts/{account_id}/auto/run", response_model=SimAutoRunResponse)
-async def run_auto(
+def run_auto(
     account_id: int,
     body: SimAutoRunRequest,
     actor=Depends(require_platform_user),
@@ -1246,7 +1246,7 @@ async def run_auto(
     "/accounts/{account_id}/auto/logs",
     response_model=list[SimAutoLogItem],
 )
-async def list_auto_logs(
+def list_auto_logs(
     account_id: int,
     limit: int = Query(100, ge=1, le=500),
     status: str = Query("", max_length=16),
@@ -1274,7 +1274,7 @@ async def list_auto_logs(
 # 量化分析
 # --------------------------------------------------------------------------- #
 @router.get("/analysis/{symbol}", response_model=SimAnalysisResponse)
-async def analysis(symbol: str, actor=Depends(require_platform_user)) -> SimAnalysisResponse:
+def analysis(symbol: str, actor=Depends(require_platform_user)) -> SimAnalysisResponse:
     try:
         row = analyze_symbol(symbol)
     except ValueError as exc:
@@ -1288,7 +1288,7 @@ async def analysis(symbol: str, actor=Depends(require_platform_user)) -> SimAnal
 # 回测
 # --------------------------------------------------------------------------- #
 @router.get("/accounts/{account_id}/backtests", response_model=list[SimBacktestItem])
-async def list_backtests(
+def list_backtests(
     account_id: int,
     limit: int = Query(50, ge=1, le=200),
     actor=Depends(require_platform_user),
@@ -1303,7 +1303,7 @@ async def list_backtests(
 
 
 @router.post("/accounts/{account_id}/backtests", response_model=SimBacktestItem)
-async def run_backtest(
+def run_backtest(
     account_id: int,
     body: SimBacktestRunRequest,
     actor=Depends(require_platform_user),
@@ -1326,7 +1326,7 @@ async def run_backtest(
 
 
 @router.get("/accounts/{account_id}/backtests/{run_id}", response_model=SimBacktestItem)
-async def get_backtest(
+def get_backtest(
     account_id: int, run_id: int, actor=Depends(require_platform_user)
 ) -> SimBacktestItem:
     try:
@@ -1339,7 +1339,7 @@ async def get_backtest(
 
 
 @router.delete("/accounts/{account_id}/backtests/{run_id}", status_code=204)
-async def delete_backtest(
+def delete_backtest(
     account_id: int, run_id: int, actor=Depends(require_platform_user)
 ) -> None:
     try:

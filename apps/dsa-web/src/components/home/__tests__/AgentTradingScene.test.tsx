@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { klineApi } from '../../../api/kline';
 import { HUB_ROUTES } from '../hubRoutes';
 import { AGENT_NODE_GEOMETRY, HUB_TAB_RECTS, ROUTE_CHIPS } from '../agentSceneRenderer';
-import { AgentTradingScene } from '../AgentTradingScene';
+import { formatForecastTextFromRun } from '../agentSceneData';
+import { AgentTradingScene, barsToScene, forecastFromRun } from '../AgentTradingScene';
 
 // 单测不触网：行情接口统一返回空 bars，组件应保持演示序列而不抛错。
 vi.mock('../../../api/kline', () => ({
@@ -281,6 +282,88 @@ describe('AgentTradingScene', () => {
     await settle();
   });
 
+  it('labels daily history with the API-reported provider instead of claiming real-time AKSHARE', () => {
+    const scene = barsToScene(
+      [{ date: '2026-10-28', open: 10, high: 11, low: 9, close: 10.5, volume: 100 }],
+      'SH000001',
+      '上证指数',
+      'local_sqlite_full+remote_tail',
+    );
+
+    expect(scene?.subtitle).toBe('1D · 日线');
+    expect(scene?.realData).toBe(true);
+    expect(scene?.asOfDate).toBe('2026-10-28');
+    expect(scene?.sourceLabel).toBe('日线来源 · local_sqlite_full+remote_tail · 截至 2026-10-28');
+  });
+
+  it('filters malformed historical OHLC bars before drawing the scene', () => {
+    const scene = barsToScene([
+      { date: '2026-10-27', open: 10, high: 9, low: 8, close: 10, volume: 5 },
+      { date: '2026-10-28', open: Number.NaN, high: 11, low: 9, close: 10, volume: 5 },
+      { date: '2026-10-26', open: 10, high: 11, low: 9, close: 10.5, volume: -2 },
+    ]);
+
+    expect(scene?.candles).toHaveLength(1);
+    expect(scene?.asOfDate).toBe('2026-10-26');
+    expect(scene?.candles[0].v).toBe(0);
+    expect(barsToScene([
+      { date: '2026-10-27', open: 10, high: 9, low: 8, close: 10, volume: 5 },
+    ])).toBeNull();
+  });
+
+  it('sorts valid daily bars chronologically before drawing the market scene', () => {
+    const scene = barsToScene([
+      { date: '2026-10-28', open: 10.2, high: 10.4, low: 10.1, close: 10.3, volume: 300 },
+      { date: '2026-10-26', open: 10.0, high: 10.2, low: 9.9, close: 10.1, volume: 100 },
+      { date: '2026-10-27', open: 10.1, high: 10.3, low: 10.0, close: 10.2, volume: 200 },
+    ]);
+
+    expect(scene?.candles.map((candle) => candle.c)).toEqual([10.1, 10.2, 10.3]);
+    expect(scene?.asOfDate).toBe('2026-10-28');
+  });
+
+  it('shows only positive, internally consistent OHLC forecasts that are not rejected', () => {
+    const valid = forecastFromRun({
+      ...monitorMocks.run,
+      ohlc: { open: 10, high: 11, low: 9, close: 10.5 },
+    });
+    const invalidOrder = forecastFromRun({
+      ...monitorMocks.run,
+      ohlc: { open: 10, high: 9.5, low: 9, close: 10.5 },
+    });
+    const invalidPrice = forecastFromRun({
+      ...monitorMocks.run,
+      ohlc: { open: 10, high: 11, low: 0, close: 10.5 },
+    });
+    const rejected = forecastFromRun({
+      ...monitorMocks.run,
+      validation: { verdict: 'reject', issues: ['bad_ohlc'], warnings: [], checks: {} },
+      ohlc: { open: 10, high: 11, low: 9, close: 10.5 },
+    });
+
+    expect(valid).toEqual({ o: 10, h: 11, l: 9, c: 10.5, v: 0 });
+    expect(formatForecastTextFromRun({
+      ...monitorMocks.run,
+      ohlc: { open: 10, high: 11, low: 9, close: 10.5 },
+    })).toBe('OHLC 10.00/11.00/9.00/10.50');
+    expect(formatForecastTextFromRun({
+      ...monitorMocks.run,
+      validation: { verdict: 'reject', issues: ['bad_ohlc'], warnings: [], checks: {} },
+      ohlc: { open: 10, high: 11, low: 9, close: 10.5 },
+    })).toBeNull();
+    expect(invalidOrder).toBeNull();
+    expect(invalidPrice).toBeNull();
+    expect(rejected).toBeNull();
+  });
+
+  it('exposes a validated forecast in the console and canvas accessible name', async () => {
+    render(<AgentTradingScene />);
+    await settle();
+
+    expect(screen.getByText('OHLC 3300.00/3350.00/3280.00/3330.00')).toBeInTheDocument();
+    expect(screen.getByRole('img').getAttribute('aria-label')).toContain('OHLC 3300.00/3350.00/3280.00/3330.00');
+  });
+
   it('keeps the operator badge in the canvas and leaves a single hub chip in the DOM', async () => {
     render(
       <AgentTradingScene
@@ -394,23 +477,28 @@ describe('AgentTradingScene', () => {
     expect(matrix).toHaveTextContent('/api/v1/dashboard/capabilities');
   });
 
-  it('navigates to a route when its workbench entry is clicked', async () => {
+  it('shows route interface details instead of duplicating page navigation', async () => {
     render(<AgentTradingScene />);
     await settle();
 
     const simRow = screen.getByTestId('scene-hub-route-sim');
     fireEvent.click(simRow.querySelector('button') as HTMLButtonElement);
-    expect(navigateMock).toHaveBeenCalledWith('/sim');
+    const detail = screen.getByTestId('scene-hub-route-detail');
+    expect(detail).toHaveTextContent('/sim');
+    expect(detail).toHaveTextContent('/api/v1/sim/account');
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('navigates to a route when its canvas chip is clicked in the default view', async () => {
+  it('opens the workbench with route details when its canvas chip is clicked', async () => {
     render(<AgentTradingScene />);
     await settle();
     const canvas = alignCanvas();
 
     const chip = ROUTE_CHIPS[0];
     fireEvent.click(canvas, { clientX: chip.x + 8, clientY: chip.y + 8 });
-    expect(navigateMock).toHaveBeenCalledWith('/');
+    expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('scene-hub-route-detail')).toHaveTextContent('/api/v1/dashboard/capabilities');
+    expect(navigateMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId('scene-agent-page')).toBeNull();
   });
 
@@ -461,5 +549,30 @@ describe('AgentTradingScene', () => {
 
     expect(screen.getByTestId('scene-status-attention')).toHaveTextContent('离线');
     expect(screen.getByText(/推理中枢 · /)).toBeInTheDocument();
+  });
+
+  it('offers keyboard equivalents for interactive canvas targets (view tabs / routes / agents)', async () => {
+    render(<AgentTradingScene />);
+    await settle();
+
+    expect(screen.getByTestId('scene-keyboard-controls')).toHaveClass('sr-only');
+
+    // 视图切换 tab：键盘按钮与画布点击等价
+    fireEvent.click(screen.getByTestId('scene-keyboard-view-agents'));
+    expect(screen.getByTestId('scene-keyboard-view-agents')).toHaveAttribute('aria-pressed', 'true');
+
+    // Agent 节点：选中单元即打开单元页
+    fireEvent.change(screen.getByTestId('scene-keyboard-agent-select'), { target: { value: 'ohlc' } });
+    expect(screen.getByTestId('scene-agent-page')).toHaveTextContent('OHLC');
+    fireEvent.click(screen.getByTestId('scene-agent-back'));
+    expect(screen.queryByTestId('scene-agent-page')).toBeNull();
+
+    // 路由节点：选中路由 = 写入详情并展开工作台
+    fireEvent.click(screen.getByTestId('scene-keyboard-view-routes'));
+    fireEvent.change(screen.getByTestId('scene-keyboard-route-select'), {
+      target: { value: HUB_ROUTES[0].key },
+    });
+    expect(screen.getByTestId('scene-workbench-close')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('scene-hub-route-detail')).toHaveTextContent(HUB_ROUTES[0].path);
   });
 });

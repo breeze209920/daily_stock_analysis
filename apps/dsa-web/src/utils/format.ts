@@ -183,6 +183,25 @@ export const getRecentStartDate = (days: number): string => {
 export const getTodayInShanghai = (): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
 
+/**
+ * 计算 YYYY-MM-DD（或带时间的 ISO 字符串）相对今日（Asia/Shanghai）的自然日差。
+ * 口径统一：只按日期部分相减，忽略时刻与浏览器本地时区；空值/非法日期返回 null。
+ * 未来日期返回负数，调用方自行决定是否展示。
+ */
+export const daysSinceShanghaiDate = (value?: string | null): number | null => {
+  if (!value) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+  const target = Date.UTC(year, month - 1, day);
+  const [todayYear, todayMonth, todayDay] = getTodayInShanghai().split('-').map(Number);
+  const today = Date.UTC(todayYear, todayMonth - 1, todayDay);
+  return Math.round((today - target) / 86_400_000);
+};
+
 export const formatReportType = (value?: string): string => {
   if (!value) return '—';
   if (value === 'simple') return '普通';

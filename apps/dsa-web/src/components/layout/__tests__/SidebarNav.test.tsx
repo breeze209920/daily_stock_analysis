@@ -1,16 +1,18 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as scrollRootUtils from '../../../utils/scrollRoot';
 import { SidebarNav } from '../SidebarNav';
 
 const mockLogout = vi.fn().mockResolvedValue(undefined);
 const mockGetAlphaSiftStatus = vi.fn().mockResolvedValue({ enabled: false, available: false, installSpecIsDefault: false });
 
 const completionBadgeState = { value: true };
+const authState = { enabled: true };
 
 vi.mock('../../../contexts/AuthContext', () => ({
   useAuth: () => ({
-    authEnabled: true,
+    authEnabled: authState.enabled,
     logout: mockLogout,
   }),
 }));
@@ -29,7 +31,12 @@ vi.mock('../../../api/alphasift', () => ({
 }));
 
 describe('SidebarNav', () => {
-  it('hides the screening navigation item while AlphaSift is disabled', () => {
+  afterEach(() => {
+    authState.enabled = true;
+    vi.restoreAllMocks();
+  });
+
+  it('hides the screening navigation item while AlphaSift is disabled', async () => {
     mockGetAlphaSiftStatus.mockResolvedValueOnce({ enabled: false, available: false, installSpecIsDefault: false });
 
     render(
@@ -196,5 +203,118 @@ describe('SidebarNav', () => {
     expect(await screen.findByRole('heading', { name: '退出登录' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '确认退出' }));
     expect(mockLogout).toHaveBeenCalled();
+  });
+
+  it('renders the former right-side floating buttons as quick actions inside the sidebar', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav collapsed variant="rail" />
+      </MemoryRouter>,
+    );
+
+    const group = screen.getByTestId('sidebar-quick-actions');
+    expect(group).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: '打开今日最佳买入推荐' })).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: '打开全链路权重评分趋势日志浮窗' })).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: '打开甲乙智能助手浮窗' })).toBeInTheDocument();
+    expect(within(group).getByRole('status', { name: '实时推理中枢 · 离线' })).toBeInTheDocument();
+  });
+
+  it('shows the reasoning hub connection state when the sidebar is expanded', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav collapsed={false} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('reasoning-hub-status')).toHaveTextContent('实时推理中枢 · 离线');
+  });
+
+  it('does not render page search while keeping the remaining quick actions', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav collapsed variant="rail" />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('button', { name: '搜索页面 / 功能' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.queryByText('没有匹配的页面')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('sidebar-quick-actions')).getAllByRole('button').length).toBeGreaterThan(0);
+  });
+
+  it('restores the global back-to-top action using registered scroll roots', () => {
+    const scrollSpy = vi.spyOn(scrollRootUtils, 'scrollToTop').mockImplementation(() => {});
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav collapsed variant="rail" />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '回到顶部' }));
+
+    expect(scrollSpy).toHaveBeenCalledWith('smooth');
+  });
+
+  it('renders only one back-to-top action, placed in flow directly above logout', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav collapsed variant="rail" />
+      </MemoryRouter>,
+    );
+
+    const matches = screen.getAllByRole('button', { name: '回到顶部' });
+    expect(matches).toHaveLength(1);
+    expect(screen.queryByTestId('home-stock-bar-back-to-top')).not.toBeInTheDocument();
+
+    const backToTop = matches[0];
+    const bottom = screen.getByTestId('sidebar-bottom-actions');
+    expect(bottom.contains(backToTop)).toBe(true);
+    expect(backToTop.closest('.fixed')).toBeNull();
+    expect(backToTop.querySelector('.rounded-full')).not.toBeNull();
+
+    const bottomButtons = within(bottom).getAllByRole('button');
+    expect(bottomButtons.map((button) => button.getAttribute('aria-label'))).toEqual(['回到顶部', '退出']);
+  });
+
+  it('keeps back-to-top at the sidebar bottom even when logout is hidden', () => {
+    authState.enabled = false;
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav collapsed={false} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('button', { name: '退出' })).not.toBeInTheDocument();
+    const bottom = screen.getByTestId('sidebar-bottom-actions');
+    expect(within(bottom).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['回到顶部']);
+  });
+
+  it('scrolls registered page and stock-bar scroll roots when back-to-top is clicked', () => {
+    const mainRoot = document.createElement('div');
+    mainRoot.setAttribute('data-scroll-root', 'main');
+    const stockBarRoot = document.createElement('div');
+    stockBarRoot.setAttribute('data-scroll-root', 'scroll-area');
+    const mainScrollTo = vi.fn();
+    const stockBarScrollTo = vi.fn();
+    mainRoot.scrollTo = mainScrollTo as unknown as typeof mainRoot.scrollTo;
+    stockBarRoot.scrollTo = stockBarScrollTo as unknown as typeof stockBarRoot.scrollTo;
+    document.body.append(mainRoot, stockBarRoot);
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/']}>
+          <SidebarNav collapsed variant="rail" />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByTestId('sidebar-back-to-top'));
+
+      expect(mainScrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+      expect(stockBarScrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+    } finally {
+      mainRoot.remove();
+      stockBarRoot.remove();
+    }
   });
 });

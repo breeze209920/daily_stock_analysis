@@ -110,6 +110,37 @@ class PortfolioServiceTestCase(unittest.TestCase):
             self._save_close(self.service._normalize_symbol(symbol), close_date or date(2026, 1, 3), close)
         return aid
 
+    def test_sql_injection_symbol_rejected_at_storage_boundary(self) -> None:
+        account = self.service.create_account(name="Inject", broker="Demo", market="cn", base_currency="CNY")
+        with self.assertRaisesRegex(ValueError, "invalid characters"):
+            self.service.record_trade(
+                account_id=account["id"],
+                symbol="600519' OR 1=1 --",
+                trade_date=date(2026, 1, 2),
+                side="buy",
+                quantity=1,
+                price=10,
+                market="cn",
+                currency="CNY",
+            )
+        self.assertEqual(self.service._normalize_symbol_for_position("600519' OR 1=1 --"), "")
+
+    def test_latest_close_clickhouse_query_rejects_unsafe_symbol(self) -> None:
+        repo = PortfolioRepository()
+        with patch("src.repositories.portfolio_repo.clickhouse_manager.query_df") as query_mock:
+            result = repo.get_latest_close_with_date("600519' OR 1=1 --", date(2026, 12, 30))
+        self.assertIsNone(result)
+        query_mock.assert_not_called()
+
+    def test_latest_close_clickhouse_query_uses_sanitized_symbol_and_date(self) -> None:
+        repo = PortfolioRepository()
+        with patch("src.repositories.portfolio_repo.clickhouse_manager.query_df", side_effect=RuntimeError("offline")) as query_mock:
+            repo.get_latest_close_with_date("600519.sh", date(2026, 12, 30))
+        query_mock.assert_called_once()
+        query = query_mock.call_args.args[0]
+        self.assertIn("code = '600519.SH'", query)
+        self.assertIn("date <= '2026-12-30'", query)
+
     def test_current_snapshot_uses_realtime_price_when_close_missing(self) -> None:
         today = date.today()
         account = self.service.create_account(name="Main", broker="Demo", market="cn", base_currency="CNY")

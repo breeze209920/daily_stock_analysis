@@ -24,11 +24,13 @@ def _field(payload: Dict[str, Any], *names: str) -> Any:
 
 
 def license_center_offline() -> bool:
-    """本地离线部署时跳过所有对授权中心/中控面板的外呼。
+    """授权中心离线模式（仅跳过对授权中心 5041 的外呼，不屏蔽本地中控心跳）。
 
     与 ``license_guard._offline_mode`` 保持同一口径：只有显式设置
-    ``STOCK_PLATFORM_LICENSE_OFFLINE`` 才视为离线。此前心跳上报没有检查
-    该开关，导致离线部署下每次心跳都要等待 5s 超时（实测 p50 4.1s）。
+    ``STOCK_PLATFORM_LICENSE_OFFLINE`` 才视为授权中心离线。
+    注意：该开关只应屏蔽不可达的授权中心（5041），不能屏蔽已配置的
+    ``STOCK_PLATFORM_MONITOR_API_URL``（本机中控 8080），否则中控面板会判定
+    股票系统心跳中断、会员全部离线。
     """
     return (os.getenv("STOCK_PLATFORM_LICENSE_OFFLINE") or "").strip().lower() in {
         "1",
@@ -120,9 +122,8 @@ class LicenseActivationService:
         machine = machine_code.strip()
         if not machine:
             return
-        if license_center_offline():
-            return
-        license_url = self._base_url()
+        # 授权中心离线时仅跳过 5041 外呼；本地中控监控心跳（8080）仍须正常上报。
+        license_url = "" if license_center_offline() else self._base_url()
         monitor_url = self._monitor_url()
         if not license_url and not monitor_url:
             return

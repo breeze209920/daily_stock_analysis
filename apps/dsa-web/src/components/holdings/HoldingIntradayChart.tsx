@@ -49,11 +49,11 @@ export const HoldingIntradayChart: React.FC<HoldingIntradayChartProps> = ({
 
   return (
     <div
-      className="mt-1.5 overflow-hidden rounded-lg border border-border/40 bg-holding-inset/40"
+      className="mt-1 overflow-hidden rounded-md border border-border/40 bg-holding-inset/40"
       data-testid={`holding-intraday-chart-${stockCode}`}
     >
       {/* 周期切换：与 K 线抽屉完全一致的口径，默认停在「分时」 */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-border/40 px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-1 border-b border-border/40 px-2 py-1">
         {(['1min', '5min', '15min', '60min', 'day'] as KLinePeriod[]).map((period) => (
           <button
             key={period}

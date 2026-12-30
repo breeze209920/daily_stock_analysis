@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, RefreshCw, Layers, CheckCircle2 } from 'lucide-react';
 import type { TaskInfo } from '../../types/analysis';
@@ -6,6 +6,8 @@ import { TaskPanel } from './TaskPanel';
 import { AuthorizationCapsule } from './AuthorizationCapsule';
 import { MembershipNotice } from './MembershipNotice';
 import { uiText } from '../../i18n/translate';
+import { lockAppScroll } from '../../utils/scrollRoot';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 interface TaskDrawerProps {
   isOpen: boolean;
@@ -26,6 +28,10 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
 }) => {
 
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  useFocusTrap(dialogRef, isOpen);
+
   // ESC 键关闭
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -37,6 +43,12 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  // 锁定真实滚动容器（main / 首页 section），避免抽屉打开时底层仍可滚动
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    return lockAppScroll();
+  }, [isOpen]);
+
   const activeTasks = tasks.filter(
     (item) => item.status === 'pending' || item.status === 'processing' || item.status === 'cancel_requested'
   );
@@ -47,7 +59,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 overflow-hidden">
+        <div className="fixed inset-0 z-drawer overflow-hidden">
           {/* 背景遮罩 */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -61,20 +73,25 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
 
           <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
             <motion.div
+              ref={dialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={titleId}
+              tabIndex={-1}
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 28, stiffness: 300 }}
-              className="w-screen max-w-md bg-card/95 backdrop-blur-xl border-l border-border/40 shadow-2xl flex flex-col"
+              className="flex w-screen max-w-md flex-col border-l border-border/40 bg-card/95 shadow-2xl outline-none backdrop-blur-xl"
             >
               {/* 头部 */}
-              <div className="px-4 py-3.5 border-b border-border/30 flex items-center justify-between bg-surface/40">
+              <div className="flex items-center justify-between border-b border-border/30 bg-surface/40 px-4 py-3.5">
                 <div className="flex items-center gap-2">
                   <div className="p-1.5 rounded-lg bg-primary/10 text-primary">
                     <Layers className="w-4 h-4" />
                   </div>
                   <div>
-                    <h2 className="text-sm font-bold text-foreground">{uiText('auto.components.2457')}</h2>
+                    <h2 id={titleId} className="text-sm font-bold text-foreground">{uiText('auto.components.2457')}</h2>
                     <p className="text-labelToken text-muted-text">
                       {activeTasks.length > 0
                         ? `${activeTasks.length} 个任务运行处理中`
@@ -89,7 +106,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                       type="button"
                       onClick={onRefreshTasks}
                       aria-label={uiText('auto.components.2459')}
-                      className="p-1.5 rounded-lg text-muted-text hover:text-foreground hover:bg-surface transition-colors"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-text transition-colors hover:bg-surface hover:text-foreground"
                     >
                       <RefreshCw className="w-4 h-4" />
                     </button>
@@ -98,7 +115,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     type="button"
                     onClick={onClose}
                     aria-label={uiText('auto.components.2460')}
-                    className="p-1.5 rounded-lg text-muted-text hover:text-foreground hover:bg-surface transition-colors"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-text transition-colors hover:bg-surface hover:text-foreground"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -169,8 +186,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                 )}
               </div>
 
-              {/* 底部操作条 */}
-              <div className="p-3 border-t border-border/30 bg-surface/40 flex items-center justify-between text-xs text-muted-text">
+              {/* 底部操作条（移动端避让安全区，避免被 iPhone 手势条压住） */}
+              <div className="flex items-center justify-between border-t border-border/30 bg-surface/40 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] text-xs text-muted-text">
                 <span className="text-labelToken">{uiText('auto.components.2468')}</span>
                 <button
                   type="button"

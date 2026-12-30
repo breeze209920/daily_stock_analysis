@@ -229,6 +229,239 @@ def _backtest_aggregate() -> Optional[Dict[str, Any]]:
     return agg if isinstance(agg, dict) else None
 
 
+_REJUDGE_PARAMS_LOCK = threading.Lock()
+_REJUDGE_PARAMS_CACHE: Dict[str, Any] = {"path": None, "mtime": None, "value": None}
+_RECENT_MAPE_LOCK = threading.Lock()
+_RECENT_MAPE_CACHE: Dict[str, tuple] = {}
+
+
+def rejudge_params() -> Optional[Dict[str, Any]]:
+    """读取 9:25 重判的 walk-forward 校准参数（可选；文件缺失返回 None，用冷启动先验）。
+
+    默认路径 ``data/acceptance/ohlc_rejudge_params.json``，可用
+    ``OHLC_REJUDGE_PARAMS_JSON`` 覆盖；按 mtime 缓存，改文件即生效、删除即回滚。
+    """
+    override = os.getenv("OHLC_REJUDGE_PARAMS_JSON")
+    path = Path(override) if override else (
+        _project_root() / "data" / "acceptance" / "ohlc_rejudge_params.json")
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return None
+    key = str(path)
+    with _REJUDGE_PARAMS_LOCK:
+        if _REJUDGE_PARAMS_CACHE["path"] == key and _REJUDGE_PARAMS_CACHE["mtime"] == mtime:
+            return _REJUDGE_PARAMS_CACHE["value"]
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+        value = parsed if isinstance(parsed, dict) else None
+    except (OSError, ValueError, TypeError):
+        value = None
+    with _REJUDGE_PARAMS_LOCK:
+        _REJUDGE_PARAMS_CACHE.update({"path": key, "mtime": mtime, "value": value})
+    return value
+
+
+def recent_close_mape(code: str, *, ttl: float = 300.0) -> Optional[float]:
+    """同标的最近 5 期固定预测收盘 MAPE（只读台账，5 分钟进程内缓存；失败返回 None）。"""
+    key = str(code or "").strip().upper()
+    if not key:
+        return None
+    now = time.monotonic()
+    with _RECENT_MAPE_LOCK:
+        hit = _RECENT_MAPE_CACHE.get(key)
+        if hit is not None and now - hit[0] < ttl:
+            return hit[1]
+    value: Optional[float] = None
+    try:
+        from src.services.kronos.next_day_ledger import recent_accuracy_by_code
+
+        res = recent_accuracy_by_code([key], periods=5).get(key) or {}
+        if int(res.get("verified") or 0) > 0:
+            raw = res.get("mape_close_pct")
+            value = float(raw) if raw is not None else None
+    except Exception as exc:  # noqa: BLE001 - 台账不可用按缺失处理
+        logger.debug("[intraday-rt] 最近精度不可用 %s: %s", key, exc)
+    with _RECENT_MAPE_LOCK:
+        if len(_RECENT_MAPE_CACHE) >= 512:
+            _RECENT_MAPE_CACHE.clear()
+        _RECENT_MAPE_CACHE[key] = (now, value)
+    return value
+
+
+def _order_book_from_quote(q: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    bids = q.get("bid_volumes") if q.get("bid_volumes") is not None else q.get("bid_vols")
+    asks = q.get("ask_volumes") if q.get("ask_volumes") is not None else q.get("ask_vols")
+    if isinstance(bids, (list, tuple)) and isinstance(asks, (list, tuple)) and bids and asks:
+        return {"bid_volumes": list(bids), "ask_volumes": list(asks)}
+    return None
+
+
+def _fund_flow_from_sources(
+    q: Mapping[str, Any], item: Optional[Mapping[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    fields = ("main_net_inflow", "main_net_inflow_pct", "net_amount", "net_amount_rate")
+    out: Dict[str, Any] = {}
+    for src in (item or {}, q):
+        if not isinstance(src, Mapping):
+            continue
+        for field in fields:
+            if out.get(field) is None and src.get(field) is not None:
+                out[field] = src.get(field)
+        nested = src.get("fund_flow")
+        if isinstance(nested, Mapping):
+            for field in fields:
+                if out.get(field) is None and nested.get(field) is not None:
+                    out[field] = nested.get(field)
+    return out or None
+
+
+def build_rejudge_inputs(
+    *, stock_code: str, quote: Mapping[str, Any],
+    item: Optional[Mapping[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """组装 9:25 盘面重判的输入（竞价 / 吸筹 / 盘口 / 资金 / 市场 / 量能 / 精度 / 校准参数）。
+
+    只复用调用方已有的行情与**缓存**日线（``daily_bars_for`` 不产生 IO）；盘中把实时
+    行情并入日线副本后重算吸筹并标记 ``provisional``（临时日线），任何子项失败只丢
+    该子项；整体失败返回 None，由 ``build_live_monitor`` 保持旧口径。
+    """
+    if not is_enabled():
+        return None
+    try:
+        from src.services.ohlc_rejudge import (
+            accumulation_evidence_from_analysis,
+            atr_pct_from_bars,
+            auction_evidence_from_service,
+            prev_amplitude_pct_from_bars,
+        )
+
+        q = dict(quote or {})
+        code = str(stock_code or "").strip().upper()
+        bars = [dict(b) for b in (daily_bars_for(code) or [])]
+        atr = atr_pct_from_bars(bars) if bars else None
+        prev_amp = prev_amplitude_pct_from_bars(bars) if bars else None
+
+        # 吸筹：盘中把实时行情并入日线副本重算，并标注「临时日线」
+        accumulation: Optional[Dict[str, Any]] = None
+        if bars:
+            try:
+                from src.services.capital_accumulation.engine import detect
+
+                merged = [dict(b) for b in bars]
+                provisional = False
+                trade_date = str(q.get("trade_date") or "")[:10]
+                try:
+                    from src.services.stock_market_data_service import (
+                        merge_realtime_bar,
+                        realtime_bar_from_quote,
+                    )
+
+                    rt_bar = realtime_bar_from_quote(q)
+                    if rt_bar is not None and merge_realtime_bar(merged, rt_bar, append_missing=True):
+                        provisional = bool(trade_date and str(rt_bar.get("date") or "")[:10] == trade_date)
+                except Exception as exc:  # noqa: BLE001 - 合并失败退回纯日线
+                    logger.debug("[intraday-rt] 实时日线合并失败 %s: %s", code, exc)
+                accumulation = accumulation_evidence_from_analysis(
+                    detect(merged), provisional=provisional,
+                    as_of=trade_date or None, as_of_fresh=True)
+            except Exception as exc:  # noqa: BLE001 - 吸筹不可用只丢该证据
+                logger.debug("[intraday-rt] 吸筹证据不可用 %s: %s", code, exc)
+
+        auction: Optional[Dict[str, Any]] = None
+        try:
+            from src.services.call_auction_service import CallAuctionService
+
+            auction = auction_evidence_from_service(
+                CallAuctionService().evaluate_auction(code, quote_data=q))
+        except Exception as exc:  # noqa: BLE001 - 竞价不可用只丢该证据
+            logger.debug("[intraday-rt] 竞价证据不可用 %s: %s", code, exc)
+
+        market: Dict[str, Any] = {}
+        try:
+            ctx = build_context(q, item)
+            mk = ctx.get("market") or {}
+            ind = ctx.get("industry") or {}
+            if mk.get("index_change_pct") is not None:
+                market["index_change_pct"] = mk.get("index_change_pct")
+            if ind.get("change_pct") is not None:
+                market["change_pct"] = ind.get("change_pct")
+        except Exception:  # noqa: BLE001 - 市场上下文不可用按缺失处理
+            market = {}
+
+        # 隔夜外盘（盘前层显式特征）：只读缓存评估，不触发重建；失败按缺失处理
+        overnight_ctx: Optional[Dict[str, Any]] = None
+        try:
+            from src.services.overnight_context import (
+                apply_overnight_market,
+                build_overnight_context,
+            )
+
+            overnight_ctx = build_overnight_context(stock_code=code)
+            overnight_patch = apply_overnight_market(overnight_ctx)
+            if overnight_patch:
+                market.update(overnight_patch)
+        except Exception as exc:  # noqa: BLE001 - 隔夜特征不可用不影响重判
+            logger.debug("[intraday-rt] 隔夜特征不可用 %s: %s", code, exc)
+            overnight_ctx = None
+
+        # 量能与路径证据（现价相对均价、量比、换手、涨跌幅）
+        quote_profile: Dict[str, Any] = {}
+        try:
+            from src.services.next_day_live_monitor import _vwap_from_quote, quote_stale_seconds
+
+            def _f(key: str) -> Optional[float]:
+                raw = q.get(key)
+                try:
+                    out = float(raw)
+                except (TypeError, ValueError):
+                    return None
+                return out if out == out else None
+
+            vwap = _vwap_from_quote(_f("volume"), _f("amount"), _f("low"), _f("high"))
+            quote_profile = {
+                "last": q.get("price") if q.get("price") is not None else q.get("last"),
+                "vwap": vwap,
+                "volume_ratio": q.get("volume_ratio"),
+                "turnover_rate": q.get("turnover_rate"),
+                "change_pct": q.get("change_pct"),
+            }
+            if not any(v is not None for v in quote_profile.values()):
+                quote_profile = {}
+        except Exception:  # noqa: BLE001 - 量能证据不可用按缺失处理
+            quote_profile = {}
+            from src.services.next_day_live_monitor import quote_stale_seconds
+
+        stale = quote_stale_seconds(q.get("updated_at"))
+        order_book = _order_book_from_quote(q)
+        fund_flow = _fund_flow_from_sources(q, item)
+        recent_mape = recent_close_mape(code)
+        data_quality = {
+            "quote_fresh": (stale is None or stale <= 60.0),
+            "auction_real": bool(auction and not auction.get("is_fallback")),
+            "bid_ask_available": order_book is not None,
+            "fund_flow_available": fund_flow is not None,
+            "overnight_available": market.get("overnight_score") is not None,
+        }
+        return {
+            "atr_pct": atr,
+            "prev_amplitude_pct": prev_amp,
+            "recent_mape_pct": recent_mape,
+            "auction": auction,
+            "accumulation": accumulation,
+            "market": market or None,
+            "overnight": overnight_ctx,
+            "order_book": order_book,
+            "fund_flow": fund_flow,
+            "quote_profile": quote_profile or None,
+            "params": rejudge_params(),
+            "data_quality": data_quality,
+        }
+    except Exception as exc:  # noqa: BLE001 - 重判输入组装失败保持旧口径
+        logger.warning("[intraday-rt] 重判输入组装降级 %s: %s", stock_code, exc)
+        return None
+
+
 def build_realtime_result(
     *, stock_code: str, quote: Mapping[str, Any],
     prediction: Optional[Mapping[str, Any]] = None,
@@ -265,8 +498,11 @@ def build_realtime_result(
             max_close_drift_pct=(float(os.getenv("INTRADAY_REALTIME_MAX_DRIFT", "2.0"))
                                  if rolling else 0.8),
         )
+        from src.services.kline_service import _get_trade_date
+
         return run_realtime_pipeline(
             quote=q, prediction=prediction or None,
+            expected_trade_date=_get_trade_date(),
             daily_bars=daily_bars_for(stock_code),
             context=build_context(q, item),
             config=cfg, stock_code=stock_code,

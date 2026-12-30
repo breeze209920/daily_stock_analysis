@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { klineApi, type KLineBar } from '../../api/kline';
 import { normalizeStockCode } from '../../utils/stockCode';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 /** 迷你分时数据缓存：同一代码 60s 内不重复请求（盯盘多卡片共享） */
 const cache = new Map<string, { bars: KLineBar[]; ts: number }>();
@@ -85,7 +86,7 @@ export const IntradayMiniChart: React.FC<IntradayMiniChartProps> = ({ stockCode,
   const max = Math.max(...closes);
   const range = max - min || 1;
   const isUp = last >= first;
-  const color = isUp ? '#ef4444' : '#10b981'; // 涨红跌绿（A 股）
+  const color = isUp ? palette('red-09') : palette('green-05'); // 涨红跌绿（A 股）
 
   // 成交量加权均价（VWAP）：累计 close*volume / 累计 volume
   let currentDay = '';
@@ -127,7 +128,7 @@ export const IntradayMiniChart: React.FC<IntradayMiniChartProps> = ({ stockCode,
       {/* 分时线 */}
       <polyline points={linePoints} fill="none" stroke={color} strokeWidth="1.1" strokeLinejoin="round" strokeLinecap="round" />
       {/* VWAP 均价线（深色亮金 / 浅色深琥珀，加粗保证可读性） */}
-      <polyline points={vwapPointsStr} fill="none" stroke={isDark ? '#f5b93a' : '#D97706'} strokeWidth="1.3" strokeLinejoin="round" strokeOpacity="0.95" />
+      <polyline points={vwapPointsStr} fill="none" stroke={isDark ? palette('orange-10') : palette('orange-03')} strokeWidth="1.3" strokeLinejoin="round" strokeOpacity="0.95" />
       {/* 尾点 */}
       <circle cx="100" cy={lastY} r="1.4" fill={color} />
     </svg>

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion, useDragControls } from 'framer-motion';
 import {
-  Activity,
   ArrowDownRight,
   ArrowUpRight,
   BarChart2,
@@ -18,15 +17,12 @@ import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import { pollIntervalMs } from '../../utils/realtime';
 import { Tooltip } from '../common';
-import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
-import { subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
+import { setFloatingWidgetExpanded, subscribeFloatingCollapse, subscribeFloatingWidget } from '../../utils/floatingWidgetBus';
 import { uiText } from '../../i18n/translate';
 
 export const WeightTrendLogFloatingWidget: React.FC = () => {
   const navigate = useNavigate();
   const dragControls = useDragControls();
-  // 助手浮标关闭时右移补位
-  const mobileDockRight = useMobileDockRightClass('weight');
 
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -73,6 +69,12 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
   // 移动端入口收进页眉「更多」菜单，这里只响应展开请求
   useEffect(() => subscribeFloatingWidget('weight', () => setIsOpen(true)), []);
 
+  // 互斥展开：同一时刻只允许一个右下角浮窗处于展开态，避免互相覆盖
+  useEffect(() => {
+    setFloatingWidgetExpanded('weight', isOpen);
+  }, [isOpen]);
+  useEffect(() => subscribeFloatingCollapse('weight', () => setIsOpen(false)), []);
+
   // 点击直达股票控制台与看板
   const handleDirectToStock = (stockCode: string, stockName?: string) => {
     const store = useStockPoolStore.getState();
@@ -106,44 +108,17 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
     { key: 'order_flow_vwap', label: '主力分时', icon: '💧' },
   ];
 
+  // 收起态不再渲染悬浮球，常驻入口已移至左侧导航栏（SidebarQuickActions）。
+  if (!isOpen) return null;
+
   return (
     <motion.div
-      drag={!isOpen}
+      drag={false}
       dragControls={dragControls}
       dragConstraints={{ left: 0, right: window.innerWidth - 60, top: 0, bottom: window.innerHeight - 60 }}
-      /**
-       * 展开态高度必须「连底部偏移一起」算进 85vh：
-       * 面板锚在 bottom（手机 4.5rem / 桌面 3rem，均含底部导航栏避让），若 max-height 仍写 85vh，
-       * 则「面板高 + 底部偏移」会超过视口，矮屏/窄屏上面板被顶出屏幕（内容挤出来）。
-       * 故 max-height = 85vh - 底部偏移 - safe-area，保证整体占地不超过 85vh，宽窄屏表现一致。
-       * 注：不用 dvh——老浏览器不支持时整条 max-height 会被丢弃，反而失去上限；vh 计算始终有效。
-       */
-      className={`fixed z-[88] transition-all duration-300 ${!isOpen ? 'max-lg:hidden' : ''} ${
-        !isOpen
-          ? `${mobileDockRight} bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-[calc(10.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing`
-          : 'right-6 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(3rem+env(safe-area-inset-bottom))] w-[440px] max-w-[92vw] max-h-[calc(85vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(85vh-3rem-env(safe-area-inset-bottom))] rounded-2xl bg-card/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-primary/30 shadow-2xl flex flex-col overflow-hidden'
-      }`}
-      style={{ opacity, touchAction: !isOpen ? 'none' : 'auto' }}
+      className="widget-panel-left fixed z-floating transition-all duration-300 rounded-2xl bg-card/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-primary/30 shadow-2xl flex flex-col overflow-hidden"
+      style={{ opacity, touchAction: 'auto' }}
     >
-      {/* ── 收起态：悬浮图标按钮 ── */}
-      {!isOpen ? (
-        <Tooltip content={uiText('auto.components.1391')} side="top">
-          <button
-            type="button"
-            onClick={() => setIsOpen(true)}
-            className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
-            aria-label={uiText('auto.components.1392')}
-          >
-            <span
-              className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                activeAlert ? 'bg-rose-500 ring-2 ring-rose-500/20' : 'bg-blue-400'
-              }`}
-            />
-            <Activity className="w-4 h-4 text-blue-400 group-hover:text-blue-300 transition-colors shrink-0" />
-          </button>
-        </Tooltip>
-      ) : (
-        <>
           {/* ── 展开态：Header ── */}
           <div className="px-4 py-3 bg-surface/60 border-b border-border/50 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
@@ -426,8 +401,6 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
               ))}
             </div>
           </div>
-        </>
-      )}
     </motion.div>
   );
 };

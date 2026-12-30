@@ -179,6 +179,22 @@ describe('HoldingsSummaryBar 新增持仓入口', () => {
     });
   });
 
+  it('数量与可用一致时只显示一次数量，部分可用时补充可用数量', () => {
+    const { rerender } = render(<HoldingsSummaryBar overview={makeOverview()} defaultOpen />);
+    expect(screen.getByText('数量 · 全部可用')).toBeInTheDocument();
+    expect(screen.queryByText('可用 100')).not.toBeInTheDocument();
+
+    const partial: HoldingView = { ...realHolding, quantity: 200, availableQuantity: 100 };
+    rerender(
+      <HoldingsSummaryBar
+        overview={makeOverview({ realHoldings: [partial], byCode: new Map([[partial.code, partial]]) })}
+        defaultOpen
+      />,
+    );
+    expect(screen.getByText('数量 / 可用')).toBeInTheDocument();
+    expect(screen.getByText('可用 100')).toBeInTheDocument();
+  });
+
   it('浮盈磁贴同框显示总盈亏金额 = (现价−成本)×数量', () => {
     render(<HoldingsSummaryBar overview={makeOverview()} defaultOpen />);
     // fixture: avgCost=55.22, price=57.5, quantity=100 → (57.5-55.22)*100 = +228.00

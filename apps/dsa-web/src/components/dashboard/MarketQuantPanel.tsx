@@ -25,11 +25,12 @@ import {
 import { marketQuantApi, type MarketQuantOverview, type MarketQuantStock } from '../../api/marketQuant';
 import { shortTermReviewApi, type BoardStock } from '../../api/shortTermReview';
 import { inlineScoreToItem } from '../../api/jiayiScore';
-import { Button, Tooltip as UiTooltip } from '../common';
+import { Button, DataFreshnessBadge, Tooltip as UiTooltip } from '../common';
 import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
 import { formatAmountScale, formatDateTimeIntl, formatNumber as formatNumberShared } from '../../utils/format';
 import { BOARD_FILTERS, useBoardLadder } from '../../utils/boardFilter';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 type RankingKey = keyof MarketQuantOverview['rankings'];
 type PricePreset = 'all' | 'custom' | 'under5' | '5to10' | '10to20' | '20to50' | '50to100' | 'over100';
@@ -114,7 +115,7 @@ const MiniSparkline: React.FC<{ points: MarketQuantStock['priceHistory']; positi
       return `${x},${y}`;
     })
     .join(' ');
-  const color = positive ? '#ef4444' : '#10b981';
+  const color = positive ? palette('red-09') : palette('green-05');
   return (
     <svg width="64" height="26" viewBox="0 0 64 26" aria-hidden="true" className="overflow-visible">
       <polyline
@@ -288,7 +289,6 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
   }
 
   const modelAccuracy = data.model?.evaluation?.hitAccuracy;
-  const dataStale = data.dataStaleDays ?? 0;
   const standard = data.dataStandard;
 
   return (
@@ -307,11 +307,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
               <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-caption font-medium text-emerald-500">
                 {uiText('auto.components.954')} {standard?.strictOpportunityCount ?? 0}
               </span>
-              {dataStale > 3 ? (
-                <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-caption text-amber-500">
-                  {uiText('auto.components.955')} {dataStale} {uiText('auto.components.313')}
-                </span>
-              ) : null}
+              <DataFreshnessBadge date={data.tradeDate} testId="market-quant-stale-badge" />
             </div>
             <p className="mt-0.5 text-xs text-secondary-text">
               {uiText('auto.components.956')} {data.universeSize ?? 0} {uiText('auto.components.957')} {data.tradeDate ?? '--'} {uiText('auto.components.958')} {data.targetTradeDate ?? '--'}
@@ -645,14 +641,14 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                   <XAxis
                     dataKey="date"
                     tickFormatter={(value: string) => value.slice(5)}
-                    tick={{ fontSize: 9, fill: '#94a3b8' }}
+                    tick={{ fontSize: 9, fill: palette('blue-39') }}
                     axisLine={false}
                     tickLine={false}
                     minTickGap={20}
                   />
                   <YAxis
                     domain={[0, 100]}
-                    tick={{ fontSize: 9, fill: '#94a3b8' }}
+                    tick={{ fontSize: 9, fill: palette('blue-39') }}
                     axisLine={false}
                     tickLine={false}
                   />
@@ -668,7 +664,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                   <Line
                     type="monotone"
                     dataKey="upRatioPct"
-                    stroke="#38bdf8"
+                    stroke={palette('cyan-12')}
                     strokeWidth={2}
                     dot={false}
                     activeDot={{ r: 3 }}

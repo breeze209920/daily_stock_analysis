@@ -259,7 +259,7 @@ export const ComprehensiveAnalysisPanel: React.FC<ComprehensiveAnalysisPanelProp
                   {text.baseline}: {recommendation.label}
                 </span>
               </div>
-              <p className="mt-1.5 text-caption leading-[1.35rem] text-foreground/85">
+              <p className="mt-1.5 text-caption leading-relaxed text-foreground/85">
                 {recommendation.thesis}
               </p>
               <dl className="mt-2.5 space-y-1.5 text-caption">

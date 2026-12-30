@@ -116,6 +116,8 @@ export interface WatchUniverseSnapshot {
 /** 全市场所有个股 · 强交易信号（只读按需扫描，独立于关注池后台评测）。 */
 export interface AllStrongSignalsSnapshot {
   enabled: boolean;
+  /** 全市场强信号只在交易时段用实时价评测；休市为 false。 */
+  sessionActive?: boolean;
   scope: 'all';
   targetDate: string;
   predictionStale: boolean;
@@ -136,6 +138,7 @@ export interface AllStrongSignalsSnapshot {
   /** 降级来源标识：all_market_last=沿用上一份全市场快照；null=正常。P-11 快照隔离。 */
   fallbackScope?: 'all_market_last' | null;
   error?: string | null;
+  note?: string;
 }
 
 const BASE = '/api/v1/trading-monitor';

@@ -1,9 +1,9 @@
 import type React from 'react';
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useId, useRef } from 'react';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { cn } from '../../utils/cn';
-
-let activeDrawerCount = 0;
+import { lockAppScroll } from '../../utils/scrollRoot';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 interface DrawerProps {
   isOpen: boolean;
@@ -11,7 +11,8 @@ interface DrawerProps {
   title?: string;
   children: React.ReactNode;
   width?: string;
-  zIndex?: number;
+  /** 默认使用全站层级令牌 `--z-drawer`；仅特殊嵌套场景才显式覆盖。 */
+  zIndex?: number | string;
   side?: 'left' | 'right';
   backdropClassName?: string;
 }
@@ -25,11 +26,15 @@ export const Drawer: React.FC<DrawerProps> = ({
   title,
   children,
   width = 'max-w-2xl',
-  zIndex = 50,
+  zIndex = 'var(--z-drawer)',
   side = 'right',
   backdropClassName,
 }) => {
   const { t } = useUiLanguage();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  useFocusTrap(dialogRef, isOpen);
+
   // Close the drawer when Escape is pressed.
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -41,26 +46,20 @@ export const Drawer: React.FC<DrawerProps> = ({
   );
 
   useEffect(() => {
-    if (isOpen) {
-      document.addEventListener('keydown', handleKeyDown);
-      activeDrawerCount++;
-      if (activeDrawerCount === 1) {
-        document.body.style.overflow = 'hidden';
-      }
+    if (!isOpen) return undefined;
+    document.addEventListener('keydown', handleKeyDown);
+    // 锁定真实滚动容器（main / 首页 section），不再只锁 body
+    const releaseScrollLock = lockAppScroll();
 
-      return () => {
-        document.removeEventListener('keydown', handleKeyDown);
-        activeDrawerCount--;
-        if (activeDrawerCount === 0) {
-          document.body.style.overflow = '';
-        }
-      };
-    }
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      releaseScrollLock();
+    };
   }, [isOpen, handleKeyDown]);
 
   if (!isOpen) return null;
 
-  const titleId = title ? `drawer-title-${side}` : undefined;
+  const labelledBy = title ? titleId : undefined;
   const sidePositionClass = side === 'left' ? 'left-0 justify-start' : 'right-0 justify-end';
   const borderClass = side === 'left' ? 'border-r' : 'border-l';
 
@@ -77,27 +76,29 @@ export const Drawer: React.FC<DrawerProps> = ({
 
       <div className={cn('absolute inset-y-0 flex w-full', sidePositionClass, width)}>
         <div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
-          aria-labelledby={titleId}
+          aria-labelledby={labelledBy}
+          tabIndex={-1}
           className={cn(
-            'relative flex w-full flex-col bg-card',
+            'relative flex w-full flex-col bg-card outline-none',
             borderClass,
             side === 'right' ? 'border-border/80' : 'border-border/70 shadow-2xl',
             side === 'left' ? 'animate-slide-in-left' : 'animate-slide-in-right'
           )}
         >
-          <div className="flex items-center justify-between border-b border-border/60 px-6 py-4">
+          <div className="flex items-center justify-between border-b border-border/60 px-4 py-4 sm:px-6">
             {title ? (
-              <div>
+              <div className="min-w-0">
                 <span className="label-uppercase">DETAIL VIEW</span>
-                <h2 id={titleId} className="mt-1 text-lg font-semibold text-foreground">{title}</h2>
+                <h2 id={titleId} className="mt-1 truncate text-lg font-semibold text-foreground">{title}</h2>
               </div>
             ) : <div />}
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border/70 bg-card/80 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-card/80 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
               aria-label={t('common.closeDrawer')}
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -105,7 +106,7 @@ export const Drawer: React.FC<DrawerProps> = ({
               </svg>
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             {children}
           </div>
         </div>

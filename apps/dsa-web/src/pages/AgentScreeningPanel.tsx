@@ -7,6 +7,7 @@ import { TrackedPredictionsPanel } from '../components/dashboard/TrackedPredicti
 import { weatherApi } from '../api/weather';
 import { trackedPredictionsApi } from '../api/trackedPredictions';
 import { notification } from '../components/common/Message';
+import { AnchoredPortal } from '../components/common/AnchoredPortal';
 import { formatLocalDateTime } from '../utils/format';
 import {
   Play, PlusCircle, CheckCircle2, AlertCircle, RefreshCw, X,
@@ -92,6 +93,7 @@ export const AgentScreeningPanel: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedModel, setSelectedModel] = useState('auto');
   const [showModelPicker, setShowModelPicker] = useState(false);
+  const modelPickerAnchorRef = useRef<HTMLButtonElement | null>(null);
   const [actionError, setActionError] = useState<string>('');
   const [actionNotice, setActionNotice] = useState<string>('');
   // 用户自定义股价筛选区间（元），空字符串表示不限
@@ -1007,24 +1009,32 @@ export const AgentScreeningPanel: React.FC = () => {
               {/* 模型选择器 */}
               {!polling && (
                 <div className="relative">
-                  <button onClick={() => setShowModelPicker(!showModelPicker)}
+                  <button
+                    ref={modelPickerAnchorRef}
+                    onClick={() => setShowModelPicker(!showModelPicker)}
+                    aria-haspopup="listbox"
+                    aria-expanded={showModelPicker}
                     className="h-9 px-3 rounded-xl border border-border/60 bg-surface/50 flex items-center gap-1.5 text-xs text-secondary-text hover:border-primary/50 hover:text-foreground transition-colors">
                     <span className="max-w-[120px] truncate">{MODEL_OPTIONS.find(m => m.value === selectedModel)?.label}</span>
                     <ChevronDown className="h-3.5 w-3.5 flex-shrink-0" />
                   </button>
-                  <AnimatePresence>
-                    {showModelPicker && (
-                      <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }}
-                        className="absolute right-0 top-10 z-50 bg-card border border-border rounded-xl shadow-xl overflow-hidden w-52">
-                        {MODEL_OPTIONS.map(m => (
-                          <button key={m.value} onClick={() => { setSelectedModel(m.value); setShowModelPicker(false); }}
-                            className={`w-full text-left px-3 py-2 text-xs hover:bg-surface/80 transition-colors ${selectedModel === m.value ? 'text-primary bg-primary/5' : 'text-secondary-text'}`}>
-                            {m.label}
-                          </button>
-                        ))}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  {/* portal 到 body：卡片 overflow:hidden 会裁剪绝对定位选择器 */}
+                  <AnchoredPortal
+                    open={showModelPicker}
+                    anchorRef={modelPickerAnchorRef}
+                    align="right"
+                    offset={4}
+                    className="z-dropdown w-52 overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+                  >
+                    <div role="listbox">
+                      {MODEL_OPTIONS.map(m => (
+                        <button key={m.value} role="option" aria-selected={selectedModel === m.value} onClick={() => { setSelectedModel(m.value); setShowModelPicker(false); }}
+                          className={`w-full text-left px-3 py-2 text-xs hover:bg-surface/80 transition-colors ${selectedModel === m.value ? 'text-primary bg-primary/5' : 'text-secondary-text'}`}>
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </AnchoredPortal>
                 </div>
               )}
 
@@ -1816,7 +1826,7 @@ export const AgentScreeningPanel: React.FC = () => {
       <AnimatePresence>
         {isModalOpen && editingPrompt && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4">
+            className="fixed inset-0 z-modal flex items-center justify-center bg-background/80 backdrop-blur-sm p-4">
             <motion.div initial={{ scale: 0.95, y: 10 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, y: 10 }}
               className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-lg p-6">
               <div className="flex justify-between items-center mb-5">

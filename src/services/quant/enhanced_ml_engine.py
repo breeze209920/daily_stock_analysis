@@ -171,7 +171,8 @@ class EnhancedMLEngine:
         # 日内振幅
         feat['intraday_range'] = (high - low) / (close + 1e-8)
 
-        return feat.ffill().bfill().fillna(0)
+        from src.services.quant.local_ml_engine import add_range_features
+        return add_range_features(feat, close, high, low)
 
     # ------------------------------------------------------------------
     # 机构资金 Online Fit
@@ -190,25 +191,17 @@ class EnhancedMLEngine:
     # ------------------------------------------------------------------
 
     def _update_adaptive_weights(self) -> None:
-        """
-        基于最近 WEIGHT_CALIBRATION_WINDOW 次预测的 Brier Score 动态调整权重。
-        Brier Score 越低 → 准确率越高 → 权重越大。
-        """
+        """Only update with jointly observed labels; otherwise keep the declared priors."""
+        ready = {name: hist for name, hist in self._calibration_history.items() if len(hist) >= 5}
+        if len(ready) != len(self._calibration_history):
+            return
         scores = {}
-        for name, hist in self._calibration_history.items():
-            if len(hist) < 5:
-                scores[name] = 0.5  # 不足5次则给中性分
-                continue
+        for name, hist in ready.items():
             recent = hist[-self.WEIGHT_CALIBRATION_WINDOW:]
-            # Brier Score = mean( (prob - actual)^2 )，越小越好
-            bs = np.mean([(p - a) ** 2 for p, a in recent])
-            # 转换为"准确度"：1 - brier（越大越好）
-            scores[name] = max(0.01, 1.0 - bs)
-
+            scores[name] = max(0.01, 1.0 - np.mean([(p - a) ** 2 for p, a in recent]))
         total = sum(scores.values())
         if total > 0:
             self._weights = {k: v / total for k, v in scores.items()}
-            logger.debug(f"[EnhancedML] adaptive weights updated: {self._weights}")
 
     def record_calibration(self, model_name: str, predicted_prob: float, actual_label: int) -> None:
         """
@@ -269,8 +262,8 @@ class EnhancedMLEngine:
             logger.warning(f"[EnhancedML] save failed: {e}")
 
     def _build_labels(self, df: pd.DataFrame) -> pd.Series:
-        future_high = df['high'].shift(-3).rolling(3).max() if 'high' in df.columns else df['close'].shift(-3)
-        return (((future_high - df['close']) / (df['close'] + 1e-8)) > 0.02).astype(int)
+        from src.services.quant.local_ml_engine import training_labels
+        return training_labels(df).fillna(0).astype(int)
 
     def _train_enhanced(self, code: str, df: pd.DataFrame) -> bool:
         try:
@@ -282,7 +275,7 @@ class EnhancedMLEngine:
             X = features.iloc[:-3]
             y = y.iloc[:-3]
 
-            if len(X) < 100 or len(y.unique()) < 2:
+            if len(X) < 80 or len(y.unique()) < 2:
                 return False
 
             self._feature_cols = list(X.columns)

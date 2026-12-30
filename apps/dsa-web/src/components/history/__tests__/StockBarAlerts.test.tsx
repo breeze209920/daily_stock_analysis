@@ -438,7 +438,7 @@ describe('StockBar 实时风控预警', () => {
     await waitFor(() => expect(countLhWarnings()).toBe(1));
   });
 
-  it('关闭浮窗开关后 LH 预警仍写入日志但不弹浮窗', async () => {
+  it('关闭预警弹窗开关后 LH 预警仍写入日志，浮窗调用带 alert 标记交由全局开关拦截', async () => {
     window.localStorage.setItem(LH_ALERT_POPUP_KEY, 'false');
     noLockedStocks();
     setPrediction('600030', PREDICTION());
@@ -450,12 +450,7 @@ describe('StockBar 实时风控预警', () => {
       expect(useAlertLogStore.getState().logs.some((log) => log.type === 'lh_near')).toBe(true);
     });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    // 浮窗不弹
-    expect(notification.warning).not.toHaveBeenCalledWith(expect.objectContaining({
-      message: expect.stringContaining('LH'),
-    }));
-    expect(notification.error).not.toHaveBeenCalledWith(expect.objectContaining({
-      message: expect.stringContaining('LH'),
-    }));
+    // 预警浮窗配置统一带 alert 标记，真实运行时由 AppMessage 按全局开关拦截（见 Message.alertGate.test.tsx）
+    expect(notification.warning).toHaveBeenCalledWith(expect.objectContaining({ alert: true }));
   });
 });

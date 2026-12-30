@@ -31,6 +31,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.db.sqlite_connect import connect_sqlite
+
 logger = logging.getLogger(__name__)
 
 _FLAT_BAND_PCT = 0.3
@@ -89,9 +91,7 @@ def _keep_days() -> int:
 
 def _connect() -> sqlite3.Connection:
     path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=30)
-    conn.row_factory = sqlite3.Row
+    conn = connect_sqlite(path, timeout=30, row_factory=True, ensure_parent=True)
     conn.executescript(_SCHEMA)
     return conn
 

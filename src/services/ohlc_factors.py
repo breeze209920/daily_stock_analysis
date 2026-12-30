@@ -30,7 +30,8 @@ ATR(14) Wilder 递推            ``src.utils.indicators.atr``（canonical）
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from collections.abc import Mapping
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 SCHEMA_VERSION = 1
 
@@ -55,6 +56,11 @@ VOLUME_SHRINK_RATIO = 0.7
 def _num(value: Any) -> Optional[float]:
     if value is None or isinstance(value, bool):
         return None
+    kind = type(value)
+    if kind is float:
+        return value if math.isfinite(value) else None
+    if kind is int:
+        return float(value)
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -65,29 +71,55 @@ def _num(value: Any) -> Optional[float]:
 
 
 def _field(bar: Any, key: str) -> Optional[float]:
-    if isinstance(bar, Mapping):
+    if type(bar) is dict or isinstance(bar, Mapping):
         return _num(bar.get(key))
     return _num(getattr(bar, key, None))
 
 
 def normalize_ohlcv(bars: Optional[Iterable[Any]]) -> List[Dict[str, float]]:
-    """抽取有效 OHLCV 行；四价缺一丢弃，volume 缺失按 0 处理（不伪造成交量）。
+    """抽取有效 OHLCV 行；四价缺一丢弃，volume 缺失/非法/为负按 0（不伪造成交量）。
 
-    与 ``ohlc_forecast._normalize_bars`` 的差别：保留 ``volume``，使得量能因子
-    可计算；无成交量数据时量能维度整体退化为中性，不影响其它因子。
+    本函数是 OHLC 归一化的唯一实现（``ohlc_forecast._normalize_bars`` 直接委托于此），
+    口径：四价缺一或 close<=0 丢弃；volume 非有限/负数归零，其余字段原样保留。
+    热路径（walk-forward / 批量预测每次 600+ 根）：dict 行直接 ``get`` + 内联
+    有限性校验，避免逐字段函数调用与 ``isinstance`` 协议检查。
     """
     normalized: List[Dict[str, float]] = []
+    isfinite = math.isfinite
     for bar in bars or []:
-        open_ = _field(bar, "open")
-        high = _field(bar, "high")
-        low = _field(bar, "low")
-        close = _field(bar, "close")
-        if None in (open_, high, low, close) or close <= 0:
+        if type(bar) is dict:
+            open_ = bar.get("open")
+            high = bar.get("high")
+            low = bar.get("low")
+            close = bar.get("close")
+        else:
+            open_ = _field(bar, "open")
+            high = _field(bar, "high")
+            low = _field(bar, "low")
+            close = _field(bar, "close")
+        if open_ is None or high is None or low is None or close is None:
             continue
-        volume = _field(bar, "volume")
+        try:
+            open_f = float(open_)
+            high_f = float(high)
+            low_f = float(low)
+            close_f = float(close)
+        except (TypeError, ValueError):
+            continue
+        if not (isfinite(open_f) and isfinite(high_f) and isfinite(low_f) and isfinite(close_f)):
+            continue
+        if close_f <= 0:
+            continue
+        volume = bar.get("volume") if type(bar) is dict else _field(bar, "volume")
+        try:
+            volume_f = float(volume) if volume is not None and not isinstance(volume, bool) else 0.0
+        except (TypeError, ValueError):
+            volume_f = 0.0
+        if not isfinite(volume_f) or volume_f < 0:
+            volume_f = 0.0
         normalized.append({
-            "open": open_, "high": high, "low": low, "close": close,
-            "volume": max(0.0, volume or 0.0),
+            "open": open_f, "high": high_f, "low": low_f, "close": close_f,
+            "volume": volume_f,
         })
     return normalized
 
@@ -147,13 +179,18 @@ def _round(value: Optional[float], digits: int = 3) -> Optional[float]:
     return None if value is None else round(value, digits)
 
 
-def compute_technical_factors(bars: Optional[Iterable[Any]]) -> Dict[str, Any]:
+def compute_technical_factors(
+    bars: Optional[Iterable[Any]], *, pre_normalized: bool = False,
+) -> Dict[str, Any]:
     """从 OHLCV 日线计算传统技术因子快照 + 预测可用的有界 ``bias``。
 
     数据不足时按可用窗口尽力计算，绝不抛错、不伪造价格；``available`` 表示
     是否有足够样本（>= 2 根）产出最小可用因子集。
+
+    ``pre_normalized=True`` 表示调用方（如 ``ohlc_forecast``）已用同一口径
+    归一过 OHLCV，跳过重复归一化——纯性能优化，输出逐字段一致。
     """
-    normalized = normalize_ohlcv(bars)
+    normalized = list(bars or []) if pre_normalized else normalize_ohlcv(bars)
     if len(normalized) < 2:
         return {"available": False, "schema_version": SCHEMA_VERSION,
                 "bars_used": len(normalized), "reason": "日线不足 2 根"}

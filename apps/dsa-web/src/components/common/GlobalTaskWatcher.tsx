@@ -7,6 +7,7 @@ import { screeningApi, screeningDirectionLabel } from '../../api/screening';
 import { sendNotification } from '../../utils/notificationUtils';
 import { normalizeStockCode } from '../../utils/stockCode';
 import { uiText } from '../../i18n/translate';
+import { palette } from '../../theme/tokens';
 
 /** 通知内「一键留存」按钮：自持状态，幂等补录未跟踪的精选池，并同步首页卡片缓存 */
 const ScreeningTrackButton: React.FC<{ finalStocks: any[]; direction?: string | null }> = ({ finalStocks, direction }) => {
@@ -57,7 +58,7 @@ const ScreeningTrackButton: React.FC<{ finalStocks: any[]; direction?: string | 
         borderRadius: 8,
         fontSize: 12,
         border: '1px solid rgba(16,185,129,0.4)',
-        color: '#10b981',
+        color: palette('green-05'),
         background: 'rgba(16,185,129,0.1)',
         cursor: status === 'idle' ? 'pointer' : 'default',
       }}
@@ -142,7 +143,7 @@ export const GlobalTaskWatcher: React.FC = () => {
                       borderRadius: 8,
                       fontSize: 12,
                       border: '1px solid rgba(168,85,247,0.4)',
-                      color: '#a855f7',
+                      color: palette('violet-09'),
                       background: 'rgba(168,85,247,0.1)',
                       cursor: 'pointer',
                     }}

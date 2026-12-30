@@ -48,7 +48,7 @@ function HelpSection({
 
   return (
     <section className="space-y-2">
-      <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-text">{title}</h3>
+      <h3 className="text-xs font-semibold uppercase tracking-label text-muted-text">{title}</h3>
       {children}
     </section>
   );
@@ -199,7 +199,7 @@ export const SettingsHelpButton: React.FC<SettingsHelpButtonProps> = ({
 
       {open && typeof document !== 'undefined'
         ? createPortal(
-            <div className="fixed inset-0 z-[140] flex items-end bg-background/25 backdrop-blur-sm sm:items-center sm:justify-center">
+            <div className="fixed inset-0 z-popover flex items-end bg-background/25 backdrop-blur-sm sm:items-center sm:justify-center">
               <button
                 type="button"
                 className="absolute inset-0 cursor-default"
@@ -222,7 +222,7 @@ export const SettingsHelpButton: React.FC<SettingsHelpButtonProps> = ({
                 <div className="flex items-start justify-between gap-4 border-b border-border/60 px-5 py-4">
                   <div className="min-w-0">
                     {showFieldKey ? (
-                      <p className="text-labelToken font-semibold uppercase tracking-[0.18em] text-muted-text">
+                      <p className="text-labelToken font-semibold uppercase tracking-label text-muted-text">
                         {fieldKey}
                       </p>
                     ) : null}

@@ -3,12 +3,13 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 
 from src.utils.data_processing import assign_columns, env_float
+from src.utils.frame_views import column_views, float_column
 from src.utils.indicators import (
     MACD_HIST_SCALE,
     _ewma_adjust_false,
@@ -582,7 +583,8 @@ class KLinePredictor:
         整帧无人使用——故直接用「原始 4 列 + 派生列」组装字典。
         长度须 >= 20（``evaluate_signal`` 已前置校验 >= 30）。
         """
-        arrays = {c: df[c].to_numpy(dtype=float) for c in _RAW_SIGNAL_COLUMNS}
+        views = column_views(df)
+        arrays = {c: float_column(df, views, c) for c in _RAW_SIGNAL_COLUMNS}
         arrays.update(
             {
                 name: np.asarray(values, dtype=float)
@@ -600,17 +602,22 @@ class KLinePredictor:
         都要这批指标，旧实现各算一遍；这里按「帧身份 + 行数 + 末根收盘」缓存最近一份，
         一票一个 predictor 实例，命中即省掉一次 18 列计算。
         """
+        views = column_views(df)
         try:
-            cache_key = (id(df), len(df), float(df["close"].iloc[-1]))
+            _close_v = views.get("close") if views is not None else None
+            if _close_v is not None and _close_v.dtype.kind in "biuf":
+                cache_key = (id(df), len(df), float(_close_v[-1]))
+            else:
+                cache_key = (id(df), len(df), float(df["close"].iloc[-1]))
         except Exception:  # noqa: BLE001 - 拿不到键就不缓存
             cache_key = None
         cache = getattr(self, "_indicator_cache", None)
         if cache_key is not None and cache is not None and cache[:3] == cache_key:
             return cache[3]
-        close, high, low, vol = df['close'], df['high'], df['low'], df['volume']
-        close_arr = close.to_numpy(dtype=float)
-        high_arr = high.to_numpy(dtype=float)
-        low_arr = low.to_numpy(dtype=float)
+        close_arr = float_column(df, views, "close")
+        high_arr = float_column(df, views, "high")
+        low_arr = float_column(df, views, "low")
+        vol_arr = float_column(df, views, "volume")
 
         # 1. MA 均线系统 (MA5, MA10, MA20, MA60) & Slope
         # 走 shared_*：MA5/10/20 与 stock_analyzer / trend_factors 同参数逐位一致，
@@ -635,10 +642,10 @@ class KLinePredictor:
             boll_pct_b = np.where(boll_range == 0, 0.5, (close_arr - boll_lower) / boll_range)
 
         # 3. ATR (14)：Wilder 口径，见 src/utils/indicators.py 的 atr
-        atr14 = shared_atr(high, low, close, 14)
+        atr14 = shared_atr(high_arr, low_arr, close_arr, 14)
 
         # 4. MACD（柱按国内行情软件口径，见 src/utils/indicators.py 的 MACD_HIST_SCALE）
-        macd_dif, macd_dea, macd_hist = shared_macd(close)
+        macd_dif, macd_dea, macd_hist = shared_macd(close_arr)
 
         # 5. KDJ
         # 9 日滚动极值走 numpy 窗口视图（rolling_min/max 自带 skipna + min_periods=1 语义）
@@ -653,7 +660,7 @@ class KLinePredictor:
             where=(high_max - low_min) != 0,
         )
         if np.isnan(rsv).any():
-            rsv_s = pd.Series(rsv, index=close.index)
+            rsv_s = pd.Series(rsv, index=df.index)
             kdj_k = rsv_s.ewm(com=2, adjust=False).mean()
             kdj_d = kdj_k.ewm(com=2, adjust=False).mean()
         else:
@@ -664,7 +671,6 @@ class KLinePredictor:
 
         # 6. Vol Ratio and Volume MAs (for Volume-Price Divergence check)
         # vol_ma5 只算一次，前一日值用 shift 取（旧实现重复算了一遍 rolling(5)）
-        vol_arr = vol.to_numpy(dtype=float)
         vol_ma5 = rolling_mean(vol_arr, 5)
         vol_ma5_prev = rolling_shift(vol_ma5, 1)
         # 同上：只在分母非 0 处做除法，避免 ZeroDivision RuntimeWarning。
@@ -832,10 +838,15 @@ class KLinePredictor:
             # 120 行实测 516µs，直接 to_numpy 仅 ~60µs。后续只用「日」粒度
             # （argsort 与 astype('datetime64[D]')），单位（us/ns）差异不影响结果；
             # 非 datetime64（字符串日期、tz-aware 的 object 数组）才回退解析。
-            col_ts = df[ts_col]
-            ts = col_ts.to_numpy()
-            if ts.dtype.kind != "M":
-                ts = pd.to_datetime(col_ts).to_numpy()
+            views = column_views(df)
+            _ts_v = views.get(ts_col) if views is not None else None
+            if _ts_v is not None and _ts_v.dtype.kind == "M":
+                ts = np.asarray(_ts_v)
+            else:
+                col_ts = df[ts_col]
+                ts = col_ts.to_numpy()
+                if ts.dtype.kind != "M":
+                    ts = pd.to_datetime(col_ts).to_numpy()
             order = np.argsort(ts, kind="stable")
             day = ts[order].astype("datetime64[D]")
             # 1970-01-05 为周一 → dow 0..6 表示 周一..周日；非周五向下取到本周期五
@@ -846,7 +857,7 @@ class KLinePredictor:
 
             # 周线只用收盘价：旧实现同时算了 open/high/low/volume 四列并各做一次
             # 花式索引（合计 ~150µs），但四个变量此后从未被读取——一并去掉。
-            c = np.asarray(df["close"], dtype=float)[order]
+            c = float_column(df, views, "close")[order]
 
             w_close = c[ends - 1]
             # 与原实现一致的 dropna(subset=["close"])
@@ -1540,6 +1551,7 @@ class KLinePredictor:
         stock_code: str = "",
         stock_name: Optional[str] = None,
         seed: Optional[int] = None,
+        target_dates: Optional[Sequence[Any]] = None,
     ) -> Dict[str, Any]:
         """
         基于信号与指标生成基准/乐观/悲观三条价格路径。
@@ -1549,8 +1561,12 @@ class KLinePredictor:
         - 乐观/悲观：漂移强度 × 1.4 / × 0.6，噪声同源
         - 确定性随机种子（默认由股票代码派生），同一标的可复现
 
+        目标日默认按标的市场交易日历从历史末日推导，也可由调用方显式传入。
+        每根路径 bar 独立应用目标日规则；返回值同时包含逐日模型护栏 ``daily_max_pcts``。
+
         返回 {"base": DataFrame, "optimistic": DataFrame, "pessimistic": DataFrame,
-              "signal": evaluate_signal 结果, "drift_pct": 日漂移%}
+              "signal": evaluate_signal 结果, "drift_pct": 日漂移%,
+              "daily_max_pcts": 逐日模型护栏百分数}
         """
         if df is None or df.empty or len(df) < 30:
             return {
@@ -1582,6 +1598,15 @@ class KLinePredictor:
                 "signal": signal,
                 "drift_pct": 0.0,
             }
+
+        if target_dates is None:
+            forecast_dates = self._future_trading_dates(df, stock_code, pred_len)
+        else:
+            forecast_dates = list(target_dates)
+            if len(forecast_dates) != pred_len:
+                raise ValueError(
+                    f"target_dates 长度 {len(forecast_dates)} 与 pred_len={pred_len} 不一致"
+                )
 
         ma20 = float(last.get("ma20", last_close) or last_close)
         ma20_slope = float(last.get("ma20_slope", 0.0) or 0.0)
@@ -1680,28 +1705,20 @@ class KLinePredictor:
             strength = min(1.0, max(0.30, abs(raw_drift_pct) / 0.8))
             daily_drift = (1.0 if raw_drift_pct > 0 else -1.0) * strength * (0.35 * atr_vol_pct)
 
-        # 涨跌停限制（波动率自适应：板块上限 vs EWMA 3σ 取较小者）
-        # 单位必须统一为「百分数」：resolve_price_limit_rate 返回的是比例（0.10 = ±10%），
-        # 而本函数的 daily_max_pct 与 _project_single_path 里的 ret_pct 都是百分数。
-        # 此前直接把比例当百分数用，A 股每日涨跌幅上限被压成 ±0.1%~±0.3%
-        # （线上实测 600519 预测路径每天恒为 -0.1000%）；而解析不到板块上限时的兜底
-        # 30.0 本来就是百分数、等于「不设限制」。现统一换算，兜底语义保持不变。
-        limit_rate = None
-        if apply_price_limit:
-            try:
-                from src.services.kronos.service import resolve_price_limit_rate
-                limit_rate = resolve_price_limit_rate(stock_code, stock_name)
-            except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
-                logger.debug("涨跌停上限获取失败（按 None 处理）")
-                limit_rate = None
-        daily_max_pct = limit_rate * 100.0 if limit_rate is not None else 30.0
+        # 交易所规则按每根预测 bar 的目标交易日解析；新股豁免期结束后，后续 bar
+        # 应立即恢复板块限制。EWMA 3σ 仅作为模型护栏，与交易所涨跌幅规则分开处理。
         try:
             ewma_vol = float(df["close"].pct_change().ewm(span=20, min_periods=3).std().iloc[-1])
-            if np.isfinite(ewma_vol) and ewma_vol > 0:
-                dynamic_limit = max(ewma_vol * 300.0, 3.0)  # % 单位
-                daily_max_pct = min(daily_max_pct, dynamic_limit)
-        except Exception:  # noqa: BLE001 - 降级已留痕（审计 H3 第六批）
-            pass  # 波动率不可用时维持板块固定上限
+        except Exception:  # noqa: BLE001 - 波动率不可用时只保留交易所边界
+            ewma_vol = float("nan")
+        daily_max_pcts = self._daily_price_limit_caps(
+            stock_code=stock_code,
+            stock_name=stock_name,
+            target_dates=forecast_dates,
+            ewma_vol=ewma_vol,
+            apply_price_limit=apply_price_limit,
+        )
+        daily_max_pct = daily_max_pcts[0] if daily_max_pcts else 30.0
 
         # ── 2026-10-11 修「四价像硬编码」的根 ─────────────────────────────
         # 旧实现给**基准路径**（即点预测）人为关掉了两个幅度来源：
@@ -1770,6 +1787,7 @@ class KLinePredictor:
                 anchor_bias=anchor_bias * scale,
                 noise_pct=base_noise_pct if is_base else noise_pct,
                 daily_max_pct=daily_max_pct,
+                daily_max_pcts=daily_max_pcts,
                 last_vol=last_vol,
                 rng=rng,
                 gap_pcts=gap_pcts,
@@ -1780,8 +1798,8 @@ class KLinePredictor:
                 gap_scale=1.0,
             )
 
-        # 随机噪声可能让乐观/悲观路径穿过基准。这里按基准路径做最终包络约束，
-        # 确保乐观收盘 >= 基准收盘 >= 悲观收盘，后续置信区间不会单边塌缩。
+        # 随机噪声可能让乐观/悲观路径穿过基准。逐日收敛到包络时，使用该情景
+        # 自身上一根最终收盘价重算涨跌幅带；否则二次调整收盘会使后续 OHLC 越界。
         base_path = paths["base"]
         scenario_vol = max(
             atr14 / last_close if last_close > 0 else 0.02,
@@ -1791,40 +1809,42 @@ class KLinePredictor:
         for idx in range(len(base_path)):
             base_close = float(base_path["close"].iloc[idx])
             width = scenario_vol * np.sqrt(idx + 1)
+            cap = max(0.0, float(daily_max_pcts[idx])) / 100.0
 
-            optimistic = paths["optimistic"]
-            optimistic_close = max(
-                float(optimistic["close"].iloc[idx]),
-                base_close * (1.0 + 0.65 * width),
-            )
-            optimistic.at[idx, "close"] = optimistic_close
-            optimistic.at[idx, "high"] = max(
-                float(optimistic["high"].iloc[idx]),
-                float(optimistic["open"].iloc[idx]),
-                optimistic_close,
-            )
-            optimistic.at[idx, "low"] = min(
-                float(optimistic["low"].iloc[idx]),
-                float(optimistic["open"].iloc[idx]),
-                optimistic_close,
-            )
+            for key, is_optimistic in (("optimistic", True), ("pessimistic", False)):
+                path = paths[key]
+                prev_close = last_close if idx == 0 else float(path["close"].iloc[idx - 1])
+                lower_band = prev_close * (1.0 - cap)
+                upper_band = prev_close * (1.0 + cap)
+                raw_close = float(path["close"].iloc[idx])
+                if is_optimistic:
+                    candidate = max(
+                        raw_close,
+                        base_close * (1.0 + 0.65 * width),
+                        base_close,
+                        lower_band,
+                    )
+                    close = min(candidate, upper_band)
+                else:
+                    candidate = min(
+                        raw_close,
+                        base_close * (1.0 - 0.65 * width),
+                        base_close,
+                    )
+                    close = max(candidate, lower_band)
+                    close = min(close, upper_band)
 
-            pessimistic = paths["pessimistic"]
-            pessimistic_close = min(
-                float(pessimistic["close"].iloc[idx]),
-                base_close * (1.0 - 0.65 * width),
-            )
-            pessimistic.at[idx, "close"] = pessimistic_close
-            pessimistic.at[idx, "high"] = max(
-                float(pessimistic["high"].iloc[idx]),
-                float(pessimistic["open"].iloc[idx]),
-                pessimistic_close,
-            )
-            pessimistic.at[idx, "low"] = min(
-                float(pessimistic["low"].iloc[idx]),
-                float(pessimistic["open"].iloc[idx]),
-                pessimistic_close,
-            )
+                open_price = min(
+                    max(float(path["open"].iloc[idx]), lower_band), upper_band
+                )
+                high = min(max(float(path["high"].iloc[idx]), lower_band), upper_band)
+                low = min(max(float(path["low"].iloc[idx]), lower_band), upper_band)
+                high = max(high, open_price, close)
+                low = min(low, open_price, close)
+                path.at[idx, "open"] = open_price
+                path.at[idx, "high"] = high
+                path.at[idx, "low"] = low
+                path.at[idx, "close"] = close
 
         # 多周期置信度衰减率 (Multi-Horizon Confidence Decay)
         base_conf = float(signal.get("confidence", 60.0))
@@ -1835,15 +1855,26 @@ class KLinePredictor:
         diffusion_cone_95 = []
         if base_df is not None and not base_df.empty:
             atr_pct_val = (atr14 / last_close) if last_close > 0 else 0.02
+            cumulative_lower = last_close
+            cumulative_upper = last_close
             for step_idx, (_, row) in enumerate(base_df.iterrows(), start=1):
                 bp = float(row.get("close", last_close))
                 cone_radius = 1.96 * atr_pct_val * np.sqrt(step_idx) * bp
+                cap = max(0.0, float(daily_max_pcts[step_idx - 1])) / 100.0
+                cumulative_lower *= 1.0 - cap
+                cumulative_upper *= 1.0 + cap
+                target_date = forecast_dates[step_idx - 1]
+                date_text = (
+                    target_date.strftime("%Y-%m-%d")
+                    if hasattr(target_date, "strftime")
+                    else str(target_date or "")[:10]
+                )
                 diffusion_cone_95.append({
                     "step": step_idx,
-                    "date": str(row.get("date", "")),
+                    "date": date_text,
                     "base": round(bp, 2),
-                    "upper_95": round(bp + cone_radius, 2),
-                    "lower_95": round(max(0.01, bp - cone_radius), 2),
+                    "upper_95": round(max(bp, min(bp + cone_radius, cumulative_upper)), 2),
+                    "lower_95": round(max(0.01, min(bp, max(bp - cone_radius, cumulative_lower))), 2),
                 })
 
         return {
@@ -1854,7 +1885,81 @@ class KLinePredictor:
             "drift_pct": round(daily_drift, 3),
             "confidence_decay": confidence_decay,
             "diffusion_cone_95": diffusion_cone_95,
+            "daily_max_pcts": daily_max_pcts,
+            "target_dates": forecast_dates,
         }
+
+    @staticmethod
+    def _future_trading_dates(
+        df: pd.DataFrame, stock_code: str, pred_len: int
+    ) -> List[Optional[pd.Timestamp]]:
+        """Return forecast session dates using the same market calendar as prediction output."""
+        if pred_len <= 0:
+            return []
+        source = None
+        for column in ("timestamps", "date", "trade_date"):
+            if column in df.columns:
+                source = df[column].iloc[-1]
+                break
+        if source is None and isinstance(df.index, pd.DatetimeIndex) and len(df.index):
+            source = df.index[-1]
+        anchor = pd.to_datetime(source, errors="coerce")
+        if pd.isna(anchor):
+            return [None] * pred_len
+
+        try:
+            from src.core.trading_calendar import get_market_for_stock, is_market_open
+
+            market = get_market_for_stock(stock_code) or "cn"
+            out: List[pd.Timestamp] = []
+            current = pd.Timestamp(anchor).normalize() + pd.Timedelta(days=1)
+            while len(out) < pred_len:
+                if is_market_open(market, current.date()):
+                    out.append(current)
+                current += pd.Timedelta(days=1)
+            return out
+        except Exception:  # noqa: BLE001 - calendar fallback skips weekends
+            logger.debug("预测日期日历解析失败，回退工作日", exc_info=True)
+            return list(pd.bdate_range(start=pd.Timestamp(anchor) + pd.Timedelta(days=1), periods=pred_len))
+
+    @staticmethod
+    def _daily_price_limit_caps(
+        *,
+        stock_code: str,
+        stock_name: Optional[str],
+        target_dates: Sequence[Any],
+        ewma_vol: Optional[float],
+        apply_price_limit: bool,
+    ) -> List[float]:
+        """Return per-bar model caps, respecting the exchange rule for each target date.
+
+        A 30% fallback is an internal model guardrail for dates without an exchange
+        limit (or when exchange clipping is disabled); it is never an exchange-limit claim.
+        """
+        try:
+            volatility = float(ewma_vol) if ewma_vol is not None else 0.0
+        except (TypeError, ValueError):
+            volatility = 0.0
+        dynamic_cap = max(volatility * 300.0, 3.0) if np.isfinite(volatility) and volatility > 0 else None
+        caps: List[float] = []
+        for target_date in target_dates:
+            exchange_cap_pct = None
+            if apply_price_limit:
+                try:
+                    from src.services.ohlc_forecast import price_limit_pct_for
+
+                    exchange_cap_pct = price_limit_pct_for(
+                        stock_code, name=stock_name, as_of=target_date
+                    )
+                except Exception:  # noqa: BLE001 - retain a model-only guardrail on rule lookup failure
+                    logger.debug("目标日涨跌幅规则解析失败，按模型护栏处理", exc_info=True)
+            # No exchange cap (new-listing exemption / non-A-share / disabled rule)
+            # deliberately uses only the model guardrail below.
+            cap_pct = float(exchange_cap_pct) if exchange_cap_pct is not None else 30.0
+            if dynamic_cap is not None:
+                cap_pct = min(cap_pct, dynamic_cap)
+            caps.append(max(0.1, cap_pct))
+        return caps
 
     @staticmethod
     def _gap_pct_distribution(df: pd.DataFrame, lookback: int = 60) -> Optional[np.ndarray]:
@@ -1919,11 +2024,13 @@ class KLinePredictor:
         gap_dir: int = 0,
         atr_pct: float = 0.02,
         gap_scale: float = 1.0,
+        daily_max_pcts: Optional[Sequence[float]] = None,
     ) -> pd.DataFrame:
         """单条路径生成：每根 K 线 = 漂移 + 均值回归 + 锚定偏置 + 噪声。
 
-        ``daily_max_pct`` 为当日涨跌幅上限（**百分数**，如 10.0 表示 ±10%）：收盘价按该
-        上限裁剪，开高低同样裁剪到同一区间，保证预测 K 线不会越过板块涨跌停。
+        ``daily_max_pct`` 为兼容旧调用方的默认单日护栏（**百分数**）；若提供
+        ``daily_max_pcts``，则逐 bar 使用对应目标日护栏裁剪 OHLC。该护栏可能来自交易所
+        规则与模型波动护栏的较小值；无交易所限制时仅代表模型护栏。
 
         v3.9 隔日 OHLC 精准度增强（统计分布驱动，替代纯白噪声）：
         - 跳空：有近 60 日跳空分布时，按路径方向（gap_dir=-1/0/1）取对应分位
@@ -1943,9 +2050,14 @@ class KLinePredictor:
 
         prev_close = last_close
         for i in range(pred_len):
+            step_max_pct = (
+                max(0.0, float(daily_max_pcts[i]))
+                if daily_max_pcts is not None and i < len(daily_max_pcts)
+                else daily_max_pct
+            )
             mr = mr_strength * (0.5 + 0.5 * (i / max(pred_len, 1)))
             ret_pct = daily_drift + mr + anchor_bias + float(rng.normal(0.0, noise_pct))
-            ret_pct = max(-daily_max_pct, min(daily_max_pct, ret_pct))
+            ret_pct = max(-step_max_pct, min(step_max_pct, ret_pct))
             close = prev_close * (1.0 + ret_pct / 100.0)
 
             # 跳空：分布驱动（按方向条件化），分布不可用时回退白噪声。
@@ -1982,8 +2094,8 @@ class KLinePredictor:
             # 开盘/最高/最低同样受当日涨跌停约束：此前只裁 close，跳空与影线可以越过板块
             # 上限（相邻两根 K 线看起来就是「当天涨跌幅无限」）。裁剪后重新满足 OHLC 物理
             # 约束（high >= max(open, close)、low <= min(open, close)）。
-            upper_band = prev_close * (1.0 + daily_max_pct / 100.0)
-            lower_band = prev_close * (1.0 - daily_max_pct / 100.0)
+            upper_band = prev_close * (1.0 + step_max_pct / 100.0)
+            lower_band = prev_close * (1.0 - step_max_pct / 100.0)
             open_price = min(max(open_price, lower_band), upper_band)
             close = min(max(close, lower_band), upper_band)
             high = min(max(high, lower_band), upper_band)

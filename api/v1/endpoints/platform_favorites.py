@@ -36,7 +36,7 @@ class FavoriteUpsertRequest(BaseModel):
 
 
 @router.get("", response_model=FavoriteListResponse)
-async def list_user_favorites(
+def list_user_favorites(
     actor=Depends(require_platform_user),
 ) -> FavoriteListResponse:
     service = PlatformUserFavoritesService()
@@ -47,7 +47,7 @@ async def list_user_favorites(
 
 
 @router.post("", response_model=FavoriteItem)
-async def upsert_user_favorite(
+def upsert_user_favorite(
     body: FavoriteUpsertRequest,
     actor=Depends(require_platform_user),
 ) -> FavoriteItem:
@@ -66,7 +66,7 @@ async def upsert_user_favorite(
 
 
 @router.delete("/{symbol}")
-async def delete_user_favorite(
+def delete_user_favorite(
     symbol: str,
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
@@ -76,7 +76,7 @@ async def delete_user_favorite(
 
 
 @router.delete("")
-async def clear_user_favorites(
+def clear_user_favorites(
     actor=Depends(require_platform_user),
 ) -> Dict[str, Any]:
     service = PlatformUserFavoritesService()

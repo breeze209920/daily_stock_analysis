@@ -1,10 +1,15 @@
 <clickhouse>
-  <!-- 应用访问配置：允许 stock-server 经 Docker 网络连接默认用户
-       覆盖镜像自带 users.d/default-user.xml 的仅回环限制 -->
+  <!-- 应用访问配置：仅允许 Docker 内网/本机网段访问 default 用户，
+       密码由容器环境变量 CLICKHOUSE_PASSWORD 注入，避免空密码与全网段暴露。 -->
   <users>
     <default>
+      <password from_env="CLICKHOUSE_PASSWORD"/>
       <networks>
-        <ip>::/0</ip>
+        <ip>127.0.0.1</ip>
+        <ip>::1</ip>
+        <ip>10.0.0.0/8</ip>
+        <ip>172.16.0.0/12</ip>
+        <ip>192.168.0.0/16</ip>
       </networks>
     </default>
   </users>

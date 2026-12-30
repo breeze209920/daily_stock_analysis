@@ -57,7 +57,10 @@ class ValidatorAgent(MonitorAgent):
 
     def evaluate(self, ctx: AgentContext) -> Mapping[str, Any]:
         ohlc = ctx.upstream.get("ohlc")
-        checks: Dict[str, Any] = {"bars": len(ctx.bars), "limit_pct": price_limit_pct_for(ctx.code)}
+        checks: Dict[str, Any] = {
+            "bars": len(ctx.bars),
+            "limit_pct": price_limit_pct_for(ctx.code, name=ctx.name, as_of=ctx.as_of or None),
+        }
         issues: List[str] = []
         warnings: List[str] = []
 
@@ -84,7 +87,16 @@ class ValidatorAgent(MonitorAgent):
 
         forecast = ohlc.payload
         checks["forecast_present"] = True
-        limit_pct = float(forecast.get("limit_pct") or price_limit_pct_for(ctx.code))
+        if "limit_pct" in forecast:
+            raw_limit_pct = forecast.get("limit_pct")
+            limit_pct = float(raw_limit_pct) if raw_limit_pct is not None else None
+        else:
+            limit_pct = price_limit_pct_for(
+                ctx.code,
+                name=ctx.name,
+                as_of=forecast.get("limit_as_of") or None,
+            )
+        checks["limit_pct"] = limit_pct
         issues.extend(validate_ohlc({**forecast, "prev_close": forecast.get("prev_close")}, price_limit_pct=limit_pct))
         warnings.extend(_level_warnings(forecast, ctx.upstream.get("kline")))
 

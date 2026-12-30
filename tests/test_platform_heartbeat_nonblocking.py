@@ -38,14 +38,37 @@ def test_heartbeat_endpoint_schedules_report_without_awaiting(monkeypatch):
     scheduled[0].close()
 
 
-def test_report_heartbeat_skips_remote_call_in_offline_mode(monkeypatch):
+def test_report_heartbeat_skips_license_but_reports_monitor_in_offline_mode(monkeypatch):
+    """授权中心离线时跳过 entitlement 解析，但仍上报本地中控心跳。"""
     monkeypatch.setattr(platform_auth, "license_center_offline", lambda: True)
+    monkeypatch.setattr(
+        platform_auth,
+        "PlatformUserService",
+        lambda: SimpleNamespace(access_info=lambda user: {"label": "标准授权"}),
+    )
+    reported = []
 
-    def _should_not_call(*args, **kwargs):
-        raise AssertionError("离线模式不应调用任何授权/上报逻辑")
+    class _LicenseService:
+        def app_code(self):
+            return "STOCK"
 
-    monkeypatch.setattr(platform_auth, "PlatformUserService", _should_not_call)
-    monkeypatch.setattr(platform_auth, "LicenseActivationService", _should_not_call)
-    monkeypatch.setattr(platform_auth, "_should_report_heartbeat", _should_not_call)
+        async def heartbeat(self, **kwargs):
+            reported.append(kwargs)
 
-    asyncio.run(platform_auth._report_heartbeat(SimpleNamespace(id=7), "MC-1"))
+    monkeypatch.setattr(platform_auth, "LicenseActivationService", _LicenseService)
+    async def _allow_report(**kwargs):
+        return True
+
+    monkeypatch.setattr(platform_auth, "_should_report_heartbeat", _allow_report)
+
+    user = SimpleNamespace(id=7, username="admin", display_name="admin")
+    asyncio.run(platform_auth._report_heartbeat(user, "STOCK-MC-1"))
+
+    assert reported == [
+        {
+            "machine_code": "STOCK-MC-1",
+            "user_name": "admin",
+            "status": "标准授权",
+            "app_code": "STOCK",
+        }
+    ]

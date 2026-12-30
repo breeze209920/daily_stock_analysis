@@ -2,6 +2,7 @@ import type {
   MarketForceIndustry,
   MarketForceStockMetrics,
 } from '../api/marketForceMap';
+import { palette } from '../theme/tokens';
 
 export type FactorKey =
   | 'momentum'
@@ -46,7 +47,7 @@ export const FACTOR_DEFINITIONS: readonly FactorDefinition[] = [
     key: 'participation',
     label: '主体参与',
     shortLabel: '参与',
-    color: '#f59e0b',
+    color: palette('orange-05'),
     weight: 0.15,
     metricLabel: '龙虎榜 / 机构 / 高管',
   },
@@ -54,7 +55,7 @@ export const FACTOR_DEFINITIONS: readonly FactorDefinition[] = [
     key: 'liquidity',
     label: '流动性',
     shortLabel: '流动',
-    color: '#38bdf8',
+    color: palette('cyan-12'),
     weight: 0.12,
     metricLabel: '成交额 / 量比',
   },
@@ -70,7 +71,7 @@ export const FACTOR_DEFINITIONS: readonly FactorDefinition[] = [
     key: 'fourPrice',
     label: '预期动量',
     shortLabel: '预期',
-    color: '#d97706',
+    color: palette('orange-03'),
     weight: 0.15,
     metricLabel: '预测收盘 / 开盘缺口',
   },

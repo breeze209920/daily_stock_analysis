@@ -158,7 +158,10 @@ def test_fetch_realtime_quote_fallback_placeholder_on_failure(monkeypatch):
     assert quote.stock_code == "600519"
     assert quote.price is None
     assert quote.data_source == "unavailable"
-    assert quote.trade_date is not None and len(quote.trade_date) == 10
+    # C-05：不可用占位不伪造今日归属日与 now 时间戳（否则下游误判为新鲜行情）
+    assert quote.trade_date is None
+    assert quote.updated_at == ""
+    assert quote.quote_date_source == "unavailable"
 
 
 def test_fetch_realtime_quote_isolates_fetcher_exception(monkeypatch):

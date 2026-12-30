@@ -3,11 +3,11 @@ import { QuantBacktestPanel } from '../components/backtest/QuantBacktestPanel';
 import { AppPage, PageHeader } from '../components/common';
 import { uiText } from '../i18n/translate';
 
-const BacktestPage: React.FC = () => {
+const BacktestPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   return (
-    <AppPage className="space-y-3">
+    <AppPage className="space-y-3" embedded={embedded}>
       <PageHeader
-        eyebrow="研究"
+        compact={embedded}
         title={uiText('auto.pages.149')}
         description={uiText('auto.pages.150')}
       />
