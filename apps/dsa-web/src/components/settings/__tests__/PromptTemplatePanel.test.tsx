@@ -125,7 +125,7 @@ describe('PromptTemplatePanel', () => {
     render(<PromptTemplatePanel />);
     await waitFor(() => expect(apiMock.getCatalog).toHaveBeenCalled());
 
-    expect(screen.getByText('已过期')).toBeInTheDocument();
+    expect(await screen.findByText('已过期')).toBeInTheDocument();
     expect(screen.getByText(/已超过 7 天有效期/)).toBeInTheDocument();
   });
 
@@ -133,7 +133,7 @@ describe('PromptTemplatePanel', () => {
     render(<PromptTemplatePanel />);
     await waitFor(() => expect(apiMock.getCatalog).toHaveBeenCalled());
 
-    const search = screen.getByRole('searchbox');
+    const search = await screen.findByRole('searchbox');
     fireEvent.change(search, { target: { value: '日报' } });
 
     expect(screen.queryByRole('button', { name: /个股分析系统提示词/ })).not.toBeInTheDocument();
@@ -149,7 +149,7 @@ describe('PromptTemplatePanel', () => {
     render(<PromptTemplatePanel />);
     await waitFor(() => expect(apiMock.getCatalog).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('button', { name: /每日报告模板/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /每日报告模板/ }));
     const editor = screen.getByLabelText('编辑内容：每日报告模板');
     expect(editor).toHaveValue('自定义日报模板');
 
@@ -163,9 +163,9 @@ describe('PromptTemplatePanel', () => {
     expect(notification.success).toHaveBeenCalledWith(expect.objectContaining({
       message: expect.stringContaining('已保存覆盖'),
     }));
-    expect(screen.getByLabelText('编辑内容：每日报告模板')).toHaveValue('新的日报模板');
+    await waitFor(() => expect(screen.getByLabelText('编辑内容：每日报告模板')).toHaveValue('新的日报模板'));
     // 保存成功后刷新条目，草稿状态归零
-    expect(screen.getByRole('button', { name: '保存覆盖' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存覆盖' })).toBeDisabled());
   });
 
   it('keeps the draft and lists backend 422 validation errors', async () => {
@@ -176,7 +176,7 @@ describe('PromptTemplatePanel', () => {
     render(<PromptTemplatePanel />);
     await waitFor(() => expect(apiMock.getCatalog).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('button', { name: /每日报告模板/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /每日报告模板/ }));
     fireEvent.change(screen.getByLabelText('编辑内容：每日报告模板'), { target: { value: '有问题的模板' } });
     fireEvent.click(screen.getByRole('button', { name: '保存覆盖' }));
 
@@ -203,8 +203,8 @@ describe('PromptTemplatePanel', () => {
     render(<PromptTemplatePanel />);
     await waitFor(() => expect(apiMock.getCatalog).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('button', { name: /每日报告模板/ }));
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+    fireEvent.click(await screen.findByRole('button', { name: /每日报告模板/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '恢复默认' }));
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('恢复默认内容')).toBeInTheDocument();
@@ -213,7 +213,7 @@ describe('PromptTemplatePanel', () => {
 
     await waitFor(() => expect(apiMock.resetPrompt).toHaveBeenCalledWith('report.daily'));
     expect(notification.success).toHaveBeenCalledWith(expect.objectContaining({ message: '已恢复默认内容' }));
-    expect(screen.getByLabelText('编辑内容：每日报告模板')).toHaveValue('默认日报模板');
+    await waitFor(() => expect(screen.getByLabelText('编辑内容：每日报告模板')).toHaveValue('默认日报模板'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

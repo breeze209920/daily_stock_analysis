@@ -711,7 +711,7 @@ describe('PredictionPanel', () => {
     expect(screen.queryByText('🚫 破线空头')).not.toBeInTheDocument();
     // 注：MA5 入场状态现以中性徽标（可入场 / 谨慎 / 禁止入场）并入同一卡片展示，
     // 只有「✅/⚠️/🚫 + 结论」形式的旧状态徽章已下线，故不再断言其文案不存在。
-    expect(screen.getByText('下一交易日（8月10日 周一）建议')).toBeInTheDocument();
+    expect(await screen.findByText('下一交易日（8月10日 周一）建议')).toBeInTheDocument();
     // MA5 参数（偏MA5 / 连续破MA5）作为中性数据并入同一卡片
     expect(screen.getByText(/偏MA5/)).toBeInTheDocument();
     // 副信息行（胜率/免责）随横幅展示，不再作为悬浮层遮挡 K 线
@@ -1008,7 +1008,10 @@ describe('PredictionPanel', () => {
     fireEvent.click(screen.getByLabelText('KDJ'));
     fireEvent.click(screen.getByLabelText('BOLL通道'));
 
-    fireEvent.click(screen.getByRole('button', { name: '预测走势' }));
+    // 首次预测请求结束前按钮可能仍处于 loading（名称变为进行中文案/disabled），等待其恢复可用
+    const predictButton = await screen.findByRole('button', { name: '预测走势' });
+    await waitFor(() => expect(predictButton).not.toBeDisabled());
+    fireEvent.click(predictButton);
     await waitFor(() =>
       expect(forecastMock).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -1025,7 +1028,10 @@ describe('PredictionPanel', () => {
     );
 
     // 高级参数区 10/15/20 日快捷按钮
-    fireEvent.click(screen.getAllByRole('button', { name: '15日' })[0]);
+    const quick15Button = screen.getAllByRole('button', { name: '15日' })[0];
+    // 上一次预测请求结束前快捷按钮处于 disabled（loading），需等待其可用后再点击
+    await waitFor(() => expect(quick15Button).not.toBeDisabled());
+    fireEvent.click(quick15Button);
     await waitFor(() =>
       expect(forecastMock).toHaveBeenLastCalledWith(expect.objectContaining({ predLen: 15 }), expect.anything()),
     );

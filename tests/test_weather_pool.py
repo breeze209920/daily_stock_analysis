@@ -20,12 +20,26 @@ from src.services import weather_pool
 
 @pytest.fixture(autouse=True)
 def _isolated_pool(tmp_path, monkeypatch):
-    """每个用例一个独立池文件 + 默认配置（TTL/宽限都显式给定，避免受 .env 影响）。"""
+    """每个用例一个独立池文件 + 默认配置（TTL/宽限都显式给定，避免受 .env 影响）。
+
+    另外屏蔽 `source="scheduler"` 的后台写入：其它用例通过 `TestClient(app)` 触发的
+    lifespan 会启动全局天气池调度线程，该线程跨用例存活并按当前 `WEATHER_POOL_PATH`
+    写快照，若恰好落在本文件用例执行期间，会让首次读拿到 refreshed 快照而少算一次。
+    """
     monkeypatch.setenv("WEATHER_POOL_PATH", str(tmp_path / "weather_pool.db"))
     monkeypatch.setenv("WEATHER_POOL_ENABLED", "1")
     monkeypatch.setenv("WEATHER_POOL_CURRENT_TTL", "60")
     monkeypatch.setenv("WEATHER_POOL_FORECAST_TTL", "900")
     monkeypatch.setenv("WEATHER_POOL_STALE_GRACE", "1800")
+
+    real_compute_and_store = weather_pool.compute_and_store
+
+    def _ignore_scheduler_writes(key, compute, *, source="refresh", **kwargs):
+        if source == "scheduler":
+            return None
+        return real_compute_and_store(key, compute, source=source, **kwargs)
+
+    monkeypatch.setattr(weather_pool, "compute_and_store", _ignore_scheduler_writes)
     weather_pool.invalidate(*weather_pool.DEFAULT_KEYS)
     yield
 
