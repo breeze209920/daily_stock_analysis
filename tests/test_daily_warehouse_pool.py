@@ -253,7 +253,7 @@ def test_incremental_refresh_wide_window_for_zero_bar_new_codes(monkeypatch) -> 
     progress = {"000001": {"bars": 200, "max_date": date(2026, 9, 24)}}
     calls: list = []
 
-    def fake_fetch(todo, days, workers, shard_gap, *, retry_attempts, retry_base_delay, end_date=None):
+    def fake_fetch(todo, days, workers, shard_gap, *, retry_attempts, retry_base_delay, end_date=None, exclude_sources=None):
         codes = [stk["code"] for stk in todo]
         calls.append((codes, days))
         return {
@@ -271,6 +271,7 @@ def test_incremental_refresh_wide_window_for_zero_bar_new_codes(monkeypatch) -> 
     monkeypatch.setattr(warehouse, "_duck_conn", lambda: _DummyConn())
     monkeypatch.setattr(warehouse, "_existing_progress", lambda con: dict(progress))
     monkeypatch.setattr(warehouse, "_missing_turnover_codes", lambda con: set())
+    monkeypatch.setattr(warehouse, "_recent_internal_gap_codes", lambda con: set())
     monkeypatch.setattr(warehouse, "_expected_trade_date", lambda: date(2026, 9, 25))
     monkeypatch.setattr(
         warehouse,
