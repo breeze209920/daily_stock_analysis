@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Sequence
 
 import numpy as np
 import pandas as pd
@@ -104,7 +104,7 @@ def compute_ic_series(
 
     if not records:
         return pd.Series(dtype="float64", name="ic")
-    dates, values = zip(*records)
+    dates, values = zip(*records, strict=True)
     return pd.Series(values, index=pd.Index(dates, name="trade_date"), name="ic")
 
 

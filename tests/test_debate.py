@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from src.agent.debate import debate_to_opinion, run_debate
 from src.agent.protocols import AgentContext, AgentOpinion
 

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from api.deps import get_system_config_service
 from src.services.dashboard_features import weather_enabled
 from src.services.market_weather import (
-    clear_weather_cache,
+    clear_weather_cache,  # noqa: F401 - 保留兼容导入路径（测试与既有调用方）
     compute_market_weather,
     compute_selected_stocks,
 )

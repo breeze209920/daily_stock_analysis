@@ -928,8 +928,6 @@ class AkshareFetcher(BaseFetcher):
 
             raise DataFetchError(f"Akshare 获取 ETF 数据失败: {e}") from e
 
-            raise DataFetchError(f"Akshare 获取美股数据失败: {e}") from e
-
     def _fetch_hk_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """
         获取港股历史数据

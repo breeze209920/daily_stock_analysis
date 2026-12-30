@@ -9,10 +9,10 @@ import pytest
 
 from src.core.factors.alpha101_ops import (
     CLIP_LIMIT,
-    delta,
     delay,
-    sanitize_factor_series,
+    delta,
     safe_div,
+    sanitize_factor_series,
     ts_argmax,
     ts_corr,
     ts_decay_linear,

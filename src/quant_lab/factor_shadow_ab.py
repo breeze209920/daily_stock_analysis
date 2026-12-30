@@ -28,7 +28,6 @@
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,8 +40,6 @@ from src.quant_lab.shadow_score import score_delta
 from src.quant_lab.shadow_validation import validate_shadow_on_returns
 from src.quant_lab.strength import (
     DIMENSIONS,
-    MAX_WEIGHT,
-    MIN_WEIGHT,
     normalize_weights,
     state_dir,
 )

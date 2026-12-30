@@ -26,7 +26,6 @@ from api.v1.schemas.decision_signals import (
     DecisionSignalStatusUpdateRequest,
 )
 from src.services.decision_signal_outcome_service import DecisionSignalOutcomeService
-from src.utils.simple_ttl_cache import TTLCache
 from src.services.decision_signal_reassess_service import (
     DecisionSignalReassessService,
     DecisionSignalReassessUnsupportedOperationError,
@@ -39,6 +38,7 @@ from src.services.decision_signal_service import (
     DecisionSignalService,
     DecisionSignalStorageError,
 )
+from src.utils.simple_ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 

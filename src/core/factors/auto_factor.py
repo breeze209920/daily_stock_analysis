@@ -29,14 +29,14 @@ import ast
 import logging
 import operator
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
 from src.core.factors.alpha101_ops import (
-    delta,
     delay,
+    delta,
     returns_of,
     sanitize_factor_series,
     ts_argmax,
@@ -279,7 +279,7 @@ def run_auto_factor(
             expr = raw.strip().splitlines()[0].strip().strip("`").strip()
         except Exception as exc:  # noqa: BLE001
             result.proposals.append(FactorProposal("", False, error=f"LLM 调用失败: {exc}"))
-            feedback = f"上一轮 LLM 调用失败，请重新提出表达式。"
+            feedback = "上一轮 LLM 调用失败，请重新提出表达式。"
             continue
 
         try:

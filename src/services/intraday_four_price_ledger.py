@@ -496,8 +496,8 @@ def _sample_ohlc_ok(row: Mapping[str, Any]) -> bool:
         if v is None or not math.isfinite(v) or v <= 0:
             return False
         vals.append(v)
-    o, h, l, c = vals
-    return h >= l and l <= o <= h and l <= c <= h
+    o, h, low, c = vals
+    return h >= low and low <= o <= h and low <= c <= h
 
 
 def _load_verified_rows(trade_date: Optional[str] = None) -> List[Dict[str, Any]]:

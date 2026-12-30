@@ -30,8 +30,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from src.quant_lab.feedback import rank_ic
 from src.quant_lab.factor_miner import _build_close_panel, _factor_long_frame
+from src.quant_lab.feedback import rank_ic
 
 # 裁决阈值：增强分 IC 需显著高于四维分，且时间外方向一致。
 MIN_IC_GAIN = 0.05

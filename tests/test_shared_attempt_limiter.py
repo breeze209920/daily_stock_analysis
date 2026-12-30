@@ -27,7 +27,9 @@ def test_sliding_window_limit_and_expiry(tmp_path):
     db = str(tmp_path / "attempts.db")
     limiter = sal.SharedAttemptLimiter(db)
     clock = {"now": 1000.0}
-    get_now = lambda: clock["now"]
+
+    def get_now():
+        return clock["now"]
 
     for _ in range(3):
         assert limiter.allow("10.0.0.1", limit=3, window_sec=60, clock=get_now) is True
@@ -44,7 +46,9 @@ def test_two_instances_share_counts(tmp_path):
     a = sal.SharedAttemptLimiter(db)
     b = sal.SharedAttemptLimiter(db)
     clock = {"now": 2000.0}
-    get_now = lambda: clock["now"]
+
+    def get_now():
+        return clock["now"]
 
     assert a.allow("1.2.3.4", limit=2, window_sec=60, clock=get_now) is True
     assert b.allow("1.2.3.4", limit=2, window_sec=60, clock=get_now) is True

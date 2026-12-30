@@ -29,8 +29,8 @@ import pandas as pd
 
 from src.agent_common.enums import FactorCategory
 from src.core.factors.alpha101_ops import (
-    delta,
     delay,
+    delta,
     returns_of,
     sanitize_factor_series,
     signed_power,
@@ -47,7 +47,6 @@ from src.nodes.backtest_engine.factor_selection.factor_library import (
     FactorDefinition,
     FactorLibrary,
 )
-
 
 # ---------------------------------------------------------------------------
 # 纯时序 Alpha101 因子函数：df -> pd.Series

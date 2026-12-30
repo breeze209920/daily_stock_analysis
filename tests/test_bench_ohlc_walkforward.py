@@ -13,8 +13,8 @@ from scripts.bench_ohlc_walkforward import aggregate, compare_snapshots, main
 def _rec(steps, mape, dir_pct):
     return {
         "steps": steps,
-        "mape": dict(zip(("open", "high", "low", "close"), mape)),
-        "naive": dict(zip(("open", "high", "low", "close"), mape)),
+        "mape": dict(zip(("open", "high", "low", "close"), mape, strict=True)),
+        "naive": dict(zip(("open", "high", "low", "close"), mape, strict=True)),
         "dir": dir_pct,
     }
 

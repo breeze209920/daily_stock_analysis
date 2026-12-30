@@ -1150,10 +1150,10 @@ def atr_pct_from_bars(bars: Optional[Sequence[Mapping[str, Any]]], window: int =
     for raw in bars or []:
         if not isinstance(raw, Mapping):
             continue
-        h, l, c = _pos(raw.get("high")), _pos(raw.get("low")), _pos(raw.get("close"))
-        if h is None or l is None or c is None or h < l:
+        h, low, c = _pos(raw.get("high")), _pos(raw.get("low")), _pos(raw.get("close"))
+        if h is None or low is None or c is None or h < low:
             continue
-        rows.append({"high": h, "low": l, "close": c})
+        rows.append({"high": h, "low": low, "close": c})
     if len(rows) < 2:
         return None
     recent = rows[-(window + 1):]
@@ -1178,10 +1178,10 @@ def prev_amplitude_pct_from_bars(bars: Optional[Sequence[Mapping[str, Any]]]) ->
     for raw in bars or []:
         if not isinstance(raw, Mapping):
             continue
-        h, l, c = _pos(raw.get("high")), _pos(raw.get("low")), _pos(raw.get("close"))
-        if h is None or l is None or c is None or h < l:
+        h, low, c = _pos(raw.get("high")), _pos(raw.get("low")), _pos(raw.get("close"))
+        if h is None or low is None or c is None or h < low:
             continue
-        rows.append({"high": h, "low": l, "close": c})
+        rows.append({"high": h, "low": low, "close": c})
     if len(rows) < 2:
         return None
     last, prev = rows[-1], rows[-2]

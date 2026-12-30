@@ -38,6 +38,7 @@ for path in (str(ROOT), str(SCRIPTS_DIR)):
         sys.path.insert(0, path)
 
 import build_daily_warehouse as bd  # noqa: E402
+
 from data_provider.akshare_fetcher import AkshareFetcher  # noqa: E402
 
 _TX_COL_MAP = {
@@ -63,10 +64,8 @@ def make_fetcher(days: int):
             df = tx_fetcher._fetch_stock_data_tx(code, start, end)
             if df is not None and not df.empty:
                 return df.rename(columns=_TX_COL_MAP), None
-        except Exception as exc:  # noqa: BLE001 - 单只回退新浪
-            tx_error = str(exc)[:120]
-        else:
-            tx_error = "empty"
+        except Exception:  # noqa: BLE001 - 单只回退新浪
+            pass
         return bd._fetch_daily_frame(code, days, None)
 
     return _fetch

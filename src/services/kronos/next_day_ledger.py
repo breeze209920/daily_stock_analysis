@@ -3040,7 +3040,7 @@ def _gap_stats(
         for s in rejudge_samples
     ]
     fixed_open_err = [s["open_err_pct"] for s in rejudge_samples]
-    rj_beat = sum(1 for a, b in zip(rj_open_err, fixed_open_err) if a < b)
+    rj_beat = sum(1 for a, b in zip(rj_open_err, fixed_open_err, strict=True) if a < b)
     rj_close_pairs = [
         (s, abs(s["rejudge_close"] - s["actual_close"]) / s["actual_close"] * 100.0)
         for s in rejudge_samples

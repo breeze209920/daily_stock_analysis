@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from src.core.kline_predictor import KLinePredictor
+from src.utils.frame_views import column_views
 from src.utils.indicators import (
     # 同 kline_predictor：``atr`` / ``macd`` / ``wilder_rsi`` 保留为 canonical 绑定供
     # 守卫测试断言，实际计算走 shared_*（同一条 canonical 路径，按内容共享）。
@@ -15,7 +16,6 @@ from src.utils.indicators import (
     rolling_shift,
     wilder_rsi,  # noqa: F401
 )
-from src.utils.frame_views import column_views
 from src.utils.shared_indicators import (
     shared_atr,
     shared_kdj,
@@ -24,7 +24,7 @@ from src.utils.shared_indicators import (
     shared_wilder_rsi,
 )
 
-from .local_ml_engine import LocalMLEngine, train_and_predict_cached
+from .local_ml_engine import train_and_predict_cached
 
 logger = logging.getLogger(__name__)
 

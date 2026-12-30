@@ -11,7 +11,7 @@ import inspect
 import pytest
 
 from src.quant_lab import factor_shadow_ab as m
-from src.quant_lab.strength import DIMENSIONS, MAX_WEIGHT, MIN_WEIGHT, DEFAULT_WEIGHTS
+from src.quant_lab.strength import DEFAULT_WEIGHTS, DIMENSIONS, MAX_WEIGHT, MIN_WEIGHT
 
 PROD = dict(DEFAULT_WEIGHTS)
 

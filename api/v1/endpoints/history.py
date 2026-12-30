@@ -50,8 +50,8 @@ from src.report_language import (
 from src.schemas.decision_action import build_display_action_fields
 from src.services.batch_singleflight import BatchSingleFlight
 from src.services.history_service import HistoryService, MarkdownReportGenerationError
-from src.storage import DatabaseManager
 from src.stock_platform.user_context import get_user_data_user_id
+from src.storage import DatabaseManager
 from src.utils.data_processing import (
     extract_board_detail_fields,
     extract_fundamental_detail_fields,

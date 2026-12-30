@@ -175,7 +175,7 @@ def assess_daily_bar_gaps(
                           if last_date < d <= expected]
     internal_gaps: List[str] = []
     recent = dates[-6:]
-    for prev, curr in zip(recent[:-1], recent[1:]):
+    for prev, curr in zip(recent[:-1], recent[1:], strict=True):
         if not prev or not curr or prev >= curr:
             continue
         internal_gaps.extend(d for d in _trading_days_between(prev, curr) if prev < d < curr)

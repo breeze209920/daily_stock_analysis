@@ -1443,8 +1443,6 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             "data_quality": data_quality,
         }
 
-        return score, label
-
     def _build_short_term_sentiment_block(self, date_str: str) -> str:
         """
         拉取七步复盘超短线情绪数据，格式化为可注入 Prompt 的文本块。

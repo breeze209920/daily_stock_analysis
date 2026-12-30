@@ -24,7 +24,7 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import random
-from typing import Any, Callable, Dict, List
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 

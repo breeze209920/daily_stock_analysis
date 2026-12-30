@@ -32,7 +32,7 @@ _ARBITRARY_PREFIX = (
     r"(?:text|p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|w|h|min-w|min-h|max-w|max-h|"
     r"rounded|leading|tracking|space-[xy]|top|left|right|bottom|inset)"
 )
-_ARBITRARY_CLASS_RE = re.compile(rf"\b(_ARBITRARY_PREFIX)-\[[^\]]+\]".replace("_ARBITRARY_PREFIX", _ARBITRARY_PREFIX))
+_ARBITRARY_CLASS_RE = re.compile(r"\b(_ARBITRARY_PREFIX)-\[[^\]]+\]".replace("_ARBITRARY_PREFIX", _ARBITRARY_PREFIX))
 # 视觉令牌类（字号/字距/行高/圆角）：属于设计规范范畴，应迁移为令牌；
 # 其余为布局尺寸/定位/间距类（w-[260px]、min-w-[860px] 等），按规范保留白名单、单列观测。
 _ARBITRARY_VISUAL_PREFIXES = {"text", "rounded", "tracking", "leading"}

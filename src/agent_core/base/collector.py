@@ -420,7 +420,3 @@ class BaseCollector(ScheduledJob):
             })
         except Exception as e:  # noqa: BLE001 - 降级已留痕（审计 H3 第七批）
             self.logger.error(f"Failed to clear failure for {item_id}: {e}")
-
-            return 0
-
-            return {"total": 0, "pending": 0, "exhausted": 0}

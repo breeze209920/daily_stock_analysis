@@ -49,7 +49,7 @@ def test_outcome_stats_cache_hits_for_same_params_and_invalidates_on_write():
         assert r2.breakdowns["action"][0].value == "v1"
 
         # 不同参数应独立缓存
-        r3 = ds_ep.get_outcome_stats(horizons=["5d"], engine_version=None, statuses=None)
+        ds_ep.get_outcome_stats(horizons=["5d"], engine_version=None, statuses=None)
         assert calls["n"] == 2  # 不同参数未命中缓存，触发重算
 
         # 写端点主动失效后重新计算

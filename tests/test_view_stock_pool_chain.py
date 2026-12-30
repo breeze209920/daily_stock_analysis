@@ -109,7 +109,6 @@ class PoolShapeTests(_TempPoolCase):
 
     def test_after_hours_window_is_relaxed_but_session_is_strict(self):
         """收盘后当日价不再变：2 小时前的行情也能直接秒回；盘中同一份就算过期。"""
-        from datetime import timedelta
 
         from zoneinfo import ZoneInfo
 

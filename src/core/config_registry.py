@@ -16,8 +16,6 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
 from src.core.config_registry_data import (  # noqa: F401 - re-export 保持既有 import 路径
-    SCHEMA_VERSION,
-    WEB_SETTINGS_HIDDEN_FROM_UI,
     _CATEGORY_DEFINITIONS,
     _DOC_CUSTOM_WEBHOOK,
     _DOC_FULL_GUIDE_DATA_SOURCE,
@@ -27,7 +25,10 @@ from src.core.config_registry_data import (  # noqa: F401 - re-export 保持既�
     _DOC_LLM_CONFIG,
     _FIELD_DEFINITIONS,
     _FIELD_HELP_METADATA,
+    SCHEMA_VERSION,
+    WEB_SETTINGS_HIDDEN_FROM_UI,
 )
+
 
 def get_category_definitions() -> List[Dict[str, Any]]:
     """Return deep-copied category metadata."""

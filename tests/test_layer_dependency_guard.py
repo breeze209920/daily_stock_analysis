@@ -23,8 +23,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
-
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SRC_DIR = _REPO_ROOT / "src"
 
@@ -181,11 +179,11 @@ def test_schemas_are_single_definition_with_api_reexport():
         assert "RunFlowSnapshot" not in class_names, f"{rel} 不应重新定义 RunFlowSnapshot"
 
     # 2. 唯一定义在 src/schemas，且 api re-export 的对象身份一致
-    from src.schemas.realtime_quote import RealtimeQuote, RealtimeQuoteResponse
-    from src.schemas.run_flow import RunFlowSnapshot
     from api.v1.schemas.kline import RealtimeQuote as ApiRealtimeQuote
     from api.v1.schemas.kline import RealtimeQuoteResponse as ApiRealtimeQuoteResponse
     from api.v1.schemas.run_flow import RunFlowSnapshot as ApiRunFlowSnapshot
+    from src.schemas.realtime_quote import RealtimeQuote, RealtimeQuoteResponse
+    from src.schemas.run_flow import RunFlowSnapshot
 
     assert ApiRealtimeQuote is RealtimeQuote
     assert ApiRealtimeQuoteResponse is RealtimeQuoteResponse

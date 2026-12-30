@@ -86,7 +86,7 @@ def _build_dated_samples(
     from src.quant_lab.strength import dimension_scores
 
     dated: List[Dict[str, Any]] = []
-    for code, frame in panels.items():
+    for frame in panels.values():
         close = frame["close"]
         for i in range(30, len(frame) - horizon, step):
             scores = dimension_scores(frame.iloc[: i + 1])

@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -62,6 +61,7 @@ def main() -> int:
         pass
 
     import build_daily_warehouse as bd
+
     from src.services.kronos.next_day_ledger import _connect
 
     pool_codes = {item["code"] for item in bd.build_a_share_pool()}

@@ -318,10 +318,9 @@ def test_decision_assist_refuses_gapped_daily_bars():
 
 def test_gap_and_alignment_thresholds_share_single_source():
     """C-08：前收容差在缺口检查与快照对齐守卫中共用同一常量。"""
-    from src.services.ohlc_gap import DEFAULT_ANCHOR_TOLERANCE_PCT, _EX_RIGHTS_TOLERANCE
-
     import inspect
 
+    from src.services.ohlc_gap import _EX_RIGHTS_TOLERANCE, DEFAULT_ANCHOR_TOLERANCE_PCT
     from src.services.ohlc_rejudge import confirm_open
 
     assert _EX_RIGHTS_TOLERANCE * 100 == DEFAULT_ANCHOR_TOLERANCE_PCT

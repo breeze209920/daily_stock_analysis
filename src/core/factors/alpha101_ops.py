@@ -92,9 +92,13 @@ def ts_cov(x: pd.Series, y: pd.Series, window: int) -> pd.Series:
 def _arg_extreme(s: pd.Series, window: int, *, kind: str) -> pd.Series:
     """窗口内极值位置（0..window-1），并列取**首次**出现（对齐 aurumq-rl）。"""
     if kind == "max":
-        fn = lambda a: float(np.argmax(a)) if not np.isnan(a).any() else np.nan
+
+        def fn(a):
+            return float(np.argmax(a)) if not np.isnan(a).any() else np.nan
     else:
-        fn = lambda a: float(np.argmin(a)) if not np.isnan(a).any() else np.nan
+
+        def fn(a):
+            return float(np.argmin(a)) if not np.isnan(a).any() else np.nan
     return s.rolling(window, min_periods=window).apply(fn, raw=True)
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from scripts.check_dependency_policy import BASELINE, REQUIREMENTS, check_policy
 

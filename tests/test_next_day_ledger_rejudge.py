@@ -236,6 +236,7 @@ def test_gap_stats_auction_level_and_rejudge_comparison():
 def test_jiayi_live_endpoint_persists_rejudge(monkeypatch):
     """实时接口在产出重判时调用留痕，失败不影响行情返回。"""
     import asyncio
+
     from api.v1.endpoints import jiayi_score as ep
 
     calls = []

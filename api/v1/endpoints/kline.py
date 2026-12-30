@@ -37,18 +37,18 @@ from api.v1.schemas.kline import (
     RealtimeQuoteResponse,
     TechnicalScore,
 )
+from src.services.daily_bar_fetch import (
+    _fetch_index_daily_bars,  # noqa: F401 - 保留模块属性，供测试 patch/直接调用
+    cn_index_name,
+    cn_index_symbol,
+    fetch_daily_bars,
+    get_stock_name,
+)
 from src.services.daily_bar_store import (
     is_daily_stale,
     load_local_daily_rows,
     merge_daily_rows,
     parse_daily_date,
-)
-from src.services.daily_bar_fetch import (
-    _fetch_index_daily_bars,
-    cn_index_name,
-    cn_index_symbol,
-    fetch_daily_bars,
-    get_stock_name,
 )
 from src.services.stock_market_data_service import realtime_bar_from_quote, realtime_bar_patch
 from src.utils.indicators import macd, wilder_rsi

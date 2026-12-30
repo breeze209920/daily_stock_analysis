@@ -19,7 +19,7 @@ import json
 import pathlib
 import subprocess
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 THRESHOLDS = {
     "probe_gap_max_ms": 150.0,

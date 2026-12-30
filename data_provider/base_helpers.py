@@ -7,11 +7,12 @@
 ``cn_is_trading_session`` 因被测试直接打桩，保留在 ``data_provider.base``。
 """
 
-import numpy as np
-
 from typing import Any, List, Optional, Tuple
 
+import numpy as np
+
 from src.services.market_symbol_utils import is_suffix_market_symbol
+
 
 def _normalize_turnover(raw: Any, volume: float, mean_vol: float) -> float:
     """归一化单日换手率到 0~1。

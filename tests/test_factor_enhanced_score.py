@@ -5,11 +5,10 @@ from __future__ import annotations
 import ast
 import inspect
 from dataclasses import dataclass
-from typing import Any, Callable, List, Optional
+from typing import Callable, List
 
 import numpy as np
 import pandas as pd
-import pytest
 
 import src.quant_lab.factor_enhanced_score as m
 

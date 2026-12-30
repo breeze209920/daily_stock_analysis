@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional
 
-from src.utils.numbers import finite_float_or
-
 import pandas as pd
+
+from src.utils.numbers import finite_float_or
 
 # 2026-12-19 收紧默认：浮盈 5% 即启用移动止盈，从高点回撤 2.5% 落袋。
 # 原 8%/4% 对当日冲高回落过于宽松（实盘案例：盘中浮盈 +8.8% 尾盘倒亏 -3.1%，

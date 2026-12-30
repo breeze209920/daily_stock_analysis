@@ -619,9 +619,9 @@ class ScreeningService:
             # 市场全景快照（涨跌家数/核心指数），持久化到任务记录用于复盘归因
             market_snapshot: Dict[str, Any] = {}
             try:
-                from src.services.daily_bar_fetch import fetch_daily_bars as _fetch_daily_bars
                 from src.config import Config
                 from src.services.alphasift_service import AlphaSiftService
+                from src.services.daily_bar_fetch import fetch_daily_bars as _fetch_daily_bars
                 from src.services.quant.quant_data_engine import QuantDataEngine
 
                 temp_config = Config()
@@ -1665,6 +1665,8 @@ class ScreeningService:
         try:
             from src.services.daily_bar_fetch import (
                 fetch_daily_bars as _fetch_daily_bars,
+            )
+            from src.services.daily_bar_fetch import (
                 get_stock_name as _get_stock_name,
             )
             from src.services.kline_service import fetch_realtime_quote as _fetch_realtime_quote

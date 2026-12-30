@@ -898,5 +898,3 @@ class GenerationBackendStatusService:
     def _parse_json_object(value: str) -> Optional[Dict[str, Any]]:
         payload = safe_json_loads((value or "").strip(), None)
         return payload if isinstance(payload, dict) else None
-
-        return [item.strip() for item in (value or "").split(",") if item.strip()]
