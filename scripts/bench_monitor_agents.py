@@ -37,7 +37,7 @@ from src.services.monitor_agents.base import (  # noqa: E402
     AGENT_STATUS_SKIPPED,
     AgentOutput,
 )
-from src.services.monitor_agents.metrics import AgentMetrics  # noqa: E402
+from src.services.monitor_agents.metrics import AgentMetrics, _percentile  # noqa: E402
 from src.services.monitor_agents.pipeline import MonitorAgentPipeline  # noqa: E402
 from src.services.monitor_agents.policy import SchedulerConfig  # noqa: E402
 from src.services.monitor_agents.registry import (  # noqa: E402
@@ -62,14 +62,6 @@ def _bars(count: int = 120, start: float = 3200.0) -> List[Dict[str, Any]]:
         })
         price = close
     return rows
-
-
-def _percentile(values: List[float], ratio: float) -> float:
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    index = int(round((len(ordered) - 1) * ratio))
-    return round(ordered[max(0, min(len(ordered) - 1, index))], 2)
 
 
 def _summarize(samples: List[float]) -> Dict[str, float]:

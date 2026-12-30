@@ -8,7 +8,6 @@
 """
 
 import hashlib as _hashlib
-import re
 import urllib.parse as _urlparse
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -142,8 +141,8 @@ class CLSSource(BaseSource):
                 category = NewsCategory.FINANCE_FLASH
 
                 news_item = self.create_news_item(
-                    title=self._clean_html(title),
-                    content=self._clean_html(content),
+                    title=self._clean_text(title),
+                    content=self._clean_text(content),
                     url=f"https://www.cls.cn/detail/{item.get('id', '')}",
                     publish_time=publish_time,
                     category=category,
@@ -206,8 +205,8 @@ class CLSSource(BaseSource):
                 ts_codes = self._extract_stocks(item.get("subjects", []))
 
                 news_item = self.create_news_item(
-                    title=self._clean_html(title),
-                    content=self._clean_html(content),
+                    title=self._clean_text(title),
+                    content=self._clean_text(content),
                     url=f"https://www.cls.cn/detail/{item.get('id', '')}",
                     publish_time=publish_time,
                     category=NewsCategory.FINANCE_FLASH,
@@ -271,8 +270,8 @@ class CLSSource(BaseSource):
                 ts_codes = self._extract_stocks(item.get("subjects", []))
 
                 news_item = self.create_news_item(
-                    title=self._clean_html(title),
-                    content=self._clean_html(content),
+                    title=self._clean_text(title),
+                    content=self._clean_text(content),
                     summary=item.get("brief", ""),
                     url=f"https://www.cls.cn/detail/{article_id}",
                     publish_time=publish_time,
@@ -345,13 +344,3 @@ class CLSSource(BaseSource):
                     ts_codes.append(f"{bare}.SZ")
 
         return ts_codes
-
-    def _clean_html(self, text: str) -> str:
-        """清理 HTML 标签"""
-        if not text:
-            return ""
-        # 去除 HTML 标签
-        text = re.sub(r'<[^>]+>', '', text)
-        # 去除多余空白
-        text = re.sub(r'\s+', ' ', text)
-        return text.strip()

@@ -27,7 +27,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from src.services import ohlc_gap, ohlc_regime
 from src.services.ohlc_direction import build_direction_signal
-from src.services.ohlc_factors import compute_technical_factors, normalize_ohlcv
+from src.services.ohlc_factors import _num, compute_technical_factors, normalize_ohlcv
 
 SCHEMA_VERSION = 1
 
@@ -78,24 +78,6 @@ _ACTION_TILT = {
 }
 
 _WEEKLY_TILT = {"up": 0.5, "down": -0.5, "flat": 0.0}
-
-
-def _num(value: Any) -> Optional[float]:
-    """宽松数值解析：None / 空串 / NaN / 非数一律返回 None（不伪造价格）。"""
-    if value is None or isinstance(value, bool):
-        return None
-    kind = type(value)
-    if kind is float:
-        return value if math.isfinite(value) else None
-    if kind is int:
-        return float(value)
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(parsed):
-        return None
-    return parsed
 
 
 def _field(bar: Any, key: str) -> Optional[float]:

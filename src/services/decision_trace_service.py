@@ -12,35 +12,16 @@
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
+from src.quant_lab.ledger_io import read_jsonl_ledger
 from src.quant_lab.strength import state_dir
 from src.quant_lab.weight_versions import VERSIONS_LEDGER_NAME, WeightVersionLedger, weights_hash
 
 SHADOW_LEDGER_NAME = "shadow_proposals.jsonl"
 AB_LEDGER_NAME = "shadow_ab_comparison.jsonl"
-
-
-def _read_jsonl(path: Path) -> List[Dict[str, Any]]:
-    if not path.exists():
-        return []
-    rows: List[Dict[str, Any]] = []
-    try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            try:
-                item = json.loads(line)
-            except (TypeError, ValueError):
-                continue
-            if isinstance(item, dict):
-                rows.append(item)
-    except OSError:
-        return []
-    return rows
 
 
 class DecisionTraceService:
@@ -103,8 +84,8 @@ class DecisionTraceService:
         return None
 
     def build_report(self) -> Dict[str, Any]:
-        shadow = _read_jsonl(self.shadow_ledger_path)
-        ab_rows = _read_jsonl(self.ab_ledger_path)
+        shadow = read_jsonl_ledger(self.shadow_ledger_path)
+        ab_rows = read_jsonl_ledger(self.ab_ledger_path)
         versions = self.version_ledger.list_versions(limit=100)
         production = self._production_weights()
         prod_hash = weights_hash(production)

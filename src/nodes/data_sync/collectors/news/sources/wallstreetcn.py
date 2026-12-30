@@ -6,7 +6,6 @@
 - 文章 (深度内容)
 """
 
-import re
 from datetime import datetime
 from typing import List, Optional
 
@@ -87,8 +86,8 @@ class WallstreetcnSource(BaseSource):
                 publish_time = datetime.fromtimestamp(display_time) if display_time else None
 
                 news_item = self.create_news_item(
-                    title=self._clean_html(title)[:200],
-                    content=self._clean_html(content),
+                    title=self._clean_text(title)[:200],
+                    content=self._clean_text(content),
                     url=item.get("uri", ""),
                     publish_time=publish_time,
                     category=NewsCategory.FINANCE_FLASH,
@@ -129,7 +128,7 @@ class WallstreetcnSource(BaseSource):
 
                 news_item = self.create_news_item(
                     title=title,
-                    content=self._clean_html(content),
+                    content=self._clean_text(content),
                     summary=item.get("content_short", ""),
                     url=f"https://wallstreetcn.com/articles/{item.get('id', '')}",
                     publish_time=publish_time,
@@ -144,10 +143,3 @@ class WallstreetcnSource(BaseSource):
             self.logger.error(f"[{trace_id}] Fetch articles error: {e}")
 
         return items
-
-    def _clean_html(self, text: str) -> str:
-        if not text:
-            return ""
-        text = re.sub(r'<[^>]+>', '', text)
-        text = re.sub(r'\s+', ' ', text)
-        return text.strip()
