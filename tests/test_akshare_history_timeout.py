@@ -114,12 +114,13 @@ def test_akshare_call_with_timeout_returns_promptly() -> None:
     with pytest.raises(TimeoutError, match="unit-hang"):
         _akshare_call_with_timeout(
             _sleep_for,
-            0.2,
-            timeout=0.01,
+            5.0,
+            timeout=0.05,
             call_name="unit-hang",
         )
 
-    assert time.monotonic() - started < 0.5
+    # 超时应远早于子进程自然结束（5s）；放宽到 3s 以吸收 CI 上进程启动/回收的抖动。
+    assert time.monotonic() - started < 3.0
 
 
 def test_akshare_call_with_timeout_reaps_timed_out_worker_process() -> None:

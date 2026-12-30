@@ -111,10 +111,15 @@ def test_warm_cache_loads_synchronously(monkeypatch):
 
 def test_single_flight_no_duplicate_refresh(monkeypatch):
     """并发过期读只触发一次后台刷新（single-flight）。"""
+    import threading
+
     loads = []
+    started = threading.Event()
+    release = threading.Event()
 
     def counting_load():
-        time.sleep(0.03)
+        started.set()
+        release.wait(5.0)
         loads.append(1)
         return 60.0
 
@@ -126,8 +131,11 @@ def test_single_flight_no_duplicate_refresh(monkeypatch):
     for _ in range(5):
         cache.get_market_sentiment()
 
-    deadline = time.time() + 1.0
-    while cache._refreshing and time.time() < deadline:
+    # 用事件同步后台线程：先确认刷新已开始，再放行，避免慢机上“线程还没跑到”的假失败
+    assert started.wait(5.0), "后台刷新线程未启动"
+    release.set()
+    deadline = time.monotonic() + 5.0
+    while cache._refreshing and time.monotonic() < deadline:
         time.sleep(0.005)
 
     assert len(loads) == 1, f"并发只应刷新一次，实测 {len(loads)} 次"

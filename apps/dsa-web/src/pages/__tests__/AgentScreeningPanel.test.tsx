@@ -947,7 +947,7 @@ describe('AgentScreeningPanel', () => {
     screeningApiMock.getTaskStatus.mockResolvedValue(COMPLETED_TASK);
     renderPanel();
     expect(await screen.findByText('最近 20 条')).toBeInTheDocument();
-    expect(screen.getByText('🎯 3D胜率 55% · 收益 2.5%')).toBeInTheDocument();
+    expect(await screen.findByText('🎯 3D胜率 55% · 收益 2.5%')).toBeInTheDocument();
     expect(screen.getByText(/股价 10 ~ 50 元/)).toBeInTheDocument();
     expect(screen.getByText(/涨 3200 \/ 跌 900/)).toBeInTheDocument();
 
