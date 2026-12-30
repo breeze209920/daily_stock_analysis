@@ -161,3 +161,13 @@ data/jiayi_score/
 
 # 本地 Agent 会话数据与旧静态产物备份（工具侧数据，不入库、不部署）
 /.workbuddy/
+
+# 本地 Agent 工作区数据与临时修复备份（工具侧/本地产物，不入库、不部署）
+/.workbuddy-ai/
+/_backups/
+
+# 全局策略运行期状态（锁文件等由运行时生成，不入库）
+/src/data/global_strategy/
+
+# 前端本地验证构建产物（临时目录，不入库）
+/apps/dsa-web/dist_verify_tmp/
